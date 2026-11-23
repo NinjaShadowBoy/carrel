@@ -158,3 +158,169 @@ pub struct LessonDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problems: Option<Vec<String>>,
 }
+
+/// GET /api/courses/{id}/offline: what a phone saves to read offline.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct OfflineManifest {
+    pub langs: Vec<String>,
+    pub lessons: Vec<OfflineLesson>,
+    pub references: Vec<RefSheet>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct OfflineLesson {
+    pub id: String,
+    /// Paths relative to the lesson folder, with "/" separators.
+    pub assets: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct RefSheet {
+    pub slug: String,
+    pub title: String,
+    pub langs: Vec<String>,
+}
+
+/// carrel-package.json, the manifest at the root of a `.carrel` zip.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PackageManifest {
+    pub format: i64,
+    pub kind: String,
+    pub carrel_version: String,
+    pub created: String,
+    pub course: PackageCourseInfo,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lesson: Option<String>,
+    pub files: Vec<PackageFile>,
+    pub pdfs: Vec<PackagePdf>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PackageCourseInfo {
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub short: Option<String>,
+    pub languages: Vec<String>,
+    pub primary_language: String,
+    pub mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PackageFile {
+    pub path: String,
+    pub sha256: String,
+    pub size: i64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PackagePdf {
+    pub path: String,
+    pub sha256: String,
+    pub pages: i64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Inspected {
+    pub manifest: PackageManifest,
+    pub targets: Vec<ImportTarget>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ImportTarget {
+    pub target: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub possible: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lesson: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ImportResult {
+    pub course: String,
+    pub kind: String,
+    pub created: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lesson: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub renamed_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module_added: Option<bool>,
+    pub added: Added,
+    pub missing_pdfs: Vec<PackagePdf>,
+    pub found_pdfs: Vec<FoundPdf>,
+    pub validation: Validation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub marked: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Added {
+    pub terms: i64,
+    pub concepts: i64,
+    pub topics: i64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct FoundPdf {
+    pub path: String,
+    pub sha256: String,
+    pub found_at: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Validation {
+    pub errors: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PendingPackage {
+    pub path: String,
+    pub name: String,
+    pub size: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lesson: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carrel_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// JSON body of POST /api/imports/pending/import.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PendingImportRequest {
+    pub path: String,
+    pub target: Option<String>,
+    pub name: Option<String>,
+    pub overwrite: bool,
+}

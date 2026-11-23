@@ -1,10 +1,11 @@
-use super::types::{Attempt, Contest, ExamExport, Item, NewOpts, SubmitBody};
+use super::summary::{ConceptState, HistoryEntry, Progress};
+use super::types::{Attempt, Contest, ExamExport, Item, NewOpts, SubmitBody, SubmitItem};
 use crate::fsutil::FsError;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub struct Store {
@@ -24,6 +25,10 @@ impl Store {
 
     pub fn bank_path(&self) -> PathBuf {
         self.dir.join("bank.json")
+    }
+
+    pub fn progress_path(&self) -> PathBuf {
+        self.dir.join("progress.json")
     }
 
     pub fn attempts_dir(&self) -> PathBuf {
@@ -67,41 +72,16 @@ impl Store {
     }
 
     pub fn save_attempt(&self, a: &Attempt) -> Result<(), FsError> {
-        let path = self.attempt_path(&a.id)?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let dir = path
-            .parent()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
-        // Mirror Go's fsutil.Lock(dir): one mutex per directory, held for the
-        // whole atomic write.
-        let lock = dir_lock(&dir);
-        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = lock_dir(&self.attempts_dir());
+        self.save_attempt_locked(a)
+    }
 
+    /// Caller holds the attempts-directory lock (so read-modify-write callers
+    /// cannot be interleaved by another request).
+    fn save_attempt_locked(&self, a: &Attempt) -> Result<(), FsError> {
+        let path = self.attempt_path(&a.id)?;
         let bytes = serde_json::to_vec_pretty(a)?;
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let tmp = path.with_file_name(format!(
-            "{}.{}.tmp",
-            path.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| format!("{}.json", a.id)),
-            nanos
-        ));
-        // Unique temp name avoids concurrent clobbers; clean up on failure.
-        if let Err(e) = fs::write(&tmp, &bytes) {
-            let _ = fs::remove_file(&tmp);
-            return Err(e.into());
-        }
-        if let Err(e) = fs::rename(&tmp, &path) {
-            let _ = fs::remove_file(&tmp);
-            return Err(e.into());
-        }
-        Ok(())
+        write_bytes_atomic(&path, &bytes)
     }
 
     pub fn load_attempts(&self) -> Result<Vec<Attempt>, FsError> {
@@ -127,6 +107,7 @@ impl Store {
     }
 
     pub fn new_attempt(&self, opts: NewOpts) -> Result<Attempt, FsError> {
+        let _guard = lock_dir(&self.attempts_dir());
         let bank = self.load_bank()?;
         let concepts = bank
             .get("concepts")
@@ -305,11 +286,12 @@ impl Store {
             items,
             score: None,
         };
-        self.save_attempt(&attempt)?;
+        self.save_attempt_locked(&attempt)?;
         Ok(attempt)
     }
 
     pub fn start(&self, id: &str) -> Result<Attempt, FsError> {
+        let _guard = lock_dir(&self.attempts_dir());
         let mut a = self.load_attempt(id)?;
         if a.started.is_none() {
             a.started = Some(now_iso());
@@ -318,11 +300,12 @@ impl Store {
         if a.status.is_empty() {
             a.status = "in_progress".to_owned();
         }
-        self.save_attempt(&a)?;
+        self.save_attempt_locked(&a)?;
         Ok(a)
     }
 
     pub fn submit(&self, id: &str, body: SubmitBody) -> Result<Attempt, FsError> {
+        let _guard = lock_dir(&self.attempts_dir());
         let mut a = self.load_attempt(id)?;
         if a.status != "in_progress" {
             return Err(FsError::Invalid("attempt already submitted".into()));
@@ -342,11 +325,12 @@ impl Store {
             a.started = Some(body.started.clone());
         }
         a.status = "submitted".to_owned();
-        self.save_attempt(&a)?;
+        self.save_attempt_locked(&a)?;
         Ok(a)
     }
 
     pub fn abandon(&self, id: &str) -> Result<(), FsError> {
+        let _guard = lock_dir(&self.attempts_dir());
         let a = self.load_attempt(id)?;
         if a.status == "in_progress" {
             let path = self.attempt_path(id)?;
@@ -356,6 +340,7 @@ impl Store {
     }
 
     pub fn contest(&self, id: &str, n: i64, note: &str) -> Result<Attempt, FsError> {
+        let _guard = lock_dir(&self.attempts_dir());
         let mut a = self.load_attempt(id)?;
         if a.status == "in_progress" {
             return Err(FsError::Invalid("attempt not submitted yet".into()));
@@ -369,22 +354,23 @@ impl Store {
             resolution: String::new(),
         });
         a.status = "submitted".to_owned();
-        self.save_attempt(&a)?;
+        self.save_attempt_locked(&a)?;
         Ok(a)
     }
 
     pub fn grade_locally(&self, id: &str) -> Result<(Attempt, i64), FsError> {
+        let _guard = lock_dir(&self.attempts_dir());
         let mut a = self.load_attempt(id)?;
         if a.status == "in_progress" {
             return Err(FsError::Invalid("attempt not submitted yet".into()));
         }
         let graded = super::grading::grade_locally(&mut a, &now_iso())?;
-        self.save_attempt(&a)?;
+        self.save_attempt_locked(&a)?;
         Ok((a, graded))
     }
 
     pub fn export(&self) -> Result<ExamExport, FsError> {
-        let progress = match fs::read(self.dir.join("progress.json")) {
+        let progress = match fs::read(self.progress_path()) {
             Ok(bytes) => serde_json::from_str::<Value>(
                 String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}'),
             )
@@ -400,20 +386,118 @@ impl Store {
     }
 
     pub fn import(&self, data: &ExamExport) -> Result<i64, FsError> {
+        let _guard = lock_dir(&self.attempts_dir());
         let mut added = 0;
         for attempt in &data.attempts {
             if self.attempt_path(&attempt.id)?.exists() {
                 continue;
             }
-            self.save_attempt(attempt)?;
+            self.save_attempt_locked(attempt)?;
             added += 1;
         }
+        // Go's Import always recomputes progress.json from the attempts.
+        self.recompute()?;
         Ok(added)
     }
 
-    pub fn summary_value(&self) -> Result<Value, FsError> {
+    /// Rebuild progress.json from completed attempts, as Go's `Recompute` does.
+    pub fn recompute(&self) -> Result<Value, FsError> {
+        const INTERVALS: [i64; 6] = [1, 2, 5, 12, 30, 60];
+        let mut concepts: HashMap<String, ConceptState> = HashMap::new();
+        for attempt in self.load_attempts()? {
+            if attempt.status == "in_progress" {
+                continue;
+            }
+            let when = attempt
+                .finished
+                .as_deref()
+                .filter(|value| !value.is_empty())
+                .unwrap_or(&attempt.created);
+            let Some(day) = parse_day(when) else {
+                continue;
+            };
+            for item in &attempt.items {
+                if !super::grading::item_done(item) {
+                    continue;
+                }
+                let points = item.auto.as_ref().map_or(0.0, |auto| auto.pts)
+                    + item
+                        .grading
+                        .as_ref()
+                        .and_then(|grading| grading.pts)
+                        .unwrap_or(0.0);
+                let ratio = if item.points == 0.0 {
+                    0.0
+                } else {
+                    points / item.points
+                };
+                let state = concepts.entry(item.concept.clone()).or_default();
+                state.seen += 1;
+                let confidence = item
+                    .answer
+                    .get("confidence")
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                let time_ms = item.answer.get("time_ms").cloned().unwrap_or(Value::Null);
+                let interval = if ratio >= 0.8 {
+                    state.box_index = (state.box_index + 1).min(INTERVALS.len() as i64 - 1);
+                    state.confident_error = false;
+                    INTERVALS[state.box_index as usize]
+                } else if ratio >= 0.5 {
+                    1
+                } else {
+                    state.box_index = 0;
+                    state.lapses += 1;
+                    if confidence.as_str() == Some("sure") {
+                        state.confident_error = true;
+                    }
+                    1
+                };
+                state.due = format_day(day + interval);
+                state.history.push(HistoryEntry {
+                    date: format_day(day),
+                    attempt: attempt.id.clone(),
+                    variant: item.variant.clone(),
+                    format: item
+                        .q
+                        .get("format")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
+                    r: round3(ratio),
+                    confidence,
+                    time_ms,
+                });
+            }
+        }
+        let progress = Progress::new(self.course.clone(), now_iso(), concepts);
+        let bytes = serde_json::to_vec_pretty(&progress)?;
+        let path = self.progress_path();
+        let _guard = lock_dir(&self.dir);
+        write_bytes_atomic(&path, &bytes)?;
+        Ok(json!({
+            "course": progress.course,
+            "updated": progress.updated,
+            "concepts": progress.concepts,
+        }))
+    }
+
+    pub fn summary_value(&self, lessons: &HashMap<String, Vec<String>>) -> Result<Value, FsError> {
+        let bank = self.load_bank()?;
+        let progress = match fs::read(self.progress_path()) {
+            Ok(bytes) => serde_json::from_slice::<Value>(&bytes).ok(),
+            Err(_) => None,
+        };
         let attempts = self.load_attempts()?;
-        Ok(super::summary::build_summary(&attempts))
+        let today: String = now_iso().chars().take(10).collect();
+        Ok(serde_json::to_value(super::summary::build_summary(
+            &self.course,
+            &bank,
+            progress.as_ref(),
+            &attempts,
+            lessons,
+            &today,
+        ))?)
     }
 }
 
@@ -462,31 +546,88 @@ fn civil_from_days(z: i64) -> (i32, u32, u32) {
     (year as i32, month as u32, day as u32)
 }
 
-fn dir_lock(dir: &Path) -> Arc<Mutex<()>> {
-    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
+    let y = y as i64;
+    let m = m as i64;
+    let d = d as i64;
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn parse_day(value: &str) -> Option<i64> {
+    let date = value.get(..10)?;
+    let year: i32 = date.get(0..4)?.parse().ok()?;
+    let month: u32 = date.get(5..7)?.parse().ok()?;
+    let day: u32 = date.get(8..10)?.parse().ok()?;
+    Some(days_from_civil(year, month, day))
+}
+
+fn format_day(days: i64) -> String {
+    let (year, month, day) = civil_from_days(days);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+pub(crate) fn parse_iso_seconds(value: &str) -> Option<i64> {
+    let day = parse_day(value)?;
+    let time = value.get(11..19)?;
+    let hour: i64 = time.get(0..2)?.parse().ok()?;
+    let minute: i64 = time.get(3..5)?.parse().ok()?;
+    let second: i64 = time.get(6..8)?.parse().ok()?;
+    Some(day * 86_400 + hour * 3600 + minute * 60 + second)
+}
+
+fn round3(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0
+}
+
+fn dir_lock(dir: &Path) -> &'static Mutex<()> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, &'static Mutex<()>>>> = OnceLock::new();
     let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    // One tiny leaked Mutex per directory keeps the guard's lifetime simple.
     guard
         .entry(dir.to_path_buf())
-        .or_insert_with(|| Arc::new(Mutex::new(())))
-        .clone()
+        .or_insert_with(|| Box::leak(Box::new(Mutex::new(()))))
+}
+
+fn lock_dir(dir: &Path) -> MutexGuard<'static, ()> {
+    dir_lock(dir).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Atomic temp+rename write; callers must hold the directory lock.
+fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), FsError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let name = path
+        .file_name()
+        .map(|part| part.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file.json".to_owned());
+    let tmp = path.with_file_name(format!("{name}.{nanos}.tmp"));
+    if let Err(e) = fs::write(&tmp, bytes) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
-        let y = y as i64;
-        let m = m as i64;
-        let d = d as i64;
-        let y = if m <= 2 { y - 1 } else { y };
-        let era = if y >= 0 { y } else { y - 399 } / 400;
-        let yoe = y - era * 400;
-        let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-        era * 146097 + doe - 719468
-    }
+    use std::sync::Barrier;
+    use std::thread;
 
     fn to_epoch(s: &str) -> i64 {
         let y: i32 = s[0..4].parse().unwrap();
@@ -496,6 +637,73 @@ mod tests {
         let mm: u32 = s[14..16].parse().unwrap();
         let ss: u32 = s[17..19].parse().unwrap();
         days_from_civil(y, mo, da) * 86400 + hh as i64 * 3600 + mm as i64 * 60 + ss as i64
+    }
+
+    #[test]
+    fn concurrent_contests_do_not_clobber_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let exam = dir.path().join("exam");
+        std::fs::create_dir_all(exam.join("attempts")).unwrap();
+        std::fs::write(
+            exam.join("bank.json"),
+            r#"{"course":"C","version":1,"topics":[],"concepts":[
+                {"id":"c1","topic":"m1","title":"C1","sources":[],"variants":[{"id":"c1.a","format":"mcq","key":1,"choice_points":1}]},
+                {"id":"c2","topic":"m1","title":"C2","sources":[],"variants":[{"id":"c2.a","format":"mcq","key":1,"choice_points":1}]}]}"#,
+        )
+        .unwrap();
+        let store = Arc::new(Store::new(exam, "C".to_owned(), "en".to_owned()));
+        let attempt = store.new_attempt(NewOpts::default()).unwrap();
+        store
+            .submit(
+                &attempt.id,
+                SubmitBody {
+                    items: vec![
+                        SubmitItem {
+                            n: 1,
+                            answer: json!({"choice": 1}),
+                        },
+                        SubmitItem {
+                            n: 2,
+                            answer: json!({"choice": 1}),
+                        },
+                    ],
+                    started: String::new(),
+                },
+            )
+            .unwrap();
+
+        let barrier = Arc::new(Barrier::new(2));
+        let workers: Vec<_> = [(1_i64, "first"), (2, "second")]
+            .into_iter()
+            .map(|(n, note)| {
+                let store = Arc::clone(&store);
+                let barrier = Arc::clone(&barrier);
+                let aid = attempt.id.clone();
+                thread::spawn(move || {
+                    barrier.wait();
+                    store.contest(&aid, n, note).unwrap();
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().unwrap();
+        }
+
+        let saved = store.load_attempt(&attempt.id).unwrap();
+        assert_eq!(
+            saved.items[0]
+                .contest
+                .as_ref()
+                .map(|contest| contest.note.as_str()),
+            Some("first")
+        );
+        assert_eq!(
+            saved.items[1]
+                .contest
+                .as_ref()
+                .map(|contest| contest.note.as_str()),
+            Some("second")
+        );
     }
 
     #[test]

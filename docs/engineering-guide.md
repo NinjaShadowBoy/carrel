@@ -15,8 +15,9 @@ in the same or a lower layer — never upward.
 ```
 Layer 4 (Entry):      src/main.rs                         CLI, server boot
                             │
-Layer 3 (Transport):  src/api/{mod,app,courses,lessons,
-                              static_files,stubs}.rs      HTTP, headers, errors
+Layer 3 (Transport):  src/api/{mod,app,courses,lessons,content_routes,
+                              exam_extra_routes,package_routes,
+                              static_files}.rs           HTTP, headers, errors
                             │
 Layer 2 (Orchestration): src/app.rs                       AppState, composition
                             │
@@ -100,9 +101,10 @@ From the current Tokio docs:
   the compiler may not catch it; message-passing to a task that owns the
   resource is often better.
 - **Current shortcut:** tiny synchronous `std::fs` reads in `library.rs`/
-  `config.rs` run inline in handlers. Fine while reads are small; move them to
-  `spawn_blocking` once real IO (PDF digests, packages, renders) lands. Never
-  hold a lock across a network call or subprocess spawn.
+  `config.rs` run inline in handlers. Package export/import builds and parses
+  zip bytes in memory; move larger archives, PDF digests and renders to
+  `spawn_blocking` before enabling 300 MB uploads. Never hold a lock across a
+  network call or subprocess spawn.
 
 ### 3.3 Filesystem
 
@@ -135,12 +137,17 @@ From the current Tokio docs:
 - `api_headers` enforces loopback `Host` (`127.0.0.1`, `localhost`, `[::1]`) and
   loopback `Origin` when present (else 403); phone-listener rules stay out.
 - `docs/api.md` requires strict JSON `Content-Type` on POST/PUT, body limits,
-  `no-store` on `/api` and `nosniff`. Headers and Axum's `Json` content check
-  exist; a general content-type middleware and explicit body limits are
-  **not ported yet**.
+  `no-store` on `/api` and `nosniff`. Header middleware and Axum's `Json`
+  content check exist; `/import` and `/import/inspect` are exempted for raw zip
+  uploads. Multipart uploads, the 300 MB package limit and explicit body limits
+  elsewhere are **not ported yet**.
 - SSE (`GET /api/events`) emits the `: connected` frame and closes deterministically
   in tests. Live hub fan-out, the 20 s heartbeat and the `job`/`job.log`/`changed`
-  event shapes are **not ported yet**.
+  event shapes are **not ported yet**. Package imports therefore do not publish
+  `changed` events.
+- Content gaps: `/files` does not rescan `materials.json` first, and `/skipped`
+  uses the raw syllabus rather than Go's merged list. Both need domain helpers
+  outside the HTTP layer.
 - Static files: `ServeDir` + `ServeFile` SPA fallback (`api/static_files.rs`),
   GET/HEAD only, `/assets/` immutable, others `no-cache`. Do not embed the SPA
   until the API contract is stable.

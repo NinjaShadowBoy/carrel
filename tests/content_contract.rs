@@ -16,6 +16,7 @@ mod model;
 
 mod support;
 
+use sha2::{Digest, Sha256};
 use support::*;
 
 const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
@@ -32,6 +33,13 @@ fn json(body: &[u8]) -> serde_json::Value {
     serde_json::from_slice(body).unwrap()
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 #[tokio::test]
 async fn course_content_read_shapes() {
     let (dir, root) = build_library();
@@ -45,10 +53,11 @@ async fn course_content_read_shapes() {
             "files":{"notes.pdf":{"size":4,"mtime":"t","first_seen":"t","planned":true}},"scanned":"t"}"#,
     );
     write(&root, "C/study/digest/notes.pdf.md", "# digest");
+    let pdf_hash = sha256_hex(b"%PDF");
     write(
         &root,
         "C/study/digest/index.json",
-        r#"{"files":{"notes.pdf":{"sha256":"x","size":4,"pages":1}}}"#,
+        &format!(r#"{{"files":{{"notes.pdf":{{"sha256":"{pdf_hash}","size":4,"pages":1}}}}}}"#),
     );
     write(
         &root,
@@ -91,6 +100,15 @@ async fn course_content_read_shapes() {
 
     let (status, _, _) =
         request(&router, "GET", "/api/courses/C/materials?path=../", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    let (status, _, _) = request(
+        &router,
+        "GET",
+        "/api/courses/C/materials?path=notes.pdf",
+        &[],
+        "",
+    )
+    .await;
     assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
 
     let (status, body, _) = request(&router, "GET", "/api/courses/C/digests", &[], "").await;
@@ -157,7 +175,7 @@ async fn course_content_read_shapes() {
     assert_eq!(sheet["markdown"], "# Sheet");
 
     let (status, _, _) = request(&router, "GET", "/api/courses/C/reference/..%2Fx", &[], "").await;
-    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
     let (status, _, _) = request(&router, "GET", "/api/courses/C/reference/nope", &[], "").await;
     assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
     let (status, _, _) = request(&router, "GET", "/api/courses/nope/materials", &[], "").await;
@@ -169,6 +187,36 @@ async fn course_content_read_shapes() {
     let (status, body, _) = request(&router, "GET", "/api/courses/R/files", &[], "").await;
     assert_eq!(status, axum::http::StatusCode::OK);
     assert_eq!(json(&body)["restricted"], true);
+}
+
+async fn digest_state(router: &axum::Router, expected: &str) {
+    let (status, body, _) = request(router, "GET", "/api/courses/C/digests", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)[0]["state"], expected);
+}
+
+#[tokio::test]
+async fn digest_ready_requires_hash_and_file() {
+    let (dir, root) = build_library();
+    let hash = sha256_hex(b"%PDF");
+    let index = |sha: &str, size: i64| {
+        format!(r#"{{"files":{{"notes.pdf":{{"sha256":"{sha}","size":{size},"pages":1}}}}}}"#)
+    };
+    write(&root, "C/study/digest/notes.pdf.md", "# digest");
+    write(&root, "C/study/digest/index.json", &index(&hash, 4));
+    let router = router(app_state(dir.path()));
+
+    digest_state(&router, "ready").await;
+
+    write(&root, "C/study/digest/index.json", &index("deadbeef", 4));
+    digest_state(&router, "stale").await;
+
+    write(&root, "C/study/digest/index.json", &index(&hash, 3));
+    digest_state(&router, "stale").await;
+
+    write(&root, "C/study/digest/index.json", &index(&hash, 4));
+    std::fs::remove_file(root.join("C/study/digest/notes.pdf.md")).unwrap();
+    digest_state(&router, "stale").await;
 }
 
 #[tokio::test]
@@ -367,6 +415,8 @@ async fn diagram_cache_writes_safe_svg_atomically() {
     for body in [
         serde_json::json!({"scope":"lesson","lesson":"0001-a","name":"ethanol","svg":"<svg><script>alert(1)</script></svg>"}).to_string(),
         serde_json::json!({"scope":"lesson","lesson":"0001-a","name":"ethanol","svg":"<svg onload=\"alert(1)\"></svg>"}).to_string(),
+        serde_json::json!({"scope":"lesson","lesson":"0001-a","name":"ethanol","svg":"<svg/onload=\"alert(1)\"></svg>"}).to_string(),
+        serde_json::json!({"scope":"lesson","lesson":"0001-a","name":"ethanol","svg":"<svg><a x=\"1\"onclick=\"alert(1)\">x</a></svg>"}).to_string(),
         serde_json::json!({"scope":"lesson","lesson":"0001-a","name":"ethanol","svg":"<svg><a href=\"javascript:alert(1)\">x</a></svg>"}).to_string(),
         serde_json::json!({"scope":"lesson","lesson":"0001-a","name":"../escape","svg":valid}).to_string(),
         serde_json::json!({"scope":"other","name":"ethanol","svg":valid}).to_string(),
@@ -574,7 +624,7 @@ async fn threads_lifecycle_and_tutor_reset() {
         r#"{"text":"x"}"#,
     )
     .await;
-    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
 
     let (status, body, _) =
         request(&router, "DELETE", &format!("{base}/threads/{tid}"), &[], "").await;
@@ -598,4 +648,59 @@ async fn threads_lifecycle_and_tutor_reset() {
     )
     .await;
     assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+}
+
+async fn queued_jobs(router: &axum::Router) -> Vec<serde_json::Value> {
+    let (status, body, _) = request(router, "GET", "/api/jobs", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    json(&body).as_array().unwrap().clone()
+}
+
+#[tokio::test]
+async fn thread_answer_jobs_are_queued() {
+    let (dir, _root) = build_library();
+    let router = router(app_state(dir.path()));
+    let base = "/api/courses/C/lessons/0001-a";
+
+    assert!(queued_jobs(&router).await.is_empty());
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        &format!("{base}/threads"),
+        JSON,
+        r#"{"kind":"ask","lang":"en","text":"Q"}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let tid = json(&body)["id"].as_str().unwrap().to_owned();
+
+    let jobs = queued_jobs(&router).await;
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0]["type"], "thread.answer");
+    assert_eq!(jobs[0]["course"], "C");
+    assert_eq!(jobs[0]["status"], "queued");
+    assert_eq!(jobs[0]["params"]["lesson"], "0001-a");
+    assert_eq!(jobs[0]["params"]["thread"], tid);
+    assert_eq!(jobs[0]["title"], "Answering a question in 0001-a");
+
+    let (status, _, _) = request(
+        &router,
+        "POST",
+        &format!("{base}/threads/{tid}/messages"),
+        JSON,
+        r#"{"text":"Follow-up"}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let jobs = queued_jobs(&router).await;
+    assert_eq!(jobs.len(), 2);
+    assert_eq!(jobs[0]["params"]["thread"], tid);
+    assert_eq!(jobs[1]["params"]["thread"], tid);
+
+    let (status, _, _) =
+        request(&router, "DELETE", &format!("{base}/threads/{tid}"), &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    // Go's deleteThread only fires Hub.Changed; it queues no job.
+    assert_eq!(queued_jobs(&router).await.len(), 2);
 }

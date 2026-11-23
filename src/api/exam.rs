@@ -9,6 +9,7 @@ use axum::{
     http::StatusCode,
 };
 use serde_json::json;
+use std::collections::HashMap;
 
 fn store_for(state: &AppState, id: &str) -> Result<Store, ApiError> {
     if !fsutil::valid_name(id) {
@@ -87,11 +88,28 @@ pub async fn summary(
     Path(id): Path<String>,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
     let store = store_for(&state, &id)?;
+    let today: String = super::exam_domain::store::now_iso()
+        .chars()
+        .take(10)
+        .collect();
     if !store.has_bank() {
-        // still return summary with empty attempts
-        let v = json!({"attempts": [], "total_attempts": 0, "total": 0});
-        return Ok(Json(v));
+        let empty = super::exam_domain::summary::empty_summary(&id, &today);
+        return Ok(Json(
+            serde_json::to_value(empty).map_err(|error| ApiError::Fs(FsError::Json(error)))?,
+        ));
     }
-    let v = store.summary_value().map_err(ApiError::from)?;
+    let syllabus = state.library.syllabus(&id).map_err(ApiError::from)?;
+    let mut lessons: HashMap<String, Vec<String>> = HashMap::new();
+    for module in &syllabus.modules {
+        for lesson in &module.lessons {
+            for concept in &lesson.concepts {
+                lessons
+                    .entry(concept.clone())
+                    .or_default()
+                    .push(lesson.id.clone());
+            }
+        }
+    }
+    let v = store.summary_value(&lessons).map_err(ApiError::from)?;
     Ok(Json(v))
 }

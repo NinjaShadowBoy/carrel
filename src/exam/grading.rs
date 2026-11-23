@@ -6,6 +6,8 @@ use super::types::{Attempt, Auto, GradePoint, Grading, Item, Score};
 use crate::fsutil::FsError;
 use serde_json::Value;
 
+// Kept for item_done so these formats stay pending; they are never scored
+// locally (see PROVIDER_ONLY) because their answers need line-level matching.
 const CLOSED: &[&str] = &[
     "mcq",
     "multi",
@@ -17,6 +19,8 @@ const CLOSED: &[&str] = &[
     "code_trace",
     "parsons",
 ];
+
+const PROVIDER_ONLY: &[&str] = &["code_trace", "parsons"];
 
 fn round(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
@@ -144,15 +148,9 @@ fn auto_points(item: &Item, format: &str, key: &Value, choice_points: f64) -> f6
                 _ => 0.0,
             }
         }
-        _ => {
-            // shortcut: code_trace/parsons need the provider's line matching;
-            // plain equality is used here until those formats appear in a bank.
-            if equal(choice, key) {
-                choice_points
-            } else {
-                0.0
-            }
-        }
+        // code_trace and parsons are rejected before this point; scoring them
+        // by JSON equality would award wrong points for line-level answers.
+        _ => 0.0,
     };
     round(value)
 }
@@ -164,7 +162,11 @@ fn has_rubric(item: &Item) -> bool {
         .is_some_and(|r| !r.is_empty())
 }
 
-fn item_done(item: &Item) -> bool {
+pub(crate) fn is_closed(format: &str) -> bool {
+    CLOSED.contains(&format)
+}
+
+pub(crate) fn item_done(item: &Item) -> bool {
     let format = item.q.get("format").and_then(Value::as_str).unwrap_or("");
     let choice_points = item
         .q
@@ -236,6 +238,12 @@ pub fn grade_locally(attempt: &mut Attempt, now: &str) -> Result<i64, FsError> {
             continue;
         }
         let format = item.q.get("format").and_then(Value::as_str).unwrap_or("");
+        if PROVIDER_ONLY.contains(&format) {
+            return Err(FsError::Invalid(format!(
+                "item {} needs AI grading: {format} requires provider matching",
+                item.n
+            )));
+        }
         let key = item.q.get("key").filter(|v| !v.is_null());
         let choice_points = item
             .q
@@ -333,6 +341,34 @@ pub fn grade_locally(attempt: &mut Attempt, now: &str) -> Result<i64, FsError> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn code_trace_and_parsons_are_left_to_the_provider() {
+        for (format, key, answer) in [
+            ("code_trace", json!("x = 1"), json!({"choice": "x = 1"})),
+            ("parsons", json!([0, 2, 1]), json!({"choice": [0, 2, 1]})),
+        ] {
+            let mut attempt = Attempt {
+                status: "submitted".to_owned(),
+                items: vec![Item {
+                    n: 1,
+                    points: 2.0,
+                    q: json!({"format": format, "key": key, "choice_points": 2}),
+                    answer,
+                    ..Item::default()
+                }],
+                ..Attempt::default()
+            };
+            let error = grade_locally(&mut attempt, "now").unwrap_err();
+            assert!(error.to_string().contains("AI grading"), "{error}");
+            assert!(
+                attempt.items[0].auto.is_none(),
+                "{format} got a local score"
+            );
+            assert!(!item_done(&attempt.items[0]));
+            assert!(attempt.score.is_none());
+        }
+    }
 
     #[test]
     fn mcq_key_grades_without_a_provider() {

@@ -3,7 +3,7 @@
 
 use super::ApiError;
 use super::exam_domain::{ExamExport, Store};
-use super::jobs::{Job, JobExecutor, JobResult};
+use super::jobs::{Job, JobExecutor, JobResult, JobStore};
 use crate::app::AppState;
 use crate::fsutil::{self, FsError};
 use axum::{
@@ -59,6 +59,51 @@ fn as_value<T: serde::Serialize>(value: T) -> Result<Json<Value>, ApiError> {
         .map_err(|error| ApiError::BadRequest(error.to_string()))
 }
 
+fn grade_job(course: &str, aid: &str) -> Job {
+    let mut params = Map::new();
+    params.insert("attempt".to_owned(), Value::String(aid.to_owned()));
+    Job {
+        id: String::new(),
+        kind: "exam.grade".to_owned(),
+        course: course.to_owned(),
+        params,
+        title: "Grading exam".to_owned(),
+        status: String::new(),
+        created: String::new(),
+        started: None,
+        finished: None,
+        provider: String::new(),
+        model: String::new(),
+        tier: None,
+        effort: None,
+        after: None,
+        result: None,
+        error: None,
+        log: None,
+        usage: None,
+        usage_by_provider: None,
+        usage_by_model: None,
+    }
+}
+
+/// A submitted or contested attempt always gets a grade job, even when no
+/// item can be scored locally; reuse the active job the way Go does.
+async fn enqueue_grade_job(
+    jobs: &JobStore,
+    executor: &Arc<dyn JobExecutor>,
+    course: &str,
+    aid: &str,
+) -> Job {
+    let listed = super::jobs::list(Extension(jobs.clone())).await;
+    let active = listed.0.into_iter().find(|job| {
+        job.kind == "exam.grade"
+            && job.course == course
+            && job.params.get("attempt").and_then(Value::as_str) == Some(aid)
+            && matches!(job.status.as_str(), "queued" | "running")
+    });
+    active.unwrap_or_else(|| executor.enqueue(grade_job(course, aid)))
+}
+
 #[derive(Deserialize)]
 pub struct AssetQuery {
     #[serde(default)]
@@ -74,7 +119,13 @@ pub async fn asset(
     if query.path.is_empty() {
         return Err(ApiError::BadRequest("path is required".to_owned()));
     }
-    let path = fsutil::safe_join(&store.dir, &query.path)?;
+    // The frontend asks for `diagrams/<name>`; exam-root files such as
+    // bank.json and attempts/*.json are never learn-readable assets.
+    let normalized = query.path.replace('\\', "/");
+    let relative = normalized
+        .strip_prefix("diagrams/")
+        .ok_or_else(|| ApiError::BadRequest("asset path must be under diagrams/".to_owned()))?;
+    let path = fsutil::safe_join(&store.dir.join("diagrams"), relative)?;
     if !path.is_file() {
         return Err(ApiError::NotFound("file does not exist"));
     }
@@ -119,54 +170,40 @@ struct ContestBody {
 
 pub async fn contest(
     State(state): State<AppState>,
+    Extension(jobs): Extension<JobStore>,
+    Extension(executor): Extension<Arc<dyn JobExecutor>>,
     Path((id, aid)): Path<(String, String)>,
     body: String,
 ) -> Result<Json<Value>, ApiError> {
     let payload: ContestBody = serde_json::from_str(&body)
         .map_err(|_| ApiError::BadRequest("invalid JSON body".to_owned()))?;
-    let store = store_for(&state, &id)?;
-    as_value(
-        store
-            .contest(&aid, payload.n, &payload.note)
-            .map_err(domain_error)?,
-    )
+    let exam_store = store_for(&state, &id)?;
+    let attempt = exam_store
+        .contest(&aid, payload.n, &payload.note)
+        .map_err(domain_error)?;
+    enqueue_grade_job(&jobs, &executor, &id, &aid).await;
+    as_value(attempt)
 }
 
 pub async fn grade(
     State(state): State<AppState>,
+    Extension(jobs): Extension<JobStore>,
     Extension(executor): Extension<Arc<dyn JobExecutor>>,
     Path((id, aid)): Path<(String, String)>,
 ) -> Result<Json<Job>, ApiError> {
-    let store = store_for(&state, &id)?;
-    let (_attempt, graded) = store.grade_locally(&aid).map_err(domain_error)?;
-    let mut params = Map::new();
-    params.insert("attempt".to_owned(), Value::String(aid));
-    let job = Job {
-        id: String::new(),
-        kind: "exam.grade".to_owned(),
-        course: id,
-        params,
-        title: "Grading exam".to_owned(),
-        status: String::new(),
-        created: String::new(),
-        started: None,
-        finished: None,
-        provider: String::new(),
-        model: String::new(),
-        tier: None,
-        effort: None,
-        after: None,
-        result: Some(JobResult {
+    let exam_store = store_for(&state, &id)?;
+    let mut job = enqueue_grade_job(&jobs, &executor, &id, &aid).await;
+    // Local grading is best-effort: the job exists even if an item needs a
+    // provider or is not submittable, matching Go's GradeAttempt contract.
+    if let Ok((_attempt, graded)) = exam_store.grade_locally(&aid) {
+        job.result = Some(JobResult {
             summary: format!("graded {graded} item(s) locally"),
             changed: Vec::new(),
-        }),
-        error: None,
-        log: None,
-        usage: None,
-        usage_by_provider: None,
-        usage_by_model: None,
-    };
-    Ok(Json(executor.enqueue(job)))
+        });
+    } else {
+        tracing::warn!(course = %id, attempt_id = %aid, "local grading incomplete; grade job queued");
+    }
+    Ok(Json(job))
 }
 
 pub async fn export(

@@ -214,13 +214,18 @@ fn unsafe_svg(svg: &str) -> bool {
         return true;
     }
     // Equivalent of Go's \bon[a-z]+\s*= without pulling in a regex crate.
+    // RE2's \b is an ASCII word boundary: the preceding byte must not be a
+    // letter, digit or underscore, so `<svg/onload=` and `x="1"onclick=` match.
     let bytes = lower.as_bytes();
     for i in 0..bytes.len().saturating_sub(2) {
-        if bytes[i] != b'o'
-            || bytes[i + 1] != b'n'
-            || (i > 0 && !bytes[i - 1].is_ascii_whitespace() && bytes[i - 1] != b'<')
-        {
+        if bytes[i] != b'o' || bytes[i + 1] != b'n' {
             continue;
+        }
+        if i > 0 {
+            let prev = bytes[i - 1];
+            if prev.is_ascii_alphanumeric() || prev == b'_' {
+                continue;
+            }
         }
         let mut j = i + 2;
         while j < bytes.len() && bytes[j].is_ascii_lowercase() {

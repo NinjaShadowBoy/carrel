@@ -1,16 +1,26 @@
 //! Lesson progress, skipped lessons, tutor threads and tutor reset.
 
 use super::{store, support};
-use crate::{api::ApiError, app::AppState, fsutil};
+use crate::{
+    api::{
+        ApiError,
+        jobs::{Job, JobExecutor},
+    },
+    app::AppState,
+    fsutil,
+};
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Extension, Path, State},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -133,6 +143,35 @@ fn thread_id() -> String {
     format!("t-{date}-{time}-{:04x}", (nanos as u64 ^ seq) as u16)
 }
 
+/// Go's startThreadJob: a persisted thread always gets a `thread.answer` job.
+fn answer_job(course: &str, lid: &str, tid: &str) -> Job {
+    let mut params = Map::new();
+    params.insert("lesson".into(), Value::String(lid.into()));
+    params.insert("thread".into(), Value::String(tid.into()));
+    Job {
+        id: String::new(),
+        kind: "thread.answer".into(),
+        course: course.into(),
+        params,
+        title: format!("Answering a question in {lid}"),
+        status: String::new(),
+        created: String::new(),
+        started: None,
+        finished: None,
+        provider: String::new(),
+        model: String::new(),
+        tier: None,
+        effort: None,
+        after: None,
+        result: None,
+        error: None,
+        log: None,
+        usage: None,
+        usage_by_provider: None,
+        usage_by_model: None,
+    }
+}
+
 pub async fn put_progress(
     State(state): State<AppState>,
     Path((id, lid)): Path<(String, String)>,
@@ -238,6 +277,7 @@ fn load_threads(path: &std::path::Path) -> Result<ThreadsFile, ApiError> {
 
 pub async fn post_thread(
     State(state): State<AppState>,
+    Extension(executor): Extension<Arc<dyn JobExecutor>>,
     Path((id, lid)): Path<(String, String)>,
     Json(body): Json<NewThreadBody>,
 ) -> Result<Json<Thread>, ApiError> {
@@ -290,11 +330,19 @@ pub async fn post_thread(
         store::write_json(&path, &file)?;
         Ok(thread)
     })?;
+    let queued = executor.enqueue(answer_job(&id, &lid, &thread.id));
+    tracing::info!(
+        job_id = %queued.id,
+        job_type = %queued.kind,
+        course = %id,
+        "thread.answer queued"
+    );
     Ok(Json(thread))
 }
 
 pub async fn post_message(
     State(state): State<AppState>,
+    Extension(executor): Extension<Arc<dyn JobExecutor>>,
     Path((id, lid, tid)): Path<(String, String, String)>,
     Json(body): Json<MessageBody>,
 ) -> Result<Json<Thread>, ApiError> {
@@ -308,7 +356,7 @@ pub async fn post_message(
     let thread = store::with_lock(&path, || {
         let mut file = load_threads(&path)?;
         let Some(thread) = file.threads.iter_mut().find(|thread| thread.id == tid) else {
-            return Err(ApiError::BadRequest("unknown thread".into()));
+            return Err(ApiError::NotFound("unknown thread"));
         };
         thread.messages.push(Message {
             role: "learner".into(),
@@ -322,6 +370,13 @@ pub async fn post_message(
         store::write_json(&path, &file)?;
         Ok(updated)
     })?;
+    let queued = executor.enqueue(answer_job(&id, &lid, &thread.id));
+    tracing::info!(
+        job_id = %queued.id,
+        job_type = %queued.kind,
+        course = %id,
+        "thread.answer queued"
+    );
     Ok(Json(thread))
 }
 

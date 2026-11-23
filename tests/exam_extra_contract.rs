@@ -36,6 +36,17 @@ async fn get_json(router: &axum::Router, uri: &str) -> (axum::http::StatusCode, 
     (status, value)
 }
 
+async fn grade_jobs_for(router: &axum::Router, aid: &str) -> Vec<serde_json::Value> {
+    let (status, jobs) = get_json(router, "/api/jobs").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    jobs.as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|job| job["type"] == "exam.grade" && job["params"]["attempt"] == aid)
+        .collect()
+}
+
 async fn create_attempt(router: &axum::Router) -> String {
     let (status, value) = post_json(
         router,
@@ -59,6 +70,12 @@ async fn exam_asset_serves_svg_and_jails_path() {
     let exam = root.join("C").join("study").join("exam");
     std::fs::create_dir_all(exam.join("diagrams")).unwrap();
     std::fs::write(exam.join("diagrams").join("arch.svg"), "<svg></svg>").unwrap();
+    std::fs::create_dir_all(exam.join("attempts")).unwrap();
+    std::fs::write(
+        exam.join("attempts").join("att-1.json"),
+        r#"{"key":"secret","rubric":[{"pts":20}],"model_answer":"M"}"#,
+    )
+    .unwrap();
     let state = app_state(dir.path());
     let router = router(state);
 
@@ -77,15 +94,23 @@ async fn exam_asset_serves_svg_and_jails_path() {
         "image/svg+xml"
     );
 
-    let (status, _, _) = request(
-        &router,
-        "GET",
-        "/api/courses/C/exam/asset?path=../course.json",
-        &[],
-        "",
-    )
-    .await;
-    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    for path in [
+        "../course.json",
+        "attempts/att-1.json",
+        "bank.json",
+        "diagrams/../bank.json",
+    ] {
+        let uri = format!("/api/courses/C/exam/asset?path={path}");
+        let (status, body, _) = request(&router, "GET", &uri, &[], "").await;
+        assert_eq!(
+            status,
+            axum::http::StatusCode::BAD_REQUEST,
+            "path {path} was not rejected: {}",
+            String::from_utf8_lossy(&body)
+        );
+        let text = String::from_utf8_lossy(&body);
+        assert!(!text.contains("secret"), "path {path} leaked an attempt");
+    }
 
     let (status, _, _) = request(
         &router,
@@ -130,6 +155,8 @@ async fn exam_contest_records_note_and_rejects_bad_items() {
     assert_eq!(value["status"], "submitted");
     assert_eq!(value["items"][0]["contest"]["note"], "I was right");
     assert!(value["items"][0]["contest"]["at"].is_string());
+    let jobs = grade_jobs_for(&router, &aid).await;
+    assert_eq!(jobs.len(), 1, "contest must enqueue a grade job");
 
     let (status, _) = post_json(
         &router,
@@ -148,8 +175,13 @@ async fn exam_grade_uses_bank_keys_and_rubric() {
     let aid = create_attempt(&router).await;
 
     let grade_uri = format!("/api/courses/C/exam/attempts/{aid}/grade");
-    let (status, _) = post_json(&router, &grade_uri, "").await;
-    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    let (status, early_job) = post_json(&router, &grade_uri, "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(early_job["type"], "exam.grade");
+    assert_eq!(early_job["params"]["attempt"], aid);
+    let (status, attempt) = get_json(&router, &format!("/api/courses/C/exam/attempts/{aid}")).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(attempt["status"], "in_progress");
 
     submit_attempt(
         &router,
@@ -162,6 +194,11 @@ async fn exam_grade_uses_bank_keys_and_rubric() {
     assert_eq!(status, axum::http::StatusCode::OK);
     assert_eq!(job["type"], "exam.grade");
     assert_eq!(job["params"]["attempt"], aid);
+    assert_eq!(
+        grade_jobs_for(&router, &aid).await.len(),
+        1,
+        "job was not reused"
+    );
 
     let (status, attempt) = get_json(&router, &format!("/api/courses/C/exam/attempts/{aid}")).await;
     assert_eq!(status, axum::http::StatusCode::OK);
@@ -195,15 +232,26 @@ async fn exam_grade_reports_missing_ai_key() {
         r#"{"items":[{"n":1,"answer":{"text":"free text"}}]}"#,
     )
     .await;
-    let (status, body) = post_json(
+    let (status, job) = post_json(
         &router,
         &format!("/api/courses/C/exam/attempts/{aid}/grade"),
         "",
     )
     .await;
-    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
-    let message = body["error"].as_str().unwrap_or_default();
-    assert!(message.contains("AI"), "unexpected error: {message}");
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(job["type"], "exam.grade");
+    assert_eq!(job["params"]["attempt"], aid);
+    assert!(
+        job.get("result").is_none(),
+        "ungradable item got a local score"
+    );
+
+    let (status, attempt) = get_json(&router, &format!("/api/courses/C/exam/attempts/{aid}")).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(attempt["status"], "submitted");
+    assert!(attempt["score"].is_null());
+    assert!(attempt["items"][0]["grading"].is_null());
+    assert_eq!(grade_jobs_for(&router, &aid).await.len(), 1);
 }
 
 #[tokio::test]
@@ -247,6 +295,94 @@ async fn exam_export_import_roundtrip() {
     let bad = r#"{"course":"C","attempts":[{"id":"../escape","status":"submitted","items":[]}]}"#;
     let (status, _) = post_json(&router, "/api/courses/C/exam/import", bad).await;
     assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn exam_import_recomputes_progress() {
+    let (dir, root) = build_library();
+    let state = app_state(dir.path());
+    let router = router(state);
+    let aid = create_attempt(&router).await;
+    submit_attempt(
+        &router,
+        &aid,
+        r#"{"items":[{"n":1,"answer":{"choice":1,"text":"x"}},{"n":2,"answer":{"text":"M"}}]}"#,
+    )
+    .await;
+    let grade_uri = format!("/api/courses/C/exam/attempts/{aid}/grade");
+    let (status, _) = post_json(&router, &grade_uri, "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+
+    let (status, exported) = get_json(&router, "/api/courses/C/exam/export").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let path = root
+        .join("C")
+        .join("study")
+        .join("exam")
+        .join("attempts")
+        .join(format!("{aid}.json"));
+    std::fs::remove_file(&path).unwrap();
+
+    let (status, result) =
+        post_json(&router, "/api/courses/C/exam/import", &exported.to_string()).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(result["added"], 1);
+
+    let bytes = std::fs::read(
+        root.join("C")
+            .join("study")
+            .join("exam")
+            .join("progress.json"),
+    )
+    .expect("import must recompute progress.json");
+    let progress: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(progress["course"], "C");
+    assert!(progress["updated"].is_string());
+    for concept in ["c1", "c2"] {
+        assert_eq!(progress["concepts"][concept]["seen"], 1, "{concept}");
+        assert_eq!(
+            progress["concepts"][concept]["history"]
+                .as_array()
+                .map(Vec::len),
+            Some(1)
+        );
+    }
+}
+
+#[tokio::test]
+async fn provider_only_formats_are_not_scored_locally() {
+    let (dir, root) = build_library();
+    std::fs::write(
+        root.join("C").join("study").join("exam").join("bank.json"),
+        r#"{"course":"C","version":1,"topics":[],"concepts":[{"id":"c9","topic":"m1","title":"C9","sources":[],"variants":[{"id":"c9.trace","format":"code_trace","code":"x = 1","key":"x = 1","choice_points":2,"rubric":[{"id":"r1","pts":2,"point":"x"}],"model_answer":"M"}]}]}"#,
+    )
+    .unwrap();
+    let state = app_state(dir.path());
+    let router = router(state);
+    let aid = create_attempt(&router).await;
+    submit_attempt(
+        &router,
+        &aid,
+        r#"{"items":[{"n":1,"answer":{"choice":"x = 1","text":"x = 1"}}]}"#,
+    )
+    .await;
+
+    let (status, job) = post_json(
+        &router,
+        &format!("/api/courses/C/exam/attempts/{aid}/grade"),
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(job["type"], "exam.grade");
+    assert!(job.get("result").is_none());
+
+    let (status, attempt) = get_json(&router, &format!("/api/courses/C/exam/attempts/{aid}")).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(attempt["status"], "submitted");
+    assert!(attempt["score"].is_null());
+    assert!(attempt["items"][0]["auto"].is_null());
+    assert!(attempt["items"][0]["grading"].is_null());
 }
 
 #[tokio::test]

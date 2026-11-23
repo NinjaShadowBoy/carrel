@@ -14,6 +14,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -142,6 +143,13 @@ pub struct ReferenceDoc {
     markdown: String,
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 fn restricted(state: &AppState, id: &str) -> Result<bool, ApiError> {
     Ok(state
         .library
@@ -157,7 +165,7 @@ pub async fn materials(
     let course = support::course_dir(&state, &id)?;
     let dir = fsutil::safe_join(&course, &q.path)?;
     if !dir.is_dir() {
-        return Err(ApiError::NotFound("folder not found"));
+        return Err(ApiError::BadRequest("folder not found".into()));
     }
     let mut entries = Vec::new();
     for entry in fs::read_dir(&dir).map_err(FsError::from)? {
@@ -326,15 +334,20 @@ fn digest_statuses(
         let digest = format!("digest/{rel}.md");
         let entry = &index["files"][rel.as_str()];
         let pages = entry["pages"].as_i64().unwrap_or(0);
-        let state = if !entry.is_object() {
-            "missing"
-        } else if entry["size"].as_i64() == Some(size)
-            && fsutil::safe_join(&course.join("study"), &digest).is_ok_and(|p| p.is_file())
-        {
-            "ready"
-        } else {
-            "stale"
-        };
+        let pdf = fsutil::safe_join(course, &rel)?;
+        let mut state = "missing";
+        if entry.is_object() {
+            state = "stale";
+            if entry["size"].as_i64() == Some(size) && pdf.is_file() {
+                // Go requires size AND SHA-256 AND the digest file before "ready".
+                let hash = sha256_hex(&fs::read(&pdf).map_err(FsError::from)?);
+                if entry["sha256"].as_str() == Some(hash.as_str())
+                    && fsutil::safe_join(&course.join("study"), &digest).is_ok_and(|p| p.is_file())
+                {
+                    state = "ready";
+                }
+            }
+        }
         out.push(DigestFile {
             path: rel,
             pages,
@@ -517,7 +530,7 @@ pub async fn reference(
 ) -> Result<impl IntoResponse, ApiError> {
     let course = support::course_dir(&state, &id)?;
     if !fsutil::valid_name(&slug) || slug.starts_with('.') {
-        return Err(ApiError::BadRequest("invalid reference slug".into()));
+        return Err(ApiError::NotFound("invalid reference slug"));
     }
     let primary = state
         .library
@@ -531,7 +544,7 @@ pub async fn reference(
         }
         let file = format!("{slug}.{lang}.md");
         if !fsutil::valid_name(&file) {
-            return Err(ApiError::BadRequest("invalid reference slug".into()));
+            return Err(ApiError::NotFound("invalid reference slug"));
         }
         let path = fsutil::safe_join(&course.join("study/reference"), &file)?;
         if path.is_file() {

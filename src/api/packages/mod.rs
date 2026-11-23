@@ -1,0 +1,164 @@
+//! Package routes: offline manifests, `.carrel` export/import and pending files.
+//!
+//! Exposed through `api::package_routes`; all package internals stay here.
+
+use crate::api::ApiError;
+use crate::model::{Inspected, OfflineManifest, PendingImportRequest};
+use serde::Deserialize;
+use std::fmt;
+use std::io;
+
+pub(crate) const FORMAT: i64 = 1;
+pub(crate) const MANIFEST_NAME: &str = "carrel-package.json";
+pub(crate) const MAX_BYTES: u64 = 300 << 20;
+pub(crate) const MAX_ENTRIES: usize = 20_000;
+
+pub(crate) mod export;
+pub(crate) mod import;
+pub(crate) mod inspect;
+pub(crate) mod offline;
+pub(crate) mod pending;
+pub(crate) mod util;
+
+#[derive(Debug)]
+pub(crate) enum PackageError {
+    BadRequest(String),
+    BadPackage(String),
+    NotFound(&'static str),
+    Io(io::Error),
+    Json(serde_json::Error),
+    Zip(zip::result::ZipError),
+    Fs(fsutil::FsError),
+}
+
+pub(crate) type PResult<T> = Result<T, PackageError>;
+
+impl fmt::Display for PackageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BadRequest(msg) => write!(f, "{msg}"),
+            Self::BadPackage(msg) => write!(f, "bad package: {msg}"),
+            Self::NotFound(msg) => write!(f, "{msg}"),
+            Self::Io(err) => write!(f, "{err}"),
+            Self::Json(err) => write!(f, "{err}"),
+            Self::Zip(err) => write!(f, "zip archive: {err}"),
+            Self::Fs(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl std::error::Error for PackageError {}
+
+impl From<io::Error> for PackageError {
+    fn from(err: io::Error) -> Self {
+        Self::Io(err)
+    }
+}
+
+impl From<serde_json::Error> for PackageError {
+    fn from(err: serde_json::Error) -> Self {
+        Self::Json(err)
+    }
+}
+
+impl From<zip::result::ZipError> for PackageError {
+    fn from(err: zip::result::ZipError) -> Self {
+        Self::Zip(err)
+    }
+}
+
+impl From<fsutil::FsError> for PackageError {
+    fn from(err: fsutil::FsError) -> Self {
+        Self::Fs(err)
+    }
+}
+
+impl From<PackageError> for ApiError {
+    fn from(err: PackageError) -> Self {
+        match err {
+            PackageError::BadRequest(msg) => ApiError::BadRequest(msg),
+            PackageError::BadPackage(msg) => ApiError::BadRequest(format!("bad package: {msg}")),
+            PackageError::NotFound(msg) => ApiError::NotFound(msg),
+            PackageError::Io(err) => ApiError::Fs(fsutil::FsError::Io(err)),
+            PackageError::Json(err) => ApiError::Fs(fsutil::FsError::Json(err)),
+            PackageError::Zip(err) => ApiError::BadRequest(err.to_string()),
+            PackageError::Fs(err) => ApiError::Fs(err),
+        }
+    }
+}
+
+use crate::fsutil;
+
+/// The one library root, as seen by the process.
+pub(crate) fn root(state: &crate::app::AppState) -> &std::path::Path {
+    std::path::Path::new(&state.library_root_display)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ExportQuery {
+    pub(crate) kind: Option<String>,
+    pub(crate) lesson: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ImportQuery {
+    pub(crate) target: Option<String>,
+    pub(crate) name: Option<String>,
+    pub(crate) overwrite: Option<String>,
+}
+
+pub(crate) struct Input {
+    pub(crate) target: Option<String>,
+    pub(crate) name: Option<String>,
+    pub(crate) overwrite: bool,
+}
+
+impl Input {
+    pub(crate) fn from_query(query: ImportQuery) -> Self {
+        Self {
+            target: query.target,
+            name: query.name,
+            overwrite: matches!(query.overwrite.as_deref(), Some("1" | "true")),
+        }
+    }
+}
+
+pub(crate) fn offline(state: &crate::app::AppState, id: &str) -> PResult<OfflineManifest> {
+    offline::offline(state, id)
+}
+
+pub(crate) fn export(
+    state: &crate::app::AppState,
+    id: &str,
+    query: ExportQuery,
+) -> PResult<(Vec<u8>, String)> {
+    export::export(
+        state,
+        id,
+        query.kind.as_deref().unwrap_or("course"),
+        query.lesson.as_deref(),
+    )
+}
+
+pub(crate) fn inspect(state: &crate::app::AppState, bytes: &[u8]) -> PResult<Inspected> {
+    inspect::inspect(state, bytes)
+}
+
+pub(crate) fn import(
+    state: &crate::app::AppState,
+    input: Input,
+    bytes: &[u8],
+) -> PResult<crate::model::ImportResult> {
+    import::import(state, &input, bytes)
+}
+
+pub(crate) fn pending(state: &crate::app::AppState) -> PResult<Vec<crate::model::PendingPackage>> {
+    pending::list(state)
+}
+
+pub(crate) fn import_pending(
+    state: &crate::app::AppState,
+    input: PendingImportRequest,
+) -> PResult<crate::model::ImportResult> {
+    pending::import_pending(state, &input)
+}

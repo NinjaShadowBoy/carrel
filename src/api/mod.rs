@@ -8,8 +8,8 @@ pub mod exam;
 pub mod exam_extra_routes;
 pub mod jobs;
 pub mod lessons;
+pub mod package_routes;
 pub mod static_files;
-pub mod stubs;
 pub mod usage;
 
 #[path = "../exam/mod.rs"]
@@ -69,11 +69,11 @@ pub fn app(state: AppState, web_dir: PathBuf) -> Router {
         .route("/jobs/{id}/resume", post(jobs::resume))
         .route("/usage", get(usage::summary))
         .route("/analytics", get(analytics::report))
-        .route("/imports/pending", get(stubs::imports_pending))
         .route("/changelog", get(changelog::get))
         .route("/events", get(events::stream))
         .merge(content_routes::router())
         .merge(exam_extra_routes::router())
+        .merge(package_routes::router())
         .fallback(api_not_found)
         .layer(Extension(store))
         .layer(Extension(executor))
@@ -201,15 +201,21 @@ pub async fn api_headers(request: Request, next: Next) -> Response {
         .map(str::to_owned)
         .unwrap_or_else(new_request_id);
 
-    // Content-Type guard for writes with a body; bodyless POSTs (job cancel) are
-    // valid in Go and must not be rejected here.
+    // Content-Type guard for writes with a body; bodyless POSTs (job cancel) and
+    // raw package uploads are valid in Go and must not be rejected here.
     let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    let package_upload = matches!(
+        path.as_str(),
+        "/import" | "/api/import" | "/import/inspect" | "/api/import/inspect"
+    );
     let has_body = request
         .headers()
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v != "0");
     if has_body
+        && !package_upload
         && matches!(
             method,
             axum::http::Method::POST | axum::http::Method::PUT | axum::http::Method::PATCH
