@@ -185,6 +185,12 @@ struct Device {
     hash: String,
 }
 
+impl DeviceInfo {
+    pub fn is_guest(&self) -> bool {
+        self.scope == SCOPE_GUEST
+    }
+}
+
 impl Device {
     fn public(&self) -> DeviceInfo {
         DeviceInfo {
@@ -427,6 +433,11 @@ impl RemoteState {
         let before = inner.devices.len();
         inner.devices.retain(|device| device.id != id);
         inner.devices.len() != before
+    }
+
+    /// Stream cutoff check: a revoked device disappears within one tick.
+    pub fn has_device(&self, id: &str) -> bool {
+        self.lock().devices.iter().any(|device| device.id == id)
     }
 
     /// Redeem a pairing or invite code. `only = Some("guest")` is the public

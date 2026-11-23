@@ -1,15 +1,17 @@
 //! HTTP routes for offline manifests and `.carrel` packages.
 
-use super::ApiError;
+use super::{ApiError, event_hub::EventHub};
 use crate::app::AppState;
 use axum::{
     Json, Router,
     body::Body,
-    extract::{Path, Query, Request, State},
+    extract::{Extension, Path, Query, Request, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use serde_json::json;
+use std::sync::Arc;
 
 #[path = "packages/mod.rs"]
 mod packages;
@@ -84,17 +86,34 @@ pub async fn inspect(
     Ok(Json(packages::inspect(&state, &bytes)?))
 }
 
+/// Mirror Go's `publishImport`: the views refetch on these events.
+fn publish_import(hub: &EventHub, result: &crate::model::ImportResult) {
+    let course = &result.course;
+    match result.kind.as_str() {
+        "course" => hub.publish(json!({ "type": "changed", "course": course, "what": "course" })),
+        "lesson" => {
+            hub.publish(json!({ "type": "changed", "course": course, "what": "syllabus" }));
+            let mut event = json!({ "type": "changed", "course": course, "what": "lesson" });
+            if let Some(lesson) = result.lesson.as_deref() {
+                event["id"] = json!(lesson);
+            }
+            hub.publish(event);
+        }
+        "exam" => hub.publish(json!({ "type": "changed", "course": course, "what": "exam" })),
+        _ => {}
+    }
+}
+
 pub async fn import(
     State(state): State<AppState>,
     Query(query): Query<ImportQuery>,
+    Extension(hub): Extension<Arc<EventHub>>,
     req: Request,
 ) -> Result<impl IntoResponse, ApiError> {
     let bytes = zip_body(req).await?;
-    Ok(Json(packages::import(
-        &state,
-        packages::Input::from_query(query),
-        &bytes,
-    )?))
+    let result = packages::import(&state, packages::Input::from_query(query), &bytes)?;
+    publish_import(&hub, &result);
+    Ok(Json(result))
 }
 
 pub async fn pending(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
@@ -114,6 +133,7 @@ pub struct PendingImportBody {
 
 pub async fn import_pending(
     State(state): State<AppState>,
+    Extension(hub): Extension<Arc<EventHub>>,
     Json(body): Json<PendingImportBody>,
 ) -> Result<impl IntoResponse, ApiError> {
     let input = crate::model::PendingImportRequest {
@@ -122,5 +142,7 @@ pub async fn import_pending(
         name: body.name,
         overwrite: body.overwrite,
     };
-    Ok(Json(packages::import_pending(&state, input)?))
+    let result = packages::import_pending(&state, input)?;
+    publish_import(&hub, &result);
+    Ok(Json(result))
 }

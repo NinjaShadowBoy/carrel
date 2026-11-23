@@ -64,6 +64,24 @@ pub struct LogEntry {
     pub attrs: Option<HashMap<String, String>>,
 }
 
+impl From<&LogEntry> for crate::api::telemetry_domain::Entry {
+    fn from(entry: &LogEntry) -> Self {
+        Self {
+            time: entry.time.clone(),
+            level: entry.level.clone(),
+            msg: entry.msg.clone(),
+            component: entry.component.clone(),
+            request_id: entry.request_id.clone(),
+            attrs: entry.attrs.as_ref().map(|attrs| {
+                attrs
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect()
+            }),
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct LogResponse {
     pub entries: Vec<LogEntry>,
@@ -361,7 +379,8 @@ pub fn log_limit(raw: Option<&str>) -> usize {
         .min(MAX_LOG_LIMIT)
 }
 
-pub fn record_client_error(ring: &DebugLogRing, body: ClientError, library: &str) {
+/// Scrubs and stores a client error in the ring, returning it for the JSONL sink.
+pub fn record_client_error(ring: &DebugLogRing, body: ClientError, library: &str) -> LogEntry {
     let home = home_dir().unwrap_or_default();
     let kind = clip(&body.kind, 100);
     let kind = if kind.is_empty() {
@@ -381,7 +400,7 @@ pub fn record_client_error(ring: &DebugLogRing, body: ClientError, library: &str
     if !stack.is_empty() {
         attrs.insert("stack".to_owned(), stack);
     }
-    ring.push(LogEntry {
+    let entry = LogEntry {
         time: crate::api::jobs::now_iso(),
         level: "error".to_owned(),
         msg: message.clone(),
@@ -392,8 +411,10 @@ pub fn record_client_error(ring: &DebugLogRing, body: ClientError, library: &str
             Some(request_id)
         },
         attrs: Some(attrs),
-    });
+    };
+    ring.push(entry.clone());
     tracing::error!(component = "web", kind = %kind, msg = %message, "client error");
+    entry
 }
 
 fn os_name() -> &'static str {

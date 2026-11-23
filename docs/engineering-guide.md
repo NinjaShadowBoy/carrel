@@ -62,10 +62,14 @@ agents parse. Use `tracing` events with structured fields everywhere.
 2. **Correlation gap.** Carrying that ID in a `tracing` span on each event is
    **not ported yet** — add it before multi-step requests (jobs, exams).
 3. **Partial:** `POST /api/debug/client-error` writes scrubbed entries to a
-   process-local 500-entry ring and `GET /api/debug/logs` reads it. JSONL
-   rotation (`<configDir>/logs/carrel.jsonl`), capture of server `tracing`
+   process-local 500-entry ring and `GET /api/debug/logs` reads it. The same
+   redacted entry is appended to `<configDir>/logs/carrel.jsonl` by
+   `src/telemetry.rs` (5 MB rotation, 3 backups; startup calls
+   `telemetry_domain::init_default()`, tests use `CARREL_CONFIG_DIR`).
+   `GET /api/debug/logs` still reports `log_file: ""`. Capture of server `tracing`
    events into the ring, log filters beyond `limit`, the Vue error bridge and
-   `carrel doctor` are **not ported yet**.
+   `carrel doctor` are **not ported yet**; JSONL is shape-compatible but not
+   byte-compatible with Go.
 4. **Privacy.** Log IDs, counts, durations, status codes and concise errors
    only. Never log tokens, cookies, pairing codes, raw student answers or PDF
    dumps — redact before emitting, not after storing.
@@ -157,14 +161,16 @@ From the current Tokio docs:
   `Multipart` extractor with a 200 MiB route limit. The 300 MB package limit,
   Go's disk spill for large multipart fields and explicit body limits elsewhere
   are **not ported yet**.
-- SSE (`GET /api/events`) emits `: connected`, then live `data: <json>` frames
-  from an in-process broadcast hub. `job` and `job.log` events are published by
-  the queue-only handlers and by the injected `JobRuntime`; tests use
-  `api::app_with_events` for the default executor or `api::app_with_job_parts`
-  for the offline provider seam. The 20 s `: ping` heartbeat, `changed`
-  producers, guest event filtering and revoked-device stream cutoff are
-  **not ported yet**; package imports and exam scan uploads do not publish
-  `changed` events.
+- SSE (`GET /api/events`) emits `: connected`, a 20 s `: ping` heartbeat (started
+  once in `main` via `EventHub::spawn_heartbeat`), then live `data: <json>` frames
+  from an in-process broadcast hub. `job` and `job.log` events come from the
+  queue-only handlers and the injected `JobRuntime`; `changed` events are
+  published by package import and exam scan handlers. Guests see all `changed`
+  events and only their own jobs; revoked devices lose their stream on the next
+  tick. Lesson imports do not yet emit Go's extra `glossary`/`exam` events, there
+  is no `changed(what: "devices")` producer, and tests drive the hub manually
+  (no live timer). Use `api::app_with_events` for the default executor or
+  `api::app_with_job_parts` for the offline provider seam.
 - Content gaps: `/files` now rescans and refreshes `materials.json` for
   course/exercise files only — no PDF extraction, classification or digest
   generation — and `/skipped` validates against the merged syllabus (base plus

@@ -14,7 +14,7 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 #[path = "system/mod.rs"]
-mod system;
+pub(crate) mod system;
 
 use super::ApiError;
 use super::jobs::JobStore;
@@ -23,6 +23,7 @@ use system::{
 };
 
 pub fn router() -> Router<AppState> {
+    super::telemetry_domain::init_from_env();
     let ring = Arc::new(DebugLogRing::default());
     Router::new()
         .route("/fs/dirs", get(fs_dirs))
@@ -96,6 +97,7 @@ async fn debug_logs(
         .collect();
     Json(LogResponse {
         entries,
+        // JSONL is additive; keep the established empty log_file contract.
         log_file: String::new(),
     })
 }
@@ -107,6 +109,7 @@ async fn client_error(
 ) -> Result<StatusCode, ApiError> {
     let Json(body) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
     let root_display = state.library_root_display();
-    system::record_client_error(&ring, body, &root_display);
+    let entry = system::record_client_error(&ring, body, &root_display);
+    super::telemetry_domain::log((&entry).into());
     Ok(StatusCode::NO_CONTENT)
 }

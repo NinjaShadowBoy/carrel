@@ -9,7 +9,7 @@ mod visual;
 
 use axum::Router;
 use clap::{Parser, Subcommand};
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tracing::warn;
 
 #[derive(Parser)]
@@ -79,13 +79,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 warn!("web UI not built: no index.html in {}", web.display());
             }
 
+            api::telemetry_domain::init_default();
             let state = app::AppState::new(&library, env!("CARGO_PKG_VERSION"))?;
             // The phone listener is not ported yet; never expose the owner router on
             // all interfaces from this binary.
             let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
             tracing::info!("listening on {}", listener.local_addr()?);
 
-            let router: Router = api::app(state, web);
+            let events = Arc::new(api::event_hub::EventHub::default());
+            events.clone().spawn_heartbeat(Duration::from_secs(20));
+            let router: Router = api::app_with_events(state, web, events);
             axum::serve(listener, router).await?;
             Ok(())
         }

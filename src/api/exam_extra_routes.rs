@@ -2,6 +2,7 @@
 //! Owned by the exam-completion wave; add routes here without editing api/mod.rs.
 
 use super::ApiError;
+use super::event_hub::EventHub;
 use super::exam_domain::{ExamExport, Store, sanitize_scan_name};
 use super::jobs::{Job, JobExecutor, JobResult, JobStore};
 use crate::app::AppState;
@@ -256,6 +257,7 @@ fn unsupported_media_type() -> Response {
 pub async fn upload_scans(
     State(state): State<AppState>,
     Path((id, aid)): Path<(String, String)>,
+    Extension(hub): Extension<Arc<EventHub>>,
     request: Request,
 ) -> Result<Response, ApiError> {
     let content_type = request
@@ -325,5 +327,6 @@ pub async fn upload_scans(
         saved.push(saved_name);
     }
     tracing::info!(course = %id, attempt_id = %aid, files = saved.len(), "exam scans uploaded");
+    hub.publish(json!({ "type": "changed", "course": id, "what": "exam" }));
     Ok(Json(json!({ "files": saved })).into_response())
 }

@@ -26,6 +26,9 @@ pub mod remote_domain;
 #[path = "../jobexec.rs"]
 pub mod jobexec_domain;
 
+#[path = "../telemetry.rs"]
+pub mod telemetry_domain;
+
 use crate::app::AppState;
 use crate::fsutil::FsError;
 use axum::{
@@ -47,6 +50,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+// The binary uses `app_with_events` so its heartbeat shares the hub; this is
+// the default router for tests and embedders.
+#[allow(dead_code)]
 pub fn app(state: AppState, web_dir: PathBuf) -> Router {
     app_with_events(state, web_dir, Arc::new(event_hub::EventHub::default()))
 }

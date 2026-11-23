@@ -21,10 +21,10 @@ exams target the slides and TPs.
   in-memory remote device/pairing/invite/guest protocol with Tailscale stubs,
   material rescans, merged-syllabus validation, tool/provider route stubs, and
   live SSE job events, library switching with persisted recent libraries, an
-  offline provider-backed job runtime seam, and visual/digest domain helpers.
-  Real provider CLIs, async scheduling, SSE heartbeat/changed producers,
-  guest filtering, JSONL logging, PDF/D2/PlantUML rendering and real AI
-  execution are still unported.
+  offline provider-backed job runtime seam, visual/digest domain helpers,
+  live SSE heartbeat/changed/guest filtering, and JSONL activity logging.
+  Real provider CLIs, async scheduling, LAN/Tailscale listeners, PDF/D2/
+  PlantUML rendering and real AI execution are still unported.
 - **Reference:** sibling `_carrel/` (Go app) defines behaviour; match it and
   `docs/api.md` on any unclear status or shape. Never edit `_carrel/`.
 - **Frontend:** the Vue 3 + TypeScript client is reused unchanged; use Bun.
