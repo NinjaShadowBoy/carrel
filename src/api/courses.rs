@@ -31,10 +31,11 @@ pub async fn file(
     Path(id): Path<String>,
     Query(q): Query<FileQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    if state.library.course(&id)?.is_none() {
+    if state.library().course(&id)?.is_none() {
         return Err(ApiError::NotFound("unknown course"));
     }
-    let root = std::path::Path::new(&state.library_root_display);
+    let root_display = state.library_root_display();
+    let root = std::path::Path::new(&root_display);
     let course_dir = fsutil::safe_join(root, &id)?;
     let target = fsutil::safe_join(&course_dir, &q.path)?;
     let meta = std::fs::metadata(&target).map_err(fsutil::FsError::from)?;

@@ -258,18 +258,3 @@ async fn client_error_requires_json_content_type() {
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "no-store");
 }
-
-#[tokio::test]
-async fn app_library_stays_unported() {
-    let (dir, _) = build_library();
-    let router = router(app_state(dir.path()));
-    let (status, _, _) = request(
-        &router,
-        "POST",
-        "/api/app/library",
-        JSON,
-        r#"{"path":"/tmp/nope"}"#,
-    )
-    .await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-}

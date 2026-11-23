@@ -10,13 +10,17 @@ use crate::model::{
 use serde_json::json;
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
+
+struct LibrarySnapshot {
+    library: Arc<Library>,
+    root_display: String,
+}
 
 #[derive(Clone)]
 pub struct AppState {
-    pub library: Arc<Library>,
+    current: Arc<RwLock<LibrarySnapshot>>,
     pub version: String,
-    pub library_root_display: String,
 }
 
 impl AppState {
@@ -24,19 +28,78 @@ impl AppState {
         let library = Library::open(library_root)?;
         let display = library_root.canonicalize()?.to_string_lossy().into_owned();
         Ok(Self {
-            library: Arc::new(library),
+            current: Arc::new(RwLock::new(LibrarySnapshot {
+                library: Arc::new(library),
+                root_display: display,
+            })),
             version: version.to_owned(),
-            library_root_display: display,
         })
+    }
+
+    fn snapshot(&self) -> LibrarySnapshot {
+        let guard = self
+            .current
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        LibrarySnapshot {
+            library: guard.library.clone(),
+            root_display: guard.root_display.clone(),
+        }
+    }
+
+    pub fn library(&self) -> Arc<Library> {
+        self.snapshot().library
+    }
+
+    pub fn library_root_display(&self) -> String {
+        self.snapshot().root_display
+    }
+
+    /// Switch the active library only after the new root is validated, opened
+    /// and persisted, so a failure leaves the old snapshot intact.
+    pub fn set_library(&self, root: &str, create: bool) -> Result<(), FsError> {
+        if root.trim().is_empty() {
+            return Err(FsError::Invalid("path is required".to_owned()));
+        }
+        let path = Path::new(root);
+        if !path.is_absolute() {
+            return Err(FsError::Invalid("library path must be absolute".to_owned()));
+        }
+        match path.metadata() {
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err(FsError::Invalid(format!("{root} is not a folder")));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if !create {
+                    return Err(FsError::Invalid("library path does not exist".to_owned()));
+                }
+                std::fs::create_dir_all(path).map_err(FsError::Io)?;
+            }
+            Err(error) => return Err(FsError::Io(error)),
+        }
+        let library = Arc::new(Library::open(path)?);
+        let display = path.canonicalize()?.to_string_lossy().into_owned();
+        Config::add_recent_library(&display)?;
+        let mut guard = self
+            .current
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = LibrarySnapshot {
+            library,
+            root_display: display,
+        };
+        Ok(())
     }
 
     pub fn info(&self) -> AppInfo {
         let cfg = Config::load();
-        let path = Path::new(&self.library_root_display);
+        let display = self.library_root_display();
+        let path = Path::new(&display);
         AppInfo {
             version: self.version.clone(),
             library: Some(LibraryRef {
-                path: self.library_root_display.clone(),
+                path: display.clone(),
                 name: path
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
@@ -58,21 +121,24 @@ impl AppState {
 
     pub fn courses(&self) -> Result<Vec<CourseCard>, FsError> {
         // Exam-derived stats (due, mastery, last_score, daily target) are not ported yet.
+        let library = self.library();
         let mut cards = Vec::new();
-        for course in self.library.courses()? {
-            let syllabus = self.library.syllabus(&course.id)?;
+        for course in library.courses()? {
+            let syllabus = library.syllabus(&course.id)?;
             cards.push(self.card(course, &syllabus));
         }
         Ok(cards)
     }
 
     pub fn course_detail(&self, id: &str) -> Result<Option<CourseDetail>, FsError> {
-        let Some(course) = self.library.course(id)? else {
+        let library = self.library();
+        let Some(course) = library.course(id)? else {
             return Ok(None);
         };
-        let syllabus = self.library.syllabus(id)?;
+        let syllabus = library.syllabus(id)?;
         let card = self.card(course, &syllabus);
-        let root = Path::new(&self.library_root_display);
+        let root_display = self.library_root_display();
+        let root = Path::new(&root_display);
         let dir = fsutil::safe_join(root, id)?;
         let mission_path = dir.join("study").join("mission.md");
         let mission = match std::fs::read_to_string(&mission_path) {
@@ -89,7 +155,7 @@ impl AppState {
     }
 
     pub fn lesson_detail(&self, id: &str, lid: &str) -> Result<Option<LessonDetail>, FsError> {
-        self.library.lesson(id, lid)
+        self.library().lesson(id, lid)
     }
 
     fn card(&self, course: Course, syllabus: &Syllabus) -> CourseCard {
@@ -116,7 +182,7 @@ impl AppState {
                 }
             }
         }
-        stats.concepts = self.library.concept_count(&course.id).unwrap_or(0);
+        stats.concepts = self.library().concept_count(&course.id).unwrap_or(0);
         CourseCard {
             course,
             stats,

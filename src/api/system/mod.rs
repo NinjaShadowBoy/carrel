@@ -492,9 +492,10 @@ pub fn build_report(state: &AppState, job: &str, jobs: &[Job], ring: &DebugLogRi
     }
 
     let home = home_dir().unwrap_or_default();
+    let root_display = state.library_root_display();
     Report {
         to: REPORT_TO.to_owned(),
         tag: REPORT_TAG.to_owned(),
-        details: scrub(&details, &home, &state.library_root_display),
+        details: scrub(&details, &home, &root_display),
     }
 }

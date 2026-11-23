@@ -186,13 +186,14 @@ pub async fn post_digests(
     Path(id): Path<String>,
     Extension(executor): Extension<Arc<dyn job_api::JobExecutor>>,
 ) -> Result<Json<JobIds>, ApiError> {
-    let Some(course) = state.library.course(&id)? else {
+    let Some(course) = state.library().course(&id)? else {
         return Err(ApiError::NotFound("unknown course"));
     };
     if course.restricted || course.mode == "sources" {
         return Ok(Json(JobIds { jobs: Vec::new() }));
     }
-    let root = StdPath::new(&state.library_root_display);
+    let root_display = state.library_root_display();
+    let root = StdPath::new(&root_display);
     let dir = fsutil::safe_join(root, &id)?;
     let mut jobs = Vec::new();
     for (file, size) in digestable(&dir)? {

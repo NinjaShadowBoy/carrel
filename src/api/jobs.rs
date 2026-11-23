@@ -333,7 +333,7 @@ pub async fn create(
     let Json(request) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
     validate(&request)?;
     if state
-        .library
+        .library()
         .course(&request.course)
         .map_err(ApiError::from)?
         .is_none()

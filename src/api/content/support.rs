@@ -17,13 +17,11 @@ use std::{
 };
 
 pub fn course_dir(state: &AppState, id: &str) -> Result<PathBuf, ApiError> {
-    if state.library.course(id)?.is_none() {
+    if state.library().course(id)?.is_none() {
         return Err(ApiError::NotFound("unknown course"));
     }
-    Ok(fsutil::safe_join(
-        Path::new(&state.library_root_display),
-        id,
-    )?)
+    let root_display = state.library_root_display();
+    Ok(fsutil::safe_join(Path::new(&root_display), id)?)
 }
 
 pub fn lesson_dir(state: &AppState, id: &str, lid: &str) -> Result<PathBuf, ApiError> {

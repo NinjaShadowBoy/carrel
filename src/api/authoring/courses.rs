@@ -122,9 +122,10 @@ fn valid_color(color: &str) -> bool {
 }
 
 fn free_color(state: &AppState) -> Result<String, ApiError> {
+    let library = state.library();
     let mut used: HashSet<String> = HashSet::new();
-    for id in state.library.courses()? {
-        if let Some(course) = state.library.course(&id.id)? {
+    for id in library.courses()? {
+        if let Some(course) = library.course(&id.id)? {
             used.insert(course.color.to_ascii_lowercase());
         }
     }
@@ -169,7 +170,8 @@ fn detail(state: &AppState, id: &str) -> Result<Json<CourseDetail>, ApiError> {
 }
 
 pub async fn candidates(State(state): State<AppState>) -> Result<Json<Vec<Candidate>>, ApiError> {
-    let root = StdPath::new(&state.library_root_display);
+    let root_display = state.library_root_display();
+    let root = StdPath::new(&root_display);
     let restricted = restricted_names(root)?;
     let mut out = Vec::new();
     for entry in fs::read_dir(root).map_err(FsError::from)? {
@@ -213,7 +215,8 @@ pub async fn post(
     if !fsutil::valid_name(folder) || folder.starts_with('.') {
         return Err(ApiError::BadRequest("bad folder name".into()));
     }
-    let root = StdPath::new(&state.library_root_display);
+    let root_display = state.library_root_display();
+    let root = StdPath::new(&root_display);
     let course_path = store::safe_rel(root, &format!("{folder}/study/course.json"))?;
     let now = jobs::now_iso();
 
@@ -328,7 +331,7 @@ pub async fn put(
     Path(id): Path<String>,
     payload: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<CourseDetail>, ApiError> {
-    if !fsutil::valid_name(&id) || state.library.course(&id)?.is_none() {
+    if !fsutil::valid_name(&id) || state.library().course(&id)?.is_none() {
         return Err(ApiError::NotFound("unknown course"));
     }
     let Json(body) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
@@ -349,14 +352,16 @@ pub async fn put(
         let mission = mission
             .as_str()
             .ok_or_else(|| ApiError::BadRequest("mission must be a string".into()))?;
-        let root = StdPath::new(&state.library_root_display);
+        let root_display = state.library_root_display();
+        let root = StdPath::new(&root_display);
         let dir = fsutil::safe_join(root, &id)?;
         let path = store::safe_rel(&dir, "study/mission.md")?;
         let stamped = stamp_markdown(mission, &jobs::now_iso());
         store::with_lock(&path, || store::write_bytes(&path, stamped.as_bytes()))?;
     }
 
-    let root = StdPath::new(&state.library_root_display);
+    let root_display = state.library_root_display();
+    let root = StdPath::new(&root_display);
     let dir = fsutil::safe_join(root, &id)?;
     let path = store::safe_rel(&dir, "study/course.json")?;
     let now = jobs::now_iso();

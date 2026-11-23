@@ -15,11 +15,12 @@ fn store_for(state: &AppState, id: &str) -> Result<Store, ApiError> {
     if !fsutil::valid_name(id) {
         return Err(ApiError::NotFound("unknown course"));
     }
-    let course = state
-        .library
+    let library = state.library();
+    let course = library
         .course(id)?
         .ok_or(ApiError::NotFound("unknown course"))?;
-    let root = std::path::Path::new(&state.library_root_display);
+    let root_display = state.library_root_display();
+    let root = std::path::Path::new(&root_display);
     let course_dir = fsutil::safe_join(root, id)?;
     let exam_dir = course_dir.join("study").join("exam");
     Ok(Store::new(exam_dir, id.to_owned(), course.primary_language))
@@ -98,7 +99,7 @@ pub async fn summary(
             serde_json::to_value(empty).map_err(|error| ApiError::Fs(FsError::Json(error)))?,
         ));
     }
-    let syllabus = state.library.syllabus(&id).map_err(ApiError::from)?;
+    let syllabus = state.library().syllabus(&id).map_err(ApiError::from)?;
     let mut lessons: HashMap<String, Vec<String>> = HashMap::new();
     for module in &syllabus.modules {
         for lesson in &module.lessons {

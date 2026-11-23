@@ -332,7 +332,7 @@ pub async fn post_thread(
         return Err(ApiError::BadRequest("text is required".into()));
     }
     let primary = state
-        .library
+        .library()
         .course(&id)?
         .map(|course| course.primary_language)
         .unwrap_or_else(|| "en".into());

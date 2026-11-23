@@ -564,7 +564,7 @@ pub async fn post_drill(
     )?;
 
     let primary = state
-        .library
+        .library()
         .course(&id)?
         .map(|course| course.primary_language)
         .unwrap_or_else(|| "en".into());

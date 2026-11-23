@@ -14,7 +14,7 @@ pub(crate) fn offline(state: &AppState, id: &str) -> PResult<OfflineManifest> {
         return Err(PackageError::NotFound("unknown course"));
     }
     let course = state
-        .library
+        .library()
         .course(id)?
         .ok_or(PackageError::NotFound("unknown course"))?;
     let course_dir = util::jailed(root(state), id)?;

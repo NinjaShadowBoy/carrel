@@ -2,15 +2,15 @@
 //! Owned by the system wave; add handlers without editing api/mod.rs.
 
 use crate::app::AppState;
+use crate::model::AppInfo;
 use axum::{
     Json, Router,
     extract::rejection::JsonRejection,
     extract::{Extension, Query, State},
     http::StatusCode,
-    response::IntoResponse,
     routing::{get, post},
 };
-use serde_json::json;
+use serde::Deserialize;
 use std::sync::Arc;
 
 #[path = "system/mod.rs"]
@@ -29,8 +29,26 @@ pub fn router() -> Router<AppState> {
         .route("/report", get(report))
         .route("/debug/logs", get(debug_logs))
         .route("/debug/client-error", post(client_error))
-        .route("/app/library", post(not_ported))
+        .route("/app/library", post(set_library))
         .layer(Extension(ring))
+}
+
+#[derive(Deserialize)]
+struct LibraryBody {
+    path: String,
+    #[serde(default)]
+    create: bool,
+}
+
+async fn set_library(
+    State(state): State<AppState>,
+    payload: Result<Json<LibraryBody>, JsonRejection>,
+) -> Result<Json<AppInfo>, ApiError> {
+    let Json(body) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
+    state
+        .set_library(&body.path, body.create)
+        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    Ok(Json(state.info()))
 }
 
 async fn fs_dirs(Query(query): Query<DirQuery>) -> Result<Json<DirList>, ApiError> {
@@ -62,14 +80,15 @@ async fn debug_logs(
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .map(|value| value.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let root_display = state.library_root_display();
     let entries = ring
         .recent(system::log_limit(query.limit.as_deref()))
         .into_iter()
         .map(|mut entry| {
-            entry.msg = system::scrub(&entry.msg, &home, &state.library_root_display);
+            entry.msg = system::scrub(&entry.msg, &home, &root_display);
             if let Some(attrs) = entry.attrs.as_mut() {
                 for value in attrs.values_mut() {
-                    *value = system::scrub(value, &home, &state.library_root_display);
+                    *value = system::scrub(value, &home, &root_display);
                 }
             }
             entry
@@ -87,13 +106,7 @@ async fn client_error(
     payload: Result<Json<ClientError>, JsonRejection>,
 ) -> Result<StatusCode, ApiError> {
     let Json(body) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
-    system::record_client_error(&ring, body, &state.library_root_display);
+    let root_display = state.library_root_display();
+    system::record_client_error(&ring, body, &root_display);
     Ok(StatusCode::NO_CONTENT)
-}
-
-async fn not_ported() -> impl IntoResponse {
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        Json(json!({ "error": "not ported yet" })),
-    )
 }

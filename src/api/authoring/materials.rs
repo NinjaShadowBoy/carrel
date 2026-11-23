@@ -157,7 +157,7 @@ fn overview(
     course: &StdPath,
     materials: &MaterialsState,
 ) -> Result<Json<MaterialsOverview>, ApiError> {
-    let restricted = state.library.course(id)?.is_some_and(|c| c.restricted);
+    let restricted = state.library().course(id)?.is_some_and(|c| c.restricted);
     let mut files = Vec::new();
     let mut unplanned = Vec::new();
     let mut pending = 0;
@@ -201,7 +201,7 @@ pub async fn put_role(
     Path(id): Path<String>,
     payload: Result<Json<RoleBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<MaterialsOverview>, ApiError> {
-    if !fsutil::valid_name(&id) || state.library.course(&id)?.is_none() {
+    if !fsutil::valid_name(&id) || state.library().course(&id)?.is_none() {
         return Err(ApiError::NotFound("unknown course"));
     }
     let Json(body) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
@@ -216,7 +216,8 @@ pub async fn put_role(
     }
     fsutil::check_rel(rel)?;
 
-    let root = StdPath::new(&state.library_root_display);
+    let root_display = state.library_root_display();
+    let root = StdPath::new(&root_display);
     let course = fsutil::safe_join(root, &id)?;
     // Resolve the untrusted path even though only its string is stored.
     store::safe_rel(&course, rel)?;

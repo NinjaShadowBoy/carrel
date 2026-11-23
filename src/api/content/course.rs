@@ -156,7 +156,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 fn restricted(state: &AppState, id: &str) -> Result<bool, ApiError> {
     Ok(state
-        .library
+        .library()
         .course(id)?
         .is_some_and(|course| course.restricted))
 }
@@ -689,7 +689,7 @@ pub async fn reference_list(
 ) -> Result<Json<Vec<RefSheet>>, ApiError> {
     let course = support::course_dir(&state, &id)?;
     let primary = state
-        .library
+        .library()
         .course(&id)?
         .map(|c| c.primary_language)
         .unwrap_or_default();
@@ -737,7 +737,7 @@ pub async fn reference(
         return Err(ApiError::NotFound("invalid reference slug"));
     }
     let primary = state
-        .library
+        .library()
         .course(&id)?
         .map(|c| c.primary_language)
         .unwrap_or_default();

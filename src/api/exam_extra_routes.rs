@@ -43,11 +43,12 @@ fn store_for(state: &AppState, id: &str) -> Result<Store, ApiError> {
     if !fsutil::valid_name(id) {
         return Err(ApiError::NotFound("unknown course"));
     }
-    let course = state
-        .library
+    let library = state.library();
+    let course = library
         .course(id)?
         .ok_or(ApiError::NotFound("unknown course"))?;
-    let root = std::path::Path::new(&state.library_root_display);
+    let root_display = state.library_root_display();
+    let root = std::path::Path::new(&root_display);
     let course_dir = fsutil::safe_join(root, id)?;
     Ok(Store::new(
         course_dir.join("study").join("exam"),

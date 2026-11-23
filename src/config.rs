@@ -202,4 +202,27 @@ impl Config {
 
         Ok(merged)
     }
+
+    /// Remember a library as the most recent one, capped like Go's 10 entries.
+    pub fn add_recent_library(path: &str) -> Result<(), crate::fsutil::FsError> {
+        use crate::fsutil::FsError;
+        let mut cfg = Self::load();
+        cfg.recent_libraries
+            .retain(|saved| saved != path && !saved.is_empty());
+        cfg.recent_libraries.insert(0, path.to_owned());
+        cfg.recent_libraries.truncate(10);
+
+        let dir = config_dir();
+        std::fs::create_dir_all(&dir).map_err(FsError::Io)?;
+        let path = dir.join("config.json");
+        let doc = json!({
+            "settings": cfg.settings,
+            "recent_libraries": cfg.recent_libraries,
+        });
+        let bytes = serde_json::to_vec(&doc).map_err(|e| FsError::Invalid(e.to_string()))?;
+        let tmp = dir.join("config.json.tmp");
+        std::fs::write(&tmp, &bytes).map_err(FsError::Io)?;
+        std::fs::rename(&tmp, &path).map_err(FsError::Io)?;
+        Ok(())
+    }
 }

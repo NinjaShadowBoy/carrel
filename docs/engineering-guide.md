@@ -141,6 +141,10 @@ From the current Tokio docs:
   loopback `Origin` when present (else 403); phone-listener rules stay out.
   Remote routes reuse this single router, so owner-only checks rely on the
   absence of a device cookie rather than Go's separate loopback listener.
+- `AppState` holds one `RwLock`-protected library snapshot; `POST /app/library`
+  validates and opens the new root before persisting it and swapping the
+  snapshot, and failures leave the old library active. Package callers still
+  intern one `&Path` per distinct root (one bounded leak per library switch).
 - Remote devices, pairings, invites and guests live in memory
   (`src/remote.rs`) with SHA-256-only secret storage. No `devices.json`, second
   listener, real Tailscale CLI or forwarded-IP header yet; `daily_ai` is fixed

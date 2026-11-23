@@ -1,12 +1,10 @@
 use crate::app::AppState;
-use crate::library::Library;
 use axum::{
     Router,
     body::Body,
     http::{Request, StatusCode, header},
 };
 use std::path::PathBuf;
-use std::sync::Arc;
 use tempfile::TempDir;
 use tower::ServiceExt;
 
@@ -58,12 +56,7 @@ pub fn build_library() -> (TempDir, PathBuf) {
 }
 
 pub fn app_state(dir: &std::path::Path) -> AppState {
-    let library = Library::open(dir).unwrap();
-    AppState {
-        library: Arc::new(library),
-        version: "test".to_string(),
-        library_root_display: dir.canonicalize().unwrap().to_string_lossy().into_owned(),
-    }
+    AppState::new(dir, "test").unwrap()
 }
 
 pub fn router(state: AppState) -> Router {
