@@ -903,3 +903,180 @@ async fn diagram_routes_validate_inputs() {
     assert!(queued_jobs(&router).await.is_empty());
     assert!(!root.join("C/study/exam/attempts").exists());
 }
+
+#[tokio::test]
+async fn files_rescan_discovers_new_material() {
+    let (dir, root) = build_library();
+    write(
+        &root,
+        "C/study/materials.json",
+        r#"{"version":1,"rules":[{"path":"notes.pdf","role":"notes","by":"learner"},{"path":"lab/","role":"exercise","by":"ai","why":"TP subjects"}],
+            "files":{"notes.pdf":{"size":4,"first_seen":"t","planned":true}},"scanned":"2026-01-01T00:00:00Z"}"#,
+    );
+    write(&root, "C/TP2.pdf", "tp2");
+    write(&root, "C/Cours3.pdf", "cours3");
+    write(&root, "C/lab/other.pdf", "other");
+    write(&root, "C/.hidden.pdf", "hidden");
+    write(&root, "C/study/secret.pdf", "secret");
+    let router = router(app_state(dir.path()));
+
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/files", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let overview = json(&body);
+    let rows = overview["files"].as_array().unwrap();
+    assert_eq!(rows.len(), 4, "overview: {overview}");
+    let row = |path: &str| {
+        rows.iter()
+            .find(|r| r["path"] == path)
+            .unwrap_or_else(|| panic!("missing row {path}"))
+            .clone()
+    };
+    assert_eq!(row("notes.pdf")["role"], "notes");
+    assert_eq!(row("notes.pdf")["by"], "learner");
+    assert_eq!(row("TP2.pdf")["role"], "exercise");
+    assert_eq!(row("TP2.pdf")["by"], "auto");
+    assert_eq!(row("Cours3.pdf")["role"], "course");
+    assert_eq!(row("lab/other.pdf")["role"], "exercise");
+    assert_eq!(row("lab/other.pdf")["by"], "ai");
+    assert_eq!(row("TP2.pdf")["planned"], false);
+    assert!(
+        row("TP2.pdf")["first_seen"]
+            .as_str()
+            .is_some_and(|s| s.contains('T'))
+    );
+    assert_eq!(
+        overview["unplanned"].as_array().unwrap().len(),
+        3,
+        "unplanned: {}",
+        overview["unplanned"]
+    );
+    assert_ne!(overview["scanned"], "2026-01-01T00:00:00Z");
+    assert!(!rows.iter().any(|r| {
+        r["path"]
+            .as_str()
+            .is_some_and(|p| p.contains("hidden") || p.contains("secret"))
+    }));
+
+    let stored_raw = std::fs::read_to_string(root.join("C/study/materials.json")).unwrap();
+    let stored = json(stored_raw.as_bytes());
+    assert_eq!(stored["version"], 1);
+    assert_eq!(stored["rules"].as_array().unwrap().len(), 2);
+    assert_eq!(stored["files"].as_object().unwrap().len(), 4);
+    let temp_files: Vec<_> = std::fs::read_dir(root.join("C/study"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(temp_files.is_empty(), "leftover temp files: {temp_files:?}");
+
+    // A second scan with no file changes leaves the stored state untouched.
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/files", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let again = json(&body);
+    assert_eq!(again["scanned"], overview["scanned"]);
+    assert_eq!(again["files"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        std::fs::read_to_string(root.join("C/study/materials.json")).unwrap(),
+        stored_raw
+    );
+}
+
+#[tokio::test]
+async fn files_rescan_preserves_roles_and_scanned_state() {
+    let (dir, root) = build_library();
+    let materials = r#"{"version":1,"rules":[{"path":"notes.pdf","role":"notes","by":"learner"}],
+            "files":{"notes.pdf":{"size":4,"first_seen":"t","planned":true}},"scanned":"t"}"#;
+    write(&root, "C/study/materials.json", materials);
+    write(&root, "C/top.md", "hints, not material");
+    let router = router(app_state(dir.path()));
+
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/files", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let overview = json(&body);
+    assert_eq!(overview["scanned"], "t");
+    assert_eq!(overview["files"].as_array().unwrap().len(), 1);
+    assert_eq!(overview["files"][0]["role"], "notes");
+    assert_eq!(overview["files"][0]["by"], "learner");
+    // New non-material files are still ignored; existing rules are not rewritten.
+    assert_eq!(
+        std::fs::read_to_string(root.join("C/study/materials.json")).unwrap(),
+        materials
+    );
+}
+
+#[tokio::test]
+async fn files_rescan_refreshes_size_and_drops_missing_file() {
+    let (dir, root) = build_library();
+    write(
+        &root,
+        "C/study/materials.json",
+        r#"{"version":1,"files":{"notes.pdf":{"size":4,"first_seen":"t","planned":true}},"scanned":"t"}"#,
+    );
+    write(&root, "C/TP.pdf", "ab");
+    let router = router(app_state(dir.path()));
+
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/files", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["files"].as_array().unwrap().len(), 2);
+
+    write(&root, "C/TP.pdf", "abcdef");
+    std::fs::remove_file(root.join("C/notes.pdf")).unwrap();
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/files", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let rows = json(&body)["files"].as_array().unwrap().clone();
+    assert_eq!(rows.len(), 1, "rows: {rows:?}");
+    assert_eq!(rows[0]["path"], "TP.pdf");
+    assert_eq!(rows[0]["size"], 6);
+    let stored = json(&std::fs::read(root.join("C/study/materials.json")).unwrap());
+    assert!(stored["files"].get("notes.pdf").is_none());
+}
+
+#[tokio::test]
+async fn skipped_accepts_lesson_from_merged_syllabus() {
+    let (dir, root) = build_library();
+    write(
+        &root,
+        "C/study/lessons/0009-extra/lesson.json",
+        r#"{"id":"0009-extra","title":{"en":"Extra"},"concepts":[]}"#,
+    );
+    write(
+        &root,
+        "C/study/lessons/0009-extra/lesson.en.md",
+        "# Extra\n",
+    );
+    let router = router(app_state(dir.path()));
+
+    let (status, body, _) = request(
+        &router,
+        "PUT",
+        "/api/courses/C/skipped",
+        JSON,
+        r#"{"lessons":["0009-extra"],"skip":true}"#,
+    )
+    .await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    assert_eq!(json(&body)["skipped"][0], "0009-extra");
+    let stored = json(&std::fs::read(root.join("C/study/skipped.json")).unwrap());
+    assert_eq!(stored["lessons"][0], "0009-extra");
+}
+
+#[tokio::test]
+async fn skipped_rejects_unknown_lesson_before_writing() {
+    let (dir, root) = build_library();
+    let router = router(app_state(dir.path()));
+    let path = root.join("C/study/skipped.json");
+
+    for body in [
+        r#"{"lessons":["nope"],"skip":true}"#,
+        r#"{"lessons":["0001-a","nope"],"skip":true}"#,
+    ] {
+        let (status, _, _) = request(&router, "PUT", "/api/courses/C/skipped", JSON, body).await;
+        assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "body: {body}");
+        assert!(!path.exists(), "unknown lesson wrote skipped.json");
+    }
+}

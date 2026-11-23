@@ -13,6 +13,7 @@ pub mod package_routes;
 pub mod remote_routes;
 pub mod static_files;
 pub mod system_routes;
+pub mod tools_routes;
 pub mod usage;
 
 #[path = "../exam/mod.rs"]
@@ -84,6 +85,7 @@ pub fn app(state: AppState, web_dir: PathBuf) -> Router {
         .merge(system_routes::router())
         .merge(authoring_routes::router())
         .merge(remote_routes::router())
+        .merge(tools_routes::router())
         .fallback(api_not_found)
         .layer(Extension(store))
         .layer(Extension(executor))

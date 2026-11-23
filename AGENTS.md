@@ -17,8 +17,9 @@ exams target the slides and TPs.
   content and lesson reads/writes (diagrams, progress, threads, redraw jobs and
   drill attempts), exam asset/contest/grade/export, zip packages with offline
   manifests, folder picker/report/debug readouts, course authoring with file
-  roles and digest/icon/polish job enqueueing, multipart exam scan uploads, and
-  an in-memory remote device/pairing/invite/guest protocol with Tailscale stubs.
+  roles and digest/icon/polish job enqueueing, multipart exam scan uploads, an
+  in-memory remote device/pairing/invite/guest protocol with Tailscale stubs,
+  material rescans, merged-syllabus validation, and tool/provider route stubs.
   Live job execution, library switching, SSE hub fan-out, JSONL logging,
   visual/PDF rendering and AI execution are still unported.
 - **Reference:** sibling `_carrel/` (Go app) defines behaviour; match it and

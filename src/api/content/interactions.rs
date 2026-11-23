@@ -7,7 +7,7 @@ use crate::{
         jobs::{Job, JobExecutor},
     },
     app::AppState,
-    fsutil,
+    fsutil::{self, FsError},
 };
 use axum::{
     Json,
@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path as StdPath,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -224,24 +226,56 @@ pub async fn put_progress(
     Ok(Json(progress))
 }
 
+/// Go's `library.MergedSyllabus`: syllabus.json plus lesson folders found on
+/// disk (the derived "other" module). Only ids are needed for validation.
+fn merged_lesson_ids(course: &StdPath) -> Result<BTreeSet<String>, ApiError> {
+    let study = course.join("study");
+    let mut known = BTreeSet::new();
+    if let Some(doc) = support::read_json::<Value>(&study.join("syllabus.json"))? {
+        for lid in doc
+            .get("modules")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .flat_map(|module| {
+                module
+                    .get("lessons")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+            })
+            .filter_map(|lesson| lesson.get("id").and_then(Value::as_str))
+        {
+            known.insert(lid.to_owned());
+        }
+    }
+    if let Ok(entries) = fs::read_dir(study.join("lessons")) {
+        for entry in entries {
+            let entry = entry.map_err(FsError::from)?;
+            if !entry.file_type().map_err(FsError::from)?.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if fsutil::valid_name(&name) && !name.starts_with('.') {
+                known.insert(name);
+            }
+        }
+    }
+    Ok(known)
+}
+
 pub async fn put_skipped(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(body): Json<SkippedBody>,
 ) -> Result<Json<Value>, ApiError> {
-    support::course_dir(&state, &id)?;
-    let syllabus = state.library.syllabus(&id)?;
-    let known: BTreeSet<&str> = syllabus
-        .modules
-        .iter()
-        .flat_map(|module| module.lessons.iter().map(|lesson| lesson.id.as_str()))
-        .collect();
+    let course = support::course_dir(&state, &id)?;
+    let known = merged_lesson_ids(&course)?;
     for lid in body.lessons.as_deref().unwrap_or(&[]) {
-        if !known.contains(lid.as_str()) {
+        if !known.contains(lid) {
             return Err(ApiError::BadRequest(format!("unknown lesson {lid}")));
         }
     }
-    let course = support::course_dir(&state, &id)?;
     let path = fsutil::safe_join(&course, "study/skipped.json")?;
     let skipped = store::with_lock(&path, || {
         let mut doc: SkippedDoc = support::read_json(&path)?.unwrap_or_default();

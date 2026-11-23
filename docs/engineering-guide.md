@@ -17,8 +17,8 @@ Layer 4 (Entry):      src/main.rs                         CLI, server boot
                             │
 Layer 3 (Transport):  src/api/{mod,app,courses,lessons,authoring_routes,
                               content_routes,exam_extra_routes,package_routes,
-                              remote_routes,system_routes,static_files}.rs
-                                                            HTTP, headers, errors
+                              remote_routes,system_routes,tools_routes,
+                              static_files}.rs             HTTP, headers, errors
                             │
 Layer 2 (Orchestration): src/app.rs                       AppState, composition
                             │
@@ -157,13 +157,17 @@ From the current Tokio docs:
   in tests. Live hub fan-out, the 20 s heartbeat and the `job`/`job.log`/`changed`
   event shapes are **not ported yet**. Package imports and exam scan uploads
   therefore do not publish `changed` events.
-- Content gaps: `/files` does not rescan `materials.json` first, and `/skipped`
-  uses the raw syllabus rather than Go's merged list. Both need domain helpers
-  outside the HTTP layer. Diagram drill uses deterministic FNV ordering instead
-  of Go's seeded shuffle and leaves provider-driven grading to the unported AI
-  execution path. Icon generation and text polish enqueue jobs rather than
-  returning synchronous AI results, and digest generation does not reuse Go's
-  active per-file job.
+- Content gaps: `/files` now rescans and refreshes `materials.json` for
+  course/exercise files only — no PDF extraction, classification or digest
+  generation — and `/skipped` validates against the merged syllabus (base plus
+  on-disk lesson folders), not Go's full derived-module reader. Diagram drill
+  uses deterministic FNV ordering instead of Go's seeded shuffle and leaves
+  provider-driven grading to the unported AI execution path. Icon generation
+  and text polish enqueue jobs rather than returning synchronous AI results, and
+  digest generation does not reuse Go's active per-file job.
+- Tool installs enqueue jobs but download nothing; provider tests always report
+  "not installed" and signin does no terminal handoff. There is no
+  `POST /tools` or `GET /tools/status` in Go — only the three install routes.
 - Static files: `ServeDir` + `ServeFile` SPA fallback (`api/static_files.rs`),
   GET/HEAD only, `/assets/` immutable, others `no-cache`. Do not embed the SPA
   until the API contract is stable.

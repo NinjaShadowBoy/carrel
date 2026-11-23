@@ -1,0 +1,212 @@
+// Source modules are included wholesale by #[path]; unused helpers are expected here.
+#![allow(dead_code)]
+
+#[path = "../src/api/mod.rs"]
+mod api;
+#[path = "../src/app.rs"]
+mod app;
+#[path = "../src/config.rs"]
+mod config;
+#[path = "../src/fsutil.rs"]
+mod fsutil;
+#[path = "../src/library.rs"]
+mod library;
+#[path = "../src/model.rs"]
+mod model;
+
+mod support;
+
+use axum::http::StatusCode;
+use support::*;
+
+const JSON: &[(&str, &str)] = &[("content-type", "application/json")];
+const PLANTUML_VERSION: &str = "1.2026.2";
+
+/// Every id in Go's `model.DefaultTierModels` (the source of `ValidProvider`).
+const KNOWN_PROVIDERS: &[(&str, &str)] = &[
+    ("claude", "Claude Code"),
+    ("codex", "Codex"),
+    ("antigravity", "Antigravity"),
+    ("copilot", "GitHub Copilot"),
+    ("cursor", "Cursor"),
+    ("kiro", "Kiro"),
+    ("cline", "Cline"),
+    ("opencode", "OpenCode"),
+    ("kilo", "Kilo Code"),
+];
+
+fn value(body: &[u8]) -> serde_json::Value {
+    serde_json::from_slice(body).unwrap()
+}
+
+async fn post(router: &axum::Router, path: &str) -> (StatusCode, Vec<u8>) {
+    let (status, body, _) = request(router, "POST", path, JSON, "{}").await;
+    (status, body)
+}
+
+async fn job_count(router: &axum::Router) -> usize {
+    let (status, body, _) = request(router, "GET", "/api/jobs", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    value(&body).as_array().map_or(0, Vec::len)
+}
+
+/// Recursive file/folder listing: a CLI side effect would add an entry.
+fn tree(root: &std::path::Path) -> Vec<String> {
+    fn walk(base: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let rel = path
+                .strip_prefix(base)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push(rel);
+            if path.is_dir() {
+                walk(base, &path, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out.sort();
+    out
+}
+
+#[tokio::test]
+async fn plantuml_install_queues_go_shaped_job() {
+    let (dir, _) = build_library();
+    let router = router(app_state(dir.path()));
+
+    let (status, body) = post(&router, "/api/tools/plantuml/install").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let job = value(&body);
+    assert_eq!(job["type"], "tools.plantuml");
+    assert_eq!(
+        job["title"],
+        format!("Installing PlantUML {PLANTUML_VERSION}")
+    );
+    assert_eq!(
+        job["params"],
+        serde_json::json!({"version": PLANTUML_VERSION})
+    );
+    assert_eq!(job["status"], "queued");
+    assert_eq!(job["course"], "");
+    assert!(job["id"].as_str().is_some_and(|id| id.starts_with("j-")));
+    assert!(job["created"].as_str().is_some_and(|s| s.contains('T')));
+    assert!(job.get("log").is_none());
+    assert!(job.get("error").is_none());
+
+    let (status, listed, _) = request(&router, "GET", "/api/jobs", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let jobs = value(&listed);
+    assert_eq!(jobs.as_array().map(Vec::len), Some(1));
+    assert_eq!(jobs[0]["id"], job["id"]);
+}
+
+#[tokio::test]
+async fn managed_provider_installs_queue_go_shaped_jobs() {
+    let cases = [
+        (
+            "/api/tools/opencode/install",
+            "tools.opencode",
+            "Setting up free AI models (OpenCode)",
+            "opencode",
+        ),
+        (
+            "/api/tools/kilo/install",
+            "tools.kilo",
+            "Setting up free AI models (Kilo Code)",
+            "kilo",
+        ),
+    ];
+    for (path, kind, title, provider) in cases {
+        let (dir, _) = build_library();
+        let router = router(app_state(dir.path()));
+        let before = tree(dir.path());
+
+        let (status, body) = post(&router, path).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{path}: {}",
+            String::from_utf8_lossy(&body)
+        );
+        let job = value(&body);
+        assert_eq!(job["type"], kind, "{path}");
+        assert_eq!(job["title"], title, "{path}");
+        assert_eq!(job["params"], serde_json::json!({}), "{path}");
+        assert_eq!(job["provider"], provider, "{path}");
+        assert_eq!(job["status"], "queued", "{path}");
+        assert_eq!(job["course"], "", "{path}");
+        assert!(
+            job["id"].as_str().is_some_and(|id| id.starts_with("j-")),
+            "{path}"
+        );
+        assert_eq!(job_count(&router).await, 1, "{path}");
+
+        // Downloads are jobs for the unported executor; no CLI/file side effects.
+        assert_eq!(tree(dir.path()), before, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn provider_test_rejects_unknown_ids() {
+    for id in ["nope", "unknown", "claude-3"] {
+        let (dir, _) = build_library();
+        let router = router(app_state(dir.path()));
+        let uri = format!("/api/providers/{id}/test");
+        let (status, body) = post(&router, &uri).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "id: {id}");
+        assert_eq!(value(&body)["error"], format!("unknown provider {id}"));
+        assert_eq!(job_count(&router).await, 0);
+    }
+}
+
+#[tokio::test]
+async fn provider_test_known_ids_return_not_installed_shape() {
+    let (dir, _) = build_library();
+    let router = router(app_state(dir.path()));
+    let before = tree(dir.path());
+
+    for (id, name) in KNOWN_PROVIDERS {
+        let uri = format!("/api/providers/{id}/test");
+        let (status, body) = post(&router, &uri).await;
+        assert_eq!(status, StatusCode::OK, "id: {id}");
+        let result = value(&body);
+        assert_eq!(result["ok"], false, "id: {id}");
+        assert_eq!(
+            result["message"],
+            format!("{name} is not installed"),
+            "id: {id}"
+        );
+        assert!(result.get("model").is_none(), "id: {id}");
+        assert_eq!(result["seconds"], 0.0, "id: {id}");
+    }
+
+    assert_eq!(job_count(&router).await, 0);
+    assert_eq!(tree(dir.path()), before);
+}
+
+#[tokio::test]
+async fn provider_signin_returns_204_for_known_and_400_for_unknown() {
+    let (dir, _) = build_library();
+    let router = router(app_state(dir.path()));
+    let before = tree(dir.path());
+
+    for (id, _) in KNOWN_PROVIDERS {
+        let uri = format!("/api/providers/{id}/signin");
+        let (status, body) = post(&router, &uri).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "id: {id}");
+        assert!(body.is_empty(), "id: {id}");
+    }
+
+    let (status, body) = post(&router, "/api/providers/nope/signin").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(value(&body)["error"], "unknown provider nope");
+
+    assert_eq!(job_count(&router).await, 0);
+    assert_eq!(tree(dir.path()), before);
+}

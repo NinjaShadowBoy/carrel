@@ -1,7 +1,7 @@
 //! Read-only course content endpoints: materials, digests, files, glossary,
 //! resources, records and reference sheets.
 
-use super::support;
+use super::{store, support};
 use crate::{
     api::ApiError,
     app::AppState,
@@ -33,6 +33,7 @@ const SKIP_DIRS: &[&str] = &[
     "__pycache__",
 ];
 const MAX_PDFS: usize = 200;
+const MAX_SCAN_FILES: usize = 5_000;
 
 #[derive(Debug, Deserialize)]
 pub struct MaterialsQuery {
@@ -60,7 +61,7 @@ pub struct MaterialsListing {
     entries: Vec<MaterialEntry>,
 }
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Deserialize, Serialize, Default)]
 #[serde(default)]
 pub struct Seen {
     size: i64,
@@ -68,18 +69,21 @@ pub struct Seen {
     planned: bool,
 }
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Deserialize, Serialize, Default)]
 #[serde(default)]
 pub struct Rule {
     path: String,
     role: String,
     by: String,
     why: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Deserialize, Serialize, Default)]
 #[serde(default)]
 pub struct MaterialsState {
+    version: i64,
     files: BTreeMap<String, Seen>,
     rules: Vec<Rule>,
     scanned: String,
@@ -204,7 +208,7 @@ fn load_materials(course: &StdPath) -> Result<MaterialsState, ApiError> {
     Ok(support::read_json(&course.join("study").join("materials.json"))?.unwrap_or_default())
 }
 
-fn resolve<'a>(rules: &'a [Rule], rel: &str) -> (&'a str, &'a str, &'a str, &'a str) {
+fn match_rule<'a>(rules: &'a [Rule], rel: &str) -> Option<&'a Rule> {
     let mut best: Option<(i32, &'a Rule)> = None;
     for rule in rules {
         let score = if rule.path == rel {
@@ -224,16 +228,118 @@ fn resolve<'a>(rules: &'a [Rule], rel: &str) -> (&'a str, &'a str, &'a str, &'a 
             best = Some((score, rule));
         }
     }
-    if let Some((_, rule)) = best {
+    best.map(|(_, rule)| rule)
+}
+
+/// Token-boundary hint match, mirroring Go's `(^|[/_. -])hint([/_. -]|\d|$)`.
+fn has_hint(text: &str, hints: &[&str]) -> bool {
+    hints.iter().any(|hint| {
+        text.match_indices(hint).any(|(start, _)| {
+            let bytes = text.as_bytes();
+            let before = start == 0 || matches!(bytes[start - 1], b'/' | b'_' | b'.' | b' ' | b'-');
+            let end = start + hint.len();
+            let after = end == bytes.len()
+                || matches!(bytes[end], b'/' | b'_' | b'.' | b' ' | b'-' | b'0'..=b'9');
+            before && after
+        })
+    })
+}
+
+fn guess_role(rel: &str) -> &'static str {
+    const NOTES: &[&str] = &[
+        "notes",
+        "note",
+        "perso",
+        "resume",
+        "résumé",
+        "summary",
+        "fiche",
+        "revision",
+        "révision",
+        "cr",
+    ];
+    const WORK: &[&str] = &[
+        "report", "rapport", "rendu", "answers", "reponses", "my", "mon", "ma", "mes",
+    ];
+    const EXERCISE: &[&str] = &[
+        "td",
+        "tp",
+        "lab",
+        "labs",
+        "exo",
+        "exos",
+        "exercice",
+        "exercices",
+        "exercise",
+        "exercises",
+        "sujet",
+        "sujets",
+        "enonce",
+        "énoncé",
+        "annales",
+        "exam",
+        "examen",
+        "partiel",
+        "ds",
+        "devoir",
+        "homework",
+        "corrige",
+        "corrigé",
+        "correction",
+        "solution",
+        "quiz",
+        "projet",
+        "project",
+    ];
+    const COURSE: &[&str] = &[
+        "cours", "course", "courses", "lecture", "lectures", "slide", "slides", "chap", "chapitre",
+        "chapter", "poly", "amphi", "cm", "lesson", "module",
+    ];
+    let lower = rel.to_ascii_lowercase();
+    let (dir, name) = lower.rsplit_once('/').unwrap_or(("", lower.as_str()));
+    let ext = name.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
+    let doc = matches!(
+        ext,
+        "pdf" | "ppt" | "pptx" | "odp" | "key" | "docx" | "doc" | "odt" | "epub" | "djvu"
+    );
+    let text = matches!(
+        ext,
+        "md" | "txt" | "rtf" | "org" | "adoc" | "rst" | "html" | "htm" | "tex"
+    );
+    if has_hint(name, NOTES) || has_hint(dir, NOTES) {
+        return "notes";
+    }
+    if has_hint(name, WORK) || has_hint(dir, WORK) {
+        return "work";
+    }
+    if has_hint(name, EXERCISE) || name.starts_with("readme") || name.starts_with("makefile") {
+        return "exercise";
+    }
+    if has_hint(name, COURSE) {
+        return "course";
+    }
+    if doc {
+        return if has_hint(dir, EXERCISE) {
+            "exercise"
+        } else {
+            "course"
+        };
+    }
+    if text {
+        return if has_hint(dir, EXERCISE) {
+            "work"
+        } else {
+            "notes"
+        };
+    }
+    "ignore"
+}
+
+fn resolve<'a>(rules: &'a [Rule], rel: &str) -> (&'a str, &'a str, &'a str, &'a str) {
+    if let Some(rule) = match_rule(rules, rel) {
         return (&rule.role, &rule.by, &rule.why, &rule.path);
     }
-    let lower = rel.to_ascii_lowercase();
-    let role = if lower.ends_with(".pdf") || lower.ends_with(".md") {
-        "notes"
-    } else {
-        "ignore"
-    };
-    (role, "auto", "", "")
+    (guess_role(rel), "auto", "", "")
 }
 
 fn file_rows(state: &MaterialsState) -> Vec<FileRow> {
@@ -288,6 +394,103 @@ fn walk_pdfs(dir: &StdPath, rel: &str, out: &mut Vec<String>) -> Result<(), ApiE
         }
     }
     Ok(())
+}
+
+/// File discovery for the materials rescan. Only file metadata is touched:
+/// restricted courses never have their PDF bytes read here.
+fn walk_scan_files(
+    dir: &StdPath,
+    rel: &str,
+    out: &mut BTreeMap<String, u64>,
+) -> Result<(), ApiError> {
+    for entry in fs::read_dir(dir).map_err(FsError::from)? {
+        if out.len() >= MAX_SCAN_FILES {
+            break;
+        }
+        let entry = entry.map_err(FsError::from)?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name.starts_with("~$") {
+            continue;
+        }
+        let Ok(child) = fsutil::safe_join(dir, &name) else {
+            continue;
+        };
+        let child_rel = if rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel}/{name}")
+        };
+        let kind = entry.file_type().map_err(FsError::from)?;
+        if kind.is_dir() {
+            if !SKIP_DIRS.contains(&name.as_str()) {
+                walk_scan_files(&child, &child_rel, out)?;
+            }
+        } else if kind.is_file() {
+            out.insert(child_rel, entry.metadata().map_err(FsError::from)?.len());
+        }
+    }
+    Ok(())
+}
+
+/// Mirrors Go's `materials.Scan` file-discovery step: pick up newly arrived
+/// course/exercise material, refresh sizes and drop missing files under the
+/// materials lock. No PDF extraction or classification job runs offline.
+fn rescan_materials(course: &StdPath, course_id: &str) -> Result<(), ApiError> {
+    let path = fsutil::safe_join(course, "study/materials.json")?;
+    store::with_lock(&path, || {
+        let mut state: MaterialsState = support::read_json(&path)?.unwrap_or_default();
+        let first = state.scanned.is_empty();
+        let has_syllabus = support::read_json::<Value>(&course.join("study/syllabus.json"))?
+            .and_then(|doc| {
+                doc.get("modules")
+                    .and_then(Value::as_array)
+                    .filter(|m| !m.is_empty())
+                    .map(|_| ())
+            })
+            .is_some();
+        let mut found = BTreeMap::new();
+        walk_scan_files(course, "", &mut found)?;
+        let now = support::now_utc();
+        let mut added = 0usize;
+        let mut changed = 0usize;
+        for (rel, size) in &found {
+            let size = *size as i64;
+            let is_material = match match_rule(&state.rules, rel) {
+                Some(rule) => matches!(rule.role.as_str(), "course" | "exercise"),
+                None => matches!(guess_role(rel), "course" | "exercise"),
+            };
+            match state.files.get_mut(rel) {
+                Some(seen) if seen.size != size => {
+                    seen.size = size;
+                    changed += 1;
+                }
+                Some(_) => {}
+                None if is_material => {
+                    state.files.insert(
+                        rel.clone(),
+                        Seen {
+                            size,
+                            first_seen: now.clone(),
+                            planned: first && has_syllabus,
+                        },
+                    );
+                    added += 1;
+                }
+                None => {}
+            }
+        }
+        let before = state.files.len();
+        state.files.retain(|rel, _| found.contains_key(rel));
+        let removed = before - state.files.len();
+        if added + changed + removed > 0 {
+            // An unchanged scan is a no-op, so the existing `scanned` value stays put.
+            state.version = 1;
+            state.scanned = now;
+            store::write_json(&path, &state)?;
+            tracing::info!(course = %course_id, added, changed, removed, "course materials rescanned");
+        }
+        Ok(())
+    })
 }
 
 fn digest_rows(
@@ -376,6 +579,7 @@ pub async fn files(
 ) -> Result<Json<FilesOverview>, ApiError> {
     let course = support::course_dir(&state, &id)?;
     let is_restricted = restricted(&state, &id)?;
+    rescan_materials(&course, &id)?;
     let materials = load_materials(&course)?;
     let mut rows = file_rows(&materials);
     if !is_restricted {
