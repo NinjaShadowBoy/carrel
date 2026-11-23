@@ -2,6 +2,29 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Go's `sanitizeName`: keep one safe basename, at most 100 bytes long.
+pub fn sanitize_scan_name(raw: &str) -> String {
+    let normalized = raw.replace('\\', "/");
+    let base = normalized.rsplit('/').next().unwrap_or("");
+    let cleaned: String = base
+        .chars()
+        .map(|c| {
+            if c == '.' || c == '-' || c == '_' || c.is_ascii_alphanumeric() {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_start_matches('.');
+    if trimmed.len() > 100 {
+        // Every character left is ASCII, so byte slicing is safe here.
+        trimmed[trimmed.len() - 100..].to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 pub const SECRET_FIELDS: &[&str] = &[
     "key",
     "rubric",

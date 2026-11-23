@@ -29,6 +29,8 @@ const JOB_TYPES: &[&str] = &[
     "exam.grade",
     "reference.create",
     "resources.find",
+    "materials.digest",
+    "materials.classify",
 ];
 
 #[derive(Clone, Debug, Deserialize)]

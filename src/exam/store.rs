@@ -1,6 +1,6 @@
 use super::summary::{ConceptState, HistoryEntry, Progress};
 use super::types::{Attempt, Contest, ExamExport, Item, NewOpts, SubmitBody, SubmitItem};
-use crate::fsutil::FsError;
+use crate::fsutil::{self, FsError};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
@@ -33,6 +33,45 @@ impl Store {
 
     pub fn attempts_dir(&self) -> PathBuf {
         self.dir.join("attempts")
+    }
+
+    /// Persist one scan under `study/exam/scans/<aid>`, matching Go's
+    /// collision suffixes (`name.png`, `name-2.png`, ...). The caller holds no
+    /// lock: this method serializes writes for the whole scan directory.
+    pub fn save_scan(&self, aid: &str, name: &str, bytes: &[u8]) -> Result<String, FsError> {
+        if !valid_attempt_id(aid) || !fsutil::valid_name(name) {
+            return Err(FsError::Invalid("bad scan name".into()));
+        }
+        let scans_dir = self.dir.join("scans").join(aid);
+        let _guard = lock_dir(&scans_dir);
+        let mut candidate = name.to_owned();
+        let mut suffix = 2;
+        let path = loop {
+            let relative = format!("scans/{aid}/{candidate}");
+            let path = fsutil::safe_join(&self.dir, &relative)?;
+            match fs::symlink_metadata(&path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => break path,
+                Ok(_) => {}
+                Err(error) => return Err(error.into()),
+            }
+            let extension = Path::new(&candidate)
+                .extension()
+                .and_then(|part| part.to_str())
+                .unwrap_or("");
+            let stem = if extension.is_empty() {
+                candidate.clone()
+            } else {
+                candidate[..candidate.len() - extension.len() - 1].to_owned()
+            };
+            candidate = if extension.is_empty() {
+                format!("{stem}-{suffix}")
+            } else {
+                format!("{stem}-{suffix}.{extension}")
+            };
+            suffix += 1;
+        };
+        write_bytes_atomic(&path, bytes)?;
+        Ok(candidate)
     }
 
     pub fn has_bank(&self) -> bool {

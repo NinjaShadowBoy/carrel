@@ -10,12 +10,16 @@ pub mod exam_extra_routes;
 pub mod jobs;
 pub mod lessons;
 pub mod package_routes;
+pub mod remote_routes;
 pub mod static_files;
 pub mod system_routes;
 pub mod usage;
 
 #[path = "../exam/mod.rs"]
 pub mod exam_domain;
+
+#[path = "../remote.rs"]
+pub mod remote_domain;
 
 use crate::app::AppState;
 use crate::fsutil::FsError;
@@ -43,6 +47,7 @@ pub fn app(state: AppState, web_dir: PathBuf) -> Router {
     let executor: Arc<dyn jobs::JobExecutor> = Arc::new(jobs::InProcessExecutor {
         store: store.clone(),
     });
+    let remote = Arc::new(remote_domain::RemoteState::default());
     let api = Router::new()
         .route("/app", get(app::info))
         .route("/app/settings", put(app::put_settings))
@@ -78,9 +83,11 @@ pub fn app(state: AppState, web_dir: PathBuf) -> Router {
         .merge(package_routes::router())
         .merge(system_routes::router())
         .merge(authoring_routes::router())
+        .merge(remote_routes::router())
         .fallback(api_not_found)
         .layer(Extension(store))
         .layer(Extension(executor))
+        .layer(Extension(remote))
         .layer(middleware::from_fn(api_headers))
         .with_state(state);
 
@@ -209,17 +216,17 @@ pub async fn api_headers(request: Request, next: Next) -> Response {
     // raw package uploads are valid in Go and must not be rejected here.
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
-    let package_upload = matches!(
+    let upload_route = matches!(
         path.as_str(),
         "/import" | "/api/import" | "/import/inspect" | "/api/import/inspect"
-    );
+    ) || path.ends_with("/scans");
     let has_body = request
         .headers()
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v != "0");
     if has_body
-        && !package_upload
+        && !upload_route
         && matches!(
             method,
             axum::http::Method::POST | axum::http::Method::PUT | axum::http::Method::PATCH

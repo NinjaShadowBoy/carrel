@@ -18,7 +18,14 @@ mod support;
 
 use support::*;
 
+use serde_json::json;
+
 const JSON: (&str, &str) = ("Content-Type", "application/json");
+const SCAN_BOUNDARY: &str = "----carrel-scan-boundary";
+const SCAN_CT: (&str, &str) = (
+    "Content-Type",
+    "multipart/form-data; boundary=----carrel-scan-boundary",
+);
 
 async fn post_json(
     router: &axum::Router,
@@ -45,6 +52,26 @@ async fn grade_jobs_for(router: &axum::Router, aid: &str) -> Vec<serde_json::Val
         .into_iter()
         .filter(|job| job["type"] == "exam.grade" && job["params"]["attempt"] == aid)
         .collect()
+}
+
+/// Build a multipart body by hand; `(field, filename, contents)`.
+fn multipart(parts: &[(&str, Option<&str>, &str)]) -> String {
+    let mut body = String::new();
+    for (field, filename, contents) in parts {
+        body.push_str(&format!("--{SCAN_BOUNDARY}\r\n"));
+        match filename {
+            Some(name) => body.push_str(&format!(
+                "Content-Disposition: form-data; name=\"{field}\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+            )),
+            None => body.push_str(&format!(
+                "Content-Disposition: form-data; name=\"{field}\"\r\n\r\n"
+            )),
+        }
+        body.push_str(contents);
+        body.push_str("\r\n");
+    }
+    body.push_str(&format!("--{SCAN_BOUNDARY}--\r\n"));
+    body
 }
 
 async fn create_attempt(router: &axum::Router) -> String {
@@ -404,4 +431,147 @@ async fn exam_extra_rejects_unsafe_ids() {
 
     let (status, _) = get_json(&router, "/api/courses/C/exam/asset?path=C%3A%2Fsecret").await;
     assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn exam_scans_upload_persists_bytes_at_go_path() {
+    let (dir, root) = build_library();
+    let state = app_state(dir.path());
+    let router = router(state);
+    let aid = create_attempt(&router).await;
+    let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
+    let body = multipart(&[
+        ("files[]", Some("page-1.png"), "PNG-BYTES"),
+        ("files", Some("note.txt"), "NOTE-BYTES"),
+    ]);
+
+    let (status, bytes, _) = request(&router, "POST", &uri, &[SCAN_CT], &body).await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value, json!({"files": ["page-1.png", "note.txt"]}));
+
+    let scans = root
+        .join("C")
+        .join("study")
+        .join("exam")
+        .join("scans")
+        .join(&aid);
+    assert_eq!(
+        std::fs::read(scans.join("page-1.png")).unwrap(),
+        b"PNG-BYTES"
+    );
+    assert_eq!(
+        std::fs::read(scans.join("note.txt")).unwrap(),
+        b"NOTE-BYTES"
+    );
+}
+
+#[tokio::test]
+async fn exam_scans_rejects_non_multipart_content_type() {
+    let (dir, _) = build_library();
+    let state = app_state(dir.path());
+    let router = router(state);
+    let aid = create_attempt(&router).await;
+    let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
+
+    for headers in [&[JSON][..], &[][..]] {
+        let (status, bytes, _) = request(&router, "POST", &uri, headers, "{}").await;
+        assert_eq!(status, axum::http::StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert!(String::from_utf8_lossy(&bytes).contains("error"));
+    }
+}
+
+#[tokio::test]
+async fn exam_scans_rejects_unknown_course_and_attempt() {
+    let (dir, _) = build_library();
+    let state = app_state(dir.path());
+    let router = router(state);
+    let empty = multipart(&[]);
+
+    for uri in [
+        "/api/courses/UNKNOWN/exam/attempts/att-1/scans".to_owned(),
+        "/api/courses/C/exam/attempts/att-does-not-exist/scans".to_owned(),
+    ] {
+        let (status, bytes, _) = request(&router, "POST", &uri, &[SCAN_CT], &empty).await;
+        assert_eq!(
+            status,
+            axum::http::StatusCode::NOT_FOUND,
+            "{uri}: {}",
+            String::from_utf8_lossy(&bytes)
+        );
+        assert!(String::from_utf8_lossy(&bytes).contains("error"));
+    }
+}
+
+#[tokio::test]
+async fn exam_scans_rejects_traversal_filenames() {
+    let (dir, root) = build_library();
+    let state = app_state(dir.path());
+    let router = router(state);
+    let aid = create_attempt(&router).await;
+    let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
+
+    for name in ["../escape.png", "..\\escape.png", "C:/secret.png"] {
+        let body = multipart(&[("files[]", Some(name), "BAD")]);
+        let (status, bytes, _) = request(&router, "POST", &uri, &[SCAN_CT], &body).await;
+        assert_eq!(
+            status,
+            axum::http::StatusCode::BAD_REQUEST,
+            "{name}: {}",
+            String::from_utf8_lossy(&bytes)
+        );
+        assert!(
+            !root.join("C").join("escape.png").exists(),
+            "{name} escaped"
+        );
+    }
+    assert!(
+        !root
+            .join("C")
+            .join("study")
+            .join("exam")
+            .join("scans")
+            .join(&aid)
+            .join("escape.png")
+            .exists()
+    );
+}
+
+#[tokio::test]
+async fn exam_scans_response_exposes_no_exam_secrets() {
+    let (dir, _) = build_library();
+    let state = app_state(dir.path());
+    let router = router(state);
+    let aid = create_attempt(&router).await;
+    let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
+    let body = multipart(&[
+        ("key", None, "1"),
+        ("rubric", None, "[{\"pts\":20}]"),
+        ("model_answer", None, "SECRET-ANSWER"),
+        ("explanation", None, "SECRET-EXPLANATION"),
+        ("solution_diagram", None, "SECRET-DIAGRAM"),
+        ("files[]", Some("safe.png"), "OK"),
+    ]);
+
+    let (status, bytes, _) = request(&router, "POST", &uri, &[SCAN_CT], &body).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let text = String::from_utf8_lossy(&bytes);
+    assert_eq!(text.trim(), r#"{"files":["safe.png"]}"#);
+    for secret in [
+        "key",
+        "rubric",
+        "model_answer",
+        "explanation",
+        "solution_diagram",
+        "SECRET-ANSWER",
+        "SECRET-EXPLANATION",
+        "SECRET-DIAGRAM",
+    ] {
+        assert!(!text.contains(secret), "response leaked {secret}");
+    }
 }

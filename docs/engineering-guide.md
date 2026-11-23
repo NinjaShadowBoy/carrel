@@ -17,11 +17,13 @@ Layer 4 (Entry):      src/main.rs                         CLI, server boot
                             │
 Layer 3 (Transport):  src/api/{mod,app,courses,lessons,authoring_routes,
                               content_routes,exam_extra_routes,package_routes,
-                              system_routes,static_files}.rs  HTTP, headers, errors
+                              remote_routes,system_routes,static_files}.rs
+                                                            HTTP, headers, errors
                             │
 Layer 2 (Orchestration): src/app.rs                       AppState, composition
                             │
 Layer 1 (Domain):     src/library.rs                      course/lesson reads
+                      src/remote.rs                       in-memory devices/guests
                       src/model.rs                        wire types
                             │
 Layer 0 (Foundation): src/config.rs                       OS config dir reads
@@ -137,15 +139,24 @@ From the current Tokio docs:
 
 - `api_headers` enforces loopback `Host` (`127.0.0.1`, `localhost`, `[::1]`) and
   loopback `Origin` when present (else 403); phone-listener rules stay out.
+  Remote routes reuse this single router, so owner-only checks rely on the
+  absence of a device cookie rather than Go's separate loopback listener.
+- Remote devices, pairings, invites and guests live in memory
+  (`src/remote.rs`) with SHA-256-only secret storage. No `devices.json`, second
+  listener, real Tailscale CLI or forwarded-IP header yet; `daily_ai` is fixed
+  at 20. Pairing and invite codes use time+sequence hashes, not randomness;
+  tests inject deterministic codes. Tailscale setup/funnel return stable stubs.
 - `docs/api.md` requires strict JSON `Content-Type` on POST/PUT, body limits,
   `no-store` on `/api` and `nosniff`. Header middleware and Axum's `Json`
-  content check exist; `/import` and `/import/inspect` are exempted for raw zip
-  uploads. Multipart uploads, the 300 MB package limit and explicit body limits
-  elsewhere are **not ported yet**.
+  content check exist; `/import`, `/import/inspect` and paths ending in `/scans`
+  are exempted for raw zip and multipart uploads. Exam scan uploads use Axum's
+  `Multipart` extractor with a 200 MiB route limit. The 300 MB package limit,
+  Go's disk spill for large multipart fields and explicit body limits elsewhere
+  are **not ported yet**.
 - SSE (`GET /api/events`) emits the `: connected` frame and closes deterministically
   in tests. Live hub fan-out, the 20 s heartbeat and the `job`/`job.log`/`changed`
-  event shapes are **not ported yet**. Package imports therefore do not publish
-  `changed` events.
+  event shapes are **not ported yet**. Package imports and exam scan uploads
+  therefore do not publish `changed` events.
 - Content gaps: `/files` does not rescan `materials.json` first, and `/skipped`
   uses the raw syllabus rather than Go's merged list. Both need domain helpers
   outside the HTTP layer. Diagram drill uses deterministic FNV ordering instead

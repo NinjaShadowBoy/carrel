@@ -2,14 +2,14 @@
 //! Owned by the exam-completion wave; add routes here without editing api/mod.rs.
 
 use super::ApiError;
-use super::exam_domain::{ExamExport, Store};
+use super::exam_domain::{ExamExport, Store, sanitize_scan_name};
 use super::jobs::{Job, JobExecutor, JobResult, JobStore};
 use crate::app::AppState;
 use crate::fsutil::{self, FsError};
 use axum::{
     Json, Router,
     body::Body,
-    extract::{Extension, Path, Query, State},
+    extract::{DefaultBodyLimit, Extension, FromRequest, Multipart, Path, Query, Request, State},
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -18,13 +18,25 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
+/// Go caps scan uploads with `MaxBytesReader(..., 200<<20)`.
+const MAX_SCAN_BODY: usize = 200 * 1024 * 1024;
+
 pub fn router() -> Router<AppState> {
+    // Keep the raised body limit on this route only: other /api writes keep
+    // Axum's default limit.
+    let scans = Router::new()
+        .route(
+            "/courses/{id}/exam/attempts/{aid}/scans",
+            post(upload_scans),
+        )
+        .layer(DefaultBodyLimit::max(MAX_SCAN_BODY));
     Router::new()
         .route("/courses/{id}/exam/asset", get(asset))
         .route("/courses/{id}/exam/attempts/{aid}/contest", post(contest))
         .route("/courses/{id}/exam/attempts/{aid}/grade", post(grade))
         .route("/courses/{id}/exam/export", get(export))
         .route("/courses/{id}/exam/import", post(import))
+        .merge(scans)
 }
 
 fn store_for(state: &AppState, id: &str) -> Result<Store, ApiError> {
@@ -224,4 +236,93 @@ pub async fn import(
     let store = store_for(&state, &id)?;
     let added = store.import(&package).map_err(domain_error)?;
     Ok(Json(json!({ "added": added })))
+}
+
+fn unsupported_media_type() -> Response {
+    let mut response = (
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        Json(json!({ "error": "Content-Type must be multipart/form-data" })),
+    )
+        .into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    response
+}
+
+/// `multipart/form-data` upload of scan photos, as in Go's `uploadScans`.
+pub async fn upload_scans(
+    State(state): State<AppState>,
+    Path((id, aid)): Path<(String, String)>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let content_type = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    let base = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if base != "multipart/form-data" {
+        return Ok(unsupported_media_type());
+    }
+
+    let exam_store = store_for(&state, &id)?;
+    if !fsutil::valid_name(&aid) {
+        return Err(ApiError::NotFound("unknown attempt"));
+    }
+    exam_store.load_attempt(&aid).map_err(domain_error)?;
+
+    let mut multipart = Multipart::from_request(request, &state)
+        .await
+        .map_err(|error| ApiError::BadRequest(format!("bad upload: {error}")))?;
+    let mut saved = Vec::new();
+    let mut index = 0usize;
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|error| ApiError::BadRequest(format!("bad upload: {error}")))?
+    {
+        let field_name = field.name().unwrap_or("");
+        if field_name != "files[]" && field_name != "files" {
+            continue;
+        }
+        let Some(raw_name) = field.file_name().map(str::to_owned) else {
+            continue;
+        };
+        index += 1;
+        // Go's sanitizer would quietly flatten a traversal name; reject it
+        // instead so no derived path can ever point outside the scan folder.
+        if !raw_name.is_empty() && fsutil::check_rel(&raw_name).is_err() {
+            return Err(ApiError::BadRequest(
+                "bad upload: unsafe file name".to_owned(),
+            ));
+        }
+        let sanitized = sanitize_scan_name(&raw_name);
+        let name = if sanitized.is_empty() {
+            format!("scan-{index}")
+        } else {
+            sanitized
+        };
+        if !fsutil::valid_name(&name) {
+            return Err(ApiError::BadRequest(
+                "bad upload: unsafe file name".to_owned(),
+            ));
+        }
+        let bytes = field
+            .bytes()
+            .await
+            .map_err(|error| ApiError::BadRequest(format!("bad upload: {error}")))?;
+        let saved_name = exam_store
+            .save_scan(&aid, &name, &bytes)
+            .map_err(domain_error)?;
+        saved.push(saved_name);
+    }
+    tracing::info!(course = %id, attempt_id = %aid, files = saved.len(), "exam scans uploaded");
+    Ok(Json(json!({ "files": saved })).into_response())
 }
