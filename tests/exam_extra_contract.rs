@@ -195,17 +195,16 @@ async fn exam_contest_records_note_and_rejects_bad_items() {
 }
 
 #[tokio::test]
-async fn exam_grade_uses_bank_keys_and_rubric() {
+async fn exam_grade_preserves_closed_credit_when_rubric_needs_provider() {
     let (dir, _) = build_library();
     let state = app_state(dir.path());
     let router = router(state);
     let aid = create_attempt(&router).await;
 
     let grade_uri = format!("/api/courses/C/exam/attempts/{aid}/grade");
-    let (status, early_job) = post_json(&router, &grade_uri, "").await;
-    assert_eq!(status, axum::http::StatusCode::OK);
-    assert_eq!(early_job["type"], "exam.grade");
-    assert_eq!(early_job["params"]["attempt"], aid);
+    let (status, body) = post_json(&router, &grade_uri, "").await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "attempt not submitted yet");
     let (status, attempt) = get_json(&router, &format!("/api/courses/C/exam/attempts/{aid}")).await;
     assert_eq!(status, axum::http::StatusCode::OK);
     assert_eq!(attempt["status"], "in_progress");
@@ -217,10 +216,12 @@ async fn exam_grade_uses_bank_keys_and_rubric() {
     )
     .await;
 
-    let (status, job) = post_json(&router, &grade_uri, "").await;
-    assert_eq!(status, axum::http::StatusCode::OK);
-    assert_eq!(job["type"], "exam.grade");
-    assert_eq!(job["params"]["attempt"], aid);
+    let (status, body) = post_json(&router, &grade_uri, "").await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["error"],
+        "item(s) [2] need AI grading: rubric points require a provider"
+    );
     assert_eq!(
         grade_jobs_for(&router, &aid).await.len(),
         1,
@@ -229,16 +230,12 @@ async fn exam_grade_uses_bank_keys_and_rubric() {
 
     let (status, attempt) = get_json(&router, &format!("/api/courses/C/exam/attempts/{aid}")).await;
     assert_eq!(status, axum::http::StatusCode::OK);
-    assert_eq!(attempt["status"], "graded");
-    assert_eq!(attempt["score"]["pts"], 3.0);
+    assert_eq!(attempt["status"], "submitted");
+    assert_eq!(attempt["score"]["pts"], 1.0);
     assert_eq!(attempt["score"]["max"], 3.0);
-    assert_eq!(attempt["score"]["on20"], 20.0);
-    assert_eq!(attempt["score"]["pending_items"], 0);
+    assert_eq!(attempt["score"]["pending_items"], 1);
     assert_eq!(attempt["items"][0]["auto"]["pts"], 1.0);
-    assert_eq!(attempt["items"][1]["grading"]["status"], "graded");
-    assert_eq!(attempt["items"][1]["grading"]["pts"], 2.0);
-    assert_eq!(attempt["items"][1]["grading"]["grader"], "local");
-    assert_eq!(attempt["items"][1]["grading"]["points"][0]["id"], "r1");
+    assert!(attempt["items"][1]["grading"].is_null());
 }
 
 #[tokio::test]
@@ -259,18 +256,17 @@ async fn exam_grade_reports_missing_ai_key() {
         r#"{"items":[{"n":1,"answer":{"text":"free text"}}]}"#,
     )
     .await;
-    let (status, job) = post_json(
+    let (status, body) = post_json(
         &router,
         &format!("/api/courses/C/exam/attempts/{aid}/grade"),
         "",
     )
     .await;
-    assert_eq!(status, axum::http::StatusCode::OK);
-    assert_eq!(job["type"], "exam.grade");
-    assert_eq!(job["params"]["attempt"], aid);
-    assert!(
-        job.get("result").is_none(),
-        "ungradable item got a local score"
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    assert_eq!(body.as_object().map(|map| map.len()), Some(1));
+    assert_eq!(
+        body["error"].as_str(),
+        Some("item(s) [1] need AI grading: rubric points require a provider")
     );
 
     let (status, attempt) = get_json(&router, &format!("/api/courses/C/exam/attempts/{aid}")).await;
@@ -278,7 +274,10 @@ async fn exam_grade_reports_missing_ai_key() {
     assert_eq!(attempt["status"], "submitted");
     assert!(attempt["score"].is_null());
     assert!(attempt["items"][0]["grading"].is_null());
-    assert_eq!(grade_jobs_for(&router, &aid).await.len(), 1);
+    let jobs = grade_jobs_for(&router, &aid).await;
+    assert_eq!(jobs.len(), 1, "the retry job must remain");
+    assert_eq!(jobs[0]["status"], "queued");
+    assert!(jobs[0].get("result").is_none());
 }
 
 #[tokio::test]
@@ -338,7 +337,7 @@ async fn exam_import_recomputes_progress() {
     .await;
     let grade_uri = format!("/api/courses/C/exam/attempts/{aid}/grade");
     let (status, _) = post_json(&router, &grade_uri, "").await;
-    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
 
     let (status, exported) = get_json(&router, "/api/courses/C/exam/export").await;
     assert_eq!(status, axum::http::StatusCode::OK);
@@ -365,23 +364,24 @@ async fn exam_import_recomputes_progress() {
     let progress: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(progress["course"], "C");
     assert!(progress["updated"].is_string());
-    for concept in ["c1", "c2"] {
-        assert_eq!(progress["concepts"][concept]["seen"], 1, "{concept}");
-        assert_eq!(
-            progress["concepts"][concept]["history"]
-                .as_array()
-                .map(Vec::len),
-            Some(1)
-        );
-    }
+    // c1 is a pure closed item and counts once. c2 still needs provider
+    // rubric grading, so Go's ItemDone skips it during Recompute.
+    assert_eq!(progress["concepts"]["c1"]["seen"], 1);
+    assert_eq!(
+        progress["concepts"]["c1"]["history"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+    assert!(progress["concepts"]["c2"].is_null());
 }
 
 #[tokio::test]
-async fn provider_only_formats_are_not_scored_locally() {
+async fn rubric_grading_stays_provider_only() {
     let (dir, root) = build_library();
     std::fs::write(
         root.join("C").join("study").join("exam").join("bank.json"),
-        r#"{"course":"C","version":1,"topics":[],"concepts":[{"id":"c9","topic":"m1","title":"C9","sources":[],"variants":[{"id":"c9.trace","format":"code_trace","code":"x = 1","key":"x = 1","choice_points":2,"rubric":[{"id":"r1","pts":2,"point":"x"}],"model_answer":"M"}]}]}"#,
+        r#"{"course":"C","version":1,"topics":[],"concepts":[{"id":"c9","topic":"m1","title":"C9","sources":[],"variants":[{"id":"c9.trace","format":"code_trace","code":"x = 1","key":"x = 1","choice_points":2,"rubric":[{"id":"r1","pts":2,"point":"x"}],"model_answer":"SECRET"}]}]}"#,
     )
     .unwrap();
     let state = app_state(dir.path());
@@ -390,26 +390,34 @@ async fn provider_only_formats_are_not_scored_locally() {
     submit_attempt(
         &router,
         &aid,
-        r#"{"items":[{"n":1,"answer":{"choice":"x = 1","text":"x = 1"}}]}"#,
+        r#"{"items":[{"n":1,"answer":{"choice":"x = 1","text":"SECRET"}}]}"#,
     )
     .await;
 
-    let (status, job) = post_json(
+    let (status, body) = post_json(
         &router,
         &format!("/api/courses/C/exam/attempts/{aid}/grade"),
         "",
     )
     .await;
-    assert_eq!(status, axum::http::StatusCode::OK);
-    assert_eq!(job["type"], "exam.grade");
-    assert!(job.get("result").is_none());
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    assert_eq!(body.as_object().map(|map| map.len()), Some(1));
+    assert_eq!(
+        body["error"].as_str(),
+        Some("item(s) [1] need AI grading: rubric points require a provider")
+    );
+    assert!(!String::from_utf8_lossy(&serde_json::to_vec(&body).unwrap()).contains("SECRET"));
 
     let (status, attempt) = get_json(&router, &format!("/api/courses/C/exam/attempts/{aid}")).await;
     assert_eq!(status, axum::http::StatusCode::OK);
     assert_eq!(attempt["status"], "submitted");
-    assert!(attempt["score"].is_null());
-    assert!(attempt["items"][0]["auto"].is_null());
+    assert_eq!(attempt["score"]["pts"], 2.0);
+    assert_eq!(attempt["score"]["pending_items"], 1);
+    assert_eq!(attempt["items"][0]["auto"]["pts"], 2.0);
     assert!(attempt["items"][0]["grading"].is_null());
+    let jobs = grade_jobs_for(&router, &aid).await;
+    assert_eq!(jobs.len(), 1, "the retry job must remain");
+    assert_eq!(jobs[0]["status"], "queued");
 }
 
 #[tokio::test]

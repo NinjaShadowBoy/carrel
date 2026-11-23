@@ -492,7 +492,9 @@ Notes:
   until the grader answers. Items the grader failed on (invalid output, job
   failed) get `grading.status: "error"`; `POST .../grade` retries them.
 - `.../grade` and the automatic grading return the already running grade
-  job of that attempt instead of starting a second one.
+  job of that attempt instead of starting a second one. When rubric items still
+  need provider grading, `.../grade` returns 400 with `{"error": ...}` and the
+  queued job remains for retry.
 - Scans accept the multipart field `files[]` (or `files`); names are
   sanitised and de-duplicated.
 

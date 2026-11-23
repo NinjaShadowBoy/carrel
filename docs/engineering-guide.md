@@ -188,25 +188,31 @@ From the current Tokio docs:
   job already exists. Lesson imports emit
   `glossary`/`exam` events when their counts are positive; there is no
   `changed(what: "devices")` producer, and tests drive the hub manually (no live
-  timer). Use `api::app_with_events` for the default executor or
-  `api::app_with_job_parts` for the offline provider seam.
+  timer). Production shares one hub, store, runtime and remote state through
+  `api::app_with_shared_parts`; `app_with_events` and `app_with_job_parts` remain
+  queue-only/injected test constructors.
 - Content gaps: `/files` now rescans and refreshes `materials.json` for
   course/exercise files only — no PDF extraction, classification or digest
   generation — and `/skipped` validates against the merged syllabus (base plus
   on-disk lesson folders), not Go's full derived-module reader. Diagram drill
-  uses deterministic FNV ordering instead of Go's seeded shuffle and leaves
-  provider-driven grading to the unported AI execution path. Icon generation
-  and text polish enqueue jobs rather than returning synchronous AI results, and
-  digest generation does not reuse Go's active per-file job.
+  uses deterministic FNV ordering instead of Go's seeded shuffle. Closed formats
+  (including `code_trace` and `parsons`) grade offline with Go's rules; rubric
+  points stay provider-only and `/grade` returns 400 with a retry job when they
+  are pending. Icon generation and text polish enqueue jobs rather than
+  returning synchronous AI results, and digest generation does not reuse Go's
+  active per-file job.
 - Tool installs enqueue jobs but download nothing; provider tests always report
   "not installed" and signin does no terminal handoff. There is no
   `POST /tools` or `GET /tools/status` in Go — only the three install routes.
-  `JobRuntime` (`src/jobexec.rs`) is an offline seam: five placeholder-free
-  prompts, inline execution inside `enqueue`, a `ProviderCli` trait with no
-  process spawning, restricted-course refusal, 2000 log entries and 64 KiB
-  output caps. Only `app_with_job_parts` injects it; the default `app()` keeps
-  queue-only execution. Async scheduling, cancellation, provider CLIs, study
-  file writes and `changed` events from jobs are unported.
+  `JobRuntime` (`src/jobexec.rs`) now runs in production `serve`: `main` builds
+  one `JobStore`, `EventHub`, `RemoteState` and an `OfflineProvider`-backed
+  runtime, shared through `app_with_shared_parts`. The provider returns a fixed
+  summary, one info log and zero usage without spawning a process, and a
+  panicking provider leaves the job `failed` with `job panicked`. Five
+  placeholder-free prompts, inline execution, restricted-course refusal, 2000
+  log entries and 64 KiB output caps remain. The default `app()` and test
+  constructors stay queue-only. Real provider CLIs, async scheduling, study
+  writes and `changed` events from jobs remain unported.
 - Visual/digest domain (`src/visual.rs`, `src/visual/`, `src/digest.rs`) ports
   `.fig.json` envelopes, semantic SVG helpers, crop SVG from an existing PNG,
   Tier B validation, engine guides, `AnalyzeSVG` heuristics and read-only

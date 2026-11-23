@@ -1,0 +1,281 @@
+// Production wiring: one shared store/hub/remote/runtime, offline provider only.
+#![allow(dead_code)]
+
+#[path = "../src/api/mod.rs"]
+mod api;
+#[path = "../src/app.rs"]
+mod app;
+#[path = "../src/config.rs"]
+mod config;
+#[path = "../src/fsutil.rs"]
+mod fsutil;
+#[path = "../src/library.rs"]
+mod library;
+#[path = "../src/model.rs"]
+mod model;
+
+mod support;
+
+use api::event_hub::EventHub;
+use api::jobexec_domain::{
+    JobRuntime, OFFLINE_SUMMARY, OfflineProvider, ProviderCli, ProviderReply, ProviderRequest,
+};
+use api::jobs::{JobExecutor, JobStore};
+use app::AppState;
+use axum::{Router, http::StatusCode};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use support::{app_state, build_library, request};
+use tokio::sync::broadcast::Receiver;
+
+const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
+
+fn value(body: &[u8]) -> Value {
+    serde_json::from_slice(body).unwrap()
+}
+
+fn web_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("_carrel")
+        .join("web")
+        .join("dist")
+}
+
+/// Same composition as `main`'s Serve arm, with an injected provider seam.
+fn production_router(
+    state: AppState,
+    provider: Arc<dyn ProviderCli>,
+) -> (Router, Arc<EventHub>, JobStore) {
+    let events = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let executor: Arc<dyn JobExecutor> = Arc::new(JobRuntime::new(
+        state.clone(),
+        store.clone(),
+        events.clone(),
+        provider,
+    ));
+    let remote = Arc::new(api::remote_domain::RemoteState::default());
+    let router = api::app_with_shared_parts(
+        state,
+        web_dir(),
+        events.clone(),
+        store.clone(),
+        executor,
+        remote,
+    );
+    (router, events, store)
+}
+
+/// Every file and its bytes: catches creations, deletions and edits alike.
+fn snapshot(root: &Path) -> Vec<(String, Vec<u8>)> {
+    fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let rel = path
+                .strip_prefix(base)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if path.is_dir() {
+                walk(base, &path, out);
+            } else {
+                out.push((rel, std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out
+}
+
+fn events(rx: &mut Receiver<String>) -> Vec<Value> {
+    let mut out = Vec::new();
+    while let Ok(raw) = rx.try_recv() {
+        out.push(value(raw.as_bytes()));
+    }
+    out
+}
+
+/// Collapse repeated terminal frames: ordering is the contract, count is not.
+fn job_statuses(emitted: &[Value]) -> Vec<String> {
+    let mut statuses: Vec<String> = emitted
+        .iter()
+        .filter(|event| event["type"] == "job")
+        .map(|event| event["job"]["status"].as_str().unwrap_or("").to_owned())
+        .collect();
+    statuses.dedup();
+    statuses
+}
+
+fn assert_rfc3339(label: &str, text: &str) {
+    let date_time = text
+        .strip_suffix('Z')
+        .unwrap_or_else(|| panic!("{label} is not UTC: {text}"));
+    let (date, time) = date_time
+        .split_once('T')
+        .unwrap_or_else(|| panic!("{label} has no T: {text}"));
+    assert_eq!(date.len(), 10, "{label}: {text}");
+    assert_eq!(time.len(), 8, "{label}: {text}");
+    assert!(
+        date.as_bytes()[4] == b'-' && date.as_bytes()[7] == b'-',
+        "{label}: {text}"
+    );
+    assert!(
+        time.as_bytes()[2] == b':' && time.as_bytes()[5] == b':',
+        "{label}: {text}"
+    );
+    assert!(
+        date.bytes()
+            .enumerate()
+            .all(|(i, byte)| i == 4 || i == 7 || byte.is_ascii_digit()),
+        "{label}: {text}"
+    );
+    assert!(
+        time.bytes()
+            .enumerate()
+            .all(|(i, byte)| i == 2 || i == 5 || byte.is_ascii_digit()),
+        "{label}: {text}"
+    );
+}
+
+#[tokio::test]
+async fn production_bank_build_completes_offline_without_library_writes() {
+    let (dir, _) = build_library();
+    let state = app_state(dir.path());
+    let before = snapshot(dir.path());
+    let (router, hub, store) = production_router(state, Arc::new(OfflineProvider));
+    let mut rx = hub.subscribe();
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        "/api/jobs",
+        JSON,
+        r#"{"type":"bank.build","course":"C","params":{}}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let job = value(&body);
+    assert_eq!(job["type"], "bank.build");
+    assert_eq!(job["status"], "done");
+    assert_eq!(job["result"]["summary"], OFFLINE_SUMMARY);
+    assert_eq!(job["result"]["changed"], serde_json::json!([]));
+    assert_eq!(job["usage"]["input_tokens"], 0);
+    assert_eq!(job["usage"]["output_tokens"], 0);
+    assert_eq!(
+        job["usage"].as_object().map(|usage| usage.len()),
+        Some(2),
+        "offline provider must not report optional usage"
+    );
+    assert_rfc3339("created", job["created"].as_str().unwrap());
+    assert_rfc3339("started", job["started"].as_str().unwrap());
+    assert_rfc3339("finished", job["finished"].as_str().unwrap());
+
+    let log = job["log"].as_array().unwrap();
+    assert_eq!(log.len(), 1, "exactly one info log");
+    assert_eq!(log[0]["kind"], "info");
+    assert_eq!(log[0]["text"], OFFLINE_SUMMARY);
+    assert_rfc3339("log time", log[0]["t"].as_str().unwrap());
+
+    let id = job["id"].as_str().unwrap();
+    let stored = store.get(id).unwrap();
+    assert_eq!(stored.status, "done");
+    assert_eq!(stored.usage.as_ref().unwrap().input_tokens, 0);
+
+    let emitted = events(&mut rx);
+    assert_eq!(job_statuses(&emitted), vec!["queued", "running", "done"]);
+    let logs: Vec<&Value> = emitted.iter().filter(|e| e["type"] == "job.log").collect();
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0]["entry"]["kind"], "info");
+    assert_eq!(logs[0]["entry"]["text"], OFFLINE_SUMMARY);
+
+    assert_eq!(snapshot(dir.path()), before, "library must stay untouched");
+}
+
+#[tokio::test]
+async fn production_tool_install_fails_with_error_log_and_no_writes() {
+    let (dir, _) = build_library();
+    let state = app_state(dir.path());
+    let before = snapshot(dir.path());
+    let (router, hub, store) = production_router(state, Arc::new(OfflineProvider));
+    let mut rx = hub.subscribe();
+
+    let (status, body, _) =
+        request(&router, "POST", "/api/tools/plantuml/install", JSON, "{}").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let job = value(&body);
+    let expected = "unsupported job type \"tools.plantuml\"";
+    assert_eq!(job["type"], "tools.plantuml");
+    assert_eq!(job["status"], "failed");
+    assert_eq!(job["error"], expected);
+    assert!(job["result"].is_null());
+    assert_rfc3339("finished", job["finished"].as_str().unwrap());
+    let log = job["log"].as_array().unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0]["kind"], "error");
+    assert_eq!(log[0]["text"], expected);
+
+    let id = job["id"].as_str().unwrap();
+    assert_eq!(store.get(id).unwrap().status, "failed");
+
+    let emitted = events(&mut rx);
+    assert_eq!(job_statuses(&emitted), vec!["queued", "running", "failed"]);
+    let error_log = emitted
+        .iter()
+        .find(|event| event["type"] == "job.log" && event["entry"]["kind"] == "error")
+        .unwrap();
+    assert_eq!(error_log["entry"]["text"], expected);
+
+    assert_eq!(snapshot(dir.path()), before, "library must stay untouched");
+}
+
+struct PanicProvider;
+
+impl ProviderCli for PanicProvider {
+    fn run(&self, _request: ProviderRequest) -> Result<ProviderReply, String> {
+        panic!("provider exploded")
+    }
+}
+
+#[tokio::test]
+async fn panicking_provider_fails_job_instead_of_leaving_it_running() {
+    let (dir, _) = build_library();
+    let state = app_state(dir.path());
+    let (router, hub, store) = production_router(state, Arc::new(PanicProvider));
+    let mut rx = hub.subscribe();
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        "/api/jobs",
+        JSON,
+        r#"{"type":"bank.build","course":"C","params":{}}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let job = value(&body);
+    assert_eq!(job["status"], "failed");
+    assert_eq!(job["error"], "job panicked");
+    assert_rfc3339("finished", job["finished"].as_str().unwrap());
+
+    let id = job["id"].as_str().unwrap();
+    let stored = store.get(id).unwrap();
+    assert_eq!(stored.status, "failed");
+    assert_eq!(stored.error.as_deref(), Some("job panicked"));
+
+    let emitted = events(&mut rx);
+    assert_eq!(job_statuses(&emitted), vec!["queued", "running", "failed"]);
+    assert!(
+        emitted.iter().any(|event| {
+            event["type"] == "job.log" && event["entry"]["text"] == "job panicked"
+        })
+    );
+}

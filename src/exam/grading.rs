@@ -1,13 +1,10 @@
-//! Deterministic offline grading for submitted attempts. No provider CLI is
-//! available in this port, so only answers the bank can verify exactly are
-//! graded locally; anything else returns an error naming the missing key.
+//! Deterministic offline grading for submitted attempts. Closed formats are
+//! scored locally; rubric/open parts stay pending for a provider.
 
-use super::types::{Attempt, Auto, GradePoint, Grading, Item, Score};
+use super::types::{Attempt, Auto, Item, Score};
 use crate::fsutil::FsError;
 use serde_json::Value;
 
-// Kept for item_done so these formats stay pending; they are never scored
-// locally (see PROVIDER_ONLY) because their answers need line-level matching.
 const CLOSED: &[&str] = &[
     "mcq",
     "multi",
@@ -20,31 +17,65 @@ const CLOSED: &[&str] = &[
     "parsons",
 ];
 
-const PROVIDER_ONLY: &[&str] = &["code_trace", "parsons"];
-
 fn round(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
 
-fn text_value(value: &Value) -> Option<String> {
-    match value {
-        Value::String(s) => Some(s.clone()),
-        Value::Object(map) => map
-            .get("en")
-            .or_else(|| map.get("fr"))
-            .or_else(|| map.values().next())
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        _ => None,
+/// Go's `normTrace`: newlines first, then the bank's `match` mode.
+fn norm_trace(value: &str, mode: &str) -> String {
+    let value = value.replace("\r\n", "\n").replace('\r', "\n");
+    match mode {
+        "exact" => value,
+        "collapsed" => value.split_whitespace().collect::<Vec<_>>().join(" "),
+        "case_insensitive" => value
+            .split('\n')
+            .map(|line| line.trim_end_matches([' ', '\t']).to_lowercase())
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim()
+            .to_owned(),
+        // "", "trimmed"
+        _ => value
+            .split('\n')
+            .map(|line| line.trim_end_matches([' ', '\t']))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim()
+            .to_owned(),
     }
 }
 
-fn norm(value: &str) -> String {
-    value
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+#[derive(Clone, Copy)]
+struct ParsonsLine {
+    line: i64,
+    indent: i64,
+    keyed: bool,
+}
+
+/// Go's `parsonsAnswer`: numbers are flat lines; objects may carry indentation.
+fn parsons_answer(value: &Value) -> Vec<ParsonsLine> {
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            if let Some(line) = item.as_f64() {
+                return Some(ParsonsLine {
+                    line: line as i64,
+                    indent: 0,
+                    keyed: false,
+                });
+            }
+            let line = item.get("line")?.as_f64()? as i64;
+            let indent = item.get("indent").and_then(Value::as_f64);
+            Some(ParsonsLine {
+                line,
+                indent: indent.unwrap_or(0.0) as i64,
+                keyed: indent.is_some(),
+            })
+        })
+        .collect()
 }
 
 fn equal(a: &Value, b: &Value) -> bool {
@@ -148,8 +179,46 @@ fn auto_points(item: &Item, format: &str, key: &Value, choice_points: f64) -> f6
                 _ => 0.0,
             }
         }
-        // code_trace and parsons are rejected before this point; scoring them
-        // by JSON equality would award wrong points for line-level answers.
+        "code_trace" => {
+            let mode = item.q.get("match").and_then(Value::as_str).unwrap_or("");
+            let answer = choice
+                .as_str()
+                .filter(|text| !text.is_empty())
+                .or_else(|| item.answer.get("text").and_then(Value::as_str))
+                .unwrap_or("");
+            let got = norm_trace(answer, mode);
+            match key {
+                Value::String(expected) if got == norm_trace(expected, mode) => choice_points,
+                Value::Array(_) => {
+                    let matches = key.as_array().is_some_and(|keys| {
+                        keys.iter()
+                            .filter_map(Value::as_str)
+                            .any(|expected| got == norm_trace(expected, mode))
+                    });
+                    if matches { choice_points } else { 0.0 }
+                }
+                _ => 0.0,
+            }
+        }
+        "parsons" => {
+            let keys = parsons_answer(key);
+            let chosen = parsons_answer(choice);
+            if keys.is_empty() {
+                0.0
+            } else {
+                let ok = keys
+                    .iter()
+                    .zip(chosen.iter())
+                    .filter(|(expected, actual)| {
+                        expected.line == actual.line
+                            && (!expected.keyed
+                                || (actual.keyed && expected.indent == actual.indent))
+                    })
+                    .count() as i64;
+                let extra = (chosen.len() as i64 - keys.len() as i64).max(0);
+                choice_points * (ok - extra).max(0) as f64 / keys.len() as f64
+            }
+        }
         _ => 0.0,
     };
     round(value)
@@ -230,110 +299,70 @@ pub fn finalize(attempt: &mut Attempt) {
 }
 
 /// Grade every locally verifiable item and finalize the attempt.
-/// Returns the number of items graded; errors when an item needs a provider.
-pub fn grade_locally(attempt: &mut Attempt, now: &str) -> Result<i64, FsError> {
+/// Returns the number of items graded; rubric/open items stay pending for a
+/// provider and are reported by item number.
+pub fn grade_locally(attempt: &mut Attempt, _now: &str) -> Result<i64, FsError> {
     let mut graded = 0;
+    let mut pending_rubric = Vec::new();
+    let mut missing = None;
     for item in &mut attempt.items {
         if !needs_grade(item) {
             continue;
         }
         let format = item.q.get("format").and_then(Value::as_str).unwrap_or("");
-        if PROVIDER_ONLY.contains(&format) {
-            return Err(FsError::Invalid(format!(
-                "item {} needs AI grading: {format} requires provider matching",
-                item.n
-            )));
-        }
         let key = item.q.get("key").filter(|v| !v.is_null());
         let choice_points = item
             .q
             .get("choice_points")
             .and_then(Value::as_f64)
             .unwrap_or(0.0);
-        let rubric = item
-            .q
-            .get("rubric")
-            .and_then(Value::as_array)
-            .filter(|r| !r.is_empty());
-        let model_answer = item.q.get("model_answer").and_then(text_value);
-        let mut graded_item = false;
+        let rubric_graded =
+            has_rubric(item) && item.grading.as_ref().is_some_and(|g| g.status == "graded");
+        let rubric_pending = has_rubric(item) && !rubric_graded;
+        let closed = CLOSED.contains(&format) && key.is_some() && choice_points != 0.0;
 
-        if CLOSED.contains(&format) && key.is_some() && choice_points != 0.0 {
+        if closed {
             item.auto = Some(Auto {
                 pts: auto_points(item, format, key.unwrap_or(&Value::Null), choice_points),
                 max: choice_points,
             });
-            graded_item = true;
         }
-
-        if let Some(points) = rubric {
-            let Some(expected) = model_answer else {
-                return Err(FsError::Invalid(format!(
-                    "item {} needs AI grading: the bank has no model_answer",
-                    item.n
-                )));
-            };
-            let answer_text = item.answer.get("text").and_then(Value::as_str);
-            let matched = answer_text.is_some_and(|text| norm(text) == norm(&expected));
-            let mut awarded = Vec::new();
-            let mut pts = 0.0;
-            let mut max = 0.0;
-            for point in points {
-                let id = point
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                let weight = point.get("pts").and_then(Value::as_f64).unwrap_or(0.0);
-                let award = if matched { 1.0 } else { 0.0 };
-                max += weight;
-                pts += award * weight;
-                awarded.push(GradePoint {
-                    id,
-                    award,
-                    evidence: if matched {
-                        "exact answer match"
-                    } else {
-                        "no exact answer match"
-                    }
-                    .to_owned(),
-                    comment: "local grading".to_owned(),
-                });
-            }
-            item.grading = Some(Grading {
-                status: "graded".to_owned(),
-                pts: Some(round(pts)),
-                max: Some(round(max)),
-                points: Some(awarded),
-                feedback: Some(
-                    if matched {
-                        "Exact match with the bank answer"
-                    } else {
-                        "No exact match with the bank answer"
-                    }
-                    .to_owned(),
-                ),
-                grader: Some("local".to_owned()),
-                graded_at: Some(now.to_owned()),
-                error: None,
-            });
-            graded_item = true;
+        if rubric_pending {
+            pending_rubric.push(item.n);
         }
-
-        if !graded_item {
-            return Err(FsError::Invalid(format!(
-                "item {} needs AI grading: the bank has no key or rubric",
-                item.n
-            )));
+        if !closed && !rubric_graded && !rubric_pending {
+            missing = Some(item.n);
+            break;
         }
-        if let Some(contest) = item.contest.as_mut()
+        if !rubric_pending
+            && let Some(contest) = item.contest.as_mut()
             && contest.resolution.is_empty()
         {
             contest.resolution = "reviewed".to_owned();
         }
-        graded += 1;
+        if closed || rubric_graded {
+            graded += 1;
+        }
     }
-    finalize(attempt);
+    // Persist any closed credit earned before the provider error.
+    if graded > 0 || (missing.is_none() && pending_rubric.is_empty()) {
+        finalize(attempt);
+    }
+    if let Some(n) = missing {
+        return Err(FsError::Invalid(format!(
+            "item {n} needs AI grading: the bank has no key or rubric"
+        )));
+    }
+    if !pending_rubric.is_empty() {
+        let items = pending_rubric
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        return Err(FsError::Invalid(format!(
+            "item(s) [{items}] need AI grading: rubric points require a provider"
+        )));
+    }
     Ok(graded)
 }
 
@@ -343,7 +372,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn code_trace_and_parsons_are_left_to_the_provider() {
+    fn code_trace_and_parsons_are_graded_offline() {
         for (format, key, answer) in [
             ("code_trace", json!("x = 1"), json!({"choice": "x = 1"})),
             ("parsons", json!([0, 2, 1]), json!({"choice": [0, 2, 1]})),
@@ -359,14 +388,10 @@ mod tests {
                 }],
                 ..Attempt::default()
             };
-            let error = grade_locally(&mut attempt, "now").unwrap_err();
-            assert!(error.to_string().contains("AI grading"), "{error}");
-            assert!(
-                attempt.items[0].auto.is_none(),
-                "{format} got a local score"
-            );
-            assert!(!item_done(&attempt.items[0]));
-            assert!(attempt.score.is_none());
+            assert_eq!(grade_locally(&mut attempt, "now").unwrap(), 1);
+            assert_eq!(attempt.items[0].auto.as_ref().map(|a| a.pts), Some(2.0));
+            assert!(item_done(&attempt.items[0]));
+            assert_eq!(attempt.score.as_ref().map(|s| s.pts), Some(2.0));
         }
     }
 

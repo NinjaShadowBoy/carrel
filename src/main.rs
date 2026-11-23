@@ -111,7 +111,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             let events = Arc::new(api::event_hub::EventHub::default());
             events.clone().spawn_heartbeat(Duration::from_secs(20));
-            let router: Router = api::app_with_shared(state, web, events, remote.clone());
+            let store = api::jobs::JobStore::default();
+            let provider: Arc<dyn api::jobexec_domain::ProviderCli> =
+                Arc::new(api::jobexec_domain::OfflineProvider);
+            let executor: Arc<dyn api::jobs::JobExecutor> =
+                Arc::new(api::jobexec_domain::JobRuntime::new(
+                    state.clone(),
+                    store.clone(),
+                    events.clone(),
+                    provider,
+                ));
+            let router: Router =
+                api::app_with_shared_parts(state, web, events, store, executor, remote.clone());
             let hosts = api::listener::LanHosts::new(remote.runtime().hosts);
             let owner_hosts = hosts.clone();
             let owner_remote = remote.clone();

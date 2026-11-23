@@ -52,8 +52,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-// The binary uses `app_with_events` so its heartbeat shares the hub; this is
-// the default router for tests and embedders.
+// Default queue-only router for tests and embedders; the binary shares its hub,
+// store, runtime and remote state through `app_with_shared_parts`.
 #[allow(dead_code)]
 pub fn app(state: AppState, web_dir: PathBuf) -> Router {
     app_with_events(state, web_dir, Arc::new(event_hub::EventHub::default()))
@@ -73,6 +73,7 @@ pub fn app_with_events(
 
 // The phone listener gate and the routes must share one RemoteState so pairing
 // and cookie checks see the same devices.
+#[allow(dead_code)] // queue-only convenience constructor; main builds shared parts directly
 pub fn app_with_shared(
     state: AppState,
     web_dir: PathBuf,
@@ -86,8 +87,8 @@ pub fn app_with_shared(
     app_with_shared_parts(state, web_dir, events, store, executor, remote)
 }
 
-// shortcut: provider runtime is injected only by tests; production uses the
-// queue-only executor. Wire it in main once real provider CLIs exist.
+// Queue-only constructor for tests that inject a runtime seam without sharing
+// RemoteState; production uses the offline runtime via `app_with_shared_parts`.
 pub fn app_with_job_parts(
     state: AppState,
     web_dir: PathBuf,
@@ -105,7 +106,7 @@ pub fn app_with_job_parts(
     )
 }
 
-fn app_with_shared_parts(
+pub fn app_with_shared_parts(
     state: AppState,
     web_dir: PathBuf,
     events: Arc<event_hub::EventHub>,

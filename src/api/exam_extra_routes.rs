@@ -206,17 +206,14 @@ pub async fn grade(
     Path((id, aid)): Path<(String, String)>,
 ) -> Result<Json<Job>, ApiError> {
     let exam_store = store_for(&state, &id)?;
+    // Enqueue first: the job stays queued for retry when rubric items still
+    // need a provider and this request returns 400.
     let mut job = enqueue_grade_job(&jobs, &executor, &id, &aid).await;
-    // Local grading is best-effort: the job exists even if an item needs a
-    // provider or is not submittable, matching Go's GradeAttempt contract.
-    if let Ok((_attempt, graded)) = exam_store.grade_locally(&aid) {
-        job.result = Some(JobResult {
-            summary: format!("graded {graded} item(s) locally"),
-            changed: Vec::new(),
-        });
-    } else {
-        tracing::warn!(course = %id, attempt_id = %aid, "local grading incomplete; grade job queued");
-    }
+    let (_attempt, graded) = exam_store.grade_locally(&aid).map_err(domain_error)?;
+    job.result = Some(JobResult {
+        summary: format!("graded {graded} item(s) locally"),
+        changed: Vec::new(),
+    });
     Ok(Json(job))
 }
 

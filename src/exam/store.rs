@@ -403,9 +403,10 @@ impl Store {
         if a.status == "in_progress" {
             return Err(FsError::Invalid("attempt not submitted yet".into()));
         }
-        let graded = super::grading::grade_locally(&mut a, &now_iso())?;
+        let graded = super::grading::grade_locally(&mut a, &now_iso());
+        // A provider error must not discard closed credit already earned.
         self.save_attempt_locked(&a)?;
-        Ok((a, graded))
+        Ok((a, graded?))
     }
 
     pub fn export(&self) -> Result<ExamExport, FsError> {

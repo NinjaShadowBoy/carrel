@@ -1,6 +1,6 @@
 //! Provider-backed job execution for the five supported job kinds.
 //! Jobs run inline in `enqueue` so offline tests need no background task.
-// The binary only wires this module for the next wave; the contract tests use it.
+// Included by #[path] in contract tests where most helpers stay unused.
 #![allow(dead_code)]
 
 use crate::api::event_hub::EventHub;
@@ -59,9 +59,29 @@ pub struct ProviderReply {
     pub usage: JobUsage,
 }
 
-/// Seam for a future provider CLI adapter. No process is spawned here.
+/// Seam for a provider CLI adapter. No process is spawned here.
 pub trait ProviderCli: Send + Sync {
     fn run(&self, request: ProviderRequest) -> Result<ProviderReply, String>;
+}
+
+/// Fixed summary returned by the production runtime; no CLI is ever invoked.
+pub const OFFLINE_SUMMARY: &str = "Offline job completed; no provider CLI was run.";
+
+/// Deterministic provider for production `serve`: one info log, zero usage.
+pub struct OfflineProvider;
+
+impl ProviderCli for OfflineProvider {
+    fn run(&self, _request: ProviderRequest) -> Result<ProviderReply, String> {
+        Ok(ProviderReply {
+            text: OFFLINE_SUMMARY.to_owned(),
+            structured: None,
+            logs: vec![ProviderLog {
+                kind: "info".to_owned(),
+                text: OFFLINE_SUMMARY.to_owned(),
+            }],
+            usage: JobUsage::default(),
+        })
+    }
 }
 
 pub struct JobRuntime {
@@ -173,7 +193,13 @@ impl JobExecutor for JobRuntime {
         self.save(&job);
         self.publish_job(&job);
 
-        if let Err(error) = self.run(&mut job) {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run(&mut job)));
+        let failure = match outcome {
+            Ok(Ok(())) => None,
+            Ok(Err(error)) => Some(error),
+            Err(_) => Some("job panicked".to_owned()),
+        };
+        if let Some(error) = failure {
             job.status = "failed".to_owned();
             job.error = Some(error.clone());
             self.push_log(&mut job, "error", &error);
@@ -184,6 +210,7 @@ impl JobExecutor for JobRuntime {
         }
         job.finished = Some(now_iso());
         self.save(&job);
+        // shortcut: terminal job SSE frame is emitted twice (runtime + jobs::create), consolidate when the frame-count contract changes.
         self.publish_job(&job);
         job
     }
