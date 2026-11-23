@@ -64,7 +64,9 @@ async fn report(
     Extension(store): Extension<JobStore>,
     Extension(ring): Extension<Arc<DebugLogRing>>,
 ) -> Json<Report> {
-    let jobs = super::jobs::list(Extension(store)).await.0;
+    // shortcut: reads the 100-job store snapshot directly; upgrade when report
+    // must see jobs past the cap (Go's Report fetches one job by id instead).
+    let jobs = store.list();
     Json(system::build_report(
         &state,
         query.job.as_deref().unwrap_or(""),

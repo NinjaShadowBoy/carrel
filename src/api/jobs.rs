@@ -1,12 +1,14 @@
 //! Job queue routes. This slice queues jobs in-process; no provider CLI runs.
 
 use crate::api::event_hub::EventHub;
+use crate::api::remote_domain::RemoteState;
 use crate::app::AppState;
 use crate::fsutil::valid_name;
 use axum::{
     Json,
     extract::rejection::JsonRejection,
-    extract::{Path, State},
+    extract::{Path, Query, State},
+    http::HeaderMap,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -18,6 +20,7 @@ use std::sync::{
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::ApiError;
+use super::lessons::learner_from_request;
 
 const JOB_TYPES: &[&str] = &[
     "course.plan",
@@ -191,7 +194,7 @@ impl JobStore {
         jobs.insert(0, job);
     }
 
-    fn list(&self) -> Vec<Job> {
+    pub(crate) fn list(&self) -> Vec<Job> {
         self.jobs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -370,10 +373,30 @@ fn validate(request: &JobRequest) -> Result<(), ApiError> {
     Ok(())
 }
 
+#[derive(Clone, Debug, Deserialize, Default)]
+pub struct JobsQuery {
+    #[serde(default)]
+    course: String,
+}
+
 pub async fn list(
     axum::extract::Extension(store): axum::extract::Extension<JobStore>,
+    axum::extract::Extension(remote): axum::extract::Extension<Arc<RemoteState>>,
+    headers: HeaderMap,
+    Query(query): Query<JobsQuery>,
 ) -> Json<Vec<Job>> {
-    Json(store.list())
+    let mut jobs = store.list();
+    if !query.course.is_empty() {
+        jobs.retain(|job| job.course == query.course);
+    }
+    let learner = learner_from_request(&headers, &remote);
+    if !learner.is_empty() {
+        // Guests (Go's `callerOf(r).learner()`) see only their own tasks.
+        jobs.retain(|job| {
+            job.params.get("learner").and_then(Value::as_str) == Some(learner.as_str())
+        });
+    }
+    Json(jobs)
 }
 
 pub async fn create(
@@ -428,13 +451,24 @@ pub async fn create(
 
 pub async fn get(
     axum::extract::Extension(store): axum::extract::Extension<JobStore>,
+    axum::extract::Extension(remote): axum::extract::Extension<Arc<RemoteState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Job>, ApiError> {
     if !valid_name(&id) {
         return Err(ApiError::NotFound("unknown job"));
     }
     let mut job = store.get(&id).ok_or(ApiError::NotFound("unknown job"))?;
-    job.log = Some(Vec::new());
+    let learner = learner_from_request(&headers, &remote);
+    if !learner.is_empty()
+        && job.params.get("learner").and_then(Value::as_str) != Some(learner.as_str())
+    {
+        return Err(ApiError::NotFound("unknown job"));
+    }
+    // Go's `Get` uses withLog=true: keep recorded entries, omit an empty log.
+    if job.log.as_ref().is_some_and(Vec::is_empty) {
+        job.log = None;
+    }
     Ok(Json(job))
 }
 
@@ -446,7 +480,7 @@ pub async fn cancel(
     if !valid_name(&id) {
         return Err(ApiError::NotFound("unknown job"));
     }
-    let job = store
+    let mut job = store
         .update(&id, |job| {
             if matches!(job.status.as_str(), "queued" | "running") {
                 job.status = "cancelled".to_owned();
@@ -455,9 +489,11 @@ pub async fn cancel(
                     job.error = Some("cancelled".to_owned());
                 }
             }
-            job.log = Some(Vec::new());
         })
         .ok_or(ApiError::NotFound("unknown job"))?;
+    // Go's Cancel returns and publishes a withLog=false snapshot: omit the log
+    // here without erasing the entries stored on the job.
+    job.log = None;
     hub.publish(json!({ "type": "job", "job": job }));
     Ok(Json(job))
 }

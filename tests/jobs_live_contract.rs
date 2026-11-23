@@ -179,6 +179,17 @@ async fn scripted_reply_finishes_job_with_result_usage_and_events() {
     assert_eq!(response["usage"]["output_tokens"], 7);
     let id = response["id"].as_str().unwrap();
 
+    // GET detail must carry the recorded log (Go's Get uses withLog=true).
+    let (status, body, _) = request(&router, "GET", &format!("/api/jobs/{id}"), &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let detail = value(&body);
+    let log = detail["log"].as_array().expect("detail carries the log");
+    assert_eq!(log.len(), 2, "expected the recorded entries, got {log:?}");
+    assert_eq!(log[0]["kind"], "info");
+    assert_eq!(log[0]["text"], "reading course files");
+    assert_eq!(log[1]["kind"], "text");
+    assert_eq!(log[1]["text"], "drafted 3 questions");
+
     let stored = store.get(id).unwrap();
     assert_eq!(stored.status, "done");
     assert!(stored.started.is_some());

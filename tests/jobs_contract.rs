@@ -18,6 +18,7 @@ mod support;
 
 use crate::app::AppState;
 use api::event_hub::EventHub;
+use api::jobs::{InProcessExecutor, Job, JobStore};
 use axum::{
     Router,
     body::{Body, BodyDataStream},
@@ -42,6 +43,47 @@ fn router_with_events(state: AppState, hub: Arc<EventHub>) -> Router {
         .join("web")
         .join("dist");
     api::app_with_events(state, web_dir, hub)
+}
+
+fn router_with_store(state: AppState, store: JobStore) -> Router {
+    let web_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("_carrel")
+        .join("web")
+        .join("dist");
+    api::app_with_job_parts(
+        state,
+        web_dir,
+        Arc::new(EventHub::default()),
+        store.clone(),
+        Arc::new(InProcessExecutor { store }),
+    )
+}
+
+fn seeded_job(id: &str, course: &str, created: &str) -> Job {
+    Job {
+        id: id.to_owned(),
+        kind: "lesson.create".to_owned(),
+        course: course.to_owned(),
+        params: serde_json::Map::new(),
+        title: id.to_owned(),
+        status: "queued".to_owned(),
+        created: created.to_owned(),
+        started: None,
+        finished: None,
+        provider: String::new(),
+        model: String::new(),
+        tier: None,
+        effort: None,
+        after: None,
+        result: None,
+        error: None,
+        log: None,
+        usage: None,
+        usage_by_provider: None,
+        usage_by_model: None,
+    }
 }
 
 async fn open_events(router: &Router) -> axum::response::Response {
@@ -111,7 +153,36 @@ async fn post_job_queues_and_lists() {
     assert_eq!(status, StatusCode::OK);
     let detail = value(&body);
     assert_eq!(detail["id"], id);
-    assert_eq!(detail["log"], serde_json::json!([]));
+    assert!(
+        detail.get("log").is_none(),
+        "empty log is omitted in detail"
+    );
+}
+
+#[tokio::test]
+async fn job_list_filters_by_course() {
+    let (dir, _) = build_library();
+    let store = JobStore::default();
+    store.insert(seeded_job("j-c", "C", "2026-11-23T10:00:00Z"));
+    store.insert(seeded_job("j-d", "D", "2026-11-23T11:00:00Z"));
+    let router = router_with_store(app_state(dir.path()), store);
+
+    let (status, body, _) = request(&router, "GET", "/api/jobs?course=C", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let jobs = value(&body);
+    assert_eq!(jobs.as_array().map(Vec::len), Some(1));
+    assert_eq!(jobs[0]["id"], "j-c");
+    assert_eq!(jobs[0]["course"], "C");
+
+    let (status, body, _) = request(&router, "GET", "/api/jobs?course=D", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let jobs = value(&body);
+    assert_eq!(jobs.as_array().map(Vec::len), Some(1));
+    assert_eq!(jobs[0]["id"], "j-d");
+
+    let (status, body, _) = request(&router, "GET", "/api/jobs", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value(&body).as_array().map(Vec::len), Some(2));
 }
 
 #[tokio::test]

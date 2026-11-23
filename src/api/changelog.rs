@@ -11,10 +11,8 @@ pub struct Changelog {
 }
 
 pub async fn get(State(state): State<AppState>) -> Json<Changelog> {
-    // shortcut: no embedded changelog asset in this crate yet; upgrade when the
-    // frontend contract needs the real markdown.
     Json(Changelog {
         version: state.version.clone(),
-        markdown: String::new(),
+        markdown: include_str!("../../CHANGELOG.md").to_owned(),
     })
 }

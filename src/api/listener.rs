@@ -134,14 +134,21 @@ fn required_scope(method: &Method, path: &str) -> Scope {
     if method == Method::POST && path == "/api/jobs" {
         return Scope::Study;
     }
-    if method == Method::POST && matches!(path, "/api/jobs/{id}/cancel" | "/api/jobs/{id}/resume") {
+    // The request carries a real id, not Axum's `{id}` template.
+    let job_tail = path.strip_prefix("/api/jobs/").unwrap_or_default();
+    let job_parts: Vec<&str> = job_tail.split('/').collect();
+    if method == Method::GET && job_parts.len() == 1 && !job_tail.is_empty() {
+        return Scope::LearnRead;
+    }
+    if method == Method::POST && matches!(job_parts.as_slice(), [_, "cancel" | "resume"]) {
         return Scope::Study;
     }
 
     if method == Method::GET {
         return match path {
-            "/api/app" | "/api/courses" | "/api/changelog" | "/api/events" | "/api/jobs"
-            | "/api/jobs/{id}" => Scope::LearnRead,
+            "/api/app" | "/api/courses" | "/api/changelog" | "/api/events" | "/api/jobs" => {
+                Scope::LearnRead
+            }
             "/api/usage" | "/api/analytics" | "/api/report" => Scope::Read,
             _ => course_scope(method, path),
         };

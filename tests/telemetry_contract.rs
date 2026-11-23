@@ -149,5 +149,5 @@ async fn changelog_contract() {
     assert_eq!(status, StatusCode::OK);
     let changelog = value(&body);
     assert_eq!(changelog["version"], "test");
-    assert_eq!(changelog["markdown"], "");
+    assert_eq!(changelog["markdown"], include_str!("../CHANGELOG.md"));
 }

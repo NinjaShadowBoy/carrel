@@ -113,6 +113,40 @@ async fn pair(h: &Harness, scope: &str, code: &str) -> String {
     cookie(&headers)
 }
 
+/// Pair a guest with a fixed learner, returning the device cookie.
+async fn pair_guest(h: &Harness, learner: &str, code: &str) -> String {
+    h.remote.set_codes([code]);
+    let body = format!(r#"{{"scope":"guest","learner":"{learner}"}}"#);
+    let (status, body, _) = request(&h.owner, "POST", "/api/remote/pairing", &[JSON], &body).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+
+    let body = format!(r#"{{"code":"{code}","name":"Phone"}}"#);
+    let extra = [JSON, X_CARREL];
+    let (status, body, headers) = request(
+        &h.lan,
+        "POST",
+        "/api/remote/pair",
+        &lan_headers(&extra),
+        &body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    cookie(&headers)
+}
+
+async fn post_job_for(h: &Harness, learner: &str) -> String {
+    let body =
+        format!(r#"{{"type":"lesson.create","course":"C","params":{{"learner":"{learner}"}}}}"#);
+    let (status, body, _) = request(&h.owner, "POST", "/api/jobs", &[JSON], &body).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let job: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    job["id"].as_str().unwrap().to_owned()
+}
+
+fn value(body: &[u8]) -> serde_json::Value {
+    serde_json::from_slice(body).unwrap()
+}
+
 #[tokio::test]
 async fn unpaired_lan_serves_spa_but_guards_api() {
     let h = harness();
@@ -383,4 +417,111 @@ async fn owner_router_stays_owner_only() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(&body[..], b"forbidden host");
+}
+
+#[tokio::test]
+async fn guest_job_list_is_scoped_to_own_learner() {
+    let h = harness();
+    let alice = pair_guest(&h, "alice", "alice-job-code").await;
+    let bob = pair_guest(&h, "bob", "bob-job-code").await;
+    post_job_for(&h, "alice").await;
+    post_job_for(&h, "bob").await;
+
+    for (cookie, learner) in [(&alice, "alice"), (&bob, "bob")] {
+        let extra = [("Cookie", cookie.as_str())];
+        let (status, body, _) = request(&h.lan, "GET", "/api/jobs", &lan_headers(&extra), "").await;
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let jobs = value(&body);
+        let listed = jobs.as_array().expect("job list is an array");
+        assert_eq!(listed.len(), 1, "guest {learner} sees only their own job");
+        assert_eq!(listed[0]["params"]["learner"], learner);
+    }
+
+    let (status, body, _) = request(&h.owner, "GET", "/api/jobs", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value(&body).as_array().map(Vec::len), Some(2));
+}
+
+#[tokio::test]
+async fn guest_job_detail_of_other_learner_is_404() {
+    let h = harness();
+    let alice = pair_guest(&h, "alice", "alice-detail-code").await;
+    let _ = pair_guest(&h, "bob", "bob-detail-code").await;
+    let alice_id = post_job_for(&h, "alice").await;
+    let bob_id = post_job_for(&h, "bob").await;
+
+    let alice_headers = [("Cookie", alice.as_str())];
+
+    // Alice cannot read Bob's job: 404 with an error body.
+    let (status, body, _) = request(
+        &h.lan,
+        "GET",
+        &format!("/api/jobs/{bob_id}"),
+        &lan_headers(&alice_headers),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(String::from_utf8_lossy(&body).contains("error"));
+
+    // The owner and the job's own learner can still read it.
+    let (status, _, _) = request(&h.owner, "GET", &format!("/api/jobs/{bob_id}"), &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body, _) = request(
+        &h.lan,
+        "GET",
+        &format!("/api/jobs/{alice_id}"),
+        &lan_headers(&alice_headers),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+}
+
+#[tokio::test]
+async fn lan_job_detail_and_cancel_use_real_paths_for_scope() {
+    let h = harness();
+    let study = pair(&h, "study", "lan-job-scope-code").await;
+    let id = post_job_for(&h, "alice").await;
+
+    let extra = [("Cookie", study.as_str())];
+    let (status, body, _) = request(
+        &h.lan,
+        "GET",
+        &format!("/api/jobs/{id}"),
+        &lan_headers(&extra),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(value(&body)["id"], id);
+
+    let extra = [("Cookie", study.as_str()), JSON, X_CARREL];
+    let (status, body, _) = request(
+        &h.lan,
+        "POST",
+        &format!("/api/jobs/{id}/cancel"),
+        &lan_headers(&extra),
+        "{}",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(value(&body)["status"], "cancelled");
+}
+
+#[tokio::test]
+async fn study_device_job_list_stays_unfiltered() {
+    let h = harness();
+    let _ = pair_guest(&h, "alice", "alice-study-code").await;
+    let _ = pair_guest(&h, "bob", "bob-study-code").await;
+    post_job_for(&h, "alice").await;
+    post_job_for(&h, "bob").await;
+    let study = pair(&h, "study", "study-job-code").await;
+
+    let extra = [("Cookie", study.as_str())];
+    let (status, body, _) = request(&h.lan, "GET", "/api/jobs", &lan_headers(&extra), "").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let jobs = value(&body);
+    let listed = jobs.as_array().expect("job list is an array");
+    assert_eq!(listed.len(), 2, "study devices see every learner's job");
 }

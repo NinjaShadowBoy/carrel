@@ -108,8 +108,8 @@ async fn enqueue_grade_job(
     course: &str,
     aid: &str,
 ) -> Job {
-    let listed = super::jobs::list(Extension(jobs.clone())).await;
-    let active = listed.0.into_iter().find(|job| {
+    let listed = jobs.list();
+    let active = listed.into_iter().find(|job| {
         job.kind == "exam.grade"
             && job.course == course
             && job.params.get("attempt").and_then(Value::as_str) == Some(aid)
