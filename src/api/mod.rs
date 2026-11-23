@@ -1,5 +1,6 @@
 pub mod analytics;
 pub mod app;
+pub mod authoring_routes;
 pub mod changelog;
 pub mod content_routes;
 pub mod courses;
@@ -76,6 +77,7 @@ pub fn app(state: AppState, web_dir: PathBuf) -> Router {
         .merge(exam_extra_routes::router())
         .merge(package_routes::router())
         .merge(system_routes::router())
+        .merge(authoring_routes::router())
         .fallback(api_not_found)
         .layer(Extension(store))
         .layer(Extension(executor))

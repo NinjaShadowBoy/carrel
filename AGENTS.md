@@ -16,7 +16,8 @@ exams target the slides and TPs.
   job queue routes, SSE framing, usage/analytics/changelog readouts, course
   content and lesson reads/writes (diagrams, progress, threads, redraw jobs and
   drill attempts), exam asset/contest/grade/export, zip packages with offline
-  manifests, and folder picker/report/debug readouts.
+  manifests, folder picker/report/debug readouts, and course authoring with
+  file roles and digest/icon/polish job enqueueing.
   Live job execution, remote, library switching, multipart uploads/scans, SSE
   hub fan-out, JSONL logging, visual/PDF rendering and AI execution are still
   unported.

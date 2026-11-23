@@ -15,9 +15,9 @@ in the same or a lower layer — never upward.
 ```
 Layer 4 (Entry):      src/main.rs                         CLI, server boot
                             │
-Layer 3 (Transport):  src/api/{mod,app,courses,lessons,content_routes,
-                              exam_extra_routes,package_routes,system_routes,
-                              static_files}.rs           HTTP, headers, errors
+Layer 3 (Transport):  src/api/{mod,app,courses,lessons,authoring_routes,
+                              content_routes,exam_extra_routes,package_routes,
+                              system_routes,static_files}.rs  HTTP, headers, errors
                             │
 Layer 2 (Orchestration): src/app.rs                       AppState, composition
                             │
@@ -150,7 +150,9 @@ From the current Tokio docs:
   uses the raw syllabus rather than Go's merged list. Both need domain helpers
   outside the HTTP layer. Diagram drill uses deterministic FNV ordering instead
   of Go's seeded shuffle and leaves provider-driven grading to the unported AI
-  execution path.
+  execution path. Icon generation and text polish enqueue jobs rather than
+  returning synchronous AI results, and digest generation does not reuse Go's
+  active per-file job.
 - Static files: `ServeDir` + `ServeFile` SPA fallback (`api/static_files.rs`),
   GET/HEAD only, `/assets/` immutable, others `no-cache`. Do not embed the SPA
   until the API contract is stable.

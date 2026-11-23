@@ -1,0 +1,351 @@
+// Source modules are included wholesale by #[path]; unused helpers are expected here.
+#![allow(dead_code)]
+
+#[path = "../src/api/mod.rs"]
+mod api;
+#[path = "../src/app.rs"]
+mod app;
+#[path = "../src/config.rs"]
+mod config;
+#[path = "../src/fsutil.rs"]
+mod fsutil;
+#[path = "../src/library.rs"]
+mod library;
+#[path = "../src/model.rs"]
+mod model;
+
+mod support;
+
+use axum::http::StatusCode;
+use support::*;
+
+const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
+
+fn value(body: &[u8]) -> serde_json::Value {
+    serde_json::from_slice(body).unwrap()
+}
+
+fn write(root: &std::path::Path, rel: &str, body: &str) {
+    let path = root.join(rel);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, body).unwrap();
+}
+
+fn leftover_temps(dir: &std::path::Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') && name.ends_with(".tmp") {
+            out.push(name);
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn candidates_list_unopened_folders_with_go_shape() {
+    let (dir, root) = build_library();
+    write(&root, "carrel.json", r#"{"restricted_folders":["SEC"]}"#);
+    std::fs::create_dir_all(root.join("Raw")).unwrap();
+    std::fs::create_dir_all(root.join("SEC")).unwrap();
+    write(&root, "SEC/hidden.pdf", "%PDF");
+    for name in [".hidden", "_tool", "node_modules"] {
+        std::fs::create_dir_all(root.join(name)).unwrap();
+    }
+
+    let router = router(app_state(dir.path()));
+    let (status, body, _) = request(&router, "GET", "/api/courses/candidates", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = value(&body);
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 2, "unexpected candidates: {rows:?}");
+    assert_eq!(rows[0]["folder"], "Raw");
+    assert_eq!(rows[0]["has_files"], false);
+    assert_eq!(rows[0]["restricted"], false);
+    // Restricted folders are never opened: has_files is always true.
+    assert_eq!(rows[1]["folder"], "SEC");
+    assert_eq!(rows[1]["has_files"], true);
+    assert_eq!(rows[1]["restricted"], true);
+}
+
+#[tokio::test]
+async fn post_course_creates_defaults_and_rejects_duplicates() {
+    let (dir, root) = build_library();
+    let router = router(app_state(dir.path()));
+    let payload = r##"{"folder":"New One","title":"New","languages":["fr","en"],
+        "primary_language":"fr","color":"#abcdef","mission":{"why":"w","goal":"g","constraints":"c"}}"##;
+    let (status, body, _) = request(&router, "POST", "/api/courses", JSON, payload).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let detail = value(&body);
+    assert_eq!(detail["id"], "New One");
+    assert_eq!(detail["title"], "New");
+    assert_eq!(detail["primary_language"], "fr");
+    assert_eq!(detail["syllabus"]["modules"], serde_json::json!([]));
+    assert!(
+        detail["mission"]
+            .as_str()
+            .is_some_and(|m| m.contains("## Why"))
+    );
+
+    let study = root.join("New One").join("study");
+    for name in [
+        "course.json",
+        "mission.md",
+        "notes.md",
+        "resources.md",
+        "syllabus.json",
+        "glossary.json",
+    ] {
+        assert!(study.join(name).is_file(), "missing {name}");
+    }
+    let glossary = value(&std::fs::read(study.join("glossary.json")).unwrap());
+    assert_eq!(glossary["terms"], serde_json::json!([]));
+    let stored = value(&std::fs::read(study.join("course.json")).unwrap());
+    assert_eq!(stored["title"], "New");
+    assert_eq!(stored["short"], "New One");
+    assert_eq!(stored["mode"], "materials");
+    assert!(stored["created"].as_str().is_some_and(|s| s.contains('T')));
+    assert_eq!(stored["materials"], serde_json::json!([]));
+    let syllabus = value(&std::fs::read(study.join("syllabus.json")).unwrap());
+    assert_eq!(syllabus["modules"], serde_json::json!([]));
+
+    let (status, _, _) = request(&router, "GET", "/api/courses/New%20One", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, _) = request(&router, "POST", "/api/courses", JSON, payload).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let unchanged = value(&std::fs::read(study.join("course.json")).unwrap());
+    assert_eq!(unchanged["title"], "New", "duplicate must not overwrite");
+
+    let (status, _, _) = request(
+        &router,
+        "POST",
+        "/api/courses",
+        JSON,
+        r#"{"folder":"../evil"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!root.parent().unwrap().join("evil").exists());
+}
+
+#[tokio::test]
+async fn put_course_merges_metadata_and_mission() {
+    let (dir, root) = build_library();
+    let router = router(app_state(dir.path()));
+    let body = r###"{"title":"Renamed","icon":"database","color":"#abcdef",
+        "mission":"## Why\nBecause","ignored":"drop me"}"###;
+    let (status, response, _) = request(&router, "PUT", "/api/courses/C", JSON, body).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+    let detail = value(&response);
+    assert_eq!(detail["title"], "Renamed");
+    assert_eq!(detail["icon"], "database");
+    assert!(
+        detail["mission"]
+            .as_str()
+            .is_some_and(|m| m.contains("## Why"))
+    );
+
+    let course_path = root.join("C").join("study").join("course.json");
+    let stored = value(&std::fs::read(&course_path).unwrap());
+    assert_eq!(stored["title"], "Renamed");
+    assert_eq!(stored["icon"], "database");
+    assert!(stored.get("ignored").is_none());
+    assert!(stored["updated"].as_str().is_some_and(|s| s.contains('T')));
+    let mission = std::fs::read_to_string(root.join("C").join("study").join("mission.md")).unwrap();
+    assert!(
+        mission.contains("carrel:created="),
+        "mission must be stamped"
+    );
+    assert!(leftover_temps(&root.join("C").join("study")).is_empty());
+
+    for (uri, body) in [
+        ("/api/courses/Unknown", r#"{"title":"x"}"#),
+        ("/api/courses/C", "{not json"),
+        ("/api/courses/C", r#"{"mission":42}"#),
+        ("/api/courses/C", r#"{"icon":"not an icon!"}"#),
+    ] {
+        let (status, _, _) = request(&router, "PUT", uri, JSON, body).await;
+        assert!(
+            status == StatusCode::NOT_FOUND || status == StatusCode::BAD_REQUEST,
+            "{uri} {body}: {status}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn put_file_role_updates_materials_json_under_lock() {
+    let (dir, root) = build_library();
+    write(
+        &root,
+        "C/study/materials.json",
+        r#"{"version":1,"rules":[{"path":"TP.pdf","role":"notes","by":"auto","why":""}],
+            "files":{"TP.pdf":{"size":4,"first_seen":"2026-01-01T00:00:00Z","planned":false}},
+            "scanned":"2026-01-01T00:00:00Z"}"#,
+    );
+    let router = router(app_state(dir.path()));
+    let (status, body, _) = request(
+        &router,
+        "PUT",
+        "/api/courses/C/files/role",
+        JSON,
+        r#"{"path":"./TP.pdf","role":"exercise"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let overview = value(&body);
+    assert_eq!(overview["files"][0]["path"], "TP.pdf");
+    assert_eq!(overview["files"][0]["role"], "exercise");
+    assert_eq!(overview["files"][0]["by"], "learner");
+    let state = value(&std::fs::read(root.join("C").join("study").join("materials.json")).unwrap());
+    // Go keeps the existing `auto` rule and adds a separate `learner` rule.
+    let rules = state["rules"].as_array().unwrap();
+    assert_eq!(rules.len(), 2, "rules: {rules:?}");
+    let learner = rules
+        .iter()
+        .find(|rule| rule["by"] == "learner")
+        .expect("learner rule");
+    assert_eq!(learner["path"], "TP.pdf");
+    assert_eq!(learner["role"], "exercise");
+    assert!(learner["at"].as_str().is_some_and(|s| s.contains('T')));
+
+    let (status, body, _) = request(
+        &router,
+        "PUT",
+        "/api/courses/C/files/role",
+        JSON,
+        r#"{"path":"TP.pdf","role":""}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let overview = value(&body);
+    assert_eq!(overview["files"][0]["role"], "notes");
+    assert_eq!(overview["files"][0]["by"], "auto");
+    let state = value(&std::fs::read(root.join("C").join("study").join("materials.json")).unwrap());
+    // Removing the learner rule leaves the original `auto` rule in place.
+    let rules = state["rules"].as_array().unwrap();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0]["by"], "auto");
+    assert_eq!(rules[0]["role"], "notes");
+
+    for payload in [
+        r#"{"path":"TP.pdf","role":"bogus"}"#,
+        r#"{"path":"../secret","role":"notes"}"#,
+    ] {
+        let (status, _, _) =
+            request(&router, "PUT", "/api/courses/C/files/role", JSON, payload).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}");
+    }
+    assert!(leftover_temps(&root.join("C").join("study")).is_empty());
+}
+
+#[tokio::test]
+async fn post_digests_queues_only_pdfs_without_a_digest() {
+    let (dir, root) = build_library();
+    let router = router(app_state(dir.path()));
+    let (status, body, _) = request(&router, "POST", "/api/courses/C/digests", JSON, "{}").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let ids = value(&body)["jobs"].as_array().unwrap().clone();
+    assert_eq!(ids.len(), 1);
+    let id = ids[0].as_str().unwrap();
+    let (status, body, _) = request(&router, "GET", &format!("/api/jobs/{id}"), &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let job = value(&body);
+    assert_eq!(job["type"], "materials.digest");
+    assert_eq!(job["course"], "C");
+    assert_eq!(job["params"]["file"], "notes.pdf");
+    assert_eq!(job["title"], "Preparing course file: notes.pdf");
+    assert_eq!(job["status"], "queued");
+    // No provider and no PDF extractor ran: no fake digest was written.
+    assert!(!root.join("C").join("study").join("digest").exists());
+
+    let (status, _, _) = request(&router, "POST", "/api/courses/Unknown/digests", JSON, "{}").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn post_digests_skips_restricted_and_sources_courses() {
+    let (dir, root) = build_library();
+    write(&root, "carrel.json", r#"{"restricted_folders":["C"]}"#);
+    let router1 = router(app_state(dir.path()));
+    let (status, body, _) = request(&router1, "POST", "/api/courses/C/digests", JSON, "{}").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value(&body)["jobs"], serde_json::json!([]));
+
+    let (dir2, root2) = build_library();
+    let mut course: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root2.join("C/study/course.json")).unwrap()).unwrap();
+    course["mode"] = serde_json::json!("sources");
+    std::fs::write(
+        root2.join("C/study/course.json"),
+        serde_json::to_string(&course).unwrap(),
+    )
+    .unwrap();
+    let router2 = router(app_state(dir2.path()));
+    let (status, body, _) = request(&router2, "POST", "/api/courses/C/digests", JSON, "{}").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value(&body)["jobs"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn icon_and_polish_enqueue_fast_jobs_without_running_a_provider() {
+    let (dir, _) = build_library();
+    let router = router(app_state(dir.path()));
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        "/api/icons/generate",
+        JSON,
+        r#"{"title":"Algebra","short":"ALG","prompt":"triangle","course_id":"C"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let job = value(&body);
+    assert_eq!(job["type"], "icon.generate");
+    assert_eq!(job["title"], "Generating course icon: Algebra");
+    assert_eq!(job["course"], "C");
+    assert_eq!(job["params"]["title"], "Algebra");
+    assert_eq!(job["params"]["short"], "ALG");
+    assert_eq!(job["params"]["prompt"], "triangle");
+    assert_eq!(job["status"], "queued");
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        "/api/ai/polish",
+        JSON,
+        r#"{"text":"Je mange .","kind":"mission","lang":"fr","course_id":"C"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let job = value(&body);
+    assert_eq!(job["type"], "text.polish");
+    assert_eq!(job["title"], "Polishing text");
+    assert_eq!(job["params"]["text"], "Je mange .");
+    assert_eq!(job["params"]["kind"], "mission");
+    assert_eq!(job["params"]["lang"], "fr");
+    // The text is not rewritten: execution is left to the unported AI path.
+    assert!(job.get("result").is_none());
+
+    for (uri, body) in [
+        ("/api/icons/generate", r#"{"title":""}"#),
+        ("/api/ai/polish", r#"{"text":""}"#),
+        (
+            "/api/icons/generate",
+            r#"{"title":"x","course_id":"../evil"}"#,
+        ),
+    ] {
+        let (status, _, _) = request(&router, "POST", uri, JSON, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri} {body}");
+    }
+    let (status, body, _) = request(&router, "GET", "/api/jobs", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value(&body).as_array().unwrap().len(), 2);
+}
