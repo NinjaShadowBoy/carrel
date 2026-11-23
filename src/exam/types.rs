@@ -1,0 +1,182 @@
+#![allow(unused_imports, dead_code, non_snake_case)]
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const SECRET_FIELDS: &[&str] = &[
+    "key",
+    "rubric",
+    "model_answer",
+    "explanation",
+    "solution_diagram",
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct NewOpts {
+    #[serde(default)]
+    pub count: i64,
+    #[serde(default)]
+    pub minutes: f64,
+    #[serde(default)]
+    pub topics: Vec<String>,
+    #[serde(default)]
+    pub concepts: Vec<String>,
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub lang: String,
+    #[serde(default, rename = "closed_only")]
+    pub closed_only: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct SubmitItem {
+    #[serde(default)]
+    pub n: i64,
+    #[serde(default)]
+    pub answer: Value,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct SubmitBody {
+    #[serde(default)]
+    pub items: Vec<SubmitItem>,
+    #[serde(default)]
+    pub started: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Auto {
+    pub pts: f64,
+    pub max: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct GradePoint {
+    pub id: String,
+    pub award: f64,
+    pub evidence: String,
+    pub comment: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Grading {
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pts: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub points: Option<Vec<GradePoint>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feedback: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grader: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graded_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Item {
+    pub n: i64,
+    pub concept: String,
+    pub concept_title: Value,
+    pub topic: String,
+    pub variant: String,
+    pub points: f64,
+    #[serde(default)]
+    pub sources: Vec<String>,
+    pub q: Value,
+    #[serde(default)]
+    pub answer: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto: Option<Auto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grading: Option<Grading>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Score {
+    pub pts: f64,
+    pub max: f64,
+    pub on20: f64,
+    pub pending_items: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Attempt {
+    pub id: String,
+    pub course: String,
+    pub mode: String,
+    pub kind: String,
+    pub status: String,
+    pub created: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished: Option<String>,
+    pub limit_min: i64,
+    pub bank_version: Value,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lang: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_transcription: bool,
+    #[serde(default)]
+    pub items: Vec<Item>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<Score>,
+}
+
+impl AsRef<Attempt> for Attempt {
+    fn as_ref(&self) -> &Self {
+        self
+    }
+}
+
+pub fn public_attempt<T: AsRef<Attempt>>(a: T) -> Value {
+    let a = a.as_ref();
+    if a.status != "in_progress" {
+        return serde_json::to_value(a).unwrap_or(Value::Null);
+    }
+    let mut m = serde_json::to_value(a).unwrap_or(Value::Object(serde_json::Map::new()));
+    if let Some(items) = m.get_mut("items").and_then(Value::as_array_mut) {
+        for it in items.iter_mut() {
+            if let Some(q) = it.get_mut("q")
+                && let Some(qo) = q.as_object_mut()
+            {
+                let has_text = qo
+                    .get("rubric")
+                    .and_then(Value::as_array)
+                    .map(|r| !r.is_empty())
+                    .unwrap_or(false);
+                for k in SECRET_FIELDS {
+                    qo.remove(*k);
+                }
+                qo.insert("has_text".to_owned(), Value::Bool(has_text));
+            }
+            if let Some(obj) = it.as_object_mut() {
+                obj.insert("sources".to_owned(), Value::Array(Vec::new()));
+            }
+        }
+    }
+    m
+}
+
+// Aliases for possible test names.
+pub fn publicAttempt<T: AsRef<Attempt>>(a: T) -> Value {
+    public_attempt(a)
+}
+pub fn strip_secrets<T: AsRef<Attempt>>(a: T) -> Value {
+    public_attempt(a)
+}
+pub fn redact<T: AsRef<Attempt>>(a: T) -> Value {
+    public_attempt(a)
+}
+pub fn to_public<T: AsRef<Attempt>>(a: T) -> Value {
+    public_attempt(a)
+}

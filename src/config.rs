@@ -1,0 +1,205 @@
+//! Read-only access to the app config in the OS config folder.
+
+use serde_json::{Map, Value, json};
+use std::path::PathBuf;
+
+pub struct Config {
+    pub settings: Value,
+    pub recent_libraries: Vec<String>,
+}
+
+/// `<CARREL_CONFIG_DIR>`, else the OS config folder plus `carrel`.
+pub fn config_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("CARREL_CONFIG_DIR")
+        && !d.is_empty()
+    {
+        return PathBuf::from(d);
+    }
+    #[cfg(windows)]
+    let base = std::env::var_os("APPDATA").map(PathBuf::from);
+    #[cfg(not(windows))]
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+    base.unwrap_or_default().join("carrel")
+}
+
+fn defaults() -> Map<String, Value> {
+    json!({
+        "ui_lang": "en",
+        "theme": "system",
+        "provider": "",
+        "model": "",
+        "auto_grade": false,
+        "max_parallel_jobs": 2
+    })
+    .as_object()
+    .cloned()
+    .unwrap_or_default()
+}
+
+const PROVIDERS: &[&str] = &[
+    "claude",
+    "codex",
+    "antigravity",
+    "copilot",
+    "cursor",
+    "kiro",
+    "cline",
+    "opencode",
+    "kilo",
+];
+
+impl Config {
+    /// Missing or invalid config.json falls back to defaults; unknown keys survive.
+    pub fn load() -> Self {
+        let mut settings = defaults();
+        let mut recent_libraries = Vec::new();
+        if let Ok(bytes) = std::fs::read(config_dir().join("config.json")) {
+            let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+            if let Ok(doc) = serde_json::from_slice::<Value>(bytes)
+                && let Some(obj) = doc.as_object()
+            {
+                if let Some(saved) = obj.get("settings").and_then(Value::as_object) {
+                    for (k, v) in saved {
+                        settings.insert(k.clone(), v.clone());
+                    }
+                }
+                if let Some(list) = obj.get("recent_libraries").and_then(Value::as_array) {
+                    recent_libraries = list
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect();
+                }
+            }
+        }
+        Self {
+            settings: Value::Object(settings),
+            recent_libraries,
+        }
+    }
+
+    pub fn update_settings(body: &[u8]) -> Result<Value, crate::fsutil::FsError> {
+        use crate::fsutil::FsError;
+        let mut cfg = Self::load();
+
+        // Parse partial JSON object.
+        let parsed: Value =
+            serde_json::from_slice(body).map_err(|e| FsError::Invalid(e.to_string()))?;
+        let obj = parsed
+            .as_object()
+            .ok_or_else(|| FsError::Invalid("settings must be a JSON object".to_string()))?;
+
+        // Ensure settings is an object.
+        if !cfg.settings.is_object() {
+            cfg.settings = Value::Object(defaults());
+        }
+        let settings = cfg.settings.as_object_mut().unwrap();
+
+        // Capture prev provider/model for model-drop rule.
+        let prev_provider = settings
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let prev_model = settings
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+
+        // Merge partial keys.
+        for (k, v) in obj {
+            settings.insert(k.clone(), v.clone());
+        }
+
+        // Model drop when provider changes and model unchanged.
+        let cur_provider = settings
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let cur_model = settings
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if cur_provider != prev_provider && cur_model == prev_model {
+            settings.insert("model".to_string(), Value::String(String::new()));
+        }
+
+        // Validate ui_lang.
+        if let Some(v) = settings.get("ui_lang") {
+            let s = v
+                .as_str()
+                .ok_or_else(|| FsError::Invalid("ui_lang must be fr or en".to_string()))?;
+            if s != "fr" && s != "en" {
+                return Err(FsError::Invalid("ui_lang must be fr or en".to_string()));
+            }
+        } else {
+            settings.insert("ui_lang".to_string(), Value::String("en".to_string()));
+        }
+
+        // Validate theme.
+        if let Some(v) = settings.get("theme") {
+            let s = v.as_str().ok_or_else(|| {
+                FsError::Invalid("theme must be system, light or dark".to_string())
+            })?;
+            if s != "system" && s != "light" && s != "dark" {
+                return Err(FsError::Invalid(
+                    "theme must be system, light or dark".to_string(),
+                ));
+            }
+        } else {
+            settings.insert("theme".to_string(), Value::String("system".to_string()));
+        }
+
+        // Validate max_parallel_jobs.
+        if let Some(v) = settings.get("max_parallel_jobs") {
+            let n = v.as_i64().ok_or_else(|| {
+                FsError::Invalid("max_parallel_jobs must be between 1 and 8".to_string())
+            })?;
+            if !(1..=8).contains(&n) {
+                return Err(FsError::Invalid(
+                    "max_parallel_jobs must be between 1 and 8".to_string(),
+                ));
+            }
+        } else {
+            settings.insert("max_parallel_jobs".to_string(), json!(2));
+        }
+
+        // Validate provider.
+        if let Some(v) = settings.get("provider") {
+            let s = v
+                .as_str()
+                .ok_or_else(|| FsError::Invalid("provider must be a string".to_string()))?;
+            if !s.is_empty() && !PROVIDERS.contains(&s) {
+                return Err(FsError::Invalid(format!(
+                    "provider must be one of {}",
+                    PROVIDERS.join(", ")
+                )));
+            }
+        } else {
+            settings.insert("provider".to_string(), Value::String(String::new()));
+        }
+
+        let merged = cfg.settings.clone();
+
+        // Persist full config atomically.
+        let dir = config_dir();
+        std::fs::create_dir_all(&dir).map_err(FsError::Io)?;
+        let path = dir.join("config.json");
+        let doc = json!({
+            "settings": cfg.settings,
+            "recent_libraries": cfg.recent_libraries,
+        });
+        let bytes = serde_json::to_vec(&doc).map_err(|e| FsError::Invalid(e.to_string()))?;
+        // atomic temp + rename
+        let tmp = dir.join("config.json.tmp");
+        std::fs::write(&tmp, &bytes).map_err(FsError::Io)?;
+        std::fs::rename(&tmp, &path).map_err(FsError::Io)?;
+
+        Ok(merged)
+    }
+}

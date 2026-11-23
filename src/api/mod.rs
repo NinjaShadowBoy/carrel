@@ -1,0 +1,244 @@
+pub mod app;
+pub mod courses;
+pub mod exam;
+pub mod lessons;
+pub mod static_files;
+pub mod stubs;
+
+#[path = "../exam/mod.rs"]
+pub mod exam_domain;
+
+use crate::app::AppState;
+use crate::fsutil::FsError;
+use axum::{
+    Json, Router,
+    extract::Request,
+    http::{
+        HeaderValue, StatusCode,
+        header::{self, CACHE_CONTROL},
+    },
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post, put},
+};
+use serde_json::json;
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+pub fn app(state: AppState, web_dir: PathBuf) -> Router {
+    let api = Router::new()
+        .route("/app", get(app::info))
+        .route("/app/settings", put(app::put_settings))
+        .route("/courses", get(courses::list))
+        .route("/courses/{id}", get(courses::detail))
+        .route("/courses/{id}/file", get(courses::file))
+        .route("/courses/{id}/lessons/{lid}", get(lessons::detail))
+        .route("/courses/{id}/exam/attempts", post(exam::new_attempt))
+        .route("/courses/{id}/exam/attempts/{aid}", get(exam::get_attempt))
+        .route(
+            "/courses/{id}/exam/attempts/{aid}/start",
+            post(exam::start_attempt),
+        )
+        .route(
+            "/courses/{id}/exam/attempts/{aid}/submit",
+            post(exam::submit_attempt),
+        )
+        .route(
+            "/courses/{id}/exam/attempts/{aid}/abandon",
+            post(exam::abandon_attempt),
+        )
+        .route("/courses/{id}/exam/summary", get(exam::summary))
+        .route("/jobs", get(stubs::jobs))
+        .route("/imports/pending", get(stubs::imports_pending))
+        .route("/changelog", get(stubs::changelog))
+        .route("/events", get(stubs::events))
+        .fallback(api_not_found)
+        .layer(middleware::from_fn(api_headers))
+        .with_state(state);
+
+    Router::new()
+        .nest("/api", api)
+        .fallback_service(static_files::service(web_dir))
+}
+
+#[derive(Debug)]
+pub enum ApiError {
+    Fs(FsError),
+    NotFound(&'static str),
+    BadRequest(String),
+}
+
+impl From<FsError> for ApiError {
+    fn from(value: FsError) -> Self {
+        Self::Fs(value)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, message) = match self {
+            Self::NotFound(message) => (StatusCode::NOT_FOUND, message.to_owned()),
+            Self::BadRequest(message) => (StatusCode::BAD_REQUEST, message),
+            Self::Fs(error) => {
+                let message = error.to_string();
+                let status = match &error {
+                    FsError::UnsafePath => StatusCode::BAD_REQUEST,
+                    FsError::Io(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                        StatusCode::NOT_FOUND
+                    }
+                    FsError::Invalid(detail) if detail.contains("does not exist") => {
+                        StatusCode::NOT_FOUND
+                    }
+                    _ => StatusCode::INTERNAL_SERVER_ERROR,
+                };
+                (status, message)
+            }
+        };
+
+        let mut response = (status, Json(json!({ "error": message }))).into_response();
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json; charset=utf-8"),
+        );
+        response
+    }
+}
+
+async fn api_not_found() -> ApiError {
+    ApiError::NotFound("not found")
+}
+
+static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn new_request_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0);
+    let sequence = REQUEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("req-{:08x}", nanos ^ sequence.rotate_left(13))
+}
+
+fn host_name(raw: &str) -> &str {
+    let raw = raw.trim();
+    if let Some(rest) = raw.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        raw.split(':').next().unwrap_or(raw)
+    }
+}
+
+fn is_loopback_host(raw: &str) -> bool {
+    matches!(
+        host_name(raw).to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "::1"
+    )
+}
+
+pub async fn api_headers(request: Request, next: Next) -> Response {
+    let host_ok = request
+        .headers()
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(is_loopback_host);
+    if !host_ok {
+        return (StatusCode::FORBIDDEN, "forbidden host").into_response();
+    }
+
+    if let Some(origin) = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+    {
+        let authority = origin
+            .split_once("://")
+            .map(|(_, rest)| rest)
+            .unwrap_or(origin)
+            .split('/')
+            .next()
+            .unwrap_or("");
+        if origin != "null" && !is_loopback_host(authority) {
+            return (StatusCode::FORBIDDEN, "forbidden origin").into_response();
+        }
+    }
+
+    let request_id = request
+        .headers()
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| {
+            !value.is_empty()
+                && value.len() <= 40
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+        })
+        .map(str::to_owned)
+        .unwrap_or_else(new_request_id);
+
+    // Content-Type guard for writes with a body.
+    let method = request.method().clone();
+    if matches!(
+        method,
+        axum::http::Method::POST | axum::http::Method::PUT | axum::http::Method::PATCH
+    ) {
+        let ct = request
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        let base = ct
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if base != "application/json" {
+            let mut response = (
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                Json(json!({ "error": "Content-Type must be application/json" })),
+            )
+                .into_response();
+            response.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json; charset=utf-8"),
+            );
+            response
+                .headers_mut()
+                .insert("x-request-id", HeaderValue::from_str(&request_id).unwrap());
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response.headers_mut().insert(
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            );
+            return response;
+        }
+    }
+
+    let mut response = next.run(request).await;
+    if response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        == Some("application/json")
+    {
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json; charset=utf-8"),
+        );
+    }
+    let headers = response.headers_mut();
+    headers.insert("x-request-id", HeaderValue::from_str(&request_id).unwrap());
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
+}

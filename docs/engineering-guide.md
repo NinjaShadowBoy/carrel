@@ -1,0 +1,254 @@
+# Carrel Rust Engineering Guide: Architecture, Best Practices & Antipatterns
+
+This handbook defines how the Rust port is structured and what every contributor
+must follow. It rewrites the Go engineering guide for Rust + Axum: invariants
+carry over, Go syntax does not. Features this slice lacks are labelled
+**not ported yet** — rules without implementations yet.
+
+---
+
+## 1. Crate/Module Architecture & Dependency Rules
+
+One binary crate with an acyclic dependency DAG. A module may only use modules
+in the same or a lower layer — never upward.
+
+```
+Layer 4 (Entry):      src/main.rs                         CLI, server boot
+                            │
+Layer 3 (Transport):  src/api/{mod,app,courses,lessons,
+                              static_files,stubs}.rs      HTTP, headers, errors
+                            │
+Layer 2 (Orchestration): src/app.rs                       AppState, composition
+                            │
+Layer 1 (Domain):     src/library.rs                      course/lesson reads
+                      src/model.rs                        wire types
+                            │
+Layer 0 (Foundation): src/config.rs                       OS config dir reads
+                      src/fsutil.rs                       path jail, errors
+```
+
+- **Hard boundary:** `fsutil`, `config`, `model` and `library` never reference
+  `app`, `api` or `main`. `library` uses `fsutil` + `model`; `app` composes
+  `config`, `fsutil`, `library` and `model`; only `api` knows HTTP; `main` owns
+  CLI parsing (`clap`) and listener setup.
+- **Handlers stay thin:** decode/validate extractors, call one `AppState` method,
+  encode the response; business rules belong in `app` or `library`. See
+  `api/courses.rs` and `api/lessons.rs`.
+- **One responsibility per module.** Split by feature as routes grow
+  (`api/exam.rs`, `api/jobs.rs`), not into a 3,000-line file. Keep `api/mod.rs`
+  to router assembly, error mapping and shared middleware.
+- **Frontend mirrors the backend.** `web/src/api/types.ts` and `client.ts` are
+  the contract with `docs/api.md`; components never call raw `fetch('/api/...')`
+  except for static asset text. `src/model.rs` mirrors those types — when the
+  two disagree, `docs/api.md` wins.
+- **Shared state is passed, not found.** `AppState` (`Arc<Config>`,
+  `Arc<Library>`) is cloned into `State` extractors; clone the `Arc`, never the
+  underlying library, on a request path.
+
+---
+
+## 2. Observability & Debugging Contract
+
+Plain `println!`/`eprintln!` disappear on Windows or pollute the stdout that AI
+agents parse. Use `tracing` events with structured fields everywhere.
+
+1. **Current shape.** `main` initializes `tracing_subscriber::fmt::try_init()`;
+   events use `tracing::{info, warn}` with fields. `api_headers` generates a
+   `req-<hex>` ID (atomic + timestamp), echoes it in `X-Request-Id` and accepts
+   a validated inbound one.
+2. **Correlation gap.** Carrying that ID in a `tracing` span on each event is
+   **not ported yet** — add it before multi-step requests (jobs, exams).
+3. **Not ported yet:** JSONL rotation (`<configDir>/logs/carrel.jsonl`), the
+   500-entry ring buffer, `GET /api/debug/logs`, `POST /api/debug/client-error`,
+   the Vue error bridge and `carrel doctor`. The Go guide describes them; this
+   crate does not implement them.
+4. **Privacy.** Log IDs, counts, durations, status codes and concise errors
+   only. Never log tokens, cookies, pairing codes, raw student answers or PDF
+   dumps — redact before emitting, not after storing.
+
+---
+
+## 3. Rust Backend Best Practices
+
+### 3.1 Error model
+
+- Crate-local error enum per layer (`FsError` in `fsutil.rs`), wrapped above
+  (`ApiError` in `api/mod.rs`). If a context crate is added later, use
+  `thiserror`-style derived context rather than hand-written `Display`/`Error`.
+- Use `?` with context at boundaries. Never `unwrap`, `expect` or `panic!` in a
+  request path; only tests and provably constant conversions may unwrap.
+- `ApiError::into_response` is the single mapping point from errors to HTTP
+  status plus `{"error": "message"}` with `application/json; charset=utf-8`.
+  Today: `UnsafePath` → 400, missing files → 404, everything else → 500; the
+  string-sniffing fallback is a shortcut to replace with typed variants.
+- Never discard a write, close-after-write or parse error. Ignoring temp-file
+  cleanup or a non-critical cache write is the only acceptable `_ = ...`.
+
+### 3.2 Async and Tokio
+
+From the current Tokio docs:
+
+- Tokio switches tasks only at `.await` points. Blocking IO or CPU-heavy work in
+  an async task (even a destructor) stalls the runtime thread. Offload sync IO
+  and heavy parsing/rendering to `tokio::task::spawn_blocking`; use
+  `block_in_place` only on the multi-thread runtime when the call must stay on
+  the current task, never in `current_thread`. Bound CPU fans with a semaphore
+  or rayon pool.
+- Prefer `std::sync::Mutex` for plain data; drop the guard before any `.await`.
+  Use `tokio::sync::Mutex` only for IO resources held across awaits (its Send
+  guard costs more). A std Mutex guard held across `.await` risks deadlock and
+  the compiler may not catch it; message-passing to a task that owns the
+  resource is often better.
+- **Current shortcut:** tiny synchronous `std::fs` reads in `library.rs`/
+  `config.rs` run inline in handlers. Fine while reads are small; move them to
+  `spawn_blocking` once real IO (PDF digests, packages, renders) lands. Never
+  hold a lock across a network call or subprocess spawn.
+
+### 3.3 Filesystem
+
+- Every id from a URL, JSON body or markdown goes through `fsutil::valid_name`
+  (single segment) and `fsutil::safe_join` (normalize `\` to `/`, reject
+  absolute/drive/parent paths, canonicalize, check prefix).
+  `canonicalize_existing` handles a missing tail; never use raw `Path::join`.
+- JSON reads are BOM-tolerant (`0xEF 0xBB 0xBF`) and missing files fall back to
+  defaults; keep that in new readers.
+- **Atomic writes are not implemented yet** (read-only slice). When writes land,
+  every persistent write must be temp file + fsync + rename through one helper,
+  with per-path locks so concurrent requests cannot interleave. Never write
+  `progress.json`, `threads.json`, `materials.json`, `digest/index.json` or
+  `study/exam/attempts/` by hand — the app owns them.
+
+### 3.4 Serde and wire types
+
+- Wire types in `src/model.rs` mirror `docs/api.md` exactly; reuse them rather
+  than building ad-hoc JSON in handlers. Use `#[serde(default)]` for optional
+  input objects, `skip_serializing_if = "Option::is_none"` for absent fields,
+  and empty vectors rather than `null`.
+- `serde_json::Value` is only for genuinely flexible payloads (`settings`,
+  `providers`, `routing`, localized `Text`, lesson `content`); known optional
+  fields get `Option<T>`. Timestamps stay ISO strings, never numeric epochs.
+
+### 3.5 Boundaries and protocol
+
+- `api_headers` enforces loopback `Host` (`127.0.0.1`, `localhost`, `[::1]`) and
+  loopback `Origin` when present (else 403); phone-listener rules stay out.
+- `docs/api.md` requires strict JSON `Content-Type` on POST/PUT, body limits,
+  `no-store` on `/api` and `nosniff`. Headers and Axum's `Json` content check
+  exist; a general content-type middleware and explicit body limits are
+  **not ported yet**.
+- SSE (`GET /api/events`) is a 204 stub. Framing, the 20 s heartbeat,
+  `job`/`job.log`/`changed` shapes and status semantics are **not ported yet**.
+- Static files: `ServeDir` + `ServeFile` SPA fallback (`api/static_files.rs`),
+  GET/HEAD only, `/assets/` immutable, others `no-cache`. Do not embed the SPA
+  until the API contract is stable.
+
+---
+
+## 4. Vue 3 & TypeScript Best Practices
+
+The frontend is unchanged and lives in the sibling Go app's `web/`; this crate
+only serves its built output. The design system is documented in
+`docs/archive/web-DESIGN.md` (the transferred `web/src/styles/tokens.css`
+reference).
+
+1. **Tooling:** Bun only (`bun install`, `bun add`, `bun run build`,
+   `bun run typecheck`); build runs `vue-tsc -b && vite build` with zero errors.
+2. **Components:** `<script setup lang="ts">`, typed props/emits; extract
+   DOM/SVG logic into `web/src/lib/`, lazy-load Tier B engines (`SmilesDrawer`,
+   Vega-Lite, d3-geo, WaveDrom).
+3. **XSS:** every `v-html` SVG/HTML passes DOMPurify with an explicit allowlist
+   (`web/src/lib/diagramSvg.ts`).
+4. **Theme/print:** semantic tokens (`--surface`, `--ink`, `--rule`,
+   `--primary`, `--diag-*`) only; no hardcoded `#fff`/`#000` outside print.
+5. **i18n parity:** `$t('...')` for every visible string, added to both `en`
+   and `fr` in the same change.
+6. **Exam integrity:** while an attempt is active, disable glossary popovers,
+   redraw and variant switching so no answer can leak.
+7. **Main risk: API contract drift.** Changing `src/model.rs` or a route without
+   updating `docs/api.md` and `web/src/api/types.ts` breaks the reused client.
+8. **Compose first — never build UI from scratch.** Follow this lookup order
+   before writing any markup:
+   (a) installed deps in `web/package.json` (`@nuxt/ui`, `vccs`, `motion-v`,
+   Tailwind, `@lucide/vue`);
+   (b) existing components in `web/src/components`;
+   (c) the installed libraries' docs/components (Nuxt UI, `vccs` for charts).
+   Write custom markup only as a last resort when nothing installed fits, and
+   match the incumbent design system (`docs/archive/web-DESIGN.md`). If no
+   installed chart component fits, evaluate adding one rather than hand-drawing
+   SVG.
+
+---
+
+## 5. Visual Engine & Agent Prompts
+
+All of this is currently Go behaviour to preserve, not Rust code in this crate.
+Port it as runtime assets and validators, not as prose in prompts.
+
+1. **Two-tier contract** (`docs/visual-engine.md`): Tier A (`d2`, `plot`,
+   `structure`, `crop`, `atlas`, `scene`, legacy `puml`) compiles to self-contained
+   semantic `.svg` files. Tier B (`chem`, `chart`, `geo`, `wave`) is validated
+   on the backend by `carrel render`, rendered lazily in Vue, cached as
+   `<name>.svg` for print/export. Keep SMILES/ISO/Vega-Lite/WaveDrom checks
+   server-side.
+2. **SVG contract:** adaptive `var(--diag-*, #fallback)` colors and semantic
+   `data-label-id`, `data-region`, `data-term`, `data-math` attributes. Sanitize
+   inline SVG with DOMPurify before `v-html`; keep the `data-*` allowlist.
+   Redraw variants are non-destructive (`--v<N>`); originals are never overwritten.
+3. **Prompt registry:** only registered placeholders: `{{carrel}}`,
+   `{{library_dir}}`, `{{course_dir}}`, `{{study_dir}}`, `{{course_json}}`,
+   `{{languages}}`, `{{primary_language}}`, `{{mode}}`, `{{restricted_rules}}`,
+   `{{formats_doc}}`, `{{materials}}`, `{{c4_style}}`, `{{ui_lang}}`, `{{today}}`.
+   Unknown placeholders must fail a test; engine syntax lives in on-demand guides.
+4. **Restricted courses:** no autonomous read/search/crop of their PDFs; the
+   narrow tool list and `{{restricted_rules}}` apply to every agent path.
+   Exam secrets (`key`, `rubric`, `model_answer`, `explanation`,
+   `solution_diagram`) are stripped while an attempt is `in_progress`; add any
+   new secret field to that registry with a test.
+
+---
+
+## 6. Explicit Antipatterns ("Never Do This")
+
+| Antipattern | Why It Hurts | Do This Instead |
+|---|---|---|
+| `Path::join` on a raw `:id` or `?path=` | Path traversal / escape from `study/` | `fsutil::valid_name` + `safe_join` + canonicalize |
+| Raw `fs::write` for JSON or SVG | Partial files on crash; Windows lock contention | One atomic temp-file + rename helper (when writes land) |
+| `println!`/`dbg!` in backend modules | Unstructured, pollutes CLI stdout, invisible in reports | `tracing::info!/warn!/error!` with fields and request ID |
+| `unwrap`/`expect`/`panic!` in a handler | Takes down a request with no JSON error | Return `Result<_, ApiError>` with typed context |
+| `std::sync::Mutex` guard across `.await` | Deadlocks; compiler may not catch it | `drop(guard)` first, or `tokio::sync::Mutex` for IO, or message passing |
+| Blocking IO / CPU work inline in async code | Starves the Tokio runtime | `spawn_blocking` / `block_in_place`; semaphore or rayon for CPU fans |
+| Adding a dependency for a few lines | Build weight and audit surface for no gain | Use `std` / crates already in `Cargo.toml` |
+| `serde_json::json!` for a documented shape | Drift from `docs/api.md` and the Vue client | Add a typed struct in `src/model.rs` |
+| Ignoring `Err` from write/close/parse | Silent corruption | Propagate with `?`; only best-effort cleanup may be ignored |
+| Embedding the SPA before the contract is stable | Freezes a stale client into the binary | Serve `web/dist` via `--web-dir` / fallback until routes settle |
+| Copying a Go doc verbatim as if it described Rust | Invented modules and commands | State the Go path as reference; describe what this crate has |
+| Hardcoded light colors or untranslated UI strings | Breaks dark mode and French parity | CSS tokens; both i18n locales in the same change |
+| `v-html` without DOMPurify, or exposing exam secrets | Stored XSS / answer leaks | Sanitize; keep server-side secret-field stripping |
+| Hand-rolled SVG chart or bespoke form control when an installed component exists | Rebuilds the design system; extra code and drift | Compose the installed component (`vccs`, Nuxt UI) instead |
+
+---
+
+## 7. Health Checks / Ratchets
+
+`./scripts/check.ps1` is the single gate command: it runs the format check
+(`cargo fmt --all -- --check`), `cargo check`, `cargo test` and strict clippy
+(`cargo clippy --all-targets -- -D warnings`) in order, stopping at the first
+failure. All four pass today; `cargo fmt --all` and `cargo clippy --fix` are the
+local fix-up commands.
+
+These are gates, not baselines: no line-count budgets, architecture baselines or
+timing baselines exist in this crate yet, so do not invent numbers or claim the
+Go app's `scripts/check.ps1` gates apply here. Add ratchets as features land:
+
+1. Add every new mandatory check to `./scripts/check.ps1`, never as a separate
+   CI-only step.
+2. An architecture test asserting the layering in section 1 (no upward `use`
+   edges) and a check for `unwrap`/`expect` outside tests.
+3. Contract tests per route comparing responses with `docs/api.md`, plus a
+   frontend typecheck (`bun run typecheck`) in the same CI job.
+4. Structure budgets and build-time baselines only when there is a real
+   baseline to freeze; regenerate deliberately, never to hide a new violation.
+   Every failure must name the file, the fix and the reason.
+
+Keep checks offline and deterministic: temp dirs, `tower::ServiceExt::oneshot`
+router calls, and injected paths — never the user's real library or the network.

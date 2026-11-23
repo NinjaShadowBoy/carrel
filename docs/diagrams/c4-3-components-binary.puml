@@ -1,0 +1,55 @@
+@startuml c4-3-components-binary
+' C4 level 3: components inside the Carrel binary.
+!include carrel-c4.iuml
+!include <tupadr3/font-awesome-5/project_diagram>
+!include <tupadr3/font-awesome-5/tasks>
+!include <tupadr3/font-awesome-5/clipboard_check>
+!include <tupadr3/font-awesome-5/book_open>
+!include <tupadr3/font-awesome-5/sliders_h>
+
+title Carrel binary - Components (C4 level 3)
+
+Container(ui, "Web UI", "Vue 3", "", $sprite=$ico("desktop", $C_CONTAINER))
+Container(lib, "Library", "Plain files", "", $sprite=$ico("folder_open", $C_CONTAINER), $baseShape="folder")
+Container(agent, "Agent process", "claude -p / codex exec", "", $sprite=$ico("robot", $C_CONTAINER))
+System_Ext(plantuml, "Java + PlantUML", "", $sprite=$ico("project_diagram", $C_EXTERNAL_ICON), $tags="optional")
+
+Container_Boundary(bin, "Carrel binary (Go)") {
+  Component(api, "api", "net/http", "REST handlers, SSE hub, static SPA, Host check", $sprite=$ico("network_wired", $C_COMPONENT))
+  Component(library, "library", "", "Course discovery, course.json, syllabus merge, lesson status, glossary, records, safe paths", $sprite=$ico("book_open", $C_COMPONENT))
+  Component(lessons, "lessons", "", "Lesson content, progress, threads", $sprite=$ico("file_alt", $C_COMPONENT))
+  Component(exam, "exam", "", "Assembly, variant rotation, auto-grading, apply grades, spaced boxes, summary, validate", $sprite=$ico("clipboard_check", $C_COMPONENT), $tags="focus")
+  Component(jobs, "jobs", "", "Queue, persistence, cancel, logs, events", $sprite=$ico("tasks", $C_COMPONENT))
+  Component(agentc, "agent", "", "Prompt assembly from embedded templates, Claude and Codex adapters, stream parsing, structured output", $sprite=$ico("robot", $C_COMPONENT), $tags="focus")
+  Component(render, "render", "", "Java detection, jar download, PlantUML runs with the C4 style", $sprite=$ico("project_diagram", $C_COMPONENT))
+  Component(config, "config", "", "Settings, recent libraries, runtime files", $sprite=$ico("sliders_h", $C_COMPONENT))
+  Component(cli, "cli", "", "serve, validate, render, recompute", $sprite=$ico("terminal", $C_COMPONENT))
+}
+
+Rel(ui, api, "HTTP JSON, SSE")
+Rel(api, library, "")
+Rel(api, lessons, "")
+Rel(api, exam, "")
+Rel(api, jobs, "Starts, cancels, streams")
+Rel(jobs, agentc, "Runs a job")
+Rel(agentc, agent, "Spawns", "stdin prompt, JSON events")
+Rel(agentc, exam, "Applies grades")
+Rel(agentc, lessons, "Stores tutor answers")
+Rel(agent, cli, "validate, render", "CLI")
+Rel(cli, library, "Validates")
+Rel(cli, render, "Renders")
+Rel(render, plantuml, "java -jar", $tags="optional")
+Rel(library, lib, "Reads, writes")
+Rel(lessons, lib, "Reads, writes")
+Rel(exam, lib, "Reads, writes")
+Rel(api, config, "")
+
+legend right
+$key_title("Key")
+$key_colour($C_CONTAINER, "Container")
+$key_colour($C_COMPONENT, "Component")
+$key_colour($C_FOCUS, "Where the learning logic lives")
+$key_colour($C_EXTERNAL, "External system")
+$key_line("- - -", "Optional")
+endlegend
+@enduml

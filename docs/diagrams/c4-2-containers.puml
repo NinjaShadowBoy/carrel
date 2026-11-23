@@ -1,0 +1,44 @@
+@startuml c4-2-containers
+' C4 level 2: containers of Carrel.
+!include carrel-c4.iuml
+!include <tupadr3/font-awesome-5/project_diagram>
+
+title Carrel - Containers (C4 level 2)
+
+Person(learner, "Learner", "", $sprite=$ico("user_graduate", $C_PERSON))
+
+System_Boundary(carrel, "Carrel") {
+  Container(ui, "Web UI", "Vue 3, TypeScript, Vite", "Library, course pages, lesson reader with threads, exam runner and review, jobs drawer, settings. Embedded in the binary.", $sprite=$ico("desktop", $C_CONTAINER))
+  Container(bin, "Carrel binary", "Go, single executable", "HTTP API and SSE on 127.0.0.1, job queue, exam engine, file store, diagram renderer, CLI used by agents.", $sprite=$ico("server", $C_CONTAINER), $tags="focus")
+  Container(lib, "Library", "Folder of JSON, Markdown, PlantUML, SVG", "course.json, syllabus, lessons, threads, glossary, records, exam bank, attempts, progress.", $sprite=$ico("folder_open", $C_CONTAINER), $baseShape="folder")
+  Container(agent, "Agent process", "claude -p or codex exec", "One per job: plans, writes lessons and questions, answers threads, grades exams. Validates its own output with the binary's CLI.", $sprite=$ico("robot", $C_CONTAINER))
+}
+
+System_Ext(files, "Course materials", "PDFs, slides, code", $sprite=$ico("file_alt", $C_EXTERNAL_ICON), $baseShape="folder")
+System_Ext(model, "Model provider", "Learner's subscription", $sprite=$ico("cloud", $C_EXTERNAL_ICON), $baseShape="cloud")
+System_Ext(plantuml, "Java + PlantUML", "plantuml.jar, downloaded on demand", $sprite=$ico("project_diagram", $C_EXTERNAL_ICON), $tags="optional")
+
+Rel(learner, ui, "Uses", "browser")
+Rel(ui, bin, "Calls, listens for events", "HTTP JSON, SSE")
+Rel(bin, lib, "Reads and writes")
+Rel(bin, agent, "Spawns with prompt on stdin, parses event stream", "process")
+Rel(agent, lib, "Writes lessons, banks, diagrams")
+Rel(agent, files, "Reads")
+Rel(agent, bin, "Runs validate and render", "CLI")
+Rel(agent, model, "Calls", "HTTPS")
+Rel(bin, files, "Serves cited pages to the UI")
+Rel(bin, plantuml, "Renders .puml to .svg", "process", $tags="optional")
+
+legend right
+$key_title("Key")
+$key_section("Borders")
+$key_colour($C_PERSON, "Person")
+$key_colour($C_CONTAINER, "Container of Carrel")
+$key_colour($C_FOCUS, "Core container")
+$key_colour($C_EXTERNAL, "External system")
+$key_section("Shapes and lines")
+$key_line("folder", "Files on disk")
+$key_line("cloud", "Hosted by a third party")
+$key_line("- - -", "Optional")
+endlegend
+@enduml

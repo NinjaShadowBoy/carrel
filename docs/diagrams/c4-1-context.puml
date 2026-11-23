@@ -1,0 +1,39 @@
+@startuml c4-1-context
+' C4 level 1: Carrel in its environment.
+!include carrel-c4.iuml
+!include <tupadr3/font-awesome-5/book_reader>
+!include <tupadr3/font-awesome-5/graduation_cap>
+!include <tupadr3/font-awesome-5/project_diagram>
+
+title Carrel - System context (C4 level 1)
+
+Person(learner, "Learner", "Student or self-learner, any subject, French and/or English", $sprite=$ico("user_graduate", $C_PERSON))
+
+System(carrel, "Carrel", "Plans courses, writes lessons, answers questions inside lessons, runs timed exams and grades them, schedules re-tests.", $sprite=$ico("graduation_cap", $C_SYSTEM), $tags="focus")
+
+System_Ext(files, "Course materials", "Slides, PDFs, TP subjects, code, on the learner's disk", $sprite=$ico("folder_open", $C_EXTERNAL_ICON), $baseShape="folder")
+System_Ext(cli, "AI coding CLI", "Claude Code or Codex, logged in with the learner's subscription", $sprite=$ico("robot", $C_EXTERNAL_ICON))
+System_Ext(model, "Model provider", "Anthropic or OpenAI", $sprite=$ico("cloud", $C_EXTERNAL_ICON), $baseShape="cloud")
+System_Ext(web, "The web", "Official docs, standards, textbooks", $sprite=$ico("globe", $C_EXTERNAL_ICON), $baseShape="cloud")
+System_Ext(plantuml, "Java + PlantUML", "Renders diagrams to SVG", $sprite=$ico("project_diagram", $C_EXTERNAL_ICON), $tags="optional")
+
+Rel(learner, carrel, "Reads lessons, asks, takes exams", "browser")
+Rel(carrel, files, "Reads materials, writes study files")
+Rel(carrel, cli, "Runs one headless job per task", "process, JSON stream")
+Rel(cli, model, "Calls", "HTTPS")
+Rel(cli, web, "Searches and reads sources", "HTTPS")
+Rel(cli, files, "Reads materials, writes lessons and banks")
+Rel(carrel, plantuml, "Renders .puml", "process", $tags="optional")
+
+legend right
+$key_title("Key")
+$key_section("Borders")
+$key_colour($C_PERSON, "Person")
+$key_colour($C_FOCUS, "The system described")
+$key_colour($C_EXTERNAL, "External system")
+$key_section("Shapes and lines")
+$key_line("folder", "Files on disk")
+$key_line("cloud", "Hosted by a third party")
+$key_line("- - -", "Optional (needed only for new diagrams)")
+endlegend
+@enduml
