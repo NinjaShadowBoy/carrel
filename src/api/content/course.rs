@@ -204,7 +204,7 @@ pub async fn materials(
     }))
 }
 
-fn load_materials(course: &StdPath) -> Result<MaterialsState, ApiError> {
+pub(crate) fn load_materials(course: &StdPath) -> Result<MaterialsState, ApiError> {
     Ok(support::read_json(&course.join("study").join("materials.json"))?.unwrap_or_default())
 }
 
@@ -342,7 +342,7 @@ fn resolve<'a>(rules: &'a [Rule], rel: &str) -> (&'a str, &'a str, &'a str, &'a 
     (guess_role(rel), "auto", "", "")
 }
 
-fn file_rows(state: &MaterialsState) -> Vec<FileRow> {
+pub(crate) fn file_rows(state: &MaterialsState) -> Vec<FileRow> {
     state
         .files
         .iter()

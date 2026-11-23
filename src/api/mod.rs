@@ -3,6 +3,7 @@ pub mod app;
 pub mod authoring_routes;
 pub mod changelog;
 pub mod content_routes;
+pub mod course_cards;
 pub mod courses;
 pub mod event_hub;
 pub mod events;
@@ -289,21 +290,14 @@ pub async fn api_headers(request: Request, next: Next) -> Response {
         .unwrap_or_else(new_request_id);
     let span = tracing::info_span!("api_request", request_id = %request_id);
 
-    // Content-Type guard for writes with a body; bodyless POSTs (job cancel) and
-    // raw package uploads are valid in Go and must not be rejected here.
+    // Every write needs JSON, even with an empty body; raw package uploads stay exempt.
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
     let upload_route = matches!(
         path.as_str(),
         "/import" | "/api/import" | "/import/inspect" | "/api/import/inspect"
     ) || path.ends_with("/scans");
-    let has_body = request
-        .headers()
-        .get(header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v != "0");
-    if has_body
-        && !upload_route
+    if !upload_route
         && matches!(
             method,
             axum::http::Method::POST | axum::http::Method::PUT | axum::http::Method::PATCH

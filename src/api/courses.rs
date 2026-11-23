@@ -1,7 +1,11 @@
-use crate::{api::ApiError, app::AppState, fsutil};
+use crate::{
+    api::{ApiError, course_cards, jobs::JobStore},
+    app::AppState,
+    fsutil,
+};
 use axum::{
     Json,
-    extract::{Path, Query, State},
+    extract::{Extension, Path, Query, State},
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -12,18 +16,28 @@ pub struct FileQuery {
     path: String,
 }
 
-pub async fn list(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
-    Ok(Json(state.courses()?))
+pub async fn list(
+    State(state): State<AppState>,
+    Extension(store): Extension<JobStore>,
+) -> Result<impl IntoResponse, ApiError> {
+    let mut cards = state.courses()?;
+    for card in &mut cards {
+        course_cards::enrich_card(&state, card, &store);
+    }
+    Ok(Json(cards))
 }
 
 pub async fn detail(
     State(state): State<AppState>,
+    Extension(store): Extension<JobStore>,
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
-    state
-        .course_detail(&id)?
-        .map(Json)
-        .ok_or(ApiError::NotFound("unknown course"))
+    let Some(mut detail) = state.course_detail(&id)? else {
+        return Err(ApiError::NotFound("unknown course"));
+    };
+    course_cards::enrich_card(&state, &mut detail.card, &store);
+    detail.weak_concepts = course_cards::weak_concepts_for(&state, &id);
+    Ok(Json(detail))
 }
 
 pub async fn file(

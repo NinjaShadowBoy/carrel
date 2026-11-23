@@ -598,7 +598,7 @@ fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
     era * 146097 + doe - 719468
 }
 
-fn parse_day(value: &str) -> Option<i64> {
+pub(crate) fn parse_day(value: &str) -> Option<i64> {
     let date = value.get(..10)?;
     let year: i32 = date.get(0..4)?.parse().ok()?;
     let month: u32 = date.get(5..7)?.parse().ok()?;

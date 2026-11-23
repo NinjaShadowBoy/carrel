@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-fn store_for(state: &AppState, id: &str) -> Result<Store, ApiError> {
+pub(crate) fn store_for(state: &AppState, id: &str) -> Result<Store, ApiError> {
     if !fsutil::valid_name(id) {
         return Err(ApiError::NotFound("unknown course"));
     }

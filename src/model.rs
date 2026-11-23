@@ -78,7 +78,7 @@ pub struct CourseStats {
     pub lessons_done: i64,
     pub concepts: i64,
     pub due: i64,
-    pub mastery: i64,
+    pub mastery: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_score: Option<f64>,
 }

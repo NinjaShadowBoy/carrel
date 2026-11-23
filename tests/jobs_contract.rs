@@ -218,9 +218,9 @@ async fn cancel_job_keeps_record_and_unknown_id_404() {
     let (_, body, _) = request(&router, "POST", "/api/jobs", JSON, payload).await;
     let id = value(&body)["id"].as_str().unwrap().to_owned();
 
-    // Go's cancel takes no body, so the request must skip the JSON guard.
+    // Go's cancel takes no body, but the client still sends Content-Type: application/json.
     let uri = format!("/api/jobs/{id}/cancel");
-    let (status, body, _) = request(&router, "POST", &uri, &[], "").await;
+    let (status, body, _) = request(&router, "POST", &uri, JSON, "").await;
     assert_eq!(status, StatusCode::OK);
     let cancelled = value(&body);
     assert_eq!(cancelled["status"], "cancelled");
@@ -235,7 +235,7 @@ async fn cancel_job_keeps_record_and_unknown_id_404() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(value(&body).as_array().map(Vec::len), Some(1));
 
-    let (status, _, _) = request(&router, "POST", "/api/jobs/nope/cancel", &[], "").await;
+    let (status, _, _) = request(&router, "POST", "/api/jobs/nope/cancel", JSON, "").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -261,7 +261,7 @@ async fn resume_job_creates_successor() {
         "a queued job cannot be resumed"
     );
 
-    let (_, _, _) = request(&router, "POST", &format!("/api/jobs/{id}/cancel"), &[], "").await;
+    let (_, _, _) = request(&router, "POST", &format!("/api/jobs/{id}/cancel"), JSON, "").await;
     let (status, body, _) = request(
         &router,
         "POST",
@@ -317,7 +317,7 @@ async fn cancel_publishes_job_event() {
     assert_eq!(queued["job"]["id"], id);
 
     let (status, body, _) =
-        request(&router, "POST", &format!("/api/jobs/{id}/cancel"), &[], "").await;
+        request(&router, "POST", &format!("/api/jobs/{id}/cancel"), JSON, "").await;
     assert_eq!(status, StatusCode::OK);
     let cancelled = value(&body);
 
@@ -346,7 +346,7 @@ async fn resume_publishes_job_event() {
         "job"
     );
 
-    let (_, _, _) = request(&router, "POST", &format!("/api/jobs/{id}/cancel"), &[], "").await;
+    let (_, _, _) = request(&router, "POST", &format!("/api/jobs/{id}/cancel"), JSON, "").await;
     assert_eq!(
         event_from_frame(&next_frame(&mut stream).await)["job"]["status"],
         "cancelled"
