@@ -1,8 +1,9 @@
 //! In-memory remote pairing/invite/guest state.
 //!
-//! The Go app keeps this in `<config dir>/devices.json` and runs a second
-//! listener. This port stores only hashes in memory and reuses the single
-//! router, so no listener, config file or Tailscale CLI is involved.
+//! The Go app keeps this in `<config dir>/devices.json` and detects Tailscale.
+//! This port stores only hashes in memory; `api::listener` mounts the same
+//! routes on an optional second listener. There is still no devices.json,
+//! Tailscale CLI, funnel detection or forwarded-IP trust.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -29,6 +30,8 @@ pub struct TestRemoteRuntime {
     pub port: u16,
     pub hosts: Vec<String>,
     pub local_only: bool,
+    /// `--lan-bind` override; empty means derive from `local_only`.
+    pub bind: String,
 }
 
 impl Default for TestRemoteRuntime {
@@ -38,6 +41,7 @@ impl Default for TestRemoteRuntime {
             port: 4580,
             hosts: Vec::new(),
             local_only: true,
+            bind: String::new(),
         }
     }
 }
@@ -307,6 +311,15 @@ impl RemoteState {
         self.lock().runtime.clone()
     }
 
+    pub fn set_bind(&self, bind: impl Into<String>) {
+        self.lock().runtime.bind = bind.into();
+    }
+
+    pub fn effective_bind(&self) -> String {
+        let inner = self.lock();
+        effective_bind_for(&inner.runtime.bind, inner.runtime.local_only)
+    }
+
     pub fn set_runtime(&self, update: RuntimeUpdate) -> Result<(), RemoteError> {
         let mut inner = self.lock();
         if let Some(port) = update.port
@@ -337,12 +350,13 @@ impl RemoteState {
         let mut inner = self.lock();
         prune_invites(&mut inner);
         let runtime = &inner.runtime;
+        let lan = effective_bind_for(&runtime.bind, runtime.local_only).is_empty();
         RemoteStatus {
             enabled: runtime.enabled,
             running: runtime.enabled,
             port: runtime.port,
             local_only: runtime.local_only,
-            lan: !runtime.local_only,
+            lan,
             hosts: runtime.hosts.clone(),
             addresses: Vec::new(),
             tailscale: TailscaleStatus::default(),
@@ -607,6 +621,94 @@ impl RemoteState {
         self.revoke_invites_for(learner);
         true
     }
+}
+
+/// Go's `Remote.bindAddr()`: an explicit `--lan-bind` wins, then local_only,
+/// then all interfaces. An empty string is Go's all-interfaces listen address.
+pub fn effective_bind_for(bind: &str, local_only: bool) -> String {
+    match bind.trim() {
+        "" if local_only => "127.0.0.1".to_owned(),
+        "" => String::new(),
+        "0.0.0.0" | "::" => String::new(),
+        other => other.to_owned(),
+    }
+}
+
+/// Socket host for an effective bind: Go's empty all-interfaces address is
+/// spelled explicitly for `tokio::net::TcpListener`.
+pub fn listen_host(bind: &str) -> &str {
+    match bind.trim() {
+        "" | "0.0.0.0" => "0.0.0.0",
+        "::" => "[::]",
+        other => other,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SavedRemoteConfig {
+    pub enabled: bool,
+    pub port: u16,
+    pub hosts: Vec<String>,
+    pub local_only: bool,
+}
+
+impl Default for SavedRemoteConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: 4580,
+            hosts: Vec::new(),
+            local_only: false,
+        }
+    }
+}
+
+/// Parse the `remote` object from config.json; missing/invalid values take Go's
+/// `RemoteOrDefault()` defaults. Pure so tests never touch the real config.
+pub fn parse_saved_runtime(bytes: &[u8]) -> SavedRemoteConfig {
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let Ok(document) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return SavedRemoteConfig::default();
+    };
+    let Some(remote) = document.get("remote") else {
+        return SavedRemoteConfig::default();
+    };
+    let port = remote
+        .get("port")
+        .and_then(serde_json::Value::as_u64)
+        .filter(|port| (1024..=65535).contains(port))
+        .map(|port| port as u16)
+        .unwrap_or(4580);
+    let hosts = remote
+        .get("hosts")
+        .and_then(serde_json::Value::as_array)
+        .map(|hosts| {
+            hosts
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|host| !host.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    SavedRemoteConfig {
+        enabled: remote
+            .get("enabled")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+        port,
+        hosts,
+        local_only: remote
+            .get("local_only")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+    }
+}
+
+pub fn load_saved_runtime() -> SavedRemoteConfig {
+    let bytes = std::fs::read(crate::config::config_dir().join("config.json")).unwrap_or_default();
+    parse_saved_runtime(&bytes)
 }
 
 #[derive(Clone, Debug, Default)]

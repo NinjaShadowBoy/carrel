@@ -154,7 +154,7 @@ fn import_lesson(course_dir: &Path, package: &Package, overwrite: bool) -> PResu
     let module = merge_syllabus(&study, lid, &destination, package)?;
     result.module = module.0;
     result.module_added = module.1;
-    merge_glossary(&study, &destination, package)?;
+    merge_glossary(&study, &destination, package, &mut result.added)?;
     merge_bank(&study, &destination, package, &mut result.added)?;
     result.validation = validate(course_dir);
     result.missing_pdfs = missing_pdfs(&package.manifest.pdfs, course_dir, &mut result.found_pdfs);
@@ -283,7 +283,12 @@ fn merge_syllabus(
     Ok((Some(module_id), Some(module_added)))
 }
 
-fn merge_glossary(study: &Path, destination: &str, package: &Package) -> PResult<()> {
+fn merge_glossary(
+    study: &Path,
+    destination: &str,
+    package: &Package,
+    added: &mut Added,
+) -> PResult<()> {
     let path = util::jailed(study, "glossary.json")?;
     let mut glossary = util::read_object(&path)?.unwrap_or_default();
     let terms = package
@@ -326,6 +331,7 @@ fn merge_glossary(study: &Path, destination: &str, package: &Package) -> PResult
                 if let Some(obj) = term.as_object_mut() {
                     obj.insert("lessons".to_owned(), json!([destination]));
                 }
+                added.terms += 1;
                 dest.push(term);
             }
         }
@@ -399,9 +405,7 @@ fn merge_bank(
                     }
                 }
                 None => {
-                    if destination.is_empty() && value.as_object().is_some() {
-                        count += 1;
-                    }
+                    count += 1;
                     dest.push(value);
                 }
             }

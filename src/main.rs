@@ -7,7 +7,7 @@ mod library;
 mod model;
 mod visual;
 
-use axum::Router;
+use axum::{Router, middleware};
 use clap::{Parser, Subcommand};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tracing::warn;
@@ -28,6 +28,12 @@ enum Commands {
         port: u16,
         #[arg(long)]
         web_dir: Option<PathBuf>,
+        #[arg(long)]
+        lan: bool,
+        #[arg(long, default_value_t = 0)]
+        lan_port: u16,
+        #[arg(long, default_value = "")]
+        lan_bind: String,
     },
     Render {
         #[arg(long)]
@@ -73,6 +79,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             library,
             port,
             web_dir: explicit_web_dir,
+            lan,
+            lan_port,
+            lan_bind,
         } => {
             let web = web_dir(explicit_web_dir);
             if !web.join("index.html").is_file() {
@@ -81,15 +90,72 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             api::telemetry_domain::init_default();
             let state = app::AppState::new(&library, env!("CARGO_PKG_VERSION"))?;
-            // The phone listener is not ported yet; never expose the owner router on
-            // all interfaces from this binary.
             let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
             tracing::info!("listening on {}", listener.local_addr()?);
 
+            let saved = api::remote_domain::load_saved_runtime();
+            let start_lan = saved.enabled || lan;
+            let remote_port = if lan_port > 0 { lan_port } else { saved.port };
+            let remote = Arc::new(api::remote_domain::RemoteState::default());
+            remote
+                .set_runtime(api::remote_domain::RuntimeUpdate {
+                    enabled: Some(start_lan),
+                    port: Some(remote_port),
+                    hosts: Some(saved.hosts),
+                    local_only: Some(saved.local_only),
+                })
+                .map_err(|error| std::io::Error::other(error.message()))?;
+            if !lan_bind.is_empty() {
+                remote.set_bind(lan_bind);
+            }
+
             let events = Arc::new(api::event_hub::EventHub::default());
             events.clone().spawn_heartbeat(Duration::from_secs(20));
-            let router: Router = api::app_with_events(state, web, events);
-            axum::serve(listener, router).await?;
+            let router: Router = api::app_with_shared(state, web, events, remote.clone());
+            let hosts = api::listener::LanHosts::new(remote.runtime().hosts);
+            let owner_hosts = hosts.clone();
+            let owner_remote = remote.clone();
+            let owner = router
+                .clone()
+                .layer(middleware::from_fn(move |request, next| {
+                    api::listener::listener_gate(
+                        api::listener::ListenerMode::Owner,
+                        owner_hosts.clone(),
+                        owner_remote.clone(),
+                        request,
+                        next,
+                    )
+                }));
+            if start_lan {
+                let raw_bind = remote.runtime().bind;
+                let bind = remote.effective_bind();
+                let target = api::remote_domain::listen_host(if bind.is_empty() {
+                    &raw_bind
+                } else {
+                    &bind
+                });
+                let lan_listener =
+                    tokio::net::TcpListener::bind(format!("{target}:{remote_port}")).await?;
+                tracing::info!(
+                    address = %lan_listener.local_addr()?,
+                    "phone listener started (paired devices only)"
+                );
+                let lan = router.layer(middleware::from_fn(move |request, next| {
+                    api::listener::listener_gate(
+                        api::listener::ListenerMode::Lan,
+                        hosts.clone(),
+                        remote.clone(),
+                        request,
+                        next,
+                    )
+                }));
+                tokio::spawn(async move {
+                    if let Err(error) = axum::serve(lan_listener, lan).await {
+                        tracing::error!(error = %error, "phone listener stopped");
+                    }
+                });
+            }
+            axum::serve(listener, owner).await?;
             Ok(())
         }
         Commands::Render { files, .. } => {
@@ -209,5 +275,31 @@ mod tests {
         }
         let cli = Cli::try_parse_from(["carrel-rs", "crop", "C", "a.pdf", "24", "out"]).unwrap();
         assert!(matches!(cli.command, Commands::Crop { dpi: 200, .. }));
+
+        let cli = Cli::try_parse_from([
+            "carrel-rs",
+            "serve",
+            "--library",
+            ".",
+            "--lan",
+            "--lan-port",
+            "4581",
+            "--lan-bind",
+            "127.0.0.1",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Serve {
+                lan,
+                lan_port,
+                lan_bind,
+                ..
+            } => {
+                assert!(lan);
+                assert_eq!(lan_port, 4581);
+                assert_eq!(lan_bind, "127.0.0.1");
+            }
+            _ => panic!("expected serve"),
+        }
     }
 }

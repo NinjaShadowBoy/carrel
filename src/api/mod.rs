@@ -10,6 +10,7 @@ pub mod exam;
 pub mod exam_extra_routes;
 pub mod jobs;
 pub mod lessons;
+pub mod listener;
 pub mod package_routes;
 pub mod remote_routes;
 pub mod static_files;
@@ -42,6 +43,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
+use listener::ListenerMode;
 use serde_json::json;
 use std::sync::Arc;
 use std::{
@@ -69,6 +71,21 @@ pub fn app_with_events(
     app_with_job_parts(state, web_dir, events, store, executor)
 }
 
+// The phone listener gate and the routes must share one RemoteState so pairing
+// and cookie checks see the same devices.
+pub fn app_with_shared(
+    state: AppState,
+    web_dir: PathBuf,
+    events: Arc<event_hub::EventHub>,
+    remote: Arc<remote_domain::RemoteState>,
+) -> Router {
+    let store = jobs::JobStore::default();
+    let executor: Arc<dyn jobs::JobExecutor> = Arc::new(jobs::InProcessExecutor {
+        store: store.clone(),
+    });
+    app_with_shared_parts(state, web_dir, events, store, executor, remote)
+}
+
 // shortcut: provider runtime is injected only by tests; production uses the
 // queue-only executor. Wire it in main once real provider CLIs exist.
 pub fn app_with_job_parts(
@@ -78,7 +95,24 @@ pub fn app_with_job_parts(
     store: jobs::JobStore,
     executor: Arc<dyn jobs::JobExecutor>,
 ) -> Router {
-    let remote = Arc::new(remote_domain::RemoteState::default());
+    app_with_shared_parts(
+        state,
+        web_dir,
+        events,
+        store,
+        executor,
+        Arc::new(remote_domain::RemoteState::default()),
+    )
+}
+
+fn app_with_shared_parts(
+    state: AppState,
+    web_dir: PathBuf,
+    events: Arc<event_hub::EventHub>,
+    store: jobs::JobStore,
+    executor: Arc<dyn jobs::JobExecutor>,
+    remote: Arc<remote_domain::RemoteState>,
+) -> Router {
     let api = Router::new()
         .route("/app", get(app::info))
         .route("/app/settings", put(app::put_settings))
@@ -204,29 +238,33 @@ fn is_loopback_host(raw: &str) -> bool {
 }
 
 pub async fn api_headers(request: Request, next: Next) -> Response {
-    let host_ok = request
-        .headers()
-        .get(header::HOST)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(is_loopback_host);
-    if !host_ok {
-        return (StatusCode::FORBIDDEN, "forbidden host").into_response();
-    }
+    // The LAN gate already checked the Host allowlist and Origin/Host equality.
+    let lan = request.extensions().get::<ListenerMode>() == Some(&ListenerMode::Lan);
+    if !lan {
+        let host_ok = request
+            .headers()
+            .get(header::HOST)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(is_loopback_host);
+        if !host_ok {
+            return (StatusCode::FORBIDDEN, "forbidden host").into_response();
+        }
 
-    if let Some(origin) = request
-        .headers()
-        .get(header::ORIGIN)
-        .and_then(|value| value.to_str().ok())
-    {
-        let authority = origin
-            .split_once("://")
-            .map(|(_, rest)| rest)
-            .unwrap_or(origin)
-            .split('/')
-            .next()
-            .unwrap_or("");
-        if origin != "null" && !is_loopback_host(authority) {
-            return (StatusCode::FORBIDDEN, "forbidden origin").into_response();
+        if let Some(origin) = request
+            .headers()
+            .get(header::ORIGIN)
+            .and_then(|value| value.to_str().ok())
+        {
+            let authority = origin
+                .split_once("://")
+                .map(|(_, rest)| rest)
+                .unwrap_or(origin)
+                .split('/')
+                .next()
+                .unwrap_or("");
+            if origin != "null" && !is_loopback_host(authority) {
+                return (StatusCode::FORBIDDEN, "forbidden origin").into_response();
+            }
         }
     }
 

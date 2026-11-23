@@ -142,18 +142,25 @@ From the current Tokio docs:
 ### 3.5 Boundaries and protocol
 
 - `api_headers` enforces loopback `Host` (`127.0.0.1`, `localhost`, `[::1]`) and
-  loopback `Origin` when present (else 403); phone-listener rules stay out.
-  Remote routes reuse this single router, so owner-only checks rely on the
-  absence of a device cookie rather than Go's separate loopback listener.
+  loopback `Origin` when present (else 403) on the owner listener. `--lan`
+  optional second listener (`src/api/listener.rs`) clones the same stateful
+  router and adds an outer gate: Host allowlist, Origin == Host, `X-Carrel: 1`
+  on writes, device cookie for every `/api` route except pairing, and Go-shaped
+  device scopes (paired study devices cannot reach owner routes). The owner path
+  is unchanged except that pairing from the PC is rejected. LAN bodies for job
+  creation are read once with a 32 MiB cap and fail closed.
 - `AppState` holds one `RwLock`-protected library snapshot; `POST /app/library`
   validates and opens the new root before persisting it and swapping the
   snapshot, and failures leave the old library active. Package callers still
   intern one `&Path` per distinct root (one bounded leak per library switch).
 - Remote devices, pairings, invites and guests live in memory
-  (`src/remote.rs`) with SHA-256-only secret storage. No `devices.json`, second
-  listener, real Tailscale CLI or forwarded-IP header yet; `daily_ai` is fixed
-  at 20. Pairing and invite codes use time+sequence hashes, not randomness;
-  tests inject deterministic codes. Tailscale setup/funnel return stable stubs.
+  (`src/remote.rs`) with SHA-256-only secret storage. No `devices.json`, real
+  Tailscale CLI, trusted forwarded-IP peer detection or funnel URLs yet;
+  `daily_ai` is fixed at 20. Pairing and invite codes use time+sequence hashes,
+  not randomness; tests inject deterministic codes. The LAN Host allowlist
+  covers loopback, `remote.hosts`, one primary local IP and a stub tailnet name,
+  not every interface or OS hostname. Tailscale setup/funnel return stubs, and
+  `PUT /api/remote` cannot open/close the listener at runtime.
 - `docs/api.md` requires strict JSON `Content-Type` on POST/PUT, body limits,
   `no-store` on `/api` and `nosniff`. Header middleware and Axum's `Json`
   content check exist; `/import`, `/import/inspect` and paths ending in `/scans`

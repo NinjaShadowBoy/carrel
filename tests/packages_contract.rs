@@ -531,3 +531,98 @@ async fn lesson_import_renames_on_conflict_and_overwrites() {
     assert_eq!(json_field(&body, "kind"), "exam");
     assert!(json_field(&body, "added")["concepts"].as_i64().unwrap() >= 0);
 }
+
+#[tokio::test]
+async fn lesson_import_counts_new_glossary_and_bank_items() {
+    let (src_dir, src_root) = build_library();
+    write(
+        &src_root,
+        "C/study/glossary.json",
+        br#"{"terms":[{"id":"t-new","term":"New term","lessons":["0001-a"]}]}"#,
+    );
+    let mut bank: serde_json::Value = serde_json::from_str(BANK_JSON).unwrap();
+    bank["topics"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"id": "m-new", "title": "M new"}));
+    bank["concepts"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": "c-new", "topic": "m-new", "title": "C new", "sources": [], "variants": []
+        }));
+    write(
+        &src_root,
+        "C/study/exam/bank.json",
+        &serde_json::to_vec(&bank).unwrap(),
+    );
+    write(
+        &src_root,
+        "C/study/lessons/0001-a/lesson.json",
+        br#"{"id":"0001-a","module":"m1","title":"A","concepts":["c-new"]}"#,
+    );
+
+    let src_api = router(app_state(src_dir.path()));
+    let (status, pkg, _) = request(
+        &src_api,
+        "GET",
+        "/api/courses/C/export?kind=lesson&lesson=0001-a",
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let entries = zip_entries(&pkg);
+    let part: serde_json::Value =
+        serde_json::from_slice(&entries["share/glossary-part.json"]).unwrap();
+    assert_eq!(part["terms"][0]["id"], "t-new");
+    let part: serde_json::Value = serde_json::from_slice(&entries["share/bank-part.json"]).unwrap();
+    assert_eq!(part["topics"][0]["id"], "m-new");
+    assert_eq!(part["concepts"][0]["id"], "c-new");
+
+    let (dst_dir, dst_root) = build_library();
+    let dst_api = router(app_state(dst_dir.path()));
+    let import = || {
+        upload(
+            &dst_api,
+            "/api/import?target=C&overwrite=1",
+            Some("application/zip"),
+            &pkg,
+        )
+    };
+
+    let (status, body, _) = import().await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(
+        json_field(&body, "added"),
+        serde_json::json!({"terms": 1, "concepts": 1, "topics": 1})
+    );
+    let glossary: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dst_root.join("C/study/glossary.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        glossary["terms"][0]["id"], "t-new",
+        "term must be merged into the destination glossary"
+    );
+    let bank: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dst_root.join("C/study/exam/bank.json")).unwrap())
+            .unwrap();
+    assert_eq!(bank["topics"].as_array().unwrap().len(), 3);
+    assert_eq!(bank["concepts"].as_array().unwrap().len(), 3);
+
+    let (status, body, _) = import().await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(
+        json_field(&body, "added"),
+        serde_json::json!({"terms": 0, "concepts": 0, "topics": 0})
+    );
+    let glossary: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dst_root.join("C/study/glossary.json")).unwrap())
+            .unwrap();
+    assert_eq!(glossary["terms"].as_array().unwrap().len(), 1);
+    let bank: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dst_root.join("C/study/exam/bank.json")).unwrap())
+            .unwrap();
+    assert_eq!(bank["topics"].as_array().unwrap().len(), 3);
+    assert_eq!(bank["concepts"].as_array().unwrap().len(), 3);
+}

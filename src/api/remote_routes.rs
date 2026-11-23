@@ -1,6 +1,7 @@
 //! Remote device, pairing, invite, session and guest management routes.
-//! The single router is reused: there is no second listener in this port.
+//! The same routes are mounted on the owner and phone listeners by `api::listener`.
 
+use crate::api::listener::ListenerMode;
 use crate::api::remote_domain::{
     FunnelBody, GuestsResponse, PairBody, PutRemoteBody, RemoteError, RemoteState, RuntimeUpdate,
     ScopeBody,
@@ -17,7 +18,7 @@ use axum::{
 use serde_json::json;
 use std::sync::Arc;
 
-const DEVICE_COOKIE: &str = "carrel_device";
+pub const DEVICE_COOKIE: &str = "carrel_device";
 const COOKIE_MAX_AGE: u64 = 30 * 24 * 60 * 60;
 const DEFAULT_DAILY_AI: i64 = 20;
 
@@ -176,13 +177,16 @@ async fn delete_device(
 async fn post_pair(
     Extension(remote): Extension<Arc<RemoteState>>,
     headers: HeaderMap,
+    gated: Option<Extension<ListenerMode>>,
     Json(body): Json<PairBody>,
 ) -> Response {
-    // tailscaled strips client values and sets this on funnel traffic only.
-    let from_internet = headers
-        .get("tailscale-funnel-request")
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.trim() == "?1");
+    // shortcut: raw funnel/proxy headers are read only by ungated direct-router
+    // tests; the real listener always inserts ListenerMode, so they are ignored.
+    let from_internet = gated.is_none()
+        && headers
+            .get("tailscale-funnel-request")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.trim() == "?1");
     let user_agent = headers
         .get(header::USER_AGENT)
         .and_then(|value| value.to_str().ok())
@@ -196,10 +200,11 @@ async fn post_pair(
     ) {
         Ok((device, cookie)) => {
             let mut response = Json(device).into_response();
-            let secure = headers
-                .get("x-forwarded-proto")
-                .and_then(|value| value.to_str().ok())
-                .is_some_and(|value| value.eq_ignore_ascii_case("https"));
+            let secure = gated.is_none()
+                && headers
+                    .get("x-forwarded-proto")
+                    .and_then(|value| value.to_str().ok())
+                    .is_some_and(|value| value.eq_ignore_ascii_case("https"));
             let value = if secure {
                 format!("{cookie}; Secure")
             } else {

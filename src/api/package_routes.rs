@@ -87,7 +87,7 @@ pub async fn inspect(
 }
 
 /// Mirror Go's `publishImport`: the views refetch on these events.
-fn publish_import(hub: &EventHub, result: &crate::model::ImportResult) {
+pub(crate) fn publish_import(hub: &EventHub, result: &crate::model::ImportResult) {
     let course = &result.course;
     match result.kind.as_str() {
         "course" => hub.publish(json!({ "type": "changed", "course": course, "what": "course" })),
@@ -98,6 +98,12 @@ fn publish_import(hub: &EventHub, result: &crate::model::ImportResult) {
                 event["id"] = json!(lesson);
             }
             hub.publish(event);
+            if result.added.terms > 0 {
+                hub.publish(json!({ "type": "changed", "course": course, "what": "glossary" }));
+            }
+            if result.added.concepts > 0 || result.added.topics > 0 {
+                hub.publish(json!({ "type": "changed", "course": course, "what": "exam" }));
+            }
         }
         "exam" => hub.publish(json!({ "type": "changed", "course": course, "what": "exam" })),
         _ => {}

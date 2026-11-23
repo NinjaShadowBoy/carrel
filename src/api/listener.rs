@@ -1,0 +1,351 @@
+//! Strict gate for the optional phone/LAN listener.
+//!
+//! The owner router is unchanged apart from refusing to pair with itself.
+//! The LAN router shares the same routes but treats every request as remote:
+//! DNS-rebinding, same-origin and device-scope checks happen here, before
+//! `api_headers` sees the request. No Tailscale CLI or forwarded headers are
+//! involved.
+
+use crate::api::remote_domain::{DeviceInfo, RemoteState};
+use crate::api::remote_routes::DEVICE_COOKIE;
+use axum::{
+    Json,
+    body::{Body, to_bytes},
+    extract::Request,
+    http::{HeaderValue, Method, StatusCode, header},
+    middleware::Next,
+    response::{IntoResponse, Response},
+};
+use serde_json::json;
+use std::{net::UdpSocket, sync::Arc};
+
+/// Stand-in for the Tailscale MagicDNS name while CLI detection is unported.
+pub const STUB_TAILNET_NAME: &str = "pc.tail1234.ts.net";
+
+/// Which listener served a request. Inserted into request extensions so the
+/// shared `api_headers` middleware can relax loopback checks only on LAN.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListenerMode {
+    Owner,
+    Lan,
+}
+
+/// Hosts accepted by the LAN listener's Host header.
+#[derive(Clone, Debug)]
+pub struct LanHosts {
+    configured: Vec<String>,
+    primary_ip: String,
+}
+
+impl LanHosts {
+    /// Production constructor. The UDP connect only asks the OS for the route;
+    /// no packet is sent. Failures leave the local-IP slot empty.
+    pub fn new(configured: Vec<String>) -> Self {
+        Self::with_primary_ip(configured, primary_local_ip())
+    }
+
+    /// Pure constructor used by offline tests.
+    pub fn with_primary_ip(configured: Vec<String>, primary_ip: impl Into<String>) -> Self {
+        Self {
+            configured,
+            primary_ip: primary_ip.into(),
+        }
+    }
+
+    pub fn allowed(&self, raw: &str) -> bool {
+        let name = host_name(raw);
+        if name.is_empty() {
+            return false;
+        }
+        name == "localhost"
+            || name == "127.0.0.1"
+            || name == "::1"
+            || (!self.primary_ip.is_empty() && name == self.primary_ip.to_ascii_lowercase())
+            || name == STUB_TAILNET_NAME
+            || self.configured.iter().any(|host| host_name(host) == name)
+    }
+}
+
+fn primary_local_ip() -> String {
+    let Ok(socket) = UdpSocket::bind("0.0.0.0:0") else {
+        return String::new();
+    };
+    if socket.connect("8.8.8.8:80").is_err() {
+        return String::new();
+    }
+    socket
+        .local_addr()
+        .map(|addr| addr.ip().to_string())
+        .unwrap_or_default()
+}
+
+fn host_name(raw: &str) -> String {
+    let raw = raw.trim();
+    let host = if let Some(rest) = raw.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        raw.split_once(':').map_or(raw, |(host, _)| host)
+    };
+    host.trim_matches(|ch| ch == '[' || ch == ']')
+        .to_ascii_lowercase()
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Scope {
+    Public,
+    Read,
+    Study,
+    Owner,
+    LearnRead,
+    Learn,
+}
+
+impl Scope {
+    fn may(self, device: &DeviceInfo) -> bool {
+        match self {
+            Self::Public => true,
+            Self::Read => !device.is_guest(),
+            Self::LearnRead => true,
+            Self::Study => device.scope == "study",
+            Self::Learn => device.scope == "study" || device.is_guest(),
+            Self::Owner => false,
+        }
+    }
+}
+
+/// Go's `deviceJobs`: a study device may continue work, not plan the course.
+const DEVICE_JOBS: &[&str] = &[
+    "lesson.create",
+    "lesson.translate",
+    "bank.extend",
+    "exam.grade",
+];
+
+fn required_scope(method: &Method, path: &str) -> Scope {
+    if method == Method::POST && path == "/api/remote/pair" {
+        return Scope::Public;
+    }
+    if method == Method::DELETE && path == "/api/remote/session" {
+        return Scope::LearnRead;
+    }
+    if method == Method::POST && path == "/api/debug/client-error" {
+        return Scope::LearnRead;
+    }
+    if method == Method::POST && path == "/api/jobs" {
+        return Scope::Study;
+    }
+    if method == Method::POST && matches!(path, "/api/jobs/{id}/cancel" | "/api/jobs/{id}/resume") {
+        return Scope::Study;
+    }
+
+    if method == Method::GET {
+        return match path {
+            "/api/app" | "/api/courses" | "/api/changelog" | "/api/events" | "/api/jobs"
+            | "/api/jobs/{id}" => Scope::LearnRead,
+            "/api/usage" | "/api/analytics" | "/api/report" => Scope::Read,
+            _ => course_scope(method, path),
+        };
+    }
+
+    course_scope(method, path)
+}
+
+fn course_scope(method: &Method, path: &str) -> Scope {
+    let Some(tail) = path.strip_prefix("/api/courses/") else {
+        return Scope::Owner;
+    };
+    let parts: Vec<&str> = tail.split('/').collect();
+    if parts.first() == Some(&"candidates") {
+        return Scope::Owner;
+    }
+    match (method.as_str(), parts.as_slice()) {
+        ("GET", [_]) => Scope::LearnRead,
+        (
+            "GET",
+            [
+                _,
+                "file" | "glossary" | "resources" | "reference" | "offline" | "materials"
+                | "digests" | "files" | "records",
+            ],
+        ) => {
+            if parts
+                .get(1)
+                .is_some_and(|part| matches!(*part, "materials" | "digests" | "files" | "records"))
+            {
+                Scope::Read
+            } else {
+                Scope::LearnRead
+            }
+        }
+        ("GET", [_, "reference", _]) => Scope::LearnRead,
+        ("GET", [_, "lessons", _] | [_, "lessons", _, "asset"]) => Scope::LearnRead,
+        ("GET", [_, "lessons", _, "diagrams", _, "variants"]) => Scope::LearnRead,
+        ("GET", [_, "exam", "summary" | "asset"]) => Scope::LearnRead,
+        ("GET", [_, "exam", "attempts", _]) => Scope::LearnRead,
+        ("POST", [_, "exam", "attempts"]) => Scope::Learn,
+        (
+            "POST",
+            [
+                _,
+                "exam",
+                "attempts",
+                _,
+                "start" | "submit" | "abandon" | "contest" | "scans" | "grade",
+            ],
+        ) => Scope::Learn,
+        ("POST", [_, "lessons", _, "diagrams", _, "redraw" | "drill"]) => Scope::Learn,
+        ("POST", [_, "lessons", _, "threads"] | [_, "lessons", _, "threads", _, "messages"]) => {
+            Scope::Learn
+        }
+        ("PUT", [_, "lessons", _, "progress"])
+        | ("PUT", [_, "lessons", _, "diagrams", _, "active"]) => Scope::Learn,
+        ("PUT", [_, "diagrams", "cache"] | [_, "skipped"]) => Scope::Study,
+        (
+            "DELETE",
+            [_, "lessons", _, "diagrams", _, "variants", _]
+            | [_, "lessons", _, "threads", _]
+            | [_, "lessons", _, "tutor"],
+        ) => Scope::Learn,
+        _ => Scope::Owner,
+    }
+}
+
+/// Outer layer for both listener clones.
+pub async fn listener_gate(
+    mode: ListenerMode,
+    hosts: LanHosts,
+    remote: Arc<RemoteState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    match mode {
+        ListenerMode::Owner => {
+            request.extensions_mut().insert(ListenerMode::Owner);
+            if request.method() == Method::POST && request.uri().path() == "/api/remote/pair" {
+                return json_error(StatusCode::BAD_REQUEST, "pair from the phone, not the PC");
+            }
+            next.run(request).await
+        }
+        ListenerMode::Lan => {
+            request.extensions_mut().insert(ListenerMode::Lan);
+            lan_gate(hosts, remote, request, next).await
+        }
+    }
+}
+
+async fn lan_gate(
+    hosts: LanHosts,
+    remote: Arc<RemoteState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let host = request
+        .headers()
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    if !hosts.allowed(host) {
+        return lan_response((StatusCode::FORBIDDEN, "forbidden host").into_response());
+    }
+    if let Some(origin) = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+    {
+        let authority = origin
+            .split_once("://")
+            .map(|(_, rest)| rest)
+            .unwrap_or(origin)
+            .split('/')
+            .next()
+            .unwrap_or("");
+        if !authority.eq_ignore_ascii_case(host.trim()) {
+            return lan_response((StatusCode::FORBIDDEN, "forbidden origin").into_response());
+        }
+    }
+
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    let is_api = path == "/api" || path.starts_with("/api/");
+    if !is_api {
+        return lan_response(next.run(request).await);
+    }
+
+    if !matches!(method, Method::GET | Method::HEAD)
+        && request
+            .headers()
+            .get("x-carrel")
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            != Some("1")
+    {
+        return lan_response(json_error(StatusCode::FORBIDDEN, "missing X-Carrel header"));
+    }
+
+    let paired = request
+        .headers()
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|raw| cookie_value(raw, DEVICE_COOKIE))
+        .and_then(|cookie| remote.authenticate(cookie, ""));
+    let pair_route = method == Method::POST && path == "/api/remote/pair";
+    let Some(device) = paired else {
+        if !pair_route {
+            return lan_response(json_error(
+                StatusCode::UNAUTHORIZED,
+                "this device is not paired; scan the QR code on the PC",
+            ));
+        }
+        return lan_response(next.run(request).await);
+    };
+
+    if !required_scope(&method, &path).may(&device) {
+        return lan_response(json_error(
+            StatusCode::FORBIDDEN,
+            "not allowed from a paired device; use the PC",
+        ));
+    }
+    if method == Method::POST && path == "/api/jobs" && !device_job_allowed(&mut request).await {
+        return lan_response(json_error(
+            StatusCode::FORBIDDEN,
+            "not allowed from a paired device; use the PC",
+        ));
+    }
+
+    lan_response(next.run(request).await)
+}
+
+fn cookie_value<'a>(raw: &'a str, name: &str) -> Option<&'a str> {
+    raw.split(';')
+        .filter_map(|part| part.trim().split_once('='))
+        .find_map(|(key, value)| (key == name).then_some(value.trim()))
+}
+
+async fn device_job_allowed(request: &mut Request) -> bool {
+    let body = std::mem::replace(request.body_mut(), Body::empty());
+    // Fail closed: an oversized or unreadable body must not bypass the job gate.
+    let Ok(bytes) = to_bytes(body, 32 * 1024 * 1024).await else {
+        return false;
+    };
+    let kind = serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()
+        .and_then(|value| value.get("type")?.as_str().map(str::to_owned));
+    *request.body_mut() = Body::from(bytes);
+    kind.is_none_or(|kind| DEVICE_JOBS.contains(&kind.as_str()))
+}
+
+fn lan_response(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    headers.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    headers.insert("x-frame-options", HeaderValue::from_static("DENY"));
+    response
+}
+
+fn json_error(status: StatusCode, message: &str) -> Response {
+    let mut response = (status, Json(json!({ "error": message }))).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    response
+}
