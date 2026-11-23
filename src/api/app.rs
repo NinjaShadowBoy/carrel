@@ -1,5 +1,6 @@
+use crate::api::jobs::JobStore;
 use crate::api::remote_domain::RemoteState;
-use crate::api::remote_routes::DEVICE_COOKIE;
+use crate::api::remote_routes::{DEVICE_COOKIE, guest_daily_ai};
 use crate::app::AppState;
 use crate::config::Config;
 use crate::model::{DeviceAppInfo, PublicDevice};
@@ -15,11 +16,11 @@ use std::sync::Arc;
 
 /// 30 days of idle use, matching `remote::IdleExpiry` in the Go app.
 const COOKIE_MAX_AGE: u64 = 30 * 24 * 60 * 60;
-const DEFAULT_DAILY_AI: i64 = 20;
 
 pub async fn info(
     State(state): State<AppState>,
     Extension(remote): Extension<Arc<RemoteState>>,
+    Extension(store): Extension<JobStore>,
     headers: HeaderMap,
 ) -> Response {
     // shortcut: offline provider re-detection is unported, so ?refresh=1 is
@@ -39,14 +40,12 @@ pub async fn info(
     // Copy first: the provider list is the detection cache in Go.
     info.providers = without_provider_paths(&info.providers);
 
-    // shortcut: guest AI usage is not tracked by this port; report the full cap.
-    let guest_ai_left = (device.scope == "guest").then(|| {
-        info.settings
-            .get("guest_daily_ai")
-            .and_then(Value::as_i64)
-            .unwrap_or(DEFAULT_DAILY_AI)
-            .max(0)
-    });
+    let used = device
+        .learner
+        .as_deref()
+        .map(|learner| store.count_today_for_learner(learner))
+        .unwrap_or(0);
+    let guest_ai_left = (device.scope == "guest").then(|| (guest_daily_ai() - used as i64).max(0));
     let public = PublicDevice {
         id: device.id,
         name: device.name,

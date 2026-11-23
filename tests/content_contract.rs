@@ -821,6 +821,87 @@ async fn diagram_redraw_queues_job_and_drill_builds_attempt() {
 }
 
 #[tokio::test]
+async fn diagram_drill_shuffle_matches_go_pcg_vectors() {
+    let (dir, root) = build_library();
+    // Go seeds the PCG from course|lesson|diagram; these IDs pin the vectors below.
+    write(
+        &root,
+        "C/study/lessons/0001-a/diagrams/cell.fig.json",
+        r#"{
+            "version": 1,
+            "engine": "atlas",
+            "spec": {"callouts": [
+                {"id": "g", "label": "G"},
+                {"id": "a", "label": "A"},
+                {"id": "f", "label": "F"},
+                {"id": "b", "label": "B"},
+                {"id": "e", "label": "E"},
+                {"id": "c", "label": "C"},
+                {"id": "d", "label": "D"}
+            ]}
+        }"#,
+    );
+    let router = router(app_state(dir.path()));
+    let url = "/api/courses/C/lessons/0001-a/diagrams/cell/drill";
+
+    // Secrets are stripped from an in-progress response, so read the saved attempt.
+    let saved_drill = |id: &str| -> serde_json::Value {
+        let path = root.join(format!("C/study/exam/attempts/{id}.json"));
+        json(&std::fs::read(path).unwrap())
+    };
+    let drill_shape = |saved: &serde_json::Value| -> serde_json::Value {
+        let items = saved["items"].as_array().unwrap();
+        serde_json::json!({
+            "mask": items[0]["q"]["diagram"]["mask"],
+            "options": items[0]["q"]["options"],
+            "key": items[0]["q"]["key"],
+            "hotspots": items[1..].iter().map(|item| serde_json::json!({
+                "prompt": item["q"]["prompt"]["en"],
+                "key": item["q"]["key"],
+            })).collect::<Vec<_>>(),
+        })
+    };
+
+    let (status, body, _) = request(&router, "POST", url, JSON, r#"{"mode":"both"}"#).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let first = json(&body);
+    let shape = drill_shape(&saved_drill(first["id"].as_str().unwrap()));
+    assert_eq!(shape["mask"], serde_json::json!(["c", "g", "d", "b", "f"]));
+    assert_eq!(
+        shape["options"],
+        serde_json::json!(["F", "D", "C", "E", "A", "G", "B"])
+    );
+    assert_eq!(shape["key"], serde_json::json!([2, 5, 1, 6, 0]));
+    let hotspots = shape["hotspots"].as_array().unwrap();
+    let prompts: Vec<_> = hotspots
+        .iter()
+        .map(|hotspot| hotspot["prompt"].as_str().unwrap())
+        .collect();
+    let keys: Vec<_> = hotspots
+        .iter()
+        .map(|hotspot| hotspot["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        prompts,
+        [
+            "Click the structure: C",
+            "Click the structure: G",
+            "Click the structure: D"
+        ]
+    );
+    assert_eq!(keys, ["c", "g", "d"]);
+
+    let (status, body, _) = request(&router, "POST", url, JSON, r#"{"mode":"both"}"#).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let second = json(&body);
+    assert_ne!(first["id"], second["id"]);
+    assert_eq!(
+        shape,
+        drill_shape(&saved_drill(second["id"].as_str().unwrap()))
+    );
+}
+
+#[tokio::test]
 async fn diagram_routes_validate_inputs() {
     let (dir, root) = build_library();
     write(

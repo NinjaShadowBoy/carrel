@@ -153,16 +153,18 @@ From the current Tokio docs:
   validates and opens the new root before persisting it and swapping the
   snapshot, and failures leave the old library active. Package callers still
   intern one `&Path` per distinct root (one bounded leak per library switch).
-- Remote devices, pairings, invites and guests live in memory
-  (`src/remote.rs`) with SHA-256-only secret storage. No `devices.json`, real
-  Tailscale CLI, trusted forwarded-IP peer detection or funnel URLs yet;
-  `daily_ai` is fixed at 20. Pairing and invite codes use time+sequence hashes,
-  not randomness; tests inject deterministic codes. The LAN Host allowlist
-  covers loopback, `remote.hosts`, one primary local IP and a stub tailnet name,
-  not every interface or OS hostname. Tailscale setup/funnel return stubs, and
-  `PUT /api/remote` cannot open/close the listener at runtime.
+- Remote devices and invites persist in `<config>/devices.json` with SHA-256-only
+  secret storage (`src/remote.rs`); QR pairings stay process-local. Load tolerates
+  a missing file and BOM, fails closed on malformed data, and saves atomically on
+  pair/invite/revoke/prune and throttled `last_seen`. Real Tailscale CLI, trusted
+  forwarded-IP peer detection and funnel URLs remain unported. Pairing and invite
+  codes use time+sequence hashes, not randomness; tests inject deterministic codes.
+  The LAN Host allowlist covers loopback, `remote.hosts`, one primary local IP and
+  a stub tailnet name, not every interface or OS hostname. Tailscale setup/funnel
+  return stubs, and `PUT /api/remote` cannot open/close the listener at runtime.
 - `GET /api/app` is unchanged for the PC owner; an authenticated device gets
-  Go's `appInfo` view (public `device`, optional `guest_ai_left`, name-only
+  Go's `appInfo` view (public `device`, `guest_ai_left` derived from
+  `settings.guest_daily_ai` minus today's jobs for that learner, name-only
   library, no recent libraries or provider paths) and a slid device cookie.
   `?refresh=1` is accepted on the owner path but offline detection is a no-op.
   Course-file and shared asset responses share one MIME/CSP helper with Go's
@@ -195,7 +197,7 @@ From the current Tokio docs:
   course/exercise files only — no PDF extraction, classification or digest
   generation — and `/skipped` validates against the merged syllabus (base plus
   on-disk lesson folders), not Go's full derived-module reader. Diagram drill
-  uses deterministic FNV ordering instead of Go's seeded shuffle. Closed formats
+  uses Go's exact seeded PCG-DXSM shuffle and insertion-ordered entries. Closed formats
   (including `code_trace` and `parsons`) grade offline with Go's rules; rubric
   points stay provider-only and `/grade` returns 400 with a retry job when they
   are pending. Icon generation and text polish enqueue jobs rather than

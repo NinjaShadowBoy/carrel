@@ -1,12 +1,14 @@
 //! Remote device, pairing, invite, session and guest management routes.
 //! The same routes are mounted on the owner and phone listeners by `api::listener`.
 
+use crate::api::jobs::JobStore;
 use crate::api::listener::ListenerMode;
 use crate::api::remote_domain::{
     FunnelBody, GuestsResponse, PairBody, PutRemoteBody, RemoteError, RemoteState, RuntimeUpdate,
     ScopeBody,
 };
 use crate::app::AppState;
+use crate::config::Config;
 use axum::{
     Json, Router,
     extract::{Extension, Path, Request},
@@ -15,7 +17,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 pub const DEVICE_COOKIE: &str = "carrel_device";
@@ -67,8 +69,19 @@ fn mapped(error: RemoteError) -> Response {
         RemoteError::BadCode | RemoteError::Forbidden => StatusCode::FORBIDDEN,
         RemoteError::Locked => StatusCode::TOO_MANY_REQUESTS,
         RemoteError::InvalidLearner | RemoteError::InvalidPort => StatusCode::BAD_REQUEST,
+        RemoteError::Store => StatusCode::INTERNAL_SERVER_ERROR,
     };
     error_response(status, error.message())
+}
+
+/// Go's `guestDailyAI`: settings win, negatives mean no AI tasks.
+pub(crate) fn guest_daily_ai() -> i64 {
+    Config::load()
+        .settings
+        .get("guest_daily_ai")
+        .and_then(Value::as_i64)
+        .unwrap_or(DEFAULT_DAILY_AI)
+        .max(0)
 }
 
 fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -158,20 +171,22 @@ async fn delete_invite(
     Path(iid): Path<String>,
     Extension(remote): Extension<Arc<RemoteState>>,
 ) -> Response {
-    if !remote.revoke_invite(&iid) {
-        return error_response(StatusCode::NOT_FOUND, "unknown invite");
+    match remote.revoke_invite(&iid) {
+        Ok(true) => Json(remote.status()).into_response(),
+        Ok(false) => error_response(StatusCode::NOT_FOUND, "unknown invite"),
+        Err(error) => mapped(error),
     }
-    Json(remote.status()).into_response()
 }
 
 async fn delete_device(
     Path(did): Path<String>,
     Extension(remote): Extension<Arc<RemoteState>>,
 ) -> Response {
-    if !remote.revoke_device(&did) {
-        return error_response(StatusCode::NOT_FOUND, "unknown device");
+    match remote.revoke_device(&did) {
+        Ok(true) => Json(remote.status()).into_response(),
+        Ok(false) => error_response(StatusCode::NOT_FOUND, "unknown device"),
+        Err(error) => mapped(error),
     }
-    Json(remote.status()).into_response()
 }
 
 async fn post_pair(
@@ -229,7 +244,9 @@ async fn delete_session(
     let Some(device) = remote.authenticate(cookie, "") else {
         return error_response(StatusCode::BAD_REQUEST, "not a paired device");
     };
-    remote.revoke_device(&device.id);
+    if let Err(error) = remote.revoke_device(&device.id) {
+        return mapped(error);
+    }
     let mut response = StatusCode::NO_CONTENT.into_response();
     match set_cookie(&mut response, "", 0) {
         Ok(()) => response,
@@ -237,10 +254,19 @@ async fn delete_session(
     }
 }
 
-async fn get_guests(Extension(remote): Extension<Arc<RemoteState>>) -> Response {
+async fn get_guests(
+    Extension(remote): Extension<Arc<RemoteState>>,
+    jobs: Option<Extension<JobStore>>,
+) -> Response {
+    let mut guests = remote.guests();
+    if let Some(Extension(store)) = jobs {
+        for guest in &mut guests {
+            guest.ai_used_today = store.count_today_for_learner(&guest.learner) as i64;
+        }
+    }
     Json(GuestsResponse {
-        guests: remote.guests(),
-        daily_ai: DEFAULT_DAILY_AI,
+        guests,
+        daily_ai: guest_daily_ai(),
     })
     .into_response()
 }
@@ -252,10 +278,11 @@ async fn delete_guest(
     if !crate::api::remote_domain::valid_learner(&learner) {
         return mapped(RemoteError::InvalidLearner);
     }
-    if !remote.delete_guest(&learner) {
-        return error_response(StatusCode::NOT_FOUND, "unknown guest");
+    match remote.delete_guest(&learner) {
+        Ok(true) => Json(json!({ "ok": true })).into_response(),
+        Ok(false) => error_response(StatusCode::NOT_FOUND, "unknown guest"),
+        Err(error) => mapped(error),
     }
-    Json(json!({ "ok": true })).into_response()
 }
 
 fn stub_job(kind: &str, title: &str) -> Response {

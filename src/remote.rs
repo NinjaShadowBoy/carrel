@@ -1,15 +1,17 @@
-//! In-memory remote pairing/invite/guest state.
+//! Remote pairing/invite/guest state, persisted as `<config dir>/devices.json`.
 //!
-//! The Go app keeps this in `<config dir>/devices.json` and detects Tailscale.
-//! This port stores only hashes in memory; `api::listener` mounts the same
-//! routes on an optional second listener. There is still no devices.json,
-//! Tailscale CLI, funnel detection or forwarded-IP trust.
+//! Only secret hashes are written; pairing QR codes stay in memory. There is
+//! still no Tailscale CLI, funnel detection or forwarded-IP trust.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tracing::warn;
 
 const SCOPE_READ: &str = "read";
 const SCOPE_STUDY: &str = "study";
@@ -18,6 +20,7 @@ const SCOPE_GUEST: &str = "guest";
 const PAIRING_TTL_MS: u64 = 5 * 60 * 1000;
 const INVITE_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const IDLE_EXPIRY_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+const SEEN_EVERY_MS: u64 = 5 * 60 * 1000;
 const FAILURE_WINDOW_MS: u64 = 10 * 60 * 1000;
 const MAX_FAILURES: usize = 10;
 const MAX_DEVICES: usize = 20;
@@ -80,6 +83,41 @@ pub struct InviteInfo {
     pub expires: String,
 }
 
+/// On-disk shape from Go `internal/remote`: `devices.json` keeps hashes only.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct SavedDevice {
+    id: String,
+    name: String,
+    scope: String,
+    created: String,
+    last_seen: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_ip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    learner: Option<String>,
+    hash: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct SavedInvite {
+    id: String,
+    scope: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    learner: Option<String>,
+    created: String,
+    expires: String,
+    hash: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+struct SavedFile {
+    devices: Vec<SavedDevice>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    invites: Vec<SavedInvite>,
+}
+
 /// An invite response is the only place the code is ever shown.
 #[derive(Clone, Debug, Serialize)]
 pub struct NewInvite {
@@ -138,6 +176,8 @@ pub struct RemoteStatus {
     pub enabled: bool,
     pub running: bool,
     pub port: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
     pub local_only: bool,
     pub lan: bool,
     pub hosts: Vec<String>,
@@ -157,6 +197,7 @@ pub enum RemoteError {
     InvalidLearner,
     InvalidPort,
     Forbidden,
+    Store,
 }
 
 impl RemoteError {
@@ -172,6 +213,7 @@ impl RemoteError {
             Self::InvalidLearner => "invalid guest profile",
             Self::InvalidPort => "port must be between 1024 and 65535",
             Self::Forbidden => "not allowed from a paired device; use the PC",
+            Self::Store => "remote device store is unavailable",
         }
     }
 }
@@ -228,6 +270,22 @@ struct Invite {
     hash: String,
 }
 
+impl From<&Device> for SavedDevice {
+    fn from(device: &Device) -> Self {
+        Self {
+            id: device.id.clone(),
+            name: device.name.clone(),
+            scope: device.scope.clone(),
+            created: iso(device.created_ms),
+            last_seen: iso(device.last_seen_ms),
+            last_ip: device.last_ip.clone(),
+            user_agent: device.user_agent.clone(),
+            learner: device.learner.clone(),
+            hash: device.hash.clone(),
+        }
+    }
+}
+
 impl Invite {
     fn public(&self) -> InviteInfo {
         InviteInfo {
@@ -240,15 +298,32 @@ impl Invite {
     }
 }
 
-#[derive(Debug, Default)]
+impl From<&Invite> for SavedInvite {
+    fn from(invite: &Invite) -> Self {
+        Self {
+            id: invite.id.clone(),
+            scope: invite.scope.clone(),
+            learner: invite.learner.clone(),
+            created: iso(invite.created_ms),
+            expires: iso(invite.expires_ms),
+            hash: invite.hash.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
 struct RemoteInner {
     runtime: TestRemoteRuntime,
+    path: Option<PathBuf>,
+    error: Option<String>,
     devices: Vec<Device>,
     pairing: Option<ActivePairing>,
     invites: Vec<Invite>,
     guests: BTreeMap<String, (i64, bool)>,
     // "" is the PC's own network; "guest" is the public funnel address.
     failures: BTreeMap<String, Vec<u64>>,
+    // Last `last_seen` written for each device, to throttle devices.json writes.
+    saved: BTreeMap<String, u64>,
     clock_ms: Option<u64>,
     codes: VecDeque<String>,
     seq: u64,
@@ -263,6 +338,42 @@ pub struct RemoteState {
 impl RemoteState {
     fn lock(&self) -> MutexGuard<'_, RemoteInner> {
         self.inner.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
+    /// Open `<config>/devices.json`. A missing file is empty; a broken one
+    /// fails closed, reports its error in `status()` and rejects all mutations.
+    pub fn open(path: impl AsRef<Path>) -> Self {
+        let path = path.as_ref().to_path_buf();
+        let mut inner = RemoteInner {
+            path: Some(path.clone()),
+            ..Default::default()
+        };
+        match fs::read(&path) {
+            Ok(bytes) => match parse_saved_file(&bytes) {
+                Ok((devices, invites)) => {
+                    inner.saved = devices
+                        .iter()
+                        .map(|device| (device.id.clone(), device.last_seen_ms))
+                        .collect();
+                    inner.devices = devices;
+                    inner.invites = invites;
+                }
+                Err(message) => inner.error = Some(message),
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => inner.error = Some(format!("devices.json: {error}")),
+        }
+        Self {
+            inner: Mutex::new(inner),
+        }
+    }
+
+    fn store_ok(inner: &RemoteInner) -> Result<(), RemoteError> {
+        if inner.error.is_some() {
+            Err(RemoteError::Store)
+        } else {
+            Ok(())
+        }
     }
 
     // Injection hooks used by tests/remote_contract.rs, not by the binary.
@@ -322,6 +433,7 @@ impl RemoteState {
 
     pub fn set_runtime(&self, update: RuntimeUpdate) -> Result<(), RemoteError> {
         let mut inner = self.lock();
+        Self::store_ok(&inner)?;
         if let Some(port) = update.port
             && !(1024..=65535).contains(&port)
         {
@@ -348,13 +460,21 @@ impl RemoteState {
 
     pub fn status(&self) -> RemoteStatus {
         let mut inner = self.lock();
+        let before = inner.invites.clone();
         prune_invites(&mut inner);
+        if before.len() != inner.invites.len()
+            && let Err(error) = save(&inner)
+        {
+            inner.invites = before;
+            warn!(?error, "cannot persist expired invite pruning");
+        }
         let runtime = &inner.runtime;
         let lan = effective_bind_for(&runtime.bind, runtime.local_only).is_empty();
         RemoteStatus {
             enabled: runtime.enabled,
             running: runtime.enabled,
             port: runtime.port,
+            error: inner.error.clone(),
             local_only: runtime.local_only,
             lan,
             hosts: runtime.hosts.clone(),
@@ -377,6 +497,7 @@ impl RemoteState {
 
     pub fn new_pairing(&self, scope: &str, learner: &str) -> Result<Pairing, RemoteError> {
         let mut inner = self.lock();
+        Self::store_ok(&inner)?;
         if !inner.runtime.enabled {
             return Err(RemoteError::Off);
         }
@@ -399,11 +520,15 @@ impl RemoteState {
     }
 
     pub fn cancel_pairing(&self) {
-        self.lock().pairing = None;
+        let mut inner = self.lock();
+        if inner.error.is_none() {
+            inner.pairing = None;
+        }
     }
 
     pub fn new_invite(&self, scope: &str, learner: &str) -> Result<NewInvite, RemoteError> {
         let mut inner = self.lock();
+        Self::store_ok(&inner)?;
         if !inner.runtime.enabled {
             return Err(RemoteError::Off);
         }
@@ -413,6 +538,7 @@ impl RemoteState {
         if inner.invites.len() >= MAX_INVITES {
             return Err(RemoteError::TooManyInvites);
         }
+        let before = inner.invites.clone();
         let code = next_code(&mut inner);
         let now = clock(&inner);
         let invite = Invite {
@@ -425,28 +551,44 @@ impl RemoteState {
         };
         let info = invite.public();
         inner.invites.push(invite);
+        if let Err(error) = save(&inner) {
+            inner.invites = before;
+            return Err(error);
+        }
         Ok(NewInvite { info, code })
     }
 
-    pub fn revoke_invite(&self, id: &str) -> bool {
+    pub fn revoke_invite(&self, id: &str) -> Result<bool, RemoteError> {
         let mut inner = self.lock();
-        let before = inner.invites.len();
+        Self::store_ok(&inner)?;
+        let before = inner.invites.clone();
         inner.invites.retain(|invite| invite.id != id);
-        inner.invites.len() != before
+        if inner.invites.len() == before.len() {
+            return Ok(false);
+        }
+        if let Err(error) = save(&inner) {
+            inner.invites = before;
+            return Err(error);
+        }
+        Ok(true)
     }
 
-    fn revoke_invites_for(&self, learner: &str) {
+    pub fn revoke_device(&self, id: &str) -> Result<bool, RemoteError> {
         let mut inner = self.lock();
-        inner
-            .invites
-            .retain(|invite| invite.learner.as_deref() != Some(learner));
-    }
-
-    pub fn revoke_device(&self, id: &str) -> bool {
-        let mut inner = self.lock();
-        let before = inner.devices.len();
+        Self::store_ok(&inner)?;
+        let before = inner.devices.clone();
+        let saved = inner.saved.clone();
         inner.devices.retain(|device| device.id != id);
-        inner.devices.len() != before
+        if inner.devices.len() == before.len() {
+            return Ok(false);
+        }
+        inner.saved.remove(id);
+        if let Err(error) = save(&inner) {
+            inner.devices = before;
+            inner.saved = saved;
+            return Err(error);
+        }
+        Ok(true)
     }
 
     /// Stream cutoff check: a revoked device disappears within one tick.
@@ -465,6 +607,7 @@ impl RemoteState {
         only: Option<&str>,
     ) -> Result<(DeviceInfo, String), RemoteError> {
         let mut inner = self.lock();
+        Self::store_ok(&inner)?;
         let now = clock(&inner);
         let bucket = only.unwrap_or("").to_owned();
         let recent = inner.failures.entry(bucket.clone()).or_default();
@@ -504,13 +647,21 @@ impl RemoteState {
             return Err(RemoteError::BadCode);
         }
 
+        let pruned = inner.devices.clone();
         inner
             .devices
             .retain(|device| now.abs_diff(device.last_seen_ms) < IDLE_EXPIRY_MS);
+        if pruned.len() != inner.devices.len()
+            && let Err(error) = save(&inner)
+        {
+            inner.devices = pruned;
+            return Err(error);
+        }
         if inner.devices.len() >= MAX_DEVICES {
             return Err(RemoteError::Full);
         }
 
+        let before = inner.clone();
         let id = random_token(&mut inner, 12);
         let secret = random_token(&mut inner, 64);
         if scope == SCOPE_GUEST && learner.is_none() {
@@ -532,21 +683,29 @@ impl RemoteState {
         };
         let public = device.public();
         inner.devices.push(device);
+        inner.saved.insert(id.clone(), now);
         if let Some(index) = invite_index {
             inner.invites.remove(index);
         } else {
             inner.pairing = None;
         }
+        if let Err(error) = save(&inner) {
+            *inner = before;
+            return Err(error);
+        }
         Ok((public, format!("{id}.{secret}")))
     }
 
-    /// Verify a cookie value and refresh its last seen time.
+    /// Verify a cookie value and refresh its last seen time (saved every five minutes).
     pub fn authenticate(&self, cookie: &str, ip: &str) -> Option<DeviceInfo> {
         let (id, secret) = cookie.split_once('.')?;
         if id.is_empty() || secret.is_empty() {
             return None;
         }
         let mut inner = self.lock();
+        if inner.error.is_some() {
+            return None;
+        }
         let now = clock(&inner);
         let hash = hash_secret(secret);
         let index = inner.devices.iter().position(|device| device.id == id)?;
@@ -554,15 +713,47 @@ impl RemoteState {
             return None;
         }
         if now.abs_diff(inner.devices[index].last_seen_ms) >= IDLE_EXPIRY_MS {
+            let before = inner.devices.clone();
+            let saved = inner.saved.clone();
             inner.devices.remove(index);
+            if let Err(error) = save(&inner) {
+                inner.devices = before;
+                inner.saved = saved;
+                warn!(?error, "cannot persist idle device removal");
+            }
             return None;
         }
-        let device = &mut inner.devices[index];
-        device.last_seen_ms = now;
-        if !ip.is_empty() {
-            device.last_ip = Some(ip.to_owned());
+        let previous_seen = inner.devices[index].last_seen_ms;
+        let previous_ip = inner.devices[index].last_ip.clone();
+        let previous_saved = inner.saved.get(id).copied();
+        {
+            let device = &mut inner.devices[index];
+            device.last_seen_ms = now;
+            if !ip.is_empty() {
+                device.last_ip = Some(ip.to_owned());
+            }
         }
-        Some(device.public())
+        if previous_saved.is_none_or(|at| now.abs_diff(at) >= SEEN_EVERY_MS) {
+            let device_id = inner.devices[index].id.clone();
+            inner.saved.insert(device_id.clone(), now);
+            if let Err(error) = save(&inner) {
+                {
+                    let device = &mut inner.devices[index];
+                    device.last_seen_ms = previous_seen;
+                    device.last_ip = previous_ip;
+                }
+                match previous_saved {
+                    Some(at) => {
+                        inner.saved.insert(device_id, at);
+                    }
+                    None => {
+                        inner.saved.remove(&device_id);
+                    }
+                }
+                warn!(?error, "cannot persist device last_seen");
+            }
+        }
+        Some(inner.devices[index].public())
     }
 
     pub fn guests(&self) -> Vec<GuestInfo> {
@@ -600,26 +791,29 @@ impl RemoteState {
         out.into_values().collect()
     }
 
-    pub fn delete_guest(&self, learner: &str) -> bool {
-        let existed = {
-            let inner = self.lock();
-            inner.guests.contains_key(learner)
-                || inner.devices.iter().any(|device| {
-                    device.scope == SCOPE_GUEST && device.learner.as_deref() == Some(learner)
-                })
-        };
-        if !existed {
-            return false;
-        }
-        {
-            let mut inner = self.lock();
-            inner.devices.retain(|device| {
-                device.scope != SCOPE_GUEST || device.learner.as_deref() != Some(learner)
+    pub fn delete_guest(&self, learner: &str) -> Result<bool, RemoteError> {
+        let mut inner = self.lock();
+        Self::store_ok(&inner)?;
+        let existed = inner.guests.contains_key(learner)
+            || inner.devices.iter().any(|device| {
+                device.scope == SCOPE_GUEST && device.learner.as_deref() == Some(learner)
             });
-            inner.guests.remove(learner);
+        if !existed {
+            return Ok(false);
         }
-        self.revoke_invites_for(learner);
-        true
+        let before = inner.clone();
+        inner.devices.retain(|device| {
+            device.scope != SCOPE_GUEST || device.learner.as_deref() != Some(learner)
+        });
+        inner.guests.remove(learner);
+        inner
+            .invites
+            .retain(|invite| invite.learner.as_deref() != Some(learner));
+        if let Err(error) = save(&inner) {
+            *inner = before;
+            return Err(error);
+        }
+        Ok(true)
     }
 }
 
@@ -772,13 +966,213 @@ fn system_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Whole-file replace through a temp file in the same directory, like Go's
+/// `WriteFileAtomic`. No fsync: a crash may lose the last write, never corrupt it.
+fn save(inner: &RemoteInner) -> Result<(), RemoteError> {
+    let Some(path) = &inner.path else {
+        return Ok(());
+    };
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if let Err(error) = fs::create_dir_all(parent) {
+        warn!(?error, "cannot create remote store directory");
+        return Err(RemoteError::Store);
+    }
+    let file = SavedFile {
+        devices: inner.devices.iter().map(SavedDevice::from).collect(),
+        invites: inner.invites.iter().map(SavedInvite::from).collect(),
+    };
+    let bytes = match serde_json::to_vec_pretty(&file) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            warn!(?error, "cannot encode remote store");
+            return Err(RemoteError::Store);
+        }
+    };
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("devices.json");
+    let temp = parent.join(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        system_ms()
+    ));
+    if let Err(error) = fs::write(&temp, &bytes).and_then(|()| fs::rename(&temp, path)) {
+        let _ = fs::remove_file(&temp);
+        warn!(?error, "cannot write remote store");
+        return Err(RemoteError::Store);
+    }
+    Ok(())
+}
+
+fn parse_saved_file(bytes: &[u8]) -> Result<(Vec<Device>, Vec<Invite>), String> {
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let document: Value =
+        serde_json::from_slice(bytes).map_err(|e| format!("devices.json: {e}"))?;
+    let object = document
+        .as_object()
+        .ok_or("devices.json: expected a JSON object")?;
+    let device_values = match object.get("devices") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => items.iter().collect::<Vec<_>>(),
+        Some(_) => return Err("devices.json: devices must be an array".to_owned()),
+    };
+    let invite_values = match object.get("invites") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => items.iter().collect::<Vec<_>>(),
+        Some(_) => return Err("devices.json: invites must be an array".to_owned()),
+    };
+    Ok((
+        device_values
+            .iter()
+            .filter_map(|value| load_device(value))
+            .collect(),
+        invite_values
+            .iter()
+            .filter_map(|value| load_invite(value))
+            .collect(),
+    ))
+}
+
+fn load_device(value: &Value) -> Option<Device> {
+    let saved: SavedDevice = serde_json::from_value(value.clone()).ok()?;
+    if saved.id.is_empty()
+        || saved.hash.is_empty()
+        || !matches!(saved.scope.as_str(), SCOPE_READ | SCOPE_STUDY | SCOPE_GUEST)
+    {
+        return None;
+    }
+    Some(Device {
+        id: saved.id,
+        name: saved.name,
+        scope: saved.scope,
+        created_ms: parse_iso_ms(&saved.created)?,
+        last_seen_ms: parse_iso_ms(&saved.last_seen)?,
+        last_ip: saved.last_ip.filter(|ip| !ip.is_empty()),
+        user_agent: saved.user_agent.filter(|user_agent| !user_agent.is_empty()),
+        learner: saved.learner.filter(|learner| valid_learner(learner)),
+        hash: saved.hash,
+    })
+}
+
+fn load_invite(value: &Value) -> Option<Invite> {
+    let saved: SavedInvite = serde_json::from_value(value.clone()).ok()?;
+    if saved.id.is_empty()
+        || saved.hash.is_empty()
+        || !matches!(saved.scope.as_str(), SCOPE_READ | SCOPE_STUDY | SCOPE_GUEST)
+    {
+        return None;
+    }
+    Some(Invite {
+        id: saved.id,
+        scope: saved.scope,
+        learner: saved.learner.filter(|learner| valid_learner(learner)),
+        created_ms: parse_iso_ms(&saved.created)?,
+        expires_ms: parse_iso_ms(&saved.expires)?,
+        hash: saved.hash,
+    })
+}
+
+/// RFC3339 timestamp to Unix milliseconds; invalid or pre-1970 records are dropped.
+fn parse_iso_ms(value: &str) -> Option<u64> {
+    let bytes = value.as_bytes();
+    if bytes.len() < 20
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return None;
+    }
+    let number = |from: usize, to: usize| -> Option<u64> {
+        value.get(from..to)?.bytes().try_fold(0u64, |acc, byte| {
+            byte.is_ascii_digit()
+                .then(|| acc * 10 + u64::from(byte - b'0'))
+        })
+    };
+    let year = number(0, 4)?;
+    let month = number(5, 7)?;
+    let day = number(8, 10)?;
+    let hour = number(11, 13)?;
+    let minute = number(14, 16)?;
+    let second = number(17, 19)?;
+    if year < 1970 || !(1..=12).contains(&month) || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let days_in_month = [
+        31,
+        if is_leap(year) { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if day == 0 || day > days_in_month[(month - 1) as usize] {
+        return None;
+    }
+    let mut index = 19;
+    let mut millis = 0u64;
+    if bytes.get(index) == Some(&b'.') {
+        index += 1;
+        let start = index;
+        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+            index += 1;
+        }
+        if index == start {
+            return None;
+        }
+        let end = (start + 3).min(index);
+        let fraction = number(start, end)?;
+        millis = fraction * 10u64.pow(3 - (end - start) as u32);
+    }
+    let offset = match value.get(index..)? {
+        "Z" => 0,
+        rest if rest.len() == 6
+            && matches!(rest.as_bytes()[0], b'+' | b'-')
+            && rest.as_bytes()[3] == b':' =>
+        {
+            let hours = number(index + 1, index + 3)? as i64;
+            let minutes = number(index + 4, index + 6)? as i64;
+            if hours > 23 || minutes > 59 {
+                return None;
+            }
+            let sign = if rest.as_bytes()[0] == b'-' { -1 } else { 1 };
+            sign * (hours * 3600 + minutes * 60)
+        }
+        _ => return None,
+    };
+    let mut days = 0u64;
+    for year_before in 1970..year {
+        days += if is_leap(year_before) { 366 } else { 365 };
+    }
+    for month_before in 1..month {
+        days += days_in_month[(month_before - 1) as usize];
+    }
+    days += day - 1;
+    let seconds = (days * 86_400 + hour * 3600 + minute * 60 + second) as i64 - offset;
+    u64::try_from(seconds)
+        .ok()
+        .map(|secs| secs.saturating_mul(1000).saturating_add(millis))
+}
+
+fn is_leap(year: u64) -> bool {
+    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
+}
+
 /// RFC3339 UTC timestamp, built from `std` because the crate has no date dependency.
 fn iso(ms: u64) -> String {
     let secs = ms / 1000;
     let (days, rem) = (secs / 86_400, secs % 86_400);
-    let is_leap = |year: u64| {
-        year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
-    };
     let (mut year, mut day) = (1970_u64, days);
     loop {
         let length = if is_leap(year) { 366 } else { 365 };

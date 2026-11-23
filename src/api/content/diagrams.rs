@@ -17,7 +17,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -199,10 +199,11 @@ fn resolve_text(value: &Value, lang: &str, primary: &str) -> String {
 }
 
 fn collect_fig_entries(fig: &Fig) -> Vec<DrillEntry> {
-    let mut seen = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    let mut entries = Vec::new();
     let mut add = |id: &str, label: Value| {
         let id = id.trim();
-        if id.is_empty() || seen.contains_key(id) {
+        if id.is_empty() || seen.contains(id) {
             return;
         }
         let label = if text_empty(&label) {
@@ -211,13 +212,11 @@ fn collect_fig_entries(fig: &Fig) -> Vec<DrillEntry> {
             label
         };
         if !text_empty(&label) {
-            seen.insert(
-                id.to_owned(),
-                DrillEntry {
-                    id: id.into(),
-                    label,
-                },
-            );
+            seen.insert(id.to_owned());
+            entries.push(DrillEntry {
+                id: id.into(),
+                label,
+            });
         }
     };
     for (id, label) in &fig.labels {
@@ -261,7 +260,7 @@ fn collect_fig_entries(fig: &Fig) -> Vec<DrillEntry> {
         }
         _ => {}
     }
-    seen.into_values().collect()
+    entries
 }
 
 fn drill_entries(
@@ -293,20 +292,80 @@ fn drill_entries(
     )))
 }
 
-/// Stable FNV-1a ordering: Go shuffles with a seeded PCG; std has no RNG, but
-/// the drill must stay deterministic across requests and restarts.
-fn shuffled<'a>(entries: &'a [DrillEntry], seed: &str, salt: &str) -> Vec<&'a DrillEntry> {
-    let key = |entry: &DrillEntry| {
-        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-        for byte in format!("{seed}|{salt}|{}", entry.id).bytes() {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x0100_0000_01b3);
+/// Go's `math/rand/v2` PCG-DXSM generator, including its 128-bit LCG state.
+struct Pcg {
+    hi: u64,
+    lo: u64,
+}
+
+impl Pcg {
+    const MUL_HI: u64 = 2_549_297_995_355_413_924;
+    const MUL_LO: u64 = 4_865_540_595_714_422_341;
+    const INC_HI: u64 = 6_364_136_223_846_793_005;
+    const INC_LO: u64 = 1_442_695_040_888_963_407;
+    const CHEAP_MUL: u64 = 0xda94_2042_e4dd_58b5;
+
+    fn new(seed: u64) -> Self {
+        Self {
+            hi: seed,
+            lo: seed ^ 0x517c_c1b7_2722_0a95,
         }
-        hash
-    };
-    let mut ordered: Vec<_> = entries.iter().enumerate().collect();
-    ordered.sort_by_key(|(index, entry)| (key(entry), *index));
-    ordered.into_iter().map(|(_, entry)| entry).collect()
+    }
+
+    fn next(&mut self) -> (u64, u64) {
+        let product = u128::from(self.lo) * u128::from(Self::MUL_LO);
+        let mut hi = (product >> 64) as u64;
+        let mut lo = product as u64;
+        hi = hi
+            .wrapping_add(self.hi.wrapping_mul(Self::MUL_LO))
+            .wrapping_add(self.lo.wrapping_mul(Self::MUL_HI));
+        let (next_lo, carry) = lo.overflowing_add(Self::INC_LO);
+        lo = next_lo;
+        hi = hi.wrapping_add(Self::INC_HI).wrapping_add(u64::from(carry));
+        self.hi = hi;
+        self.lo = lo;
+        (hi, lo)
+    }
+
+    fn u64(&mut self) -> u64 {
+        let (mut hi, lo) = self.next();
+        hi ^= hi >> 32;
+        hi = hi.wrapping_mul(Self::CHEAP_MUL);
+        hi ^= hi >> 48;
+        hi.wrapping_mul(lo | 1)
+    }
+
+    fn uint64n(&mut self, n: u64) -> u64 {
+        if n.is_power_of_two() {
+            return self.u64() & (n - 1);
+        }
+        let threshold = n.wrapping_neg() % n;
+        loop {
+            let product = u128::from(self.u64()) * u128::from(n);
+            let hi = (product >> 64) as u64;
+            let lo = product as u64;
+            if lo >= threshold {
+                return hi;
+            }
+        }
+    }
+
+    fn shuffle<T>(&mut self, slice: &mut [T]) {
+        for i in (1..slice.len()).rev() {
+            let j = self.uint64n((i + 1) as u64) as usize;
+            slice.swap(i, j);
+        }
+    }
+}
+
+fn drill_rng(course: &str, lesson: &str, name: &str) -> Pcg {
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    for part in [course, lesson, name] {
+        for byte in part.bytes() {
+            seed = seed.wrapping_mul(31).wrapping_add(u64::from(byte));
+        }
+    }
+    Pcg::new(seed)
 }
 
 fn manifest_path(dir: &std::path::Path, name: &str) -> Result<std::path::PathBuf, ApiError> {
@@ -431,8 +490,9 @@ fn drill_items(
         )));
     }
 
-    let seed = format!("{course}|{lid}|{name}");
-    let picked = shuffled(entries, &seed, "items");
+    let mut rng = drill_rng(course, lid, name);
+    let mut picked = entries.to_vec();
+    rng.shuffle(&mut picked);
     let diag_src = format!("lesson:{lid}/{name}");
     let concept = format!("drill:{lid}:{name}");
     let concept_title = if text_empty(&title) {
@@ -462,13 +522,14 @@ fn drill_items(
     if mode == "both" || mode == "label_diagram" {
         let mask_count = entries.len().min(5);
         let masked = &picked[..mask_count];
-        let opt_count = entries.len().min(mask_count + 2);
-        let ordered_options = shuffled(entries, &seed, "options");
-        let options: Vec<_> = ordered_options[..opt_count]
+        let opt_count = picked.len().min(mask_count + 2);
+        let mut opt_entries = picked[..opt_count].to_vec();
+        rng.shuffle(&mut opt_entries);
+        let options: Vec<_> = opt_entries
             .iter()
             .map(|entry| entry.label.clone())
             .collect();
-        let option_index: BTreeMap<&str, usize> = ordered_options[..opt_count]
+        let option_index: BTreeMap<&str, usize> = opt_entries
             .iter()
             .enumerate()
             .map(|(index, entry)| (entry.id.as_str(), index))
@@ -763,4 +824,15 @@ pub async fn put_cache(
     let svg = stamp_svg(&body.svg, &support::now_utc());
     store::with_lock(&svg_path, || store::write_bytes(&svg_path, svg.as_bytes()))?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Pcg;
+
+    #[test]
+    fn pcg_matches_go_dxsm_test_vector() {
+        let mut rng = Pcg { hi: 1, lo: 2 };
+        assert_eq!(rng.u64(), 0xc4f5_a586_56ee_f510);
+    }
 }

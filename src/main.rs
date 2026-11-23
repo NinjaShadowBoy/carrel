@@ -96,7 +96,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let saved = api::remote_domain::load_saved_runtime();
             let start_lan = saved.enabled || lan;
             let remote_port = if lan_port > 0 { lan_port } else { saved.port };
-            let remote = Arc::new(api::remote_domain::RemoteState::default());
+            let remote = Arc::new(api::remote_domain::RemoteState::open(
+                config::config_dir().join("devices.json"),
+            ));
             remote
                 .set_runtime(api::remote_domain::RuntimeUpdate {
                     enabled: Some(start_lan),

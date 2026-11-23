@@ -217,6 +217,21 @@ impl JobStore {
         Some(job.clone())
     }
 
+    /// Jobs started today for one guest profile (`params.learner`).
+    pub(crate) fn count_today_for_learner(&self, learner: &str) -> usize {
+        let created = now_iso();
+        let day = created.split('T').next().unwrap_or("");
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|job| {
+                job.created.starts_with(day)
+                    && job.params.get("learner").and_then(Value::as_str) == Some(learner)
+            })
+            .count()
+    }
+
     /// Go's `FindActive` for the one job `GradeAttempt` deduplicates on.
     pub(crate) fn find_active_grade(
         &self,
