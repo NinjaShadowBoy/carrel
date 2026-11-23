@@ -82,6 +82,15 @@ pub struct Grading {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Contest {
+    pub note: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub at: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub resolution: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Item {
     pub n: i64,
     pub concept: String,
@@ -98,6 +107,8 @@ pub struct Item {
     pub auto: Option<Auto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grading: Option<Grading>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contest: Option<Contest>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -136,6 +147,19 @@ impl AsRef<Attempt> for Attempt {
     fn as_ref(&self) -> &Self {
         self
     }
+}
+
+/// The JSON package returned by GET exam/export and accepted by POST exam/import.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ExamExport {
+    #[serde(default)]
+    pub course: String,
+    #[serde(default)]
+    pub exported: String,
+    #[serde(default)]
+    pub progress: Value,
+    #[serde(default)]
+    pub attempts: Vec<Attempt>,
 }
 
 pub fn public_attempt<T: AsRef<Attempt>>(a: T) -> Value {

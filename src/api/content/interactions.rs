@@ -1,0 +1,355 @@
+//! Lesson progress, skipped lessons, tutor threads and tutor reset.
+
+use super::{store, support};
+use crate::{api::ApiError, app::AppState, fsutil};
+use axum::{
+    Json,
+    extract::{Path, State},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct QuizResult {
+    answer: Value,
+    correct: Option<bool>,
+    at: String,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct LessonProgress {
+    status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    opened: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    completed: Option<String>,
+    quiz: BTreeMap<String, QuizResult>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct QuizInput {
+    #[serde(default)]
+    answer: Value,
+    #[serde(default)]
+    correct: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProgressUpdate {
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    quiz: Option<BTreeMap<String, QuizInput>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SkippedBody {
+    #[serde(default)]
+    lessons: Option<Vec<String>>,
+    #[serde(default)]
+    skip: bool,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct SkippedDoc {
+    lessons: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    updated: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Anchor {
+    quote: String,
+    prefix: String,
+    suffix: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Message {
+    role: String,
+    text: String,
+    at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    job: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Thread {
+    id: String,
+    kind: String,
+    lang: String,
+    anchor: Option<Anchor>,
+    status: String,
+    messages: Vec<Message>,
+    created: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ThreadsFile {
+    threads: Vec<Thread>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NewThreadBody {
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    lang: String,
+    #[serde(default)]
+    anchor: Option<Anchor>,
+    #[serde(default)]
+    text: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MessageBody {
+    #[serde(default)]
+    text: String,
+}
+
+static THREAD_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+fn thread_id() -> String {
+    let (_, date, time) = support::now_parts();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = THREAD_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    format!("t-{date}-{time}-{:04x}", (nanos as u64 ^ seq) as u16)
+}
+
+pub async fn put_progress(
+    State(state): State<AppState>,
+    Path((id, lid)): Path<(String, String)>,
+    Json(update): Json<ProgressUpdate>,
+) -> Result<Json<LessonProgress>, ApiError> {
+    let dir = support::lesson_dir(&state, &id, &lid)?;
+    let path = fsutil::safe_join(&dir, "progress.json")?;
+    let progress = store::with_lock(&path, || {
+        let mut progress: LessonProgress = support::read_json(&path)?.unwrap_or_default();
+        if progress.status.is_empty() {
+            progress.status = "new".into();
+        }
+        let now = support::now_utc();
+        if let Some(status) = update.status.as_deref() {
+            match status {
+                "new" | "reading" | "done" => {}
+                _ => {
+                    return Err(ApiError::BadRequest(
+                        "status must be new, reading or done".into(),
+                    ));
+                }
+            }
+            progress.status = status.to_owned();
+            if status == "done" {
+                if progress.completed.is_none() {
+                    progress.completed = Some(now.clone());
+                }
+            } else {
+                progress.completed = None;
+            }
+            if progress.opened.is_none() && status != "new" {
+                progress.opened = Some(now.clone());
+            }
+        }
+        if let Some(quiz) = update.quiz {
+            for (qid, answer) in quiz {
+                progress.quiz.insert(
+                    qid,
+                    QuizResult {
+                        answer: answer.answer,
+                        correct: answer.correct,
+                        at: now.clone(),
+                    },
+                );
+            }
+        }
+        store::write_json(&path, &progress)?;
+        Ok(progress)
+    })?;
+    Ok(Json(progress))
+}
+
+pub async fn put_skipped(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<SkippedBody>,
+) -> Result<Json<Value>, ApiError> {
+    support::course_dir(&state, &id)?;
+    let syllabus = state.library.syllabus(&id)?;
+    let known: BTreeSet<&str> = syllabus
+        .modules
+        .iter()
+        .flat_map(|module| module.lessons.iter().map(|lesson| lesson.id.as_str()))
+        .collect();
+    for lid in body.lessons.as_deref().unwrap_or(&[]) {
+        if !known.contains(lid.as_str()) {
+            return Err(ApiError::BadRequest(format!("unknown lesson {lid}")));
+        }
+    }
+    let course = support::course_dir(&state, &id)?;
+    let path = fsutil::safe_join(&course, "study/skipped.json")?;
+    let skipped = store::with_lock(&path, || {
+        let mut doc: SkippedDoc = support::read_json(&path)?.unwrap_or_default();
+        let mut ids: BTreeSet<String> = doc.lessons.into_iter().collect();
+        for lid in body.lessons.as_deref().unwrap_or(&[]) {
+            if body.skip {
+                ids.insert(lid.to_owned());
+            } else {
+                ids.remove(lid);
+            }
+        }
+        let list: Vec<String> = ids.into_iter().collect();
+        if list.is_empty() {
+            store::remove_if_exists(&path)?;
+        } else {
+            doc.lessons = list.clone();
+            doc.updated = Some(support::now_utc());
+            store::write_json(&path, &doc)?;
+        }
+        Ok(list)
+    })?;
+    Ok(Json(json!({ "skipped": skipped })))
+}
+
+fn threads_path(state: &AppState, id: &str, lid: &str) -> Result<std::path::PathBuf, ApiError> {
+    let dir = support::lesson_dir(state, id, lid)?;
+    Ok(fsutil::safe_join(&dir, "threads.json")?)
+}
+
+fn load_threads(path: &std::path::Path) -> Result<ThreadsFile, ApiError> {
+    Ok(support::read_json(path)?.unwrap_or_default())
+}
+
+pub async fn post_thread(
+    State(state): State<AppState>,
+    Path((id, lid)): Path<(String, String)>,
+    Json(body): Json<NewThreadBody>,
+) -> Result<Json<Thread>, ApiError> {
+    if !matches!(
+        body.kind.as_str(),
+        "" | "ask" | "explain" | "diagram" | "example"
+    ) {
+        return Err(ApiError::BadRequest(
+            "kind must be ask, explain, diagram or example".into(),
+        ));
+    }
+    let kind = if body.kind.is_empty() {
+        "ask"
+    } else {
+        body.kind.as_str()
+    };
+    if body.text.is_empty() && kind == "ask" {
+        return Err(ApiError::BadRequest("text is required".into()));
+    }
+    let primary = state
+        .library
+        .course(&id)?
+        .map(|course| course.primary_language)
+        .unwrap_or_else(|| "en".into());
+    let lang = if matches!(body.lang.as_str(), "fr" | "en") {
+        body.lang.clone()
+    } else {
+        primary
+    };
+    let now = support::now_utc();
+    let thread = Thread {
+        id: thread_id(),
+        kind: kind.to_owned(),
+        lang,
+        anchor: body.anchor,
+        status: "pending".into(),
+        messages: vec![Message {
+            role: "learner".into(),
+            text: body.text,
+            at: now.clone(),
+            job: None,
+        }],
+        created: now,
+        error: None,
+    };
+    let path = threads_path(&state, &id, &lid)?;
+    let thread = store::with_lock(&path, || {
+        let mut file = load_threads(&path)?;
+        file.threads.push(thread.clone());
+        store::write_json(&path, &file)?;
+        Ok(thread)
+    })?;
+    Ok(Json(thread))
+}
+
+pub async fn post_message(
+    State(state): State<AppState>,
+    Path((id, lid, tid)): Path<(String, String, String)>,
+    Json(body): Json<MessageBody>,
+) -> Result<Json<Thread>, ApiError> {
+    if body.text.is_empty() {
+        return Err(ApiError::BadRequest("text is required".into()));
+    }
+    if !fsutil::valid_name(&tid) {
+        return Err(ApiError::BadRequest("invalid thread id".into()));
+    }
+    let path = threads_path(&state, &id, &lid)?;
+    let thread = store::with_lock(&path, || {
+        let mut file = load_threads(&path)?;
+        let Some(thread) = file.threads.iter_mut().find(|thread| thread.id == tid) else {
+            return Err(ApiError::BadRequest("unknown thread".into()));
+        };
+        thread.messages.push(Message {
+            role: "learner".into(),
+            text: body.text,
+            at: support::now_utc(),
+            job: None,
+        });
+        thread.status = "pending".into();
+        thread.error = None;
+        let updated = thread.clone();
+        store::write_json(&path, &file)?;
+        Ok(updated)
+    })?;
+    Ok(Json(thread))
+}
+
+pub async fn delete_thread(
+    State(state): State<AppState>,
+    Path((id, lid, tid)): Path<(String, String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    if !fsutil::valid_name(&tid) {
+        return Err(ApiError::BadRequest("invalid thread id".into()));
+    }
+    let path = threads_path(&state, &id, &lid)?;
+    store::with_lock(&path, || {
+        let mut file = load_threads(&path)?;
+        let Some(index) = file.threads.iter().position(|thread| thread.id == tid) else {
+            return Err(ApiError::NotFound("thread not found"));
+        };
+        file.threads.remove(index);
+        store::write_json(&path, &file)
+    })?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn delete_tutor(
+    State(state): State<AppState>,
+    Path((id, lid)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    // Tutor sessions live in the machine-local config store; this port keeps
+    // none, so a reset only needs to validate the lesson.
+    support::lesson_dir(&state, &id, &lid)?;
+    Ok(Json(json!({ "ok": true })))
+}

@@ -1,0 +1,271 @@
+// Source modules are included wholesale by #[path]; unused helpers are expected here.
+#![allow(dead_code)]
+
+#[path = "../src/api/mod.rs"]
+mod api;
+#[path = "../src/app.rs"]
+mod app;
+#[path = "../src/config.rs"]
+mod config;
+#[path = "../src/fsutil.rs"]
+mod fsutil;
+#[path = "../src/library.rs"]
+mod library;
+#[path = "../src/model.rs"]
+mod model;
+
+mod support;
+
+use support::*;
+
+const JSON: (&str, &str) = ("Content-Type", "application/json");
+
+async fn post_json(
+    router: &axum::Router,
+    uri: &str,
+    body: &str,
+) -> (axum::http::StatusCode, serde_json::Value) {
+    let (status, bytes, _) = request(router, "POST", uri, &[JSON], body).await;
+    let value = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+    (status, value)
+}
+
+async fn get_json(router: &axum::Router, uri: &str) -> (axum::http::StatusCode, serde_json::Value) {
+    let (status, bytes, _) = request(router, "GET", uri, &[], "").await;
+    let value = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+    (status, value)
+}
+
+async fn create_attempt(router: &axum::Router) -> String {
+    let (status, value) = post_json(
+        router,
+        "/api/courses/C/exam/attempts",
+        r#"{"count":2,"lang":"both"}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    value["id"].as_str().expect("attempt id").to_owned()
+}
+
+async fn submit_attempt(router: &axum::Router, aid: &str, answers: &str) {
+    let uri = format!("/api/courses/C/exam/attempts/{aid}/submit");
+    let (status, _) = post_json(router, &uri, answers).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+}
+
+#[tokio::test]
+async fn exam_asset_serves_svg_and_jails_path() {
+    let (dir, root) = build_library();
+    let exam = root.join("C").join("study").join("exam");
+    std::fs::create_dir_all(exam.join("diagrams")).unwrap();
+    std::fs::write(exam.join("diagrams").join("arch.svg"), "<svg></svg>").unwrap();
+    let state = app_state(dir.path());
+    let router = router(state);
+
+    let (status, body, headers) = request(
+        &router,
+        "GET",
+        "/api/courses/C/exam/asset?path=diagrams/arch.svg",
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(body, b"<svg></svg>");
+    assert_eq!(
+        headers.get(axum::http::header::CONTENT_TYPE).unwrap(),
+        "image/svg+xml"
+    );
+
+    let (status, _, _) = request(
+        &router,
+        "GET",
+        "/api/courses/C/exam/asset?path=../course.json",
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+
+    let (status, _, _) = request(
+        &router,
+        "GET",
+        "/api/courses/C/exam/asset?path=diagrams/missing.svg",
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn exam_contest_records_note_and_rejects_bad_items() {
+    let (dir, _) = build_library();
+    let state = app_state(dir.path());
+    let router = router(state);
+    let aid = create_attempt(&router).await;
+
+    let (status, _) = post_json(
+        &router,
+        &format!("/api/courses/C/exam/attempts/{aid}/contest"),
+        r#"{"n":1,"note":"too early"}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+
+    submit_attempt(
+        &router,
+        &aid,
+        r#"{"items":[{"n":1,"answer":{"choice":1,"text":"x"}},{"n":2,"answer":{"text":"M"}}]}"#,
+    )
+    .await;
+
+    let (status, value) = post_json(
+        &router,
+        &format!("/api/courses/C/exam/attempts/{aid}/contest"),
+        r#"{"n":1,"note":"I was right"}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(value["status"], "submitted");
+    assert_eq!(value["items"][0]["contest"]["note"], "I was right");
+    assert!(value["items"][0]["contest"]["at"].is_string());
+
+    let (status, _) = post_json(
+        &router,
+        &format!("/api/courses/C/exam/attempts/{aid}/contest"),
+        r#"{"n":99,"note":"missing"}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn exam_grade_uses_bank_keys_and_rubric() {
+    let (dir, _) = build_library();
+    let state = app_state(dir.path());
+    let router = router(state);
+    let aid = create_attempt(&router).await;
+
+    let grade_uri = format!("/api/courses/C/exam/attempts/{aid}/grade");
+    let (status, _) = post_json(&router, &grade_uri, "").await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+
+    submit_attempt(
+        &router,
+        &aid,
+        r#"{"items":[{"n":1,"answer":{"choice":1,"text":"x"}},{"n":2,"answer":{"text":"M"}}]}"#,
+    )
+    .await;
+
+    let (status, job) = post_json(&router, &grade_uri, "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(job["type"], "exam.grade");
+    assert_eq!(job["params"]["attempt"], aid);
+
+    let (status, attempt) = get_json(&router, &format!("/api/courses/C/exam/attempts/{aid}")).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(attempt["status"], "graded");
+    assert_eq!(attempt["score"]["pts"], 3.0);
+    assert_eq!(attempt["score"]["max"], 3.0);
+    assert_eq!(attempt["score"]["on20"], 20.0);
+    assert_eq!(attempt["score"]["pending_items"], 0);
+    assert_eq!(attempt["items"][0]["auto"]["pts"], 1.0);
+    assert_eq!(attempt["items"][1]["grading"]["status"], "graded");
+    assert_eq!(attempt["items"][1]["grading"]["pts"], 2.0);
+    assert_eq!(attempt["items"][1]["grading"]["grader"], "local");
+    assert_eq!(attempt["items"][1]["grading"]["points"][0]["id"], "r1");
+}
+
+#[tokio::test]
+async fn exam_grade_reports_missing_ai_key() {
+    let (dir, root) = build_library();
+    let bank = root.join("C").join("study").join("exam").join("bank.json");
+    std::fs::write(
+        bank,
+        r#"{"course":"C","version":1,"topics":[],"concepts":[{"id":"c9","topic":"m1","title":"C9","sources":[],"variants":[{"id":"c9.a","format":"open","prompt":"P","rubric":[{"id":"r1","pts":2,"point":"x"}]}]}]}"#,
+    )
+    .unwrap();
+    let state = app_state(dir.path());
+    let router = router(state);
+    let aid = create_attempt(&router).await;
+    submit_attempt(
+        &router,
+        &aid,
+        r#"{"items":[{"n":1,"answer":{"text":"free text"}}]}"#,
+    )
+    .await;
+    let (status, body) = post_json(
+        &router,
+        &format!("/api/courses/C/exam/attempts/{aid}/grade"),
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    let message = body["error"].as_str().unwrap_or_default();
+    assert!(message.contains("AI"), "unexpected error: {message}");
+}
+
+#[tokio::test]
+async fn exam_export_import_roundtrip() {
+    let (dir, root) = build_library();
+    let state = app_state(dir.path());
+    let router = router(state);
+    let aid = create_attempt(&router).await;
+    submit_attempt(
+        &router,
+        &aid,
+        r#"{"items":[{"n":1,"answer":{"choice":1}},{"n":2,"answer":{"text":"M"}}]}"#,
+    )
+    .await;
+
+    let (status, exported) = get_json(&router, "/api/courses/C/exam/export").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(exported["course"], "C");
+    assert!(exported["exported"].is_string());
+    assert_eq!(exported["attempts"].as_array().map(Vec::len), Some(1));
+
+    let package = serde_json::to_string(&exported).unwrap();
+    let (status, result) = post_json(&router, "/api/courses/C/exam/import", &package).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(result["added"], 0);
+
+    let path = root
+        .join("C")
+        .join("study")
+        .join("exam")
+        .join("attempts")
+        .join(format!("{aid}.json"));
+    std::fs::remove_file(path).unwrap();
+    let (status, result) = post_json(&router, "/api/courses/C/exam/import", &package).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(result["added"], 1);
+    let (status, attempt) = get_json(&router, &format!("/api/courses/C/exam/attempts/{aid}")).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(attempt["status"], "submitted");
+
+    let bad = r#"{"course":"C","attempts":[{"id":"../escape","status":"submitted","items":[]}]}"#;
+    let (status, _) = post_json(&router, "/api/courses/C/exam/import", bad).await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn exam_extra_rejects_unsafe_ids() {
+    let (dir, _) = build_library();
+    let state = app_state(dir.path());
+    let router = router(state);
+
+    let (status, _) = get_json(&router, "/api/courses/%2e%2e/exam/export").await;
+    assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+
+    let (status, _) = post_json(
+        &router,
+        "/api/courses/%2e%2e/exam/import",
+        r#"{"course":"C","attempts":[]}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+
+    let (status, _) = get_json(&router, "/api/courses/C/exam/asset?path=C%3A%2Fsecret").await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+}

@@ -1,0 +1,601 @@
+// Source modules are included wholesale by #[path]; unused helpers are expected here.
+#![allow(dead_code)]
+
+#[path = "../src/api/mod.rs"]
+mod api;
+#[path = "../src/app.rs"]
+mod app;
+#[path = "../src/config.rs"]
+mod config;
+#[path = "../src/fsutil.rs"]
+mod fsutil;
+#[path = "../src/library.rs"]
+mod library;
+#[path = "../src/model.rs"]
+mod model;
+
+mod support;
+
+use support::*;
+
+const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
+
+fn write(root: &std::path::Path, rel: &str, body: &str) {
+    let path = root.join(rel);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, body).unwrap();
+}
+
+fn json(body: &[u8]) -> serde_json::Value {
+    serde_json::from_slice(body).unwrap()
+}
+
+#[tokio::test]
+async fn course_content_read_shapes() {
+    let (dir, root) = build_library();
+    write(&root, "carrel.json", r#"{"restricted_folders":["R"]}"#);
+    write(&root, "C/top.md", "top");
+    write(&root, "C/study/secret.md", "not listed");
+    write(
+        &root,
+        "C/study/materials.json",
+        r#"{"version":1,"rules":[{"path":"notes.pdf","role":"notes","by":"learner"}],
+            "files":{"notes.pdf":{"size":4,"mtime":"t","first_seen":"t","planned":true}},"scanned":"t"}"#,
+    );
+    write(&root, "C/study/digest/notes.pdf.md", "# digest");
+    write(
+        &root,
+        "C/study/digest/index.json",
+        r#"{"files":{"notes.pdf":{"sha256":"x","size":4,"pages":1}}}"#,
+    );
+    write(
+        &root,
+        "C/study/glossary.json",
+        r#"{"terms":[{"term":"x"}]}"#,
+    );
+    write(&root, "C/study/resources.md", "# R");
+    write(
+        &root,
+        "C/study/records/0002-b.md",
+        "Date: 2026-11-20\n# B\nText",
+    );
+    write(&root, "C/study/records/0001-a.md", "# A\nText");
+    write(&root, "C/study/reference/sheet.fr.md", "# Feuille");
+    write(&root, "C/study/reference/sheet.en.md", "# Sheet");
+    write(
+        &root,
+        "R/study/course.json",
+        r#"{"title":"R","languages":["en"],"created":"2026-11-14"}"#,
+    );
+
+    let state = app_state(dir.path());
+    let router = router(state);
+
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/materials", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let v = json(&body);
+    assert_eq!(v["path"], "");
+    let entries = v["entries"].as_array().unwrap();
+    let names: Vec<&str> = entries
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"notes.pdf") && names.contains(&"top.md"));
+    assert!(!names.contains(&"study"), "C/study/ must be skipped");
+    let notes = entries.iter().find(|e| e["name"] == "notes.pdf").unwrap();
+    assert_eq!(notes["dir"], false);
+    assert_eq!(notes["ext"], "pdf");
+    assert_eq!(notes["size"], 4);
+
+    let (status, _, _) =
+        request(&router, "GET", "/api/courses/C/materials?path=../", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/digests", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let digests = json(&body);
+    let digests = digests.as_array().unwrap();
+    assert_eq!(digests.len(), 1);
+    assert_eq!(digests[0]["path"], "notes.pdf");
+    assert_eq!(digests[0]["state"], "ready");
+    assert_eq!(digests[0]["pages"], 1);
+    assert_eq!(digests[0]["size"], 4);
+    assert_eq!(digests[0]["digest"], "digest/notes.pdf.md");
+
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/files", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let files = json(&body);
+    assert_eq!(files["files"].as_array().unwrap().len(), 1);
+    assert_eq!(files["files"][0]["role"], "notes");
+    assert_eq!(files["files"][0]["by"], "learner");
+    assert_eq!(files["files"][0]["digest"], "ready");
+    assert_eq!(files["unplanned"].as_array().unwrap().len(), 0);
+    assert_eq!(files["pending"], 0);
+    assert_eq!(files["restricted"], false);
+    assert_eq!(files["scanned"], "t");
+
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/glossary", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["terms"].as_array().unwrap().len(), 1);
+
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/resources", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["markdown"], "# R");
+
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/records", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let records = json(&body);
+    let records = records.as_array().unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["id"], "0002-b");
+    assert_eq!(records[0]["title"], "B");
+    assert_eq!(records[0]["date"], "2026-11-20");
+
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/reference", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let refs = json(&body);
+    let refs = refs.as_array().unwrap();
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0]["slug"], "sheet");
+    assert_eq!(refs[0]["title"], "Sheet");
+    assert_eq!(refs[0]["langs"].as_array().unwrap().len(), 2);
+
+    let (status, body, _) = request(
+        &router,
+        "GET",
+        "/api/courses/C/reference/sheet?lang=en",
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let sheet = json(&body);
+    assert_eq!(sheet["slug"], "sheet");
+    assert_eq!(sheet["lang"], "en");
+    assert_eq!(sheet["markdown"], "# Sheet");
+
+    let (status, _, _) = request(&router, "GET", "/api/courses/C/reference/..%2Fx", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    let (status, _, _) = request(&router, "GET", "/api/courses/C/reference/nope", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+    let (status, _, _) = request(&router, "GET", "/api/courses/nope/materials", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+
+    let (status, body, _) = request(&router, "GET", "/api/courses/R/digests", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body).as_array().unwrap().len(), 0);
+    let (status, body, _) = request(&router, "GET", "/api/courses/R/files", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["restricted"], true);
+}
+
+#[tokio::test]
+async fn lesson_asset_is_jailed() {
+    let (dir, root) = build_library();
+    write(
+        &root,
+        "C/study/lessons/0001-a/diagrams/flow.svg",
+        "<svg><title>flow</title></svg>",
+    );
+    let router = router(app_state(dir.path()));
+
+    let (status, body, headers) = request(
+        &router,
+        "GET",
+        "/api/courses/C/lessons/0001-a/asset?path=diagrams/flow.svg",
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert!(String::from_utf8_lossy(&body).contains("<title>flow</title>"));
+    assert_eq!(
+        headers.get(axum::http::header::CONTENT_TYPE).unwrap(),
+        "image/svg+xml"
+    );
+
+    let (status, _, _) = request(
+        &router,
+        "GET",
+        "/api/courses/C/lessons/0001-a/asset?path=../../course.json",
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    let (status, _, _) = request(
+        &router,
+        "GET",
+        "/api/courses/C/lessons/missing/asset?path=diagrams/flow.svg",
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn diagram_variants_lifecycle() {
+    let (dir, root) = build_library();
+    let manifest = "C/study/lessons/0001-a/diagrams/flow.variants.json";
+    write(
+        &root,
+        "C/study/lessons/0001-a/diagrams/flow--v2.d2",
+        "a -> b",
+    );
+    write(
+        &root,
+        "C/study/lessons/0001-a/diagrams/flow--v2.svg",
+        "<svg/>",
+    );
+    write(
+        &root,
+        manifest,
+        r#"{"active":"original","variants":[{"id":"v2","src":"flow--v2","preset":"simplify"}]}"#,
+    );
+    let router = router(app_state(dir.path()));
+    let base = "/api/courses/C/lessons/0001-a/diagrams/flow";
+
+    let (status, body, _) = request(
+        &router,
+        "GET",
+        "/api/courses/C/lessons/0001-a/diagrams/other/variants",
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let default = json(&body);
+    assert_eq!(default["active"], "original");
+    assert_eq!(default["variants"].as_array().unwrap().len(), 0);
+
+    let (status, body, _) = request(&router, "GET", &format!("{base}/variants"), &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["variants"][0]["id"], "v2");
+
+    let (status, _, _) = request(
+        &router,
+        "GET",
+        "/api/courses/C/lessons/0001-a/diagrams/../variants",
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+
+    let (status, body, _) = request(
+        &router,
+        "PUT",
+        &format!("{base}/active"),
+        JSON,
+        r#"{"active":"v2"}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let active = json(&body);
+    assert_eq!(active["active"], "v2");
+    assert!(!active["updated"].is_null());
+    assert!(!active["variants"][0]["created"].is_null());
+    let persisted = json(&std::fs::read(root.join(manifest)).unwrap());
+    assert_eq!(persisted["active"], "v2");
+
+    let (status, _, _) = request(
+        &router,
+        "PUT",
+        &format!("{base}/active"),
+        JSON,
+        r#"{"active":"nope"}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    let (status, _, _) = request(
+        &router,
+        "DELETE",
+        &format!("{base}/variants/original"),
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+
+    let (status, body, _) =
+        request(&router, "DELETE", &format!("{base}/variants/v2"), &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let deleted = json(&body);
+    assert_eq!(deleted["active"], "original");
+    assert_eq!(deleted["variants"].as_array().unwrap().len(), 0);
+    assert!(
+        !root
+            .join("C/study/lessons/0001-a/diagrams/flow--v2.d2")
+            .exists()
+    );
+    assert!(
+        !root
+            .join("C/study/lessons/0001-a/diagrams/flow--v2.svg")
+            .exists()
+    );
+    let (status, _, _) = request(&router, "DELETE", &format!("{base}/variants/v2"), &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn diagram_cache_writes_safe_svg_atomically() {
+    let (dir, root) = build_library();
+    let valid = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40"/></svg>"#;
+    write(
+        &root,
+        "C/study/lessons/0001-a/diagrams/ethanol.fig.json",
+        r#"{"version":1,"engine":"chem"}"#,
+    );
+    write(
+        &root,
+        "C/study/exam/diagrams/hist.fig.json",
+        r#"{"version":1,"engine":"chart"}"#,
+    );
+    let router = router(app_state(dir.path()));
+
+    let (status, body, _) = request(
+        &router,
+        "PUT",
+        "/api/courses/C/diagrams/cache",
+        JSON,
+        &serde_json::json!({"scope":"lesson","lesson":"0001-a","name":"ethanol","svg":valid})
+            .to_string(),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["ok"], true);
+    let cached =
+        std::fs::read_to_string(root.join("C/study/lessons/0001-a/diagrams/ethanol.svg")).unwrap();
+    assert!(cached.contains("<circle"));
+    assert!(cached.contains("<!-- carrel:generated="));
+    assert!(cached.contains("-->\n</svg>"));
+
+    let (status, _, _) = request(
+        &router,
+        "PUT",
+        "/api/courses/C/diagrams/cache",
+        JSON,
+        &serde_json::json!({"scope":"exam","name":"hist","svg":valid}).to_string(),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert!(root.join("C/study/exam/diagrams/hist.svg").is_file());
+
+    for body in [
+        serde_json::json!({"scope":"lesson","lesson":"0001-a","name":"ethanol","svg":"<svg><script>alert(1)</script></svg>"}).to_string(),
+        serde_json::json!({"scope":"lesson","lesson":"0001-a","name":"ethanol","svg":"<svg onload=\"alert(1)\"></svg>"}).to_string(),
+        serde_json::json!({"scope":"lesson","lesson":"0001-a","name":"ethanol","svg":"<svg><a href=\"javascript:alert(1)\">x</a></svg>"}).to_string(),
+        serde_json::json!({"scope":"lesson","lesson":"0001-a","name":"../escape","svg":valid}).to_string(),
+        serde_json::json!({"scope":"other","name":"ethanol","svg":valid}).to_string(),
+        serde_json::json!({"scope":"lesson","lesson":"0001-a","name":"ethanol","svg":format!("<svg>{}</svg>", "x".repeat(2 * 1024 * 1024))}).to_string(),
+    ] {
+        let (status, _, _) = request(
+            &router,
+            "PUT",
+            "/api/courses/C/diagrams/cache",
+            JSON,
+            &body,
+        )
+        .await;
+        assert_eq!(
+            status,
+            axum::http::StatusCode::BAD_REQUEST,
+            "body: {body:.120}"
+        );
+    }
+    let (status, _, _) = request(
+        &router,
+        "PUT",
+        "/api/courses/C/diagrams/cache",
+        JSON,
+        &serde_json::json!({"scope":"lesson","lesson":"0001-a","name":"none","svg":valid})
+            .to_string(),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn progress_update_persists_and_validates() {
+    let (dir, root) = build_library();
+    let router = router(app_state(dir.path()));
+    let path = "/api/courses/C/lessons/0001-a/progress";
+
+    let (status, body, _) = request(&router, "PUT", path, JSON, r#"{"status":"done"}"#).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let done = json(&body);
+    assert_eq!(done["status"], "done");
+    assert!(!done["completed"].is_null());
+    assert_eq!(done["quiz"].as_object().unwrap().len(), 0);
+    assert!(root.join("C/study/lessons/0001-a/progress.json").is_file());
+
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/lessons/0001-a", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["progress"]["status"], "done");
+
+    let (status, body, _) = request(
+        &router,
+        "PUT",
+        path,
+        JSON,
+        r#"{"quiz":{"q1":{"answer":"A","correct":true}}}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let quiz = json(&body);
+    assert_eq!(quiz["quiz"]["q1"]["answer"], "A");
+    assert_eq!(quiz["quiz"]["q1"]["correct"], true);
+    assert!(!quiz["quiz"]["q1"]["at"].is_null());
+
+    let (status, body, _) = request(&router, "PUT", path, JSON, r#"{"status":"reading"}"#).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let reading = json(&body);
+    assert_eq!(reading["status"], "reading");
+    assert!(reading.get("completed").is_none());
+    assert_eq!(reading["quiz"]["q1"]["answer"], "A");
+
+    let (status, _, _) = request(&router, "PUT", path, JSON, r#"{"status":"nope"}"#).await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn skipped_lessons_persist_and_validate() {
+    let (dir, root) = build_library();
+    write(
+        &root,
+        "C/study/syllabus.json",
+        r#"{"modules":[{"id":"m1","title":"M1","lessons":[
+            {"id":"0001-a","title":"A","concepts":["c1"]},
+            {"id":"0002-b","title":"B","concepts":["c2"]},
+            {"id":"0003-c","title":"C","concepts":["c3"]}
+        ]}]}"#,
+    );
+    let router = router(app_state(dir.path()));
+
+    let (status, _, _) = request(
+        &router,
+        "PUT",
+        "/api/courses/C/skipped",
+        JSON,
+        r#"{"lessons":["nope"],"skip":true}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+
+    let (status, body, _) = request(
+        &router,
+        "PUT",
+        "/api/courses/C/skipped",
+        JSON,
+        r#"{"lessons":["0002-b"],"skip":true}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["skipped"][0], "0002-b");
+
+    let (status, body, _) = request(&router, "GET", "/api/courses/C", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let detail = json(&body);
+    let lessons = detail["syllabus"]["modules"][0]["lessons"]
+        .as_array()
+        .unwrap();
+    assert_eq!(lessons[1]["skipped"], true);
+    assert!(lessons[0].get("skipped").is_none());
+    assert_eq!(detail["next_lesson"]["id"], "0001-a");
+
+    let (status, _, _) = request(
+        &router,
+        "PUT",
+        "/api/courses/C/lessons/0001-a/progress",
+        JSON,
+        r#"{"status":"done"}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let (status, body, _) = request(&router, "GET", "/api/courses/C", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["next_lesson"]["id"], "0003-c");
+
+    let (status, body, _) = request(
+        &router,
+        "PUT",
+        "/api/courses/C/skipped",
+        JSON,
+        r#"{"lessons":["0002-b"],"skip":false}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["skipped"].as_array().unwrap().len(), 0);
+    assert!(!root.join("C/study/skipped.json").exists());
+}
+
+#[tokio::test]
+async fn threads_lifecycle_and_tutor_reset() {
+    let (dir, root) = build_library();
+    let router = router(app_state(dir.path()));
+    let base = "/api/courses/C/lessons/0001-a";
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        &format!("{base}/threads"),
+        JSON,
+        r#"{"kind":"ask","lang":"de","text":"Q"}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let thread = json(&body);
+    let tid = thread["id"].as_str().unwrap();
+    assert!(tid.starts_with("t-"), "thread id: {tid}");
+    assert_eq!(thread["kind"], "ask");
+    assert_eq!(thread["lang"], "en");
+    assert_eq!(thread["status"], "pending");
+    assert_eq!(thread["anchor"], serde_json::Value::Null);
+    assert_eq!(thread["messages"][0]["role"], "learner");
+    assert_eq!(thread["messages"][0]["text"], "Q");
+    assert!(!thread["created"].is_null());
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        &format!("{base}/threads/{tid}/messages"),
+        JSON,
+        r#"{"text":"Follow-up"}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let updated = json(&body);
+    assert_eq!(updated["id"], tid);
+    assert_eq!(updated["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(updated["messages"][1]["text"], "Follow-up");
+    assert_eq!(updated["status"], "pending");
+
+    for (body, expected) in [
+        (
+            r#"{"kind":"bogus","text":"Q"}"#,
+            axum::http::StatusCode::BAD_REQUEST,
+        ),
+        (
+            r#"{"kind":"ask","text":""}"#,
+            axum::http::StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let (status, _, _) = request(&router, "POST", &format!("{base}/threads"), JSON, body).await;
+        assert_eq!(status, expected, "body: {body}");
+    }
+    let (status, _, _) = request(
+        &router,
+        "POST",
+        &format!("{base}/threads/t-missing/messages"),
+        JSON,
+        r#"{"text":"x"}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+
+    let (status, body, _) =
+        request(&router, "DELETE", &format!("{base}/threads/{tid}"), &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["ok"], true);
+    let stored = json(&std::fs::read(root.join("C/study/lessons/0001-a/threads.json")).unwrap());
+    assert_eq!(stored["threads"].as_array().unwrap().len(), 0);
+    let (status, _, _) =
+        request(&router, "DELETE", &format!("{base}/threads/{tid}"), &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+
+    let (status, body, _) = request(&router, "DELETE", &format!("{base}/tutor"), &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["ok"], true);
+    let (status, _, _) = request(
+        &router,
+        "DELETE",
+        "/api/courses/C/lessons/missing/tutor",
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+}

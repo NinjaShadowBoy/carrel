@@ -1,4 +1,4 @@
-use super::types::{Attempt, Item, NewOpts, SubmitBody};
+use super::types::{Attempt, Contest, ExamExport, Item, NewOpts, SubmitBody};
 use crate::fsutil::FsError;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -277,6 +277,7 @@ impl Store {
                 answer: Value::Null,
                 auto: None,
                 grading: None,
+                contest: None,
             });
         }
 
@@ -354,6 +355,62 @@ impl Store {
         Ok(())
     }
 
+    pub fn contest(&self, id: &str, n: i64, note: &str) -> Result<Attempt, FsError> {
+        let mut a = self.load_attempt(id)?;
+        if a.status == "in_progress" {
+            return Err(FsError::Invalid("attempt not submitted yet".into()));
+        }
+        let Some(item) = a.items.iter_mut().find(|it| it.n == n) else {
+            return Err(FsError::Invalid(format!("no item {n}")));
+        };
+        item.contest = Some(Contest {
+            note: note.to_owned(),
+            at: now_iso(),
+            resolution: String::new(),
+        });
+        a.status = "submitted".to_owned();
+        self.save_attempt(&a)?;
+        Ok(a)
+    }
+
+    pub fn grade_locally(&self, id: &str) -> Result<(Attempt, i64), FsError> {
+        let mut a = self.load_attempt(id)?;
+        if a.status == "in_progress" {
+            return Err(FsError::Invalid("attempt not submitted yet".into()));
+        }
+        let graded = super::grading::grade_locally(&mut a, &now_iso())?;
+        self.save_attempt(&a)?;
+        Ok((a, graded))
+    }
+
+    pub fn export(&self) -> Result<ExamExport, FsError> {
+        let progress = match fs::read(self.dir.join("progress.json")) {
+            Ok(bytes) => serde_json::from_str::<Value>(
+                String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}'),
+            )
+            .unwrap_or(Value::Null),
+            Err(_) => Value::Null,
+        };
+        Ok(ExamExport {
+            course: self.course.clone(),
+            exported: now_iso(),
+            progress,
+            attempts: self.load_attempts()?,
+        })
+    }
+
+    pub fn import(&self, data: &ExamExport) -> Result<i64, FsError> {
+        let mut added = 0;
+        for attempt in &data.attempts {
+            if self.attempt_path(&attempt.id)?.exists() {
+                continue;
+            }
+            self.save_attempt(attempt)?;
+            added += 1;
+        }
+        Ok(added)
+    }
+
     pub fn summary_value(&self) -> Result<Value, FsError> {
         let attempts = self.load_attempts()?;
         Ok(super::summary::build_summary(&attempts))
@@ -376,7 +433,7 @@ fn new_attempt_id() -> String {
     format!("att-{}", nanos)
 }
 
-fn now_iso() -> String {
+pub(crate) fn now_iso() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())

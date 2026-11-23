@@ -1,9 +1,11 @@
 pub mod analytics;
 pub mod app;
 pub mod changelog;
+pub mod content_routes;
 pub mod courses;
 pub mod events;
 pub mod exam;
+pub mod exam_extra_routes;
 pub mod jobs;
 pub mod lessons;
 pub mod static_files;
@@ -70,6 +72,8 @@ pub fn app(state: AppState, web_dir: PathBuf) -> Router {
         .route("/imports/pending", get(stubs::imports_pending))
         .route("/changelog", get(changelog::get))
         .route("/events", get(events::stream))
+        .merge(content_routes::router())
+        .merge(exam_extra_routes::router())
         .fallback(api_not_found)
         .layer(Extension(store))
         .layer(Extension(executor))

@@ -13,8 +13,10 @@ exams target the slides and TPs.
 - **This port:** Rust (edition 2024) + Axum 0.8 + Tokio; SPA static serving,
   course/lesson reads, path-jailed course files, exam attempt lifecycle with
   in-progress secret stripping, settings persistence, job queue routes, SSE
-  framing and usage/analytics/changelog readouts. Live job execution, remote,
-  share/import, visual/PDF and AI execution are still unported.
+  framing, usage/analytics/changelog readouts, course content and lesson reads
+  and writes (diagrams, progress, threads), and exam asset/contest/grade/export.
+  Live job execution, remote, zip packages, multipart scans, visual/PDF and AI
+  execution are still unported.
 - **Reference:** sibling `_carrel/` (Go app) defines behaviour; match it and
   `docs/api.md` on any unclear status or shape. Never edit `_carrel/`.
 - **Frontend:** the Vue 3 + TypeScript client is reused unchanged; use Bun.
