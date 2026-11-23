@@ -51,6 +51,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
+use tracing::Instrument;
 
 // Default queue-only router for tests and embedders; the binary shares its hub,
 // store, runtime and remote state through `app_with_shared_parts`.
@@ -222,7 +223,7 @@ fn new_request_id() -> String {
         .map(|duration| duration.as_nanos() as u64)
         .unwrap_or(0);
     let sequence = REQUEST_COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("req-{:08x}", nanos ^ sequence.rotate_left(13))
+    format!("req-{:08x}", (nanos ^ sequence.rotate_left(13)) as u32)
 }
 
 fn host_name(raw: &str) -> &str {
@@ -286,6 +287,7 @@ pub async fn api_headers(request: Request, next: Next) -> Response {
         })
         .map(str::to_owned)
         .unwrap_or_else(new_request_id);
+    let span = tracing::info_span!("api_request", request_id = %request_id);
 
     // Content-Type guard for writes with a body; bodyless POSTs (job cancel) and
     // raw package uploads are valid in Go and must not be rejected here.
@@ -342,7 +344,7 @@ pub async fn api_headers(request: Request, next: Next) -> Response {
         }
     }
 
-    let mut response = next.run(request).await;
+    let mut response = next.run(request).instrument(span).await;
     if response
         .headers()
         .get(header::CONTENT_TYPE)

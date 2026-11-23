@@ -151,7 +151,8 @@ async fn debug_logs_keeps_its_shape_with_jsonl_enabled() {
     assert_eq!(status, StatusCode::OK);
     let result = value(&body);
     assert_eq!(result["entries"], json!([]));
-    assert_eq!(result["log_file"], "");
+    let expected_log_file = display_path(&cfg_dir.path().join("logs").join("carrel.jsonl"));
+    assert_eq!(result["log_file"], json!(expected_log_file));
 
     let payload = json!({
         "kind": "error",
@@ -177,7 +178,7 @@ async fn debug_logs_keeps_its_shape_with_jsonl_enabled() {
     let (status, body, _) = request(&router, "GET", "/api/debug/logs?limit=5", &[], "").await;
     assert_eq!(status, StatusCode::OK);
     let result = value(&body);
-    assert_eq!(result["log_file"], "");
+    assert_eq!(result["log_file"], json!(expected_log_file));
     let ring = result["entries"].as_array().unwrap();
     assert_eq!(ring.len(), 1);
     assert_eq!(ring[0]["msg"], entries[0].msg);

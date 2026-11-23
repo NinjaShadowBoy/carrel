@@ -201,6 +201,17 @@ impl JobStore {
             .collect()
     }
 
+    /// Every usage-bearing job, without the 100-job cap on `list()`.
+    pub(crate) fn with_usage(&self) -> Vec<Job> {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|job| job.usage.is_some())
+            .cloned()
+            .collect()
+    }
+
     pub(crate) fn get(&self, id: &str) -> Option<Job> {
         self.jobs
             .lock()

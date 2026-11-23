@@ -27,6 +27,39 @@ pub struct JobQuery {
 #[derive(Debug, Deserialize)]
 pub struct LogQuery {
     pub limit: Option<String>,
+    pub level: Option<String>,
+    pub component: Option<String>,
+    pub request_id: Option<String>,
+}
+
+/// Go's slog level order; unknown names fall back to debug, as `ParseLevel` does.
+fn level_rank(raw: &str) -> u8 {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "error" => 3,
+        "warn" | "warning" => 2,
+        "info" => 1,
+        _ => 0,
+    }
+}
+
+impl LogQuery {
+    /// Go's `diag.Filter`: level threshold, case-insensitive exact component,
+    /// exact request id. Empty query values disable that filter.
+    pub fn keep(&self) -> impl Fn(&LogEntry) -> bool + '_ {
+        let min_level = level_rank(self.level.as_deref().unwrap_or(""));
+        let component = self.component.as_deref().unwrap_or("").trim().to_owned();
+        let request_id = self.request_id.as_deref().unwrap_or("").trim().to_owned();
+        move |entry| {
+            level_rank(&entry.level) >= min_level
+                && (component.is_empty()
+                    || entry
+                        .component
+                        .as_deref()
+                        .is_some_and(|value| value.eq_ignore_ascii_case(&component)))
+                && (request_id.is_empty()
+                    || entry.request_id.as_deref() == Some(request_id.as_str()))
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -108,10 +141,6 @@ impl DebugLogRing {
             entries.pop_front();
         }
         entries.push_back(entry);
-    }
-
-    pub fn recent(&self, limit: usize) -> Vec<LogEntry> {
-        self.recent_where(limit, |_| true)
     }
 
     pub fn recent_where(&self, limit: usize, keep: impl Fn(&LogEntry) -> bool) -> Vec<LogEntry> {

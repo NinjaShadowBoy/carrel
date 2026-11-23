@@ -59,17 +59,19 @@ agents parse. Use `tracing` events with structured fields everywhere.
    events use `tracing::{info, warn}` with fields. `api_headers` generates a
    `req-<hex>` ID (atomic + timestamp), echoes it in `X-Request-Id` and accepts
    a validated inbound one.
-2. **Correlation gap.** Carrying that ID in a `tracing` span on each event is
-   **not ported yet** — add it before multi-step requests (jobs, exams).
+2. **Request correlation.** `api_headers` wraps request handling in an
+   `api_request` span carrying the `request_id` field, so default formatter
+   events show the ID.
 3. **Partial:** `POST /api/debug/client-error` writes scrubbed entries to a
    process-local 500-entry ring and `GET /api/debug/logs` reads it. The same
    redacted entry is appended to `<configDir>/logs/carrel.jsonl` by
    `src/telemetry.rs` (5 MB rotation, 3 backups; startup calls
    `telemetry_domain::init_default()`, tests use `CARREL_CONFIG_DIR`).
-   `GET /api/debug/logs` still reports `log_file: ""`. Capture of server `tracing`
-   events into the ring, log filters beyond `limit`, the Vue error bridge and
-   `carrel doctor` are **not ported yet**; JSONL is shape-compatible but not
-   byte-compatible with Go.
+   `GET /api/debug/logs` reports that path in `log_file` when logging is
+   initialised (empty otherwise) and filters by `level`, `component` and
+   `request_id` beside `limit`. Capture of server `tracing` events into the
+   ring, the Vue error bridge and `carrel doctor` are **not ported yet**; JSONL
+   is shape-compatible but not byte-compatible with Go.
 4. **Privacy.** Log IDs, counts, durations, status codes and concise errors
    only. Never log tokens, cookies, pairing codes, raw student answers or PDF
    dumps — redact before emitting, not after storing.

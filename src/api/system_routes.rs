@@ -83,7 +83,7 @@ async fn debug_logs(
         .unwrap_or_default();
     let root_display = state.library_root_display();
     let entries = ring
-        .recent(system::log_limit(query.limit.as_deref()))
+        .recent_where(system::log_limit(query.limit.as_deref()), query.keep())
         .into_iter()
         .map(|mut entry| {
             entry.msg = system::scrub(&entry.msg, &home, &root_display);
@@ -97,8 +97,7 @@ async fn debug_logs(
         .collect();
     Json(LogResponse {
         entries,
-        // JSONL is additive; keep the established empty log_file contract.
-        log_file: String::new(),
+        log_file: super::telemetry_domain::log_file(),
     })
 }
 

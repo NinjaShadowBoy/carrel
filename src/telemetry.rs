@@ -226,6 +226,14 @@ pub fn init_default() {
     init(default_log_dir());
 }
 
+/// Configured JSONL path, or "" when file logging was never initialised.
+pub fn log_file() -> String {
+    LOGGER
+        .get()
+        .map(|logger| logger.path().to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 /// Enables file logging when the config dir is explicitly injected, so tests
 /// never write to the user's real config folder. Production startup calls
 /// `init_default`.
