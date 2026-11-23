@@ -2,17 +2,26 @@
 
 use super::{store, support};
 use crate::{
-    api::ApiError,
+    api::{
+        ApiError,
+        exam_domain::{Attempt, Item, Store, public_attempt},
+        jobs::{Job, JobExecutor},
+    },
     app::AppState,
     fsutil::{self, FsError},
 };
 use axum::{
     Json,
-    extract::{Path, Query, State},
+    extract::{Extension, Path, Query, State},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use std::fs;
+use serde_json::{Map, Value, json};
+use std::{
+    collections::BTreeMap,
+    fs,
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 #[derive(Debug, Deserialize)]
 pub struct AssetQuery {
@@ -72,6 +81,234 @@ pub struct CacheBody {
     svg: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct RedrawBody {
+    #[serde(default)]
+    preset: String,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    lang: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct DrillBody {
+    lang: String,
+    mode: String,
+}
+
+fn diagram_job(kind: &str, course: &str, title: String, params: Map<String, Value>) -> Job {
+    Job {
+        id: String::new(),
+        kind: kind.into(),
+        course: course.into(),
+        params,
+        title,
+        status: String::new(),
+        created: String::new(),
+        started: None,
+        finished: None,
+        provider: String::new(),
+        model: String::new(),
+        tier: None,
+        effort: None,
+        after: None,
+        result: None,
+        error: None,
+        log: None,
+        usage: None,
+        usage_by_provider: None,
+        usage_by_model: None,
+    }
+}
+
+fn lesson_params(lid: &str, name: &str) -> Map<String, Value> {
+    let mut params = Map::new();
+    params.insert("lesson".into(), Value::String(lid.into()));
+    params.insert("diagram".into(), Value::String(name.into()));
+    params
+}
+
+#[derive(Debug, Deserialize)]
+struct Fig {
+    #[serde(default)]
+    engine: String,
+    #[serde(default)]
+    title: Value,
+    #[serde(default)]
+    labels: BTreeMap<String, Value>,
+    #[serde(default)]
+    spec: Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct FigEntry {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    region: String,
+    #[serde(default)]
+    label: Value,
+}
+
+#[derive(Debug, Clone)]
+struct DrillEntry {
+    id: String,
+    label: Value,
+}
+
+fn text_empty(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::String(text) => text.trim().is_empty(),
+        Value::Object(map) => map.values().all(|v| match v {
+            Value::String(text) => text.is_empty(),
+            Value::Null => true,
+            _ => false,
+        }),
+        _ => false,
+    }
+}
+
+fn resolve_text(value: &Value, lang: &str, primary: &str) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Object(map) => map
+            .get(lang)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                map.get(primary)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| {
+                let mut keys: Vec<_> = map.keys().collect();
+                keys.sort();
+                keys.into_iter().find_map(|key| {
+                    map.get(key)
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                })
+            })
+            .unwrap_or("")
+            .to_owned(),
+        _ => String::new(),
+    }
+}
+
+fn collect_fig_entries(fig: &Fig) -> Vec<DrillEntry> {
+    let mut seen = BTreeMap::new();
+    let mut add = |id: &str, label: Value| {
+        let id = id.trim();
+        if id.is_empty() || seen.contains_key(id) {
+            return;
+        }
+        let label = if text_empty(&label) {
+            fig.labels.get(id).cloned().unwrap_or(Value::Null)
+        } else {
+            label
+        };
+        if !text_empty(&label) {
+            seen.insert(
+                id.to_owned(),
+                DrillEntry {
+                    id: id.into(),
+                    label,
+                },
+            );
+        }
+    };
+    for (id, label) in &fig.labels {
+        add(id, label.clone());
+    }
+    let add_list = |key: &str, add: &mut dyn FnMut(&str, Value)| {
+        let Some(list) = fig.spec.get(key).and_then(Value::as_array) else {
+            return;
+        };
+        for raw in list {
+            let Ok(entry) = serde_json::from_value::<FigEntry>(raw.clone()) else {
+                continue;
+            };
+            let id = if entry.id.is_empty() {
+                entry.region.as_str()
+            } else {
+                entry.id.as_str()
+            };
+            add(id, entry.label);
+        }
+    };
+    match fig.engine.as_str() {
+        "atlas" => {
+            add_list("callouts", &mut add);
+            add_list("highlights", &mut add);
+        }
+        "structure" => add_list("items", &mut add),
+        "plot" => {
+            add_list("curves", &mut add);
+            add_list("regions", &mut add);
+            add_list("points", &mut add);
+        }
+        "crop" => add_list("callouts", &mut add),
+        "scene" => {
+            add_list("elements", &mut add);
+            add_list("components", &mut add);
+        }
+        "geo" => {
+            add_list("regions", &mut add);
+            add_list("markers", &mut add);
+        }
+        _ => {}
+    }
+    seen.into_values().collect()
+}
+
+fn drill_entries(
+    dir: &std::path::Path,
+    name: &str,
+) -> Result<(Vec<DrillEntry>, String, Value), ApiError> {
+    let fig_path = fsutil::safe_join(dir, &format!("diagrams/{name}.fig.json"))?;
+    if fig_path.is_file() {
+        let bytes = fs::read(&fig_path).map_err(FsError::from)?;
+        let fig: Fig = serde_json::from_slice(&bytes)
+            .map_err(|e| ApiError::BadRequest(format!("parse {name}.fig.json: {e}")))?;
+        return Ok((collect_fig_entries(&fig), fig.engine, fig.title));
+    }
+    let labels_path = fsutil::safe_join(dir, &format!("diagrams/{name}.labels.json"))?;
+    if labels_path.is_file() {
+        let bytes = fs::read(&labels_path).map_err(FsError::from)?;
+        let sidecar: Fig = serde_json::from_slice(&bytes)
+            .map_err(|e| ApiError::BadRequest(format!("parse {name}.labels.json: {e}")))?;
+        let entries = sidecar
+            .labels
+            .into_iter()
+            .filter(|(_, label)| !text_empty(label))
+            .map(|(id, label)| DrillEntry { id, label })
+            .collect();
+        return Ok((entries, "d2".into(), Value::Null));
+    }
+    Err(ApiError::BadRequest(format!(
+        "diagram {name:?} not found (expected {name}.fig.json or {name}.labels.json)"
+    )))
+}
+
+/// Stable FNV-1a ordering: Go shuffles with a seeded PCG; std has no RNG, but
+/// the drill must stay deterministic across requests and restarts.
+fn shuffled<'a>(entries: &'a [DrillEntry], seed: &str, salt: &str) -> Vec<&'a DrillEntry> {
+    let key = |entry: &DrillEntry| {
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        for byte in format!("{seed}|{salt}|{}", entry.id).bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        hash
+    };
+    let mut ordered: Vec<_> = entries.iter().enumerate().collect();
+    ordered.sort_by_key(|(index, entry)| (key(entry), *index));
+    ordered.into_iter().map(|(_, entry)| entry).collect()
+}
+
 fn manifest_path(dir: &std::path::Path, name: &str) -> Result<std::path::PathBuf, ApiError> {
     if !fsutil::valid_name(name) {
         return Err(ApiError::BadRequest("invalid diagram name".into()));
@@ -127,6 +364,247 @@ pub async fn variants(
     let dir = support::lesson_dir(&state, &id, &lid)?;
     let path = manifest_path(&dir, &name)?;
     Ok(Json(read_manifest(&path)?))
+}
+
+/// Go's postDiagramRedraw: validate the lesson and name, then queue the job.
+pub async fn post_redraw(
+    State(state): State<AppState>,
+    Extension(executor): Extension<Arc<dyn JobExecutor>>,
+    Path((id, lid, name)): Path<(String, String, String)>,
+    Json(body): Json<RedrawBody>,
+) -> Result<Json<Job>, ApiError> {
+    support::lesson_dir(&state, &id, &lid)?;
+    if !fsutil::valid_name(&name) {
+        return Err(ApiError::BadRequest("invalid diagram name".into()));
+    }
+    let mut params = lesson_params(&lid, &name);
+    for (key, value) in [
+        ("preset", body.preset.trim()),
+        ("note", body.note.trim()),
+        ("lang", body.lang.trim()),
+    ] {
+        params.insert(key.into(), Value::String(value.into()));
+    }
+    let job = executor.enqueue(diagram_job(
+        "diagram.redraw",
+        &id,
+        format!("Redrawing diagram: {name}"),
+        params,
+    ));
+    tracing::info!(
+        job_id = %job.id,
+        job_type = %job.kind,
+        course = %id,
+        diagram = %name,
+        "diagram.redraw queued"
+    );
+    Ok(Json(job))
+}
+
+fn drill_items(
+    course: &str,
+    lid: &str,
+    name: &str,
+    mode: &str,
+    entries: &[DrillEntry],
+    engine: &str,
+    title: Value,
+) -> Result<Vec<Item>, ApiError> {
+    let mode = match mode {
+        "" | "both" => "both",
+        "label_diagram" | "hotspot" => mode,
+        _ => {
+            return Err(ApiError::BadRequest(format!(
+                "invalid drill mode {mode:?} (expected \"both\", \"label_diagram\", or \"hotspot\")"
+            )));
+        }
+    };
+    if entries.len() < 2 {
+        return Err(ApiError::BadRequest(
+            "diagram has fewer than 2 labeled structures to drill".into(),
+        ));
+    }
+    let hotspot_ok = matches!(engine, "atlas" | "structure" | "geo" | "scene" | "d2");
+    if mode == "hotspot" && !hotspot_ok {
+        return Err(ApiError::BadRequest(format!(
+            "diagram engine {engine:?} does not support hotspot drills"
+        )));
+    }
+
+    let seed = format!("{course}|{lid}|{name}");
+    let picked = shuffled(entries, &seed, "items");
+    let diag_src = format!("lesson:{lid}/{name}");
+    let concept = format!("drill:{lid}:{name}");
+    let concept_title = if text_empty(&title) {
+        json!({
+            "en": format!("Diagram drill: {name}"),
+            "fr": format!("Entraînement schéma : {name}"),
+        })
+    } else {
+        title
+    };
+    let base = |n: i64, variant: String, points: f64, q: Value| Item {
+        n,
+        concept: concept.clone(),
+        concept_title: concept_title.clone(),
+        topic: lid.into(),
+        variant,
+        points,
+        sources: vec![diag_src.clone()],
+        q,
+        answer: Value::Null,
+        auto: None,
+        grading: None,
+        contest: None,
+    };
+    let mut items = Vec::new();
+
+    if mode == "both" || mode == "label_diagram" {
+        let mask_count = entries.len().min(5);
+        let masked = &picked[..mask_count];
+        let opt_count = entries.len().min(mask_count + 2);
+        let ordered_options = shuffled(entries, &seed, "options");
+        let options: Vec<_> = ordered_options[..opt_count]
+            .iter()
+            .map(|entry| entry.label.clone())
+            .collect();
+        let option_index: BTreeMap<&str, usize> = ordered_options[..opt_count]
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.id.as_str(), index))
+            .collect();
+        let key: Vec<_> = masked
+            .iter()
+            .map(|entry| option_index.get(entry.id.as_str()).copied().unwrap_or(0) as i64)
+            .collect();
+        let parts = |lang: &str, sep: &str| {
+            masked
+                .iter()
+                .enumerate()
+                .map(|(i, entry)| {
+                    format!("{}{sep}{}", i + 1, resolve_text(&entry.label, lang, "en"))
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let variant = format!("drill-{name}-label");
+        let q = json!({
+            "id": variant,
+            "format": "label_diagram",
+            "level": 1.0,
+            "minutes": 2.0,
+            "diagram": {"src": diag_src, "mask": masked.iter().map(|e| &e.id).collect::<Vec<_>>()},
+            "prompt": {
+                "en": "Match each numbered pin on the diagram with the correct label.",
+                "fr": "Associez chaque repère numéroté du schéma à la bonne étiquette.",
+            },
+            "options": options,
+            "key": key,
+            "choice_points": mask_count as f64,
+            "rubric": Value::Null,
+            "model_answer": {"en": parts("en", ": "), "fr": parts("fr", " : ")},
+            "explanation": Value::Null,
+        });
+        items.push(base(items.len() as i64 + 1, variant, mask_count as f64, q));
+    }
+
+    if (mode == "both" || mode == "hotspot") && hotspot_ok {
+        let targets: Vec<_> = entries.iter().map(|entry| &entry.id).collect();
+        for (i, target) in picked.iter().take(3).enumerate() {
+            let en = resolve_text(&target.label, "en", "en");
+            let fr = resolve_text(&target.label, "fr", "en");
+            let variant = format!("drill-{name}-hotspot-{}", i + 1);
+            let q = json!({
+                "id": variant,
+                "format": "hotspot",
+                "level": 1.0,
+                "minutes": 1.0,
+                "diagram": {"src": diag_src, "mask": ["*"]},
+                "prompt": {
+                    "en": format!("Click the structure: {en}"),
+                    "fr": format!("Cliquez sur l'élément : {fr}"),
+                },
+                "targets": targets,
+                "key": target.id,
+                "choice_points": 1.0,
+                "rubric": Value::Null,
+                "model_answer": {"en": en, "fr": fr},
+                "explanation": Value::Null,
+            });
+            items.push(base(items.len() as i64 + 1, variant, 1.0, q));
+        }
+    }
+    Ok(items)
+}
+
+/// Go's postDiagramDrill builds a zero-token Attempt locally; it queues no job.
+pub async fn post_drill(
+    State(state): State<AppState>,
+    Path((id, lid, name)): Path<(String, String, String)>,
+    body: String,
+) -> Result<Json<Value>, ApiError> {
+    let lesson = support::lesson_dir(&state, &id, &lid)?;
+    if !fsutil::valid_name(&name) {
+        return Err(ApiError::BadRequest("invalid diagram name".into()));
+    }
+    let body: DrillBody = if body.trim().is_empty() {
+        DrillBody::default()
+    } else {
+        serde_json::from_str(&body).map_err(|_| ApiError::BadRequest("invalid JSON body".into()))?
+    };
+    let (entries, engine, title) = drill_entries(&lesson, &name)?;
+    let items = drill_items(
+        &id,
+        &lid,
+        &name,
+        body.mode.trim().to_ascii_lowercase().as_str(),
+        &entries,
+        &engine,
+        title,
+    )?;
+
+    let primary = state
+        .library
+        .course(&id)?
+        .map(|course| course.primary_language)
+        .unwrap_or_else(|| "en".into());
+    let lang = if matches!(body.lang.as_str(), "fr" | "en" | "both") {
+        body.lang.clone()
+    } else {
+        primary.clone()
+    };
+    let now = support::now_utc();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let attempt = Attempt {
+        id: format!("att-{nanos}"),
+        course: id.clone(),
+        mode: "online".into(),
+        kind: "lesson".into(),
+        status: "in_progress".into(),
+        created: now.clone(),
+        started: Some(now),
+        finished: None,
+        limit_min: (items.len() as i64 * 2).max(5),
+        bank_version: Value::Null,
+        lang,
+        needs_transcription: false,
+        items,
+        score: None,
+    };
+    let course_dir = support::course_dir(&state, &id)?;
+    let store = Store::new(course_dir.join("study").join("exam"), id.clone(), primary);
+    store.save_attempt(&attempt).map_err(ApiError::Fs)?;
+    tracing::info!(
+        attempt_id = %attempt.id,
+        course = %id,
+        diagram = %name,
+        items = attempt.items.len(),
+        "diagram drill attempt saved"
+    );
+    Ok(Json(public_attempt(&attempt)))
 }
 
 pub async fn put_active(

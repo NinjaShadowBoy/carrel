@@ -704,3 +704,202 @@ async fn thread_answer_jobs_are_queued() {
     // Go's deleteThread only fires Hub.Changed; it queues no job.
     assert_eq!(queued_jobs(&router).await.len(), 2);
 }
+
+const ATLAS_FIG: &str = r#"{
+    "version": 1,
+    "engine": "atlas",
+    "title": {"en": "Animal Cell", "fr": "Cellule animale"},
+    "spec": {"callouts": [
+        {"region": "nucleus", "label": {"en": "Nucleus", "fr": "Noyau"}},
+        {"region": "mitochondria", "label": {"en": "Mitochondria", "fr": "Mitochondrie"}},
+        {"region": "golgi", "label": {"en": "Golgi apparatus", "fr": "Appareil de Golgi"}}
+    ]}
+}"#;
+
+#[tokio::test]
+async fn diagram_redraw_queues_job_and_drill_builds_attempt() {
+    let (dir, root) = build_library();
+    write(
+        &root,
+        "C/study/lessons/0001-a/diagrams/cell.fig.json",
+        ATLAS_FIG,
+    );
+    let router = router(app_state(dir.path()));
+    let base = "/api/courses/C/lessons/0001-a/diagrams/cell";
+
+    assert!(queued_jobs(&router).await.is_empty());
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        &format!("{base}/redraw"),
+        JSON,
+        r#"{"preset":" simplify ","note":" cleaner ","lang":"en"}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let redraw = json(&body);
+    assert_eq!(redraw["type"], "diagram.redraw");
+    assert_eq!(redraw["course"], "C");
+    assert_eq!(redraw["status"], "queued");
+    assert_eq!(redraw["title"], "Redrawing diagram: cell");
+    assert_eq!(redraw["params"]["lesson"], "0001-a");
+    assert_eq!(redraw["params"]["diagram"], "cell");
+    assert_eq!(redraw["params"]["preset"], "simplify");
+    assert_eq!(redraw["params"]["note"], "cleaner");
+    assert_eq!(redraw["params"]["lang"], "en");
+    let listed = queued_jobs(&router).await;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0], redraw);
+
+    // The reused Vue client posts /drill with no body; Go tolerates that.
+    let (status, body, _) = request(&router, "POST", &format!("{base}/drill"), JSON, "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let attempt = json(&body);
+    assert_eq!(attempt["status"], "in_progress");
+    assert_eq!(attempt["course"], "C");
+    assert_eq!(attempt["kind"], "lesson");
+    assert_eq!(attempt["mode"], "online");
+    assert_eq!(attempt["lang"], "en");
+    assert_eq!(attempt["limit_min"], 8);
+    assert!(!attempt["id"].as_str().unwrap().is_empty());
+    assert!(!attempt["created"].is_null());
+    assert!(!attempt["started"].is_null());
+    assert!(attempt["finished"].is_null());
+    assert!(attempt["score"].is_null());
+
+    let items = attempt["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4, "one label item + three hotspot items");
+    assert_eq!(items[0]["n"], 1);
+    assert_eq!(items[0]["concept"], "drill:0001-a:cell");
+    assert_eq!(items[0]["topic"], "0001-a");
+    assert_eq!(items[0]["concept_title"]["en"], "Animal Cell");
+    assert_eq!(items[0]["variant"], "drill-cell-label");
+    assert_eq!(items[0]["points"], 3.0);
+    assert_eq!(items[0]["q"]["format"], "label_diagram");
+    assert_eq!(items[0]["q"]["diagram"]["src"], "lesson:0001-a/cell");
+    assert_eq!(
+        items[0]["q"]["diagram"]["mask"].as_array().unwrap().len(),
+        3
+    );
+    assert_eq!(items[0]["q"]["options"].as_array().unwrap().len(), 3);
+    // PublicAttempt hides every secret field and clears sources.
+    assert!(items[0]["q"].get("key").is_none());
+    assert!(items[0]["q"].get("model_answer").is_none());
+    assert_eq!(items[0]["q"]["has_text"], false);
+    assert_eq!(items[0]["sources"].as_array().unwrap().len(), 0);
+    for (i, item) in items.iter().enumerate().skip(1) {
+        assert_eq!(item["n"], (i + 1) as i64);
+        assert_eq!(item["q"]["format"], "hotspot");
+        assert_eq!(item["q"]["diagram"]["mask"][0], "*");
+        assert_eq!(item["q"]["targets"].as_array().unwrap().len(), 3);
+        assert_eq!(item["points"], 1.0);
+        assert!(item["q"].get("key").is_none());
+    }
+    let id = attempt["id"].as_str().unwrap();
+    assert!(
+        root.join(format!("C/study/exam/attempts/{id}.json"))
+            .is_file()
+    );
+    // Drill queues nothing: the redraw job is still the only one.
+    assert_eq!(queued_jobs(&router).await.len(), 1);
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        &format!("{base}/drill"),
+        JSON,
+        r#"{"mode":" LABEL_DIAGRAM ","lang":"fr"}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let attempt = json(&body);
+    assert_eq!(attempt["lang"], "fr");
+    assert_eq!(attempt["limit_min"], 5);
+    assert_eq!(attempt["items"].as_array().unwrap().len(), 1);
+    assert_eq!(queued_jobs(&router).await.len(), 1);
+}
+
+#[tokio::test]
+async fn diagram_routes_validate_inputs() {
+    let (dir, root) = build_library();
+    write(
+        &root,
+        "C/study/lessons/0001-a/diagrams/cell.fig.json",
+        ATLAS_FIG,
+    );
+    write(
+        &root,
+        "C/study/lessons/0001-a/diagrams/chem.fig.json",
+        r#"{"version":1,"engine":"chem","labels":{"a":{"en":"A"},"b":{"en":"B"}}}"#,
+    );
+    write(
+        &root,
+        "C/study/lessons/0001-a/diagrams/single.fig.json",
+        r#"{"version":1,"engine":"atlas","labels":{"only":{"en":"Only"}}}"#,
+    );
+    let router = router(app_state(dir.path()));
+    let redraw = "/api/courses/C/lessons/0001-a/diagrams/cell/redraw";
+    let drill = "/api/courses/C/lessons/0001-a/diagrams/cell/drill";
+
+    let cases = [
+        (
+            "/api/courses/nope/lessons/0001-a/diagrams/cell/redraw",
+            r#"{"preset":"simplify"}"#,
+            axum::http::StatusCode::NOT_FOUND,
+        ),
+        (
+            "/api/courses/nope/lessons/0001-a/diagrams/cell/drill",
+            "",
+            axum::http::StatusCode::NOT_FOUND,
+        ),
+        (
+            "/api/courses/C/lessons/missing/diagrams/cell/redraw",
+            r#"{"preset":"simplify"}"#,
+            axum::http::StatusCode::NOT_FOUND,
+        ),
+        (
+            "/api/courses/C/lessons/missing/diagrams/cell/drill",
+            "",
+            axum::http::StatusCode::NOT_FOUND,
+        ),
+        (
+            "/api/courses/C/lessons/0001-a/diagrams/..%2Fescape/redraw",
+            r#"{"preset":"simplify"}"#,
+            axum::http::StatusCode::BAD_REQUEST,
+        ),
+        (
+            "/api/courses/C/lessons/0001-a/diagrams/..%2Fescape/drill",
+            "",
+            axum::http::StatusCode::BAD_REQUEST,
+        ),
+        (redraw, "not json", axum::http::StatusCode::BAD_REQUEST),
+        (drill, "not json", axum::http::StatusCode::BAD_REQUEST),
+        (
+            drill,
+            r#"{"mode":"bogus"}"#,
+            axum::http::StatusCode::BAD_REQUEST,
+        ),
+        (
+            "/api/courses/C/lessons/0001-a/diagrams/missing/drill",
+            "",
+            axum::http::StatusCode::BAD_REQUEST,
+        ),
+        (
+            "/api/courses/C/lessons/0001-a/diagrams/single/drill",
+            "",
+            axum::http::StatusCode::BAD_REQUEST,
+        ),
+        (
+            "/api/courses/C/lessons/0001-a/diagrams/chem/drill",
+            r#"{"mode":"hotspot"}"#,
+            axum::http::StatusCode::BAD_REQUEST,
+        ),
+    ];
+    for (path, body, expected) in cases {
+        let (status, _, _) = request(&router, "POST", path, JSON, body).await;
+        assert_eq!(status, expected, "path: {path}, body: {body}");
+    }
+    assert!(queued_jobs(&router).await.is_empty());
+    assert!(!root.join("C/study/exam/attempts").exists());
+}

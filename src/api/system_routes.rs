@@ -1,0 +1,99 @@
+//! Routes for folder picking, report drafting and debug log readouts.
+//! Owned by the system wave; add handlers without editing api/mod.rs.
+
+use crate::app::AppState;
+use axum::{
+    Json, Router,
+    extract::rejection::JsonRejection,
+    extract::{Extension, Query, State},
+    http::StatusCode,
+    response::IntoResponse,
+    routing::{get, post},
+};
+use serde_json::json;
+use std::sync::Arc;
+
+#[path = "system/mod.rs"]
+mod system;
+
+use super::ApiError;
+use super::jobs::JobStore;
+use system::{
+    ClientError, DebugLogRing, DirList, DirQuery, JobQuery, LogQuery, LogResponse, Report,
+};
+
+pub fn router() -> Router<AppState> {
+    let ring = Arc::new(DebugLogRing::default());
+    Router::new()
+        .route("/fs/dirs", get(fs_dirs))
+        .route("/report", get(report))
+        .route("/debug/logs", get(debug_logs))
+        .route("/debug/client-error", post(client_error))
+        .route("/app/library", post(not_ported))
+        .layer(Extension(ring))
+}
+
+async fn fs_dirs(Query(query): Query<DirQuery>) -> Result<Json<DirList>, ApiError> {
+    Ok(Json(system::list_dirs(
+        query.path.as_deref().unwrap_or(""),
+    )?))
+}
+
+async fn report(
+    State(state): State<AppState>,
+    Query(query): Query<JobQuery>,
+    Extension(store): Extension<JobStore>,
+    Extension(ring): Extension<Arc<DebugLogRing>>,
+) -> Json<Report> {
+    let jobs = super::jobs::list(Extension(store)).await.0;
+    Json(system::build_report(
+        &state,
+        query.job.as_deref().unwrap_or(""),
+        &jobs,
+        &ring,
+    ))
+}
+
+async fn debug_logs(
+    State(state): State<AppState>,
+    Query(query): Query<LogQuery>,
+    Extension(ring): Extension<Arc<DebugLogRing>>,
+) -> Json<LogResponse> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let entries = ring
+        .recent(system::log_limit(query.limit.as_deref()))
+        .into_iter()
+        .map(|mut entry| {
+            entry.msg = system::scrub(&entry.msg, &home, &state.library_root_display);
+            if let Some(attrs) = entry.attrs.as_mut() {
+                for value in attrs.values_mut() {
+                    *value = system::scrub(value, &home, &state.library_root_display);
+                }
+            }
+            entry
+        })
+        .collect();
+    Json(LogResponse {
+        entries,
+        log_file: String::new(),
+    })
+}
+
+async fn client_error(
+    State(state): State<AppState>,
+    Extension(ring): Extension<Arc<DebugLogRing>>,
+    payload: Result<Json<ClientError>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Json(body) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
+    system::record_client_error(&ring, body, &state.library_root_display);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn not_ported() -> impl IntoResponse {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        Json(json!({ "error": "not ported yet" })),
+    )
+}

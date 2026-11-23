@@ -14,10 +14,12 @@ exams target the slides and TPs.
   course/lesson reads, path-jailed course files, exam attempt lifecycle with
   in-progress secret stripping and derived summaries, settings persistence,
   job queue routes, SSE framing, usage/analytics/changelog readouts, course
-  content and lesson reads/writes (diagrams, progress, threads), exam
-  asset/contest/grade/export, and zip packages with offline manifests.
-  Live job execution, remote, multipart uploads/scans, SSE hub fan-out,
-  visual/PDF and AI execution are still unported.
+  content and lesson reads/writes (diagrams, progress, threads, redraw jobs and
+  drill attempts), exam asset/contest/grade/export, zip packages with offline
+  manifests, and folder picker/report/debug readouts.
+  Live job execution, remote, library switching, multipart uploads/scans, SSE
+  hub fan-out, JSONL logging, visual/PDF rendering and AI execution are still
+  unported.
 - **Reference:** sibling `_carrel/` (Go app) defines behaviour; match it and
   `docs/api.md` on any unclear status or shape. Never edit `_carrel/`.
 - **Frontend:** the Vue 3 + TypeScript client is reused unchanged; use Bun.

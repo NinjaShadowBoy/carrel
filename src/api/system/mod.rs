@@ -1,0 +1,500 @@
+//! Local wire types and helpers for the folder picker, report and debug routes.
+
+use crate::api::ApiError;
+use crate::api::jobs::Job;
+use crate::app::AppState;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, VecDeque};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+pub const REPORT_TO: &str = "carrel@alexabena.me";
+pub const REPORT_TAG: &str = "[Carrel report]";
+const RING_CAPACITY: usize = 500;
+const DEFAULT_LOG_LIMIT: usize = 100;
+const MAX_LOG_LIMIT: usize = 500;
+
+#[derive(Debug, Deserialize)]
+pub struct DirQuery {
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct JobQuery {
+    pub job: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LogQuery {
+    pub limit: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ClientError {
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default, alias = "url")]
+    pub route: String,
+    #[serde(default)]
+    pub stack: String,
+    #[serde(default)]
+    pub request_id: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DirList {
+    pub path: String,
+    pub parent: String,
+    pub dirs: Vec<String>,
+    pub files: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LogEntry {
+    pub time: String,
+    pub level: String,
+    pub msg: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub component: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attrs: Option<HashMap<String, String>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LogResponse {
+    pub entries: Vec<LogEntry>,
+    pub log_file: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Report {
+    pub to: String,
+    pub tag: String,
+    pub details: String,
+}
+
+/// Process-local ring of structured debug entries; no config-dir writes.
+#[derive(Clone, Default)]
+pub struct DebugLogRing {
+    entries: Arc<Mutex<VecDeque<LogEntry>>>,
+}
+
+impl DebugLogRing {
+    pub fn push(&self, entry: LogEntry) {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        if entries.len() == RING_CAPACITY {
+            entries.pop_front();
+        }
+        entries.push_back(entry);
+    }
+
+    pub fn recent(&self, limit: usize) -> Vec<LogEntry> {
+        self.recent_where(limit, |_| true)
+    }
+
+    pub fn recent_where(&self, limit: usize, keep: impl Fn(&LogEntry) -> bool) -> Vec<LogEntry> {
+        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries
+            .iter()
+            .filter(|entry| keep(entry))
+            .rev()
+            .take(limit)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect()
+    }
+}
+
+fn home_dir() -> Option<String> {
+    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(key)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.to_string_lossy().into_owned())
+}
+
+/// Windows canonicalize returns an extended-length path; the picker wants normal paths.
+fn display_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    let text: &str = text.as_ref();
+    text.strip_prefix(r"\\?\").unwrap_or(text).to_owned()
+}
+
+pub fn list_dirs(raw: &str) -> Result<DirList, ApiError> {
+    if raw.is_empty() {
+        let mut dirs = Vec::new();
+        let home = home_dir();
+        if let Some(home) = home.as_ref() {
+            dirs.push(home.clone());
+        }
+        #[cfg(windows)]
+        for letter in b'A'..=b'Z' {
+            let root = format!("{}:\\", letter as char);
+            if Path::new(&root).exists() {
+                dirs.push(root);
+            }
+        }
+        if dirs.is_empty() || (dirs.len() == 1 && home.is_some()) {
+            dirs.push("/".to_owned());
+        }
+        return Ok(DirList {
+            path: String::new(),
+            parent: String::new(),
+            dirs,
+            files: 0,
+        });
+    }
+
+    let requested = Path::new(raw);
+    if !requested.is_absolute() {
+        return Err(ApiError::BadRequest("path must be absolute".to_owned()));
+    }
+    let root = std::fs::canonicalize(requested)
+        .map_err(|_| ApiError::BadRequest("cannot read directory".to_owned()))?;
+    if !root.is_dir() {
+        return Err(ApiError::BadRequest("path is not a directory".to_owned()));
+    }
+    let entries = std::fs::read_dir(&root)
+        .map_err(|_| ApiError::BadRequest("cannot read directory".to_owned()))?;
+    let mut dirs = Vec::new();
+    let mut files = 0;
+    for entry in entries {
+        let entry = entry.map_err(|_| ApiError::BadRequest("cannot read directory".to_owned()))?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') || name.starts_with('$') {
+            continue;
+        }
+        let mut is_dir = entry
+            .file_type()
+            .map_err(|_| ApiError::BadRequest("cannot read directory".to_owned()))?
+            .is_dir();
+        if !is_dir && entry.path().is_dir() {
+            is_dir = true;
+        }
+        if is_dir {
+            dirs.push(display_path(&entry.path()));
+        } else {
+            files += 1;
+        }
+    }
+    let parent = root
+        .parent()
+        .filter(|parent| *parent != root)
+        .map(display_path)
+        .unwrap_or_default();
+    Ok(DirList {
+        path: display_path(&root),
+        parent,
+        dirs,
+        files,
+    })
+}
+
+fn clip(text: &str, max: usize) -> String {
+    let trimmed = text.trim();
+    let chars: Vec<char> = trimmed.chars().collect();
+    if chars.len() <= max {
+        return trimmed.to_owned();
+    }
+    let mut out: String = chars[..max].iter().collect();
+    out.push('…');
+    out
+}
+
+fn replace_fold(text: &str, old: &str, new: &str) -> String {
+    if old.is_empty() {
+        return text.to_owned();
+    }
+    let lower_text = text.to_ascii_lowercase();
+    let lower_old = old.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut lower_rest: &str = lower_text.as_ref();
+    while let Some(index) = lower_rest.find(&lower_old) {
+        out.push_str(&rest[..index]);
+        out.push_str(new);
+        rest = &rest[index + old.len()..];
+        lower_rest = &lower_rest[index + old.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn is_local_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"-._%+".contains(&byte)
+}
+
+fn is_domain_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"-.".contains(&byte)
+}
+
+fn is_email_domain(domain: &[u8]) -> bool {
+    let Some(dot) = domain.iter().rposition(|byte| *byte == b'.') else {
+        return false;
+    };
+    if dot == 0 || dot + 1 >= domain.len() || domain.len() - dot - 1 < 2 {
+        return false;
+    }
+    if domain[dot + 1..]
+        .iter()
+        .any(|byte| !byte.is_ascii_alphabetic())
+    {
+        return false;
+    }
+    !domain[..dot]
+        .split(|byte| *byte == b'.')
+        .any(|label| label.is_empty())
+}
+
+fn scrub_emails(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(text.len());
+    let mut cursor = 0;
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'@' {
+            let mut start = index;
+            while start > cursor && is_local_byte(bytes[start - 1]) {
+                start -= 1;
+            }
+            let mut end = index + 1;
+            while end < bytes.len() && is_domain_byte(bytes[end]) {
+                end += 1;
+            }
+            if start < index && is_email_domain(&bytes[index + 1..end]) {
+                out.extend_from_slice(&bytes[cursor..start]);
+                out.extend_from_slice(b"<email>");
+                cursor = end;
+                index = end;
+                continue;
+            }
+        }
+        index += 1;
+    }
+    out.extend_from_slice(&bytes[cursor..]);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn scrub_user_paths(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let lower = text.to_ascii_lowercase();
+    let lower_bytes = lower.as_bytes();
+    let mut out = Vec::with_capacity(text.len());
+    let mut cursor = 0;
+    let mut index = 0;
+    while index < bytes.len() {
+        let prefix = if index + 9 <= bytes.len()
+            && bytes[index].is_ascii_alphabetic()
+            && bytes[index + 1] == b':'
+            && (bytes[index + 2] == b'\\' || bytes[index + 2] == b'/')
+            && lower_bytes[index + 3..index + 8] == *b"users"
+            && (bytes[index + 8] == b'\\' || bytes[index + 8] == b'/')
+        {
+            Some(9)
+        } else if lower_bytes[index..].starts_with(b"/home/") {
+            Some(6)
+        } else if lower_bytes[index..].starts_with(b"/users/") {
+            Some(7)
+        } else {
+            None
+        };
+        if let Some(length) = prefix {
+            out.extend_from_slice(&bytes[cursor..index + length]);
+            out.extend_from_slice(b"<user>");
+            let mut end = index + length;
+            while end < bytes.len()
+                && !matches!(
+                    bytes[end],
+                    b'\\' | b'/' | b' ' | b'\t' | b'\n' | b'\r' | b'"' | b'\''
+                )
+            {
+                end += 1;
+            }
+            cursor = end;
+            index = end;
+            continue;
+        }
+        index += 1;
+    }
+    out.extend_from_slice(&bytes[cursor..]);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn add_replacement(replacements: &mut Vec<(String, &'static str)>, value: &str, to: &'static str) {
+    if value.len() <= 3 {
+        return;
+    }
+    replacements.push((value.to_owned(), to));
+    // AppState stores the canonical `\\?\` form on Windows; reports quote the plain one.
+    if let Some(plain) = value.strip_prefix(r"\\?\")
+        && plain.len() > 3
+    {
+        replacements.push((plain.to_owned(), to));
+    }
+}
+
+/// Mirrors Go's `App.Scrub`: home and library paths, user names in paths, emails.
+pub fn scrub(text: &str, home: &str, library: &str) -> String {
+    let mut replacements = Vec::new();
+    add_replacement(&mut replacements, home, "~");
+    add_replacement(&mut replacements, library, "<library>");
+    // Longest first: the library usually sits inside the home folder.
+    replacements.sort_by_key(|left| std::cmp::Reverse(left.0.len()));
+    let mut text = text.to_owned();
+    for (from, to) in replacements {
+        text = replace_fold(&text, &from, to);
+        text = replace_fold(&text, &from.replace('\\', "/"), to);
+    }
+    scrub_user_paths(&scrub_emails(&text))
+}
+
+pub fn log_limit(raw: Option<&str>) -> usize {
+    raw.and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|limit| *limit > 0)
+        .unwrap_or(DEFAULT_LOG_LIMIT)
+        .min(MAX_LOG_LIMIT)
+}
+
+pub fn record_client_error(ring: &DebugLogRing, body: ClientError, library: &str) {
+    let home = home_dir().unwrap_or_default();
+    let kind = clip(&body.kind, 100);
+    let kind = if kind.is_empty() {
+        "error".to_owned()
+    } else {
+        scrub(&kind, &home, library)
+    };
+    let message = scrub(&clip(&body.message, 500), &home, library);
+    let route = scrub(&clip(&body.route, 500), &home, library);
+    let stack = scrub(&clip(&body.stack, 2000), &home, library);
+    let request_id: String = body.request_id.trim().chars().take(40).collect();
+    let mut attrs = HashMap::new();
+    attrs.insert("kind".to_owned(), kind.clone());
+    if !route.is_empty() {
+        attrs.insert("route".to_owned(), route);
+    }
+    if !stack.is_empty() {
+        attrs.insert("stack".to_owned(), stack);
+    }
+    ring.push(LogEntry {
+        time: crate::api::jobs::now_iso(),
+        level: "error".to_owned(),
+        msg: message.clone(),
+        component: Some("web".to_owned()),
+        request_id: if request_id.is_empty() {
+            None
+        } else {
+            Some(request_id)
+        },
+        attrs: Some(attrs),
+    });
+    tracing::error!(component = "web", kind = %kind, msg = %message, "client error");
+}
+
+fn os_name() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "darwin",
+        other => other,
+    }
+}
+
+pub fn build_report(state: &AppState, job: &str, jobs: &[Job], ring: &DebugLogRing) -> Report {
+    let settings = crate::config::Config::load().settings;
+    let provider = settings
+        .get("provider")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    let model = settings
+        .get("model")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    let ui_lang = settings
+        .get("ui_lang")
+        .and_then(|value| value.as_str())
+        .unwrap_or("en");
+
+    let mut details = format!(
+        "Carrel {} on {}/{}\n",
+        state.version,
+        os_name(),
+        std::env::consts::ARCH
+    );
+    details.push_str(&format!("Chosen AI: {provider}"));
+    if !model.is_empty() {
+        details.push_str(&format!(" (model {model} for every task)"));
+    }
+    details.push('\n');
+    details.push_str(&format!("Interface language: {ui_lang}\n"));
+
+    if !job.is_empty()
+        && let Some(found) = jobs.iter().find(|entry| entry.id == job)
+    {
+        details.push_str(&format!(
+            "\nTask: {} ({}), {}\n",
+            found.title, found.kind, found.status
+        ));
+        let mut who = found.provider.clone();
+        if !found.model.is_empty() {
+            who.push_str(&format!(", model {}", found.model));
+        }
+        if let Some(effort) = found.effort.as_ref() {
+            who.push_str(&format!(", {effort} effort"));
+        }
+        details.push_str(&format!("Ran on: {who}\n"));
+        if let Some(started) = found.started.as_ref() {
+            details.push_str(&format!("Started: {started}\n"));
+        }
+        if let Some(error) = found.error.as_ref() {
+            details.push_str(&format!("Error: {}\n", clip(error, 800)));
+        }
+        let mut steps = Vec::new();
+        if let Some(log) = found.log.as_ref() {
+            for entry in log.iter().filter(|entry| entry.kind != "text") {
+                steps.push(format!(
+                    "- {}: {}",
+                    entry.kind,
+                    clip(&entry.text, 200).replace('\n', " ")
+                ));
+            }
+        }
+        if steps.len() > 15 {
+            steps.drain(..steps.len() - 15);
+        }
+        if !steps.is_empty() {
+            details.push_str("Last steps:\n");
+            details.push_str(&steps.join("\n"));
+            details.push('\n');
+        }
+    }
+
+    let recent = ring.recent_where(15, |entry| entry.level == "warn" || entry.level == "error");
+    if !recent.is_empty() {
+        details.push_str("\nRecent warnings/errors:\n");
+        for entry in recent {
+            let component = entry
+                .component
+                .as_deref()
+                .filter(|value| !value.is_empty())
+                .unwrap_or("app");
+            details.push_str(&format!(
+                "- [{}] {} ({}): {}\n",
+                entry.time,
+                entry.level.to_uppercase(),
+                component,
+                clip(&entry.msg, 200)
+            ));
+        }
+    }
+
+    let home = home_dir().unwrap_or_default();
+    Report {
+        to: REPORT_TO.to_owned(),
+        tag: REPORT_TAG.to_owned(),
+        details: scrub(&details, &home, &state.library_root_display),
+    }
+}

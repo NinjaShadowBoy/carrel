@@ -16,7 +16,7 @@ in the same or a lower layer — never upward.
 Layer 4 (Entry):      src/main.rs                         CLI, server boot
                             │
 Layer 3 (Transport):  src/api/{mod,app,courses,lessons,content_routes,
-                              exam_extra_routes,package_routes,
+                              exam_extra_routes,package_routes,system_routes,
                               static_files}.rs           HTTP, headers, errors
                             │
 Layer 2 (Orchestration): src/app.rs                       AppState, composition
@@ -59,10 +59,11 @@ agents parse. Use `tracing` events with structured fields everywhere.
    a validated inbound one.
 2. **Correlation gap.** Carrying that ID in a `tracing` span on each event is
    **not ported yet** — add it before multi-step requests (jobs, exams).
-3. **Not ported yet:** JSONL rotation (`<configDir>/logs/carrel.jsonl`), the
-   500-entry ring buffer, `GET /api/debug/logs`, `POST /api/debug/client-error`,
-   the Vue error bridge and `carrel doctor`. The Go guide describes them; this
-   crate does not implement them.
+3. **Partial:** `POST /api/debug/client-error` writes scrubbed entries to a
+   process-local 500-entry ring and `GET /api/debug/logs` reads it. JSONL
+   rotation (`<configDir>/logs/carrel.jsonl`), capture of server `tracing`
+   events into the ring, log filters beyond `limit`, the Vue error bridge and
+   `carrel doctor` are **not ported yet**.
 4. **Privacy.** Log IDs, counts, durations, status codes and concise errors
    only. Never log tokens, cookies, pairing codes, raw student answers or PDF
    dumps — redact before emitting, not after storing.
@@ -147,7 +148,9 @@ From the current Tokio docs:
   `changed` events.
 - Content gaps: `/files` does not rescan `materials.json` first, and `/skipped`
   uses the raw syllabus rather than Go's merged list. Both need domain helpers
-  outside the HTTP layer.
+  outside the HTTP layer. Diagram drill uses deterministic FNV ordering instead
+  of Go's seeded shuffle and leaves provider-driven grading to the unported AI
+  execution path.
 - Static files: `ServeDir` + `ServeFile` SPA fallback (`api/static_files.rs`),
   GET/HEAD only, `/assets/` immutable, others `no-cache`. Do not embed the SPA
   until the API contract is stable.

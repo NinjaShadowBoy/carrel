@@ -35,6 +35,14 @@ pub fn router() -> Router<AppState> {
             get(diagrams::variants),
         )
         .route(
+            "/courses/{id}/lessons/{lid}/diagrams/{name}/redraw",
+            post(diagrams::post_redraw),
+        )
+        .route(
+            "/courses/{id}/lessons/{lid}/diagrams/{name}/drill",
+            post(diagrams::post_drill),
+        )
+        .route(
             "/courses/{id}/lessons/{lid}/diagrams/{name}/active",
             put(diagrams::put_active),
         )
