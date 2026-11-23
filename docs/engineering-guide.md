@@ -112,9 +112,11 @@ From the current Tokio docs:
   `canonicalize_existing` handles a missing tail; never use raw `Path::join`.
 - JSON reads are BOM-tolerant (`0xEF 0xBB 0xBF`) and missing files fall back to
   defaults; keep that in new readers.
-- **Atomic writes are not implemented yet** (read-only slice). When writes land,
-  every persistent write must be temp file + fsync + rename through one helper,
-  with per-path locks so concurrent requests cannot interleave. Never write
+- **Atomic temp+rename writes exist** for settings (`config.json`) and exam
+  attempts (`study/exam/attempts/*.json`); a per-directory lock guards attempt
+  writes. New persistent writes must use the same pattern (temp file in the same
+  directory, then rename, with a lock so concurrent requests cannot interleave).
+  fsync and explicit body-size limits are still open. Never write
   `progress.json`, `threads.json`, `materials.json`, `digest/index.json` or
   `study/exam/attempts/` by hand — the app owns them.
 
@@ -136,8 +138,9 @@ From the current Tokio docs:
   `no-store` on `/api` and `nosniff`. Headers and Axum's `Json` content check
   exist; a general content-type middleware and explicit body limits are
   **not ported yet**.
-- SSE (`GET /api/events`) is a 204 stub. Framing, the 20 s heartbeat,
-  `job`/`job.log`/`changed` shapes and status semantics are **not ported yet**.
+- SSE (`GET /api/events`) emits the `: connected` frame and closes deterministically
+  in tests. Live hub fan-out, the 20 s heartbeat and the `job`/`job.log`/`changed`
+  event shapes are **not ported yet**.
 - Static files: `ServeDir` + `ServeFile` SPA fallback (`api/static_files.rs`),
   GET/HEAD only, `/assets/` immutable, others `no-cache`. Do not embed the SPA
   until the API contract is stable.
@@ -230,10 +233,11 @@ Port it as runtime assets and validators, not as prose in prompts.
 
 ## 7. Health Checks / Ratchets
 
-`./scripts/check.ps1` is the single gate command: it runs the format check
-(`cargo fmt --all -- --check`), `cargo check`, `cargo test` and strict clippy
-(`cargo clippy --all-targets -- -D warnings`) in order, stopping at the first
-failure. All four pass today; `cargo fmt --all` and `cargo clippy --fix` are the
+`./scripts/check.ps1` is the single gate command: it checks that the sibling
+`_carrel/web/dist/index.html` exists, then runs `cargo fmt --all -- --check`,
+`cargo check`, `cargo test`, strict clippy (`cargo clippy --all-targets --
+-D warnings`) and the frontend `bun run typecheck`, stopping at the first
+failure. All pass today; `cargo fmt --all` and `cargo clippy --fix` are the
 local fix-up commands.
 
 These are gates, not baselines: no line-count budgets, architecture baselines or
@@ -244,8 +248,8 @@ Go app's `scripts/check.ps1` gates apply here. Add ratchets as features land:
    CI-only step.
 2. An architecture test asserting the layering in section 1 (no upward `use`
    edges) and a check for `unwrap`/`expect` outside tests.
-3. Contract tests per route comparing responses with `docs/api.md`, plus a
-   frontend typecheck (`bun run typecheck`) in the same CI job.
+3. Contract tests per route comparing responses with `docs/api.md` (the
+   frontend typecheck is already in the gate).
 4. Structure budgets and build-time baselines only when there is a real
    baseline to freeze; regenerate deliberately, never to hide a new violation.
    Every failure must name the file, the fix and the reason.

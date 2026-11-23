@@ -1,9 +1,14 @@
+pub mod analytics;
 pub mod app;
+pub mod changelog;
 pub mod courses;
+pub mod events;
 pub mod exam;
+pub mod jobs;
 pub mod lessons;
 pub mod static_files;
 pub mod stubs;
+pub mod usage;
 
 #[path = "../exam/mod.rs"]
 pub mod exam_domain;
@@ -12,7 +17,7 @@ use crate::app::AppState;
 use crate::fsutil::FsError;
 use axum::{
     Json, Router,
-    extract::Request,
+    extract::{Extension, Request},
     http::{
         HeaderValue, StatusCode,
         header::{self, CACHE_CONTROL},
@@ -22,6 +27,7 @@ use axum::{
     routing::{get, post, put},
 };
 use serde_json::json;
+use std::sync::Arc;
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
@@ -29,6 +35,10 @@ use std::{
 };
 
 pub fn app(state: AppState, web_dir: PathBuf) -> Router {
+    let store = jobs::JobStore::default();
+    let executor: Arc<dyn jobs::JobExecutor> = Arc::new(jobs::InProcessExecutor {
+        store: store.clone(),
+    });
     let api = Router::new()
         .route("/app", get(app::info))
         .route("/app/settings", put(app::put_settings))
@@ -51,11 +61,18 @@ pub fn app(state: AppState, web_dir: PathBuf) -> Router {
             post(exam::abandon_attempt),
         )
         .route("/courses/{id}/exam/summary", get(exam::summary))
-        .route("/jobs", get(stubs::jobs))
+        .route("/jobs", get(jobs::list).post(jobs::create))
+        .route("/jobs/{id}", get(jobs::get))
+        .route("/jobs/{id}/cancel", post(jobs::cancel))
+        .route("/jobs/{id}/resume", post(jobs::resume))
+        .route("/usage", get(usage::summary))
+        .route("/analytics", get(analytics::report))
         .route("/imports/pending", get(stubs::imports_pending))
-        .route("/changelog", get(stubs::changelog))
-        .route("/events", get(stubs::events))
+        .route("/changelog", get(changelog::get))
+        .route("/events", get(events::stream))
         .fallback(api_not_found)
+        .layer(Extension(store))
+        .layer(Extension(executor))
         .layer(middleware::from_fn(api_headers))
         .with_state(state);
 
@@ -180,12 +197,20 @@ pub async fn api_headers(request: Request, next: Next) -> Response {
         .map(str::to_owned)
         .unwrap_or_else(new_request_id);
 
-    // Content-Type guard for writes with a body.
+    // Content-Type guard for writes with a body; bodyless POSTs (job cancel) are
+    // valid in Go and must not be rejected here.
     let method = request.method().clone();
-    if matches!(
-        method,
-        axum::http::Method::POST | axum::http::Method::PUT | axum::http::Method::PATCH
-    ) {
+    let has_body = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v != "0");
+    if has_body
+        && matches!(
+            method,
+            axum::http::Method::POST | axum::http::Method::PUT | axum::http::Method::PATCH
+        )
+    {
         let ct = request
             .headers()
             .get(header::CONTENT_TYPE)

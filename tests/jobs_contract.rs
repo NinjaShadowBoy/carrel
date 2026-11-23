@@ -1,0 +1,164 @@
+// Source modules are included wholesale by #[path]; unused helpers are expected here.
+#![allow(dead_code)]
+
+#[path = "../src/api/mod.rs"]
+mod api;
+#[path = "../src/app.rs"]
+mod app;
+#[path = "../src/config.rs"]
+mod config;
+#[path = "../src/fsutil.rs"]
+mod fsutil;
+#[path = "../src/library.rs"]
+mod library;
+#[path = "../src/model.rs"]
+mod model;
+
+mod support;
+
+use axum::http::StatusCode;
+use support::*;
+
+const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
+
+fn value(body: &[u8]) -> serde_json::Value {
+    serde_json::from_slice(body).unwrap()
+}
+
+#[tokio::test]
+async fn jobs_empty_on_fresh_library() {
+    let (dir, _) = build_library();
+    let router = router(app_state(dir.path()));
+    let (status, body, _) = request(&router, "GET", "/api/jobs", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"[]");
+}
+
+#[tokio::test]
+async fn post_job_queues_and_lists() {
+    let (dir, _) = build_library();
+    let router = router(app_state(dir.path()));
+    let payload = r#"{"type":"lesson.create","course":"C","params":{"lesson":"0001-a"}}"#;
+    let (status, body, _) = request(&router, "POST", "/api/jobs", JSON, payload).await;
+    assert_eq!(status, StatusCode::OK);
+    let job = value(&body);
+    let id = job["id"].as_str().expect("job needs an id");
+    assert!(id.starts_with("j-"), "unexpected job id: {id}");
+    assert_eq!(job["status"], "queued");
+    assert_eq!(job["type"], "lesson.create");
+    assert_eq!(job["course"], "C");
+    assert_eq!(job["params"]["lesson"], "0001-a");
+    assert_eq!(job["title"], "Writing lesson: 0001-a");
+    assert!(job["created"].as_str().is_some_and(|s| s.contains('T')));
+    assert!(job.get("log").is_none(), "list snapshot must not carry log");
+    assert!(job.get("error").is_none(), "no secret or error payload");
+
+    let (status, body, _) = request(&router, "GET", "/api/jobs", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let jobs = value(&body);
+    assert_eq!(jobs.as_array().map(Vec::len), Some(1));
+    assert_eq!(jobs[0]["id"], id);
+
+    let uri = format!("/api/jobs/{id}");
+    let (status, body, _) = request(&router, "GET", &uri, &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let detail = value(&body);
+    assert_eq!(detail["id"], id);
+    assert_eq!(detail["log"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn post_job_invalid_input_400() {
+    let cases = [
+        (
+            r#"{"type":"nope","course":"C","params":{}}"#,
+            "unknown type",
+        ),
+        (
+            r#"{"type":"lesson.create","course":"NOPE","params":{}}"#,
+            "unknown course",
+        ),
+        (r#"{"type":"lesson.create","course":"C""#, "malformed JSON"),
+        (
+            r#"{"type":"lesson.translate","course":"C","params":{"lesson":"0001-a","to":"de"}}"#,
+            "bad target language",
+        ),
+    ];
+    for (payload, label) in cases {
+        let (dir, _) = build_library();
+        let router = router(app_state(dir.path()));
+        let (status, _, _) = request(&router, "POST", "/api/jobs", JSON, payload).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "case: {label}");
+    }
+}
+
+#[tokio::test]
+async fn cancel_job_keeps_record_and_unknown_id_404() {
+    let (dir, _) = build_library();
+    let router = router(app_state(dir.path()));
+    let payload = r#"{"type":"lesson.create","course":"C","params":{}}"#;
+    let (_, body, _) = request(&router, "POST", "/api/jobs", JSON, payload).await;
+    let id = value(&body)["id"].as_str().unwrap().to_owned();
+
+    // Go's cancel takes no body, so the request must skip the JSON guard.
+    let uri = format!("/api/jobs/{id}/cancel");
+    let (status, body, _) = request(&router, "POST", &uri, &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let cancelled = value(&body);
+    assert_eq!(cancelled["status"], "cancelled");
+    assert_eq!(cancelled["error"], "cancelled");
+    assert!(
+        cancelled["finished"]
+            .as_str()
+            .is_some_and(|s| s.contains('T'))
+    );
+
+    let (status, body, _) = request(&router, "GET", "/api/jobs", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value(&body).as_array().map(Vec::len), Some(1));
+
+    let (status, _, _) = request(&router, "POST", "/api/jobs/nope/cancel", &[], "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn resume_job_creates_successor() {
+    let (dir, _) = build_library();
+    let router = router(app_state(dir.path()));
+    let payload = r#"{"type":"lesson.create","course":"C","params":{}}"#;
+    let (_, body, _) = request(&router, "POST", "/api/jobs", JSON, payload).await;
+    let id = value(&body)["id"].as_str().unwrap().to_owned();
+
+    let (status, _, _) = request(
+        &router,
+        "POST",
+        &format!("/api/jobs/{id}/resume"),
+        JSON,
+        "{}",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a queued job cannot be resumed"
+    );
+
+    let (_, _, _) = request(&router, "POST", &format!("/api/jobs/{id}/cancel"), &[], "").await;
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        &format!("/api/jobs/{id}/resume"),
+        JSON,
+        r#"{"provider":"claude","model":"sonnet"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let resumed = value(&body);
+    assert_ne!(resumed["id"], id);
+    assert_eq!(resumed["status"], "queued");
+    assert_eq!(resumed["params"]["resume_of"], id);
+    assert_eq!(resumed["provider"], "claude");
+
+    let (status, _, _) = request(&router, "POST", "/api/jobs/nope/resume", JSON, "{}").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

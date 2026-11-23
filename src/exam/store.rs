@@ -1,8 +1,11 @@
 use super::types::{Attempt, Item, NewOpts, SubmitBody};
 use crate::fsutil::FsError;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub struct Store {
     pub dir: PathBuf,
@@ -68,10 +71,36 @@ impl Store {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
+        let dir = path
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        // Mirror Go's fsutil.Lock(dir): one mutex per directory, held for the
+        // whole atomic write.
+        let lock = dir_lock(&dir);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+
         let bytes = serde_json::to_vec_pretty(a)?;
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, &bytes)?;
-        fs::rename(&tmp, &path)?;
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = path.with_file_name(format!(
+            "{}.{}.tmp",
+            path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| format!("{}.json", a.id)),
+            nanos
+        ));
+        // Unique temp name avoids concurrent clobbers; clean up on failure.
+        if let Err(e) = fs::write(&tmp, &bytes) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+        if let Err(e) = fs::rename(&tmp, &path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e.into());
+        }
         Ok(())
     }
 
@@ -348,11 +377,91 @@ fn new_attempt_id() -> String {
 }
 
 fn now_iso() -> String {
-    // simple RFC3339-ish
-    use std::time::{SystemTime, UNIX_EPOCH};
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    format!("{}", secs)
+    let days = (secs / 86400) as i64;
+    let rem = (secs % 86400) as u32;
+    let (y, m, d) = civil_from_days(days);
+    let hh = rem / 3600;
+    let mm = (rem % 3600) / 60;
+    let ss = rem % 60;
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", y, m, d, hh, mm, ss)
+}
+
+fn civil_from_days(z: i64) -> (i32, u32, u32) {
+    // Howard Hinnant's days-from-civil inverse (std-only, no deps).
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    (year as i32, month as u32, day as u32)
+}
+
+fn dir_lock(dir: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .entry(dir.to_path_buf())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
+        let y = y as i64;
+        let m = m as i64;
+        let d = d as i64;
+        let y = if m <= 2 { y - 1 } else { y };
+        let era = if y >= 0 { y } else { y - 399 } / 400;
+        let yoe = y - era * 400;
+        let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146097 + doe - 719468
+    }
+
+    fn to_epoch(s: &str) -> i64 {
+        let y: i32 = s[0..4].parse().unwrap();
+        let mo: u32 = s[5..7].parse().unwrap();
+        let da: u32 = s[8..10].parse().unwrap();
+        let hh: u32 = s[11..13].parse().unwrap();
+        let mm: u32 = s[14..16].parse().unwrap();
+        let ss: u32 = s[17..19].parse().unwrap();
+        days_from_civil(y, mo, da) * 86400 + hh as i64 * 3600 + mm as i64 * 60 + ss as i64
+    }
+
+    #[test]
+    fn now_iso_rfc3339_shape() {
+        let s = now_iso();
+        assert_eq!(s.len(), 20);
+        assert!(s.ends_with('Z'));
+        let b = s.as_bytes();
+        assert_eq!(b[4], b'-');
+        assert_eq!(b[7], b'-');
+        assert_eq!(b[10], b'T');
+        assert_eq!(b[13], b':');
+        assert_eq!(b[16], b':');
+        s[0..4].parse::<u32>().unwrap();
+        s[5..7].parse::<u32>().unwrap();
+        s[8..10].parse::<u32>().unwrap();
+        s[11..13].parse::<u32>().unwrap();
+        s[14..16].parse::<u32>().unwrap();
+        s[17..19].parse::<u32>().unwrap();
+
+        let a = now_iso();
+        let c = now_iso();
+        let diff = to_epoch(&c) - to_epoch(&a);
+        assert!(diff == 0 || diff == 1, "diff={diff}");
+    }
 }

@@ -1,0 +1,457 @@
+//! Job queue routes. This slice queues jobs in-process; no provider CLI runs.
+
+use crate::app::AppState;
+use crate::fsutil::valid_name;
+use axum::{
+    Json,
+    extract::rejection::JsonRejection,
+    extract::{Path, State},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use super::ApiError;
+
+const JOB_TYPES: &[&str] = &[
+    "course.plan",
+    "lesson.create",
+    "lesson.translate",
+    "thread.answer",
+    "diagram.redraw",
+    "bank.build",
+    "bank.extend",
+    "exam.grade",
+    "reference.create",
+    "resources.find",
+];
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct JobRequest {
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    #[serde(default)]
+    pub course: String,
+    #[serde(default)]
+    pub params: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct JobResult {
+    pub summary: String,
+    pub changed: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct JobLogEntry {
+    pub t: String,
+    pub kind: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct JobUsage {
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cached_output: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turns: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub llm_trips: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_estimated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagrams_rendered: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagrams_redrawn: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lessons_in_syllabus: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jobs: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Job {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub course: String,
+    pub params: Map<String, Value>,
+    pub title: String,
+    pub status: String,
+    pub created: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished: Option<String>,
+    pub provider: String,
+    pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<JobResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log: Option<Vec<JobLogEntry>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<JobUsage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage_by_provider: Option<BTreeMap<String, JobUsage>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage_by_model: Option<BTreeMap<String, JobUsage>>,
+}
+
+static JOB_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// RFC3339 UTC timestamp, built from `std` because the crate has no date dependency.
+pub(crate) fn now_iso() -> String {
+    fn is_leap(year: u32) -> bool {
+        year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
+    }
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let (days, rem) = (secs / 86_400, secs % 86_400);
+    let (mut year, mut day) = (1970_u32, days);
+    loop {
+        let length = if is_leap(year) { 366 } else { 365 };
+        if day < length {
+            break;
+        }
+        day -= length;
+        year += 1;
+    }
+    let february = if is_leap(year) { 29 } else { 28 };
+    let months = [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let mut month = 0;
+    while day >= months[month] {
+        day -= months[month];
+        month += 1;
+    }
+    format!(
+        "{year:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        month + 1,
+        day + 1,
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
+fn new_job_id() -> String {
+    let stamp = now_iso();
+    let compact: String = stamp
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .take(15)
+        .collect();
+    let sequence = JOB_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("j-{compact}-{:04x}", sequence & 0xffff)
+}
+
+/// The seam behind the handlers: swapping this for a provider-backed executor
+/// is the only change needed to run real jobs. It never shells out today.
+pub trait JobExecutor: Send + Sync {
+    fn enqueue(&self, job: Job) -> Job;
+}
+
+#[derive(Clone, Default)]
+pub struct JobStore {
+    jobs: Arc<Mutex<Vec<Job>>>,
+}
+
+impl JobStore {
+    fn insert(&self, job: Job) {
+        let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        jobs.insert(0, job);
+    }
+
+    fn list(&self) -> Vec<Job> {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .take(100)
+            .cloned()
+            .collect()
+    }
+
+    fn get(&self, id: &str) -> Option<Job> {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|job| job.id == id)
+            .cloned()
+    }
+
+    fn update(&self, id: &str, change: impl FnOnce(&mut Job)) -> Option<Job> {
+        let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let job = jobs.iter_mut().find(|job| job.id == id)?;
+        change(job);
+        Some(job.clone())
+    }
+}
+
+pub struct InProcessExecutor {
+    pub store: JobStore,
+}
+
+impl JobExecutor for InProcessExecutor {
+    fn enqueue(&self, mut job: Job) -> Job {
+        job.id = new_job_id();
+        job.status = "queued".to_owned();
+        job.created = now_iso();
+        self.store.insert(job.clone());
+        job
+    }
+}
+
+fn param_str<'a>(params: &'a Map<String, Value>, key: &str) -> &'a str {
+    params.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn require_name(params: &Map<String, Value>, key: &str) -> Result<(), ApiError> {
+    let value = param_str(params, key);
+    if !valid_name(value) {
+        return Err(ApiError::BadRequest(format!("invalid {key}")));
+    }
+    Ok(())
+}
+
+fn title_for(request: &JobRequest) -> String {
+    let lesson = param_str(&request.params, "lesson");
+    match request.kind.as_str() {
+        "course.plan" => "Planning the course".to_owned(),
+        "lesson.create" if !lesson.is_empty() => format!("Writing lesson: {lesson}"),
+        "lesson.create" if !param_str(&request.params, "topic").is_empty() => {
+            format!("Writing lesson: {}", param_str(&request.params, "topic"))
+        }
+        "lesson.create" => "Writing the next lesson".to_owned(),
+        "lesson.translate" => format!(
+            "Translating {lesson} to {}",
+            param_str(&request.params, "to")
+        ),
+        "thread.answer" => format!("Answering a question in {lesson}"),
+        "bank.build" => "Building the exam bank".to_owned(),
+        "bank.extend" => "Adding questions on weak concepts".to_owned(),
+        "exam.grade" => "Grading exam".to_owned(),
+        "reference.create" => format!(
+            "Writing a reference sheet: {}",
+            param_str(&request.params, "topic")
+        ),
+        "resources.find" => "Finding resources".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+fn validate(request: &JobRequest) -> Result<(), ApiError> {
+    if !JOB_TYPES.contains(&request.kind.as_str()) {
+        return Err(ApiError::BadRequest(format!(
+            "unknown job type \"{}\"",
+            request.kind
+        )));
+    }
+    if !valid_name(&request.course) {
+        return Err(ApiError::BadRequest("invalid course".to_owned()));
+    }
+    if let Some(attach) = request.params.get("attach") {
+        let bad = attach.as_array().is_some_and(|list| {
+            list.iter()
+                .any(|v| v.as_str().is_none_or(|p| !valid_name(p)))
+        });
+        if bad {
+            return Err(ApiError::BadRequest(
+                "attach: path is outside the course folder".to_owned(),
+            ));
+        }
+    }
+    match request.kind.as_str() {
+        "lesson.translate" | "thread.answer" | "diagram.redraw" => {
+            require_name(&request.params, "lesson")?;
+        }
+        // Go's lesson.create picks the next planned lesson when no id is given.
+        "lesson.create" if !param_str(&request.params, "lesson").is_empty() => {
+            require_name(&request.params, "lesson")?;
+        }
+        _ => {}
+    }
+    match request.kind.as_str() {
+        "lesson.translate" => {
+            let to = param_str(&request.params, "to");
+            if to != "fr" && to != "en" {
+                return Err(ApiError::BadRequest("to must be fr or en".to_owned()));
+            }
+        }
+        "thread.answer" => require_name(&request.params, "thread")?,
+        "reference.create" if param_str(&request.params, "topic").is_empty() => {
+            return Err(ApiError::BadRequest("topic is required".to_owned()));
+        }
+        "exam.grade" => require_name(&request.params, "attempt")?,
+        _ => {}
+    }
+    Ok(())
+}
+
+pub async fn list(
+    axum::extract::Extension(store): axum::extract::Extension<JobStore>,
+) -> Json<Vec<Job>> {
+    Json(store.list())
+}
+
+pub async fn create(
+    State(state): State<AppState>,
+    axum::extract::Extension(executor): axum::extract::Extension<Arc<dyn JobExecutor>>,
+    payload: Result<Json<JobRequest>, JsonRejection>,
+) -> Result<Json<Job>, ApiError> {
+    let Json(request) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
+    validate(&request)?;
+    if state
+        .library
+        .course(&request.course)
+        .map_err(ApiError::from)?
+        .is_none()
+    {
+        return Err(ApiError::BadRequest("unknown course".to_owned()));
+    }
+    let mut job = Job {
+        id: String::new(),
+        kind: request.kind.clone(),
+        course: request.course.clone(),
+        params: request.params.clone(),
+        title: title_for(&request),
+        status: String::new(),
+        created: String::new(),
+        started: None,
+        finished: None,
+        provider: String::new(),
+        model: String::new(),
+        tier: None,
+        effort: None,
+        after: None,
+        result: None,
+        error: None,
+        log: None,
+        usage: None,
+        usage_by_provider: None,
+        usage_by_model: None,
+    };
+    let queued = executor.enqueue(job.clone());
+    job.id = queued.id;
+    job.status = queued.status;
+    job.created = queued.created;
+    tracing::info!(
+        job_id = %job.id,
+        job_type = %job.kind,
+        course = %job.course,
+        "job queued"
+    );
+    Ok(Json(job))
+}
+
+pub async fn get(
+    axum::extract::Extension(store): axum::extract::Extension<JobStore>,
+    Path(id): Path<String>,
+) -> Result<Json<Job>, ApiError> {
+    if !valid_name(&id) {
+        return Err(ApiError::NotFound("unknown job"));
+    }
+    let mut job = store.get(&id).ok_or(ApiError::NotFound("unknown job"))?;
+    job.log = Some(Vec::new());
+    Ok(Json(job))
+}
+
+pub async fn cancel(
+    axum::extract::Extension(store): axum::extract::Extension<JobStore>,
+    Path(id): Path<String>,
+) -> Result<Json<Job>, ApiError> {
+    if !valid_name(&id) {
+        return Err(ApiError::NotFound("unknown job"));
+    }
+    let job = store
+        .update(&id, |job| {
+            if matches!(job.status.as_str(), "queued" | "running") {
+                job.status = "cancelled".to_owned();
+                if job.started.is_none() {
+                    job.finished = Some(now_iso());
+                    job.error = Some("cancelled".to_owned());
+                }
+            }
+            job.log = Some(Vec::new());
+        })
+        .ok_or(ApiError::NotFound("unknown job"))?;
+    Ok(Json(job))
+}
+
+#[derive(Clone, Debug, Deserialize, Default)]
+pub struct ResumeRequest {
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default)]
+    pub model: String,
+}
+
+pub async fn resume(
+    axum::extract::Extension(store): axum::extract::Extension<JobStore>,
+    axum::extract::Extension(executor): axum::extract::Extension<Arc<dyn JobExecutor>>,
+    Path(id): Path<String>,
+    payload: Result<Json<ResumeRequest>, JsonRejection>,
+) -> Result<Json<Job>, ApiError> {
+    if !valid_name(&id) {
+        return Err(ApiError::NotFound("unknown job"));
+    }
+    let Json(body) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
+    let prev = store.get(&id).ok_or(ApiError::NotFound("unknown job"))?;
+    if !matches!(prev.status.as_str(), "failed" | "cancelled") {
+        return Err(ApiError::BadRequest(
+            "only a failed or cancelled task can be resumed".to_owned(),
+        ));
+    }
+    let mut params = prev.params.clone();
+    params.insert("resume_of".to_owned(), Value::String(prev.id.clone()));
+    let next = Job {
+        id: String::new(),
+        kind: prev.kind.clone(),
+        course: prev.course.clone(),
+        params,
+        title: prev.title.clone(),
+        status: String::new(),
+        created: String::new(),
+        started: None,
+        finished: None,
+        provider: body.provider,
+        model: body.model,
+        tier: None,
+        effort: None,
+        after: None,
+        result: None,
+        error: None,
+        log: None,
+        usage: None,
+        usage_by_provider: None,
+        usage_by_model: None,
+    };
+    Ok(Json(executor.enqueue(next.clone())))
+}

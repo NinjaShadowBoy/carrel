@@ -10,10 +10,11 @@ exercise files feed lessons, notes are hints, learner answers/code/reports are
 never a source. Explain in English but keep French technical terms: Ensimag
 exams target the slides and TPs.
 
-- **This port:** Rust (edition 2024) + Axum 0.8 + Tokio; a read-only first slice
-  with SPA static serving, `GET /api/app`, `/api/courses`, `/api/courses/{id}`,
-  `/api/courses/{id}/lessons/{lid}` and boot stubs for jobs/imports/changelog/
-  events. No exam, jobs, SSE, writes or AI execution yet.
+- **This port:** Rust (edition 2024) + Axum 0.8 + Tokio; SPA static serving,
+  course/lesson reads, path-jailed course files, exam attempt lifecycle with
+  in-progress secret stripping, settings persistence, job queue routes, SSE
+  framing and usage/analytics/changelog readouts. Live job execution, remote,
+  share/import, visual/PDF and AI execution are still unported.
 - **Reference:** sibling `_carrel/` (Go app) defines behaviour; match it and
   `docs/api.md` on any unclear status or shape. Never edit `_carrel/`.
 - **Frontend:** the Vue 3 + TypeScript client is reused unchanged; use Bun.
@@ -36,8 +37,9 @@ sets the GNU linker. This host has no MSVC linker — do not switch targets or
 cargo run -- serve --library <DIR> [--port N] [--web-dir DIR]
 ```
 
-The script runs the format check, `cargo check`, tests and strict clippy in
-order, and stops at the first failure.
+The script checks that the sibling SPA build exists, then runs the format check,
+`cargo check`, tests, strict clippy and `bun run typecheck` in order, stopping at
+the first failure.
 
 ## Non-Negotiable Rules
 
