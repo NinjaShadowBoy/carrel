@@ -161,22 +161,34 @@ From the current Tokio docs:
   covers loopback, `remote.hosts`, one primary local IP and a stub tailnet name,
   not every interface or OS hostname. Tailscale setup/funnel return stubs, and
   `PUT /api/remote` cannot open/close the listener at runtime.
+- `GET /api/app` is unchanged for the PC owner; an authenticated device gets
+  Go's `appInfo` view (public `device`, optional `guest_ai_left`, name-only
+  library, no recent libraries or provider paths) and a slid device cookie.
+  `?refresh=1` is accepted on the owner path but offline detection is a no-op.
+  Course-file and shared asset responses share one MIME/CSP helper with Go's
+  RFC 5987 `Content-Disposition`; no range or `Last-Modified` handling.
 - `docs/api.md` requires strict JSON `Content-Type` on POST/PUT, body limits,
   `no-store` on `/api` and `nosniff`. Header middleware and Axum's `Json`
   content check exist; `/import`, `/import/inspect` and paths ending in `/scans`
-  are exempted for raw zip and multipart uploads. Exam scan uploads use Axum's
-  `Multipart` extractor with a 200 MiB route limit. The 300 MB package limit,
-  Go's disk spill for large multipart fields and explicit body limits elsewhere
-  are **not ported yet**.
+  are exempted for raw zip and multipart uploads. Package imports accept raw
+  zip/octet-stream bodies or the multipart `file` field plus form options, and
+  enforce Go's 300 MB cap with a 413. Exam scan uploads use Axum's `Multipart`
+  extractor with a 200 MiB route limit. Go's disk spill for large multipart
+  fields and explicit body limits elsewhere are **not ported yet**; near-cap
+  packages are buffered twice in memory.
 - SSE (`GET /api/events`) emits `: connected`, a 20 s `: ping` heartbeat (started
   once in `main` via `EventHub::spawn_heartbeat`), then live `data: <json>` frames
   from an in-process broadcast hub. `job` and `job.log` events come from the
   queue-only handlers and the injected `JobRuntime`; `changed` events are
-  published by package import and exam scan handlers. Guests see all `changed`
-  events and only their own jobs; revoked devices lose their stream on the next
-  tick. Lesson imports do not yet emit Go's extra `glossary`/`exam` events, there
-  is no `changed(what: "devices")` producer, and tests drive the hub manually
-  (no live timer). Use `api::app_with_events` for the default executor or
+  published by package import, exam scan, lesson-open and exam-submit handlers.
+  Guests see all `changed` events and only their own jobs; revoked devices lose
+  their stream on the next tick. The first lesson open stamps progress and
+  publishes `lesson`; exam submit publishes `exam` and, when `auto_grade` is on
+  (Go's default), enqueues one `exam.grade` job unless an active matching grade
+  job already exists. Lesson imports emit
+  `glossary`/`exam` events when their counts are positive; there is no
+  `changed(what: "devices")` producer, and tests drive the hub manually (no live
+  timer). Use `api::app_with_events` for the default executor or
   `api::app_with_job_parts` for the offline provider seam.
 - Content gaps: `/files` now rescans and refreshes `materials.json` for
   course/exercise files only — no PDF extraction, classification or digest

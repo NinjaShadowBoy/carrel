@@ -5,6 +5,7 @@ use crate::{
     api::{
         ApiError,
         jobs::{Job, JobExecutor},
+        remote_domain::valid_learner,
     },
     app::AppState,
     fsutil::{self, FsError},
@@ -171,6 +172,56 @@ fn answer_job(course: &str, lid: &str, tid: &str) -> Job {
         usage: None,
         usage_by_provider: None,
         usage_by_model: None,
+    }
+}
+
+impl AppState {
+    /// Go's `lessons.MarkOpened`: the first open stamps `opened` and moves
+    /// `new` to `reading`. A guest's progress lives outside the library.
+    pub fn mark_lesson_opened(
+        &self,
+        course: &str,
+        lid: &str,
+        learner: &str,
+    ) -> Result<(Value, bool), ApiError> {
+        let lesson_dir = support::lesson_dir(self, course, lid)?;
+        let dir = if learner.is_empty() {
+            lesson_dir
+        } else {
+            if !valid_learner(learner) {
+                return Err(ApiError::BadRequest("invalid learner".into()));
+            }
+            let personal = crate::config::config_dir()
+                .join("guests")
+                .join(learner)
+                .join(course)
+                .join("lessons")
+                .join(lid);
+            fs::create_dir_all(&personal).map_err(FsError::Io)?;
+            personal
+        };
+        let path = fsutil::safe_join(&dir, "progress.json")?;
+        store::with_lock(&path, || {
+            let mut progress: LessonProgress = support::read_json(&path)?.unwrap_or_default();
+            if progress.status.is_empty() {
+                progress.status = "new".into();
+            }
+            let changed = if progress.opened.is_some() && progress.status != "new" {
+                false
+            } else {
+                let now = support::now_utc();
+                if progress.opened.is_none() {
+                    progress.opened = Some(now);
+                }
+                if progress.status == "new" {
+                    progress.status = "reading".into();
+                }
+                store::write_json(&path, &progress)?;
+                true
+            };
+            let value = serde_json::to_value(&progress).map_err(FsError::Json)?;
+            Ok((value, changed))
+        })
     }
 }
 

@@ -123,6 +123,14 @@ pub(crate) struct ImportQuery {
     pub(crate) overwrite: Option<String>,
 }
 
+/// Options from a multipart upload, read by the same names as the query.
+#[derive(Default)]
+pub(crate) struct FormFields {
+    pub(crate) target: Option<String>,
+    pub(crate) name: Option<String>,
+    pub(crate) overwrite: Option<String>,
+}
+
 pub(crate) struct Input {
     pub(crate) target: Option<String>,
     pub(crate) name: Option<String>,
@@ -130,11 +138,17 @@ pub(crate) struct Input {
 }
 
 impl Input {
-    pub(crate) fn from_query(query: ImportQuery) -> Self {
+    /// Go's `importOptions`: a non-empty query value wins, otherwise the form.
+    pub(crate) fn from_query_and_form(query: ImportQuery, form: FormFields) -> Self {
+        let pick = |url: Option<String>, form: Option<String>| {
+            url.filter(|value| !value.is_empty())
+                .or_else(|| form.filter(|value| !value.is_empty()))
+        };
+        let overwrite = pick(query.overwrite, form.overwrite);
         Self {
-            target: query.target,
-            name: query.name,
-            overwrite: matches!(query.overwrite.as_deref(), Some("1" | "true")),
+            target: pick(query.target, form.target),
+            name: pick(query.name, form.name),
+            overwrite: matches!(overwrite.as_deref(), Some("1" | "true")),
         }
     }
 }

@@ -7,14 +7,18 @@ standalone.
 
 ## What works today
 
-- `cargo check` and `cargo test` pass; `./scripts/check.ps1` runs all gates.
-- A read-only slice: the SPA plus `GET /api/app`, `GET /api/courses`,
-  `GET /api/courses/{id}`, and lesson GET.
-- Boot stubs for the remaining API surface (routes exist, behaviour does not).
+- `./scripts/check.ps1` runs the format, build, test, clippy and frontend gates.
+- The SPA plus the Go HTTP surface: courses, lessons, content writes, exams,
+  packages/offline/import, settings, jobs/SSE, telemetry, tools/providers,
+  authoring, multipart scans, optional LAN listener and library switching.
+- Offline approximations where the Go app needs external binaries: grading,
+  visual/digest helpers, tool installs, provider jobs and Tailscale stubs.
 
-Known gaps: no writes, no exam-derived stats, no jobs/SSE/AI/remote support.
-Because the SPA is served from `../_carrel/web/dist`, the binary is not
-standalone.
+Real provider CLIs and AI execution, async job scheduling, PDF/D2/PlantUML
+rendering, persistent device state and full Tailscale integration are not
+ported. The SPA is served from `../_carrel/web/dist`, so the binary is not
+standalone. See [docs/engineering-guide.md](docs/engineering-guide.md) for the
+current gap list.
 
 ## Run
 

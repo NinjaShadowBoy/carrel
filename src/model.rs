@@ -20,6 +20,34 @@ pub struct AppInfo {
     pub routing: Value,
 }
 
+/// Public paired-device view (Go `remote.Public`): no secret hash.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PublicDevice {
+    pub id: String,
+    pub name: String,
+    pub scope: String,
+    pub created: String,
+    pub last_seen: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_ip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_agent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub learner: Option<String>,
+}
+
+/// `GET /api/app` from a paired device: `AppInfo` plus caller fields (Go `appInfo`).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct DeviceAppInfo {
+    #[serde(flatten)]
+    pub info: AppInfo,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<PublicDevice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guest_ai_left: Option<i64>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Course {

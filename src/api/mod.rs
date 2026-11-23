@@ -168,6 +168,8 @@ pub enum ApiError {
     Fs(FsError),
     NotFound(&'static str),
     BadRequest(String),
+    #[allow(dead_code)] // constructed by the package-import wave
+    TooLarge(String),
 }
 
 impl From<FsError> for ApiError {
@@ -181,6 +183,7 @@ impl IntoResponse for ApiError {
         let (status, message) = match self {
             Self::NotFound(message) => (StatusCode::NOT_FOUND, message.to_owned()),
             Self::BadRequest(message) => (StatusCode::BAD_REQUEST, message),
+            Self::TooLarge(message) => (StatusCode::PAYLOAD_TOO_LARGE, message),
             Self::Fs(error) => {
                 let message = error.to_string();
                 let status = match &error {

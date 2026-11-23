@@ -1,15 +1,19 @@
 use super::exam_domain::store::Store;
 use super::exam_domain::types::{NewOpts, SubmitBody};
 use crate::api::ApiError;
+use crate::api::event_hub::EventHub;
+use crate::api::jobs::{Job, JobExecutor, JobStore};
+use crate::api::remote_domain::RemoteState;
 use crate::app::AppState;
 use crate::fsutil::{self, FsError};
 use axum::{
     Json,
-    extract::{Path, State},
-    http::StatusCode,
+    extract::{Extension, Path, State},
+    http::{HeaderMap, StatusCode},
 };
-use serde_json::json;
+use serde_json::{Map, Value, json};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 fn store_for(state: &AppState, id: &str) -> Result<Store, ApiError> {
     if !fsutil::valid_name(id) {
@@ -62,15 +66,67 @@ pub async fn start_attempt(
     Ok(Json(super::exam_domain::public_attempt(&attempt)))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn submit_attempt(
     State(state): State<AppState>,
+    Extension(hub): Extension<Arc<EventHub>>,
+    Extension(remote): Extension<Arc<RemoteState>>,
+    Extension(executor): Extension<Arc<dyn JobExecutor>>,
+    Extension(store_jobs): Extension<JobStore>,
     Path((id, aid)): Path<(String, String)>,
+    headers: HeaderMap,
     body: String,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
     let parsed: SubmitBody =
         serde_json::from_str(&body).map_err(|_| ApiError::Fs(FsError::UnsafePath))?;
     let store = store_for(&state, &id)?;
     let attempt = store.submit(&aid, parsed).map_err(ApiError::from)?;
+    hub.publish(json!({ "type": "changed", "course": id, "what": "exam" }));
+    let auto_grade = crate::config::Config::load()
+        .settings
+        .get("auto_grade")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if auto_grade && super::exam_domain::grading::has_pending(&attempt) {
+        let learner = super::lessons::learner_from_request(&headers, &remote);
+        if store_jobs.find_active_grade(&id, &aid, &learner).is_none() {
+            let mut params = Map::new();
+            params.insert("attempt".into(), Value::String(aid.clone()));
+            if !learner.is_empty() {
+                params.insert("learner".into(), Value::String(learner));
+            }
+            let queued = executor.enqueue(Job {
+                id: String::new(),
+                kind: "exam.grade".into(),
+                course: id.clone(),
+                params,
+                title: "Grading exam".into(),
+                status: String::new(),
+                created: String::new(),
+                started: None,
+                finished: None,
+                provider: String::new(),
+                model: String::new(),
+                tier: None,
+                effort: None,
+                after: None,
+                result: None,
+                error: None,
+                log: None,
+                usage: None,
+                usage_by_provider: None,
+                usage_by_model: None,
+            });
+            tracing::info!(
+                job_id = %queued.id,
+                job_type = %queued.kind,
+                course = %id,
+                attempt_id = %aid,
+                "exam.grade queued"
+            );
+            hub.publish(json!({ "type": "job", "job": queued }));
+        }
+    }
     // after submit return full attempt (not public redacted)
     Ok(Json(serde_json::to_value(&attempt).unwrap_or(json!({}))))
 }

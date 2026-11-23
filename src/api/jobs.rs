@@ -216,6 +216,32 @@ impl JobStore {
         change(job);
         Some(job.clone())
     }
+
+    /// Go's `FindActive` for the one job `GradeAttempt` deduplicates on.
+    pub(crate) fn find_active_grade(
+        &self,
+        course: &str,
+        attempt: &str,
+        learner: &str,
+    ) -> Option<Job> {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|job| {
+                job.kind == "exam.grade"
+                    && job.course == course
+                    && matches!(job.status.as_str(), "queued" | "running")
+                    && job.params.get("attempt").and_then(Value::as_str) == Some(attempt)
+                    && job
+                        .params
+                        .get("learner")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        == learner
+            })
+            .cloned()
+    }
 }
 
 pub struct InProcessExecutor {

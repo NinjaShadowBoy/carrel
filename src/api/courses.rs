@@ -2,8 +2,8 @@ use crate::{api::ApiError, app::AppState, fsutil};
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::{StatusCode, header},
-    response::IntoResponse,
+    http::{HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
 };
 use serde::Deserialize;
 
@@ -43,17 +43,59 @@ pub async fn file(
         return Err(ApiError::NotFound("not found"));
     }
     let bytes = std::fs::read(&target).map_err(fsutil::FsError::from)?;
-    let ct = content_type(&q.path);
-    Ok((StatusCode::OK, [(header::CONTENT_TYPE, ct)], bytes))
+    Ok(file_response(&q.path, bytes))
 }
 
-fn content_type(path: &str) -> &'static str {
-    let lower = path.to_ascii_lowercase();
-    if lower.ends_with(".md") || lower.ends_with(".txt") {
-        "text/plain; charset=utf-8"
-    } else if lower.ends_with(".pdf") {
-        "application/pdf"
-    } else {
-        "application/octet-stream"
+/// Course-file bytes with Go's MIME, CSP and `Content-Disposition` headers.
+/// Kept here so the `/file` route and shared content assets use one source.
+pub fn file_response(name: &str, bytes: Vec<u8>) -> Response {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let lower = base.to_ascii_lowercase();
+    let ext = lower.rsplit_once('.').map_or("", |(_, ext)| ext);
+    let ct = match ext {
+        "svg" => "image/svg+xml",
+        "json" => "application/json; charset=utf-8",
+        "md" | "puml" | "iuml" | "txt" | "tex" | "java" | "ex" | "exs" | "go" | "py" | "c"
+        | "h" | "sql" | "csv" | "html" | "htm" => "text/plain; charset=utf-8",
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "xml" => "text/xml; charset=utf-8",
+        "zip" => "application/zip",
+        "woff2" => "font/woff2",
+        _ => "application/octet-stream",
+    };
+    let disposition = format!("inline; filename*=UTF-8''{}", percent_encode(base));
+    let disposition = HeaderValue::from_str(&disposition)
+        .unwrap_or_else(|_| HeaderValue::from_static("inline; filename=\"file\""));
+    let mut response = (StatusCode::OK, bytes).into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(ct));
+    headers.insert(header::CONTENT_DISPOSITION, disposition);
+    if ext == "svg" {
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+            ),
+        );
     }
+    response
+}
+
+fn percent_encode(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for byte in name.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }

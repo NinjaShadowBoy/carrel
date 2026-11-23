@@ -5,10 +5,7 @@ use crate::{
     app::AppState,
     fsutil::{self, FsError},
 };
-use axum::{
-    http::{HeaderValue, StatusCode, header},
-    response::{IntoResponse, Response},
-};
+use axum::response::Response;
 use serde::de::DeserializeOwned;
 use std::{
     fs, io,
@@ -91,34 +88,6 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 }
 
 pub fn file_response(name: &str, bytes: Vec<u8>) -> Response {
-    let lower = name.to_ascii_lowercase();
-    let ct = if lower.ends_with(".svg") {
-        "image/svg+xml"
-    } else if lower.ends_with(".json") {
-        "application/json; charset=utf-8"
-    } else if lower.ends_with(".pdf") {
-        "application/pdf"
-    } else if [
-        ".md", ".txt", ".puml", ".iuml", ".tex", ".csv", ".html", ".htm",
-    ]
-    .iter()
-    .any(|ext| lower.ends_with(ext))
-    {
-        "text/plain; charset=utf-8"
-    } else {
-        "application/octet-stream"
-    };
-    let mut response = (StatusCode::OK, bytes).into_response();
-    response
-        .headers_mut()
-        .insert(header::CONTENT_TYPE, HeaderValue::from_static(ct));
-    if lower.ends_with(".svg") {
-        response.headers_mut().insert(
-            header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static(
-                "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
-            ),
-        );
-    }
-    response
+    // Shared with GET /api/courses/{id}/file so both paths send Go's headers.
+    crate::api::courses::file_response(name, bytes)
 }

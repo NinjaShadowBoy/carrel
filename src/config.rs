@@ -30,7 +30,7 @@ fn defaults() -> Map<String, Value> {
         "theme": "system",
         "provider": "",
         "model": "",
-        "auto_grade": false,
+        "auto_grade": true,
         "max_parallel_jobs": 2
     })
     .as_object()
