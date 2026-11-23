@@ -1,14 +1,29 @@
-//! `GET /api/events` — SSE stream. The initial comment frame is sent, then the
-//! stream ends; fan-out of job/changed events is not ported yet.
+//! `GET /api/events` — live SSE stream over the injected EventHub.
 
+use crate::api::event_hub::EventHub;
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
+    extract::Extension,
     http::{HeaderValue, header},
     response::{IntoResponse, Response},
 };
+use std::sync::Arc;
+use tokio_stream::{
+    StreamExt,
+    wrappers::{BroadcastStream, errors::BroadcastStreamRecvError},
+};
 
-pub async fn stream() -> Response {
-    let mut response = Body::from(": connected\n\n").into_response();
+pub async fn stream(Extension(hub): Extension<Arc<EventHub>>) -> Response {
+    let events = BroadcastStream::new(hub.subscribe()).filter_map(|received| {
+        // A lagged subscriber skips stale frames rather than breaking the stream.
+        received.ok().map(|payload| {
+            Ok::<Bytes, BroadcastStreamRecvError>(Bytes::from(format!("data: {payload}\n\n")))
+        })
+    });
+    let connected = tokio_stream::iter([Ok::<Bytes, BroadcastStreamRecvError>(
+        Bytes::from_static(b": connected\n\n"),
+    )]);
+    let mut response = Body::from_stream(connected.chain(events)).into_response();
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,

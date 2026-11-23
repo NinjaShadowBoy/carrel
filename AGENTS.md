@@ -19,9 +19,10 @@ exams target the slides and TPs.
   manifests, folder picker/report/debug readouts, course authoring with file
   roles and digest/icon/polish job enqueueing, multipart exam scan uploads, an
   in-memory remote device/pairing/invite/guest protocol with Tailscale stubs,
-  material rescans, merged-syllabus validation, and tool/provider route stubs.
-  Live job execution, library switching, SSE hub fan-out, JSONL logging,
-  visual/PDF rendering and AI execution are still unported.
+  material rescans, merged-syllabus validation, tool/provider route stubs, and
+  live SSE job events. Live job execution, library switching, SSE heartbeat and
+  changed/log producers, JSONL logging, visual/PDF rendering and AI execution
+  are still unported.
 - **Reference:** sibling `_carrel/` (Go app) defines behaviour; match it and
   `docs/api.md` on any unclear status or shape. Never edit `_carrel/`.
 - **Frontend:** the Vue 3 + TypeScript client is reused unchanged; use Bun.

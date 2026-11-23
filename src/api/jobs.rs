@@ -1,5 +1,6 @@
 //! Job queue routes. This slice queues jobs in-process; no provider CLI runs.
 
+use crate::api::event_hub::EventHub;
 use crate::app::AppState;
 use crate::fsutil::valid_name;
 use axum::{
@@ -8,7 +9,7 @@ use axum::{
     extract::{Path, State},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::sync::{
     Arc, Mutex,
@@ -326,6 +327,7 @@ pub async fn list(
 pub async fn create(
     State(state): State<AppState>,
     axum::extract::Extension(executor): axum::extract::Extension<Arc<dyn JobExecutor>>,
+    axum::extract::Extension(hub): axum::extract::Extension<Arc<EventHub>>,
     payload: Result<Json<JobRequest>, JsonRejection>,
 ) -> Result<Json<Job>, ApiError> {
     let Json(request) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
@@ -370,6 +372,7 @@ pub async fn create(
         course = %job.course,
         "job queued"
     );
+    hub.publish(json!({ "type": "job", "job": job }));
     Ok(Json(job))
 }
 
@@ -387,6 +390,7 @@ pub async fn get(
 
 pub async fn cancel(
     axum::extract::Extension(store): axum::extract::Extension<JobStore>,
+    axum::extract::Extension(hub): axum::extract::Extension<Arc<EventHub>>,
     Path(id): Path<String>,
 ) -> Result<Json<Job>, ApiError> {
     if !valid_name(&id) {
@@ -404,6 +408,7 @@ pub async fn cancel(
             job.log = Some(Vec::new());
         })
         .ok_or(ApiError::NotFound("unknown job"))?;
+    hub.publish(json!({ "type": "job", "job": job }));
     Ok(Json(job))
 }
 
@@ -418,6 +423,7 @@ pub struct ResumeRequest {
 pub async fn resume(
     axum::extract::Extension(store): axum::extract::Extension<JobStore>,
     axum::extract::Extension(executor): axum::extract::Extension<Arc<dyn JobExecutor>>,
+    axum::extract::Extension(hub): axum::extract::Extension<Arc<EventHub>>,
     Path(id): Path<String>,
     payload: Result<Json<ResumeRequest>, JsonRejection>,
 ) -> Result<Json<Job>, ApiError> {
@@ -455,5 +461,7 @@ pub async fn resume(
         usage_by_provider: None,
         usage_by_model: None,
     };
-    Ok(Json(executor.enqueue(next.clone())))
+    let queued = executor.enqueue(next);
+    hub.publish(json!({ "type": "job", "job": queued }));
+    Ok(Json(queued))
 }

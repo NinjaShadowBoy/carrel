@@ -153,10 +153,12 @@ From the current Tokio docs:
   `Multipart` extractor with a 200 MiB route limit. The 300 MB package limit,
   Go's disk spill for large multipart fields and explicit body limits elsewhere
   are **not ported yet**.
-- SSE (`GET /api/events`) emits the `: connected` frame and closes deterministically
-  in tests. Live hub fan-out, the 20 s heartbeat and the `job`/`job.log`/`changed`
-  event shapes are **not ported yet**. Package imports and exam scan uploads
-  therefore do not publish `changed` events.
+- SSE (`GET /api/events`) emits `: connected`, then live `data: <json>` frames
+  from an in-process broadcast hub. `job` events are published on job
+  create/cancel/resume. The 20 s `: ping` heartbeat, `job.log` and `changed`
+  producers, and guest event filtering are **not ported yet**; package imports
+  and exam scan uploads therefore do not publish `changed` events. Tests inject
+  an `EventHub` through `api::app_with_events`.
 - Content gaps: `/files` now rescans and refreshes `materials.json` for
   course/exercise files only — no PDF extraction, classification or digest
   generation — and `/skipped` validates against the merged syllabus (base plus

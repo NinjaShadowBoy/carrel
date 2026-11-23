@@ -16,13 +16,60 @@ mod model;
 
 mod support;
 
-use axum::http::StatusCode;
+use crate::app::AppState;
+use api::event_hub::EventHub;
+use axum::{
+    Router,
+    body::{Body, BodyDataStream},
+    http::{Request, StatusCode, header},
+};
+use std::{path::PathBuf, sync::Arc};
 use support::*;
+use tokio_stream::StreamExt;
+use tower::ServiceExt;
 
 const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
 
 fn value(body: &[u8]) -> serde_json::Value {
     serde_json::from_slice(body).unwrap()
+}
+
+fn router_with_events(state: AppState, hub: Arc<EventHub>) -> Router {
+    let web_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("_carrel")
+        .join("web")
+        .join("dist");
+    api::app_with_events(state, web_dir, hub)
+}
+
+async fn open_events(router: &Router) -> axum::response::Response {
+    let request = Request::builder()
+        .method("GET")
+        .uri("/api/events")
+        .header(header::HOST, "localhost:4517")
+        .body(Body::empty())
+        .unwrap();
+    router.clone().oneshot(request).await.unwrap()
+}
+
+async fn next_frame(stream: &mut BodyDataStream) -> String {
+    let chunk = stream
+        .next()
+        .await
+        .expect("stream ended before the next frame")
+        .expect("frame error");
+    String::from_utf8(chunk.to_vec()).unwrap()
+}
+
+fn event_from_frame(frame: &str) -> serde_json::Value {
+    assert!(!frame.contains("event:"), "unexpected event line: {frame}");
+    let json = frame
+        .strip_prefix("data: ")
+        .and_then(|rest| rest.strip_suffix("\n\n"))
+        .unwrap_or_else(|| panic!("bad SSE frame: {frame:?}"));
+    serde_json::from_str(json).unwrap()
 }
 
 #[tokio::test]
@@ -161,4 +208,91 @@ async fn resume_job_creates_successor() {
 
     let (status, _, _) = request(&router, "POST", "/api/jobs/nope/resume", JSON, "{}").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn post_job_publishes_job_event() {
+    let (dir, _) = build_library();
+    let hub = Arc::new(EventHub::default());
+    let router = router_with_events(app_state(dir.path()), hub);
+    let response = open_events(&router).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body().into_data_stream();
+    assert_eq!(next_frame(&mut stream).await, ": connected\n\n");
+
+    let payload = r#"{"type":"lesson.create","course":"C","params":{"lesson":"0001-a"}}"#;
+    let (status, body, _) = request(&router, "POST", "/api/jobs", JSON, payload).await;
+    assert_eq!(status, StatusCode::OK);
+    let job = value(&body);
+
+    let event = event_from_frame(&next_frame(&mut stream).await);
+    assert_eq!(event, serde_json::json!({ "type": "job", "job": job }));
+}
+
+#[tokio::test]
+async fn cancel_publishes_job_event() {
+    let (dir, _) = build_library();
+    let hub = Arc::new(EventHub::default());
+    let router = router_with_events(app_state(dir.path()), hub);
+    let response = open_events(&router).await;
+    let mut stream = response.into_body().into_data_stream();
+    assert_eq!(next_frame(&mut stream).await, ": connected\n\n");
+
+    let payload = r#"{"type":"lesson.create","course":"C","params":{}}"#;
+    let (_, body, _) = request(&router, "POST", "/api/jobs", JSON, payload).await;
+    let id = value(&body)["id"].as_str().unwrap().to_owned();
+    let queued = event_from_frame(&next_frame(&mut stream).await);
+    assert_eq!(queued["type"], "job");
+    assert_eq!(queued["job"]["id"], id);
+
+    let (status, body, _) =
+        request(&router, "POST", &format!("/api/jobs/{id}/cancel"), &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let cancelled = value(&body);
+
+    let event = event_from_frame(&next_frame(&mut stream).await);
+    assert_eq!(
+        event,
+        serde_json::json!({ "type": "job", "job": cancelled })
+    );
+    assert_eq!(event["job"]["status"], "cancelled");
+}
+
+#[tokio::test]
+async fn resume_publishes_job_event() {
+    let (dir, _) = build_library();
+    let hub = Arc::new(EventHub::default());
+    let router = router_with_events(app_state(dir.path()), hub);
+    let response = open_events(&router).await;
+    let mut stream = response.into_body().into_data_stream();
+    assert_eq!(next_frame(&mut stream).await, ": connected\n\n");
+
+    let payload = r#"{"type":"lesson.create","course":"C","params":{}}"#;
+    let (_, body, _) = request(&router, "POST", "/api/jobs", JSON, payload).await;
+    let id = value(&body)["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        event_from_frame(&next_frame(&mut stream).await)["type"],
+        "job"
+    );
+
+    let (_, _, _) = request(&router, "POST", &format!("/api/jobs/{id}/cancel"), &[], "").await;
+    assert_eq!(
+        event_from_frame(&next_frame(&mut stream).await)["job"]["status"],
+        "cancelled"
+    );
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        &format!("/api/jobs/{id}/resume"),
+        JSON,
+        r#"{"provider":"claude","model":"sonnet"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let resumed = value(&body);
+
+    let event = event_from_frame(&next_frame(&mut stream).await);
+    assert_eq!(event, serde_json::json!({ "type": "job", "job": resumed }));
+    assert_eq!(event["job"]["params"]["resume_of"], id);
 }

@@ -4,6 +4,7 @@ pub mod authoring_routes;
 pub mod changelog;
 pub mod content_routes;
 pub mod courses;
+pub mod event_hub;
 pub mod events;
 pub mod exam;
 pub mod exam_extra_routes;
@@ -44,6 +45,14 @@ use std::{
 };
 
 pub fn app(state: AppState, web_dir: PathBuf) -> Router {
+    app_with_events(state, web_dir, Arc::new(event_hub::EventHub::default()))
+}
+
+pub fn app_with_events(
+    state: AppState,
+    web_dir: PathBuf,
+    events: Arc<event_hub::EventHub>,
+) -> Router {
     let store = jobs::JobStore::default();
     let executor: Arc<dyn jobs::JobExecutor> = Arc::new(jobs::InProcessExecutor {
         store: store.clone(),
@@ -90,6 +99,7 @@ pub fn app(state: AppState, web_dir: PathBuf) -> Router {
         .layer(Extension(store))
         .layer(Extension(executor))
         .layer(Extension(remote))
+        .layer(Extension(events))
         .layer(middleware::from_fn(api_headers))
         .with_state(state);
 
