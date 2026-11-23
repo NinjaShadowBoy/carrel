@@ -1,0 +1,355 @@
+// Offline contract for provider-backed job execution. Source modules are
+// included by #[path] like the other API contract tests.
+#![allow(dead_code)]
+
+#[path = "../src/api/mod.rs"]
+mod api;
+#[path = "../src/app.rs"]
+mod app;
+#[path = "../src/config.rs"]
+mod config;
+#[path = "../src/fsutil.rs"]
+mod fsutil;
+#[path = "../src/library.rs"]
+mod library;
+#[path = "../src/model.rs"]
+mod model;
+
+mod support;
+
+use api::event_hub::EventHub;
+use api::jobexec_domain::{
+    JobRuntime, ProviderCli, ProviderLog, ProviderReply, ProviderRequest, prompt_for,
+};
+use api::jobs::{Job, JobExecutor, JobStore, JobUsage};
+use app::AppState;
+use axum::http::StatusCode;
+use serde_json::{Map, Value};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use support::{app_state, build_library, request};
+
+const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
+const KINDS: [&str; 5] = [
+    "exam.grade",
+    "bank.build",
+    "diagram.redraw",
+    "text.polish",
+    "icon.generate",
+];
+
+fn value(body: &[u8]) -> Value {
+    serde_json::from_slice(body).unwrap()
+}
+
+fn web_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("_carrel")
+        .join("web")
+        .join("dist")
+}
+
+fn job(kind: &str) -> Job {
+    Job {
+        id: String::new(),
+        kind: kind.to_owned(),
+        course: "C".to_owned(),
+        params: Map::new(),
+        title: kind.to_owned(),
+        status: String::new(),
+        created: String::new(),
+        started: None,
+        finished: None,
+        provider: String::new(),
+        model: String::new(),
+        tier: None,
+        effort: None,
+        after: None,
+        result: None,
+        error: None,
+        log: None,
+        usage: None,
+        usage_by_provider: None,
+        usage_by_model: None,
+    }
+}
+
+fn reply(text: &str) -> ProviderReply {
+    ProviderReply {
+        text: text.to_owned(),
+        structured: None,
+        logs: Vec::new(),
+        usage: JobUsage {
+            input_tokens: 12,
+            output_tokens: 7,
+            ..JobUsage::default()
+        },
+    }
+}
+
+#[derive(Default)]
+struct ScriptedProviderCli {
+    calls: Mutex<Vec<ProviderRequest>>,
+    reply: Mutex<Option<Result<ProviderReply, String>>>,
+}
+
+impl ScriptedProviderCli {
+    fn with_reply(result: Result<ProviderReply, String>) -> Arc<Self> {
+        Arc::new(Self {
+            calls: Mutex::new(Vec::new()),
+            reply: Mutex::new(Some(result)),
+        })
+    }
+
+    fn calls(&self) -> Vec<ProviderRequest> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl ProviderCli for ScriptedProviderCli {
+    fn run(&self, request: ProviderRequest) -> Result<ProviderReply, String> {
+        self.calls.lock().unwrap().push(request);
+        self.reply
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap_or_else(|| Ok(ProviderReply::default()))
+    }
+}
+
+fn runtime(
+    state: AppState,
+    store: &JobStore,
+    hub: &Arc<EventHub>,
+    provider: Arc<dyn ProviderCli>,
+) -> JobRuntime {
+    JobRuntime::new(state, store.clone(), hub.clone(), provider)
+}
+
+fn events(rx: &mut tokio::sync::broadcast::Receiver<String>) -> Vec<Value> {
+    let mut out = Vec::new();
+    while let Ok(raw) = rx.try_recv() {
+        out.push(value(raw.as_bytes()));
+    }
+    out
+}
+
+#[tokio::test]
+async fn scripted_reply_finishes_job_with_result_usage_and_events() {
+    let (dir, _) = build_library();
+    let hub = Arc::new(EventHub::default());
+    let mut rx = hub.subscribe();
+    let store = JobStore::default();
+    let mut scripted = reply("built the bank");
+    scripted.logs = vec![
+        ProviderLog {
+            kind: "info".into(),
+            text: "reading course files".into(),
+        },
+        ProviderLog {
+            kind: "text".into(),
+            text: "drafted 3 questions".into(),
+        },
+    ];
+    let provider = ScriptedProviderCli::with_reply(Ok(scripted));
+    let state = app_state(dir.path());
+    let router = api::app_with_job_parts(
+        state.clone(),
+        web_dir(),
+        hub.clone(),
+        store.clone(),
+        Arc::new(runtime(state, &store, &hub, provider.clone())),
+    );
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        "/api/jobs",
+        JSON,
+        r#"{"type":"bank.build","course":"C","params":{}}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let response = value(&body);
+    assert_eq!(response["status"], "done");
+    assert_eq!(response["result"]["summary"], "built the bank");
+    assert_eq!(response["usage"]["input_tokens"], 12);
+    assert_eq!(response["usage"]["output_tokens"], 7);
+    let id = response["id"].as_str().unwrap();
+
+    let stored = store.get(id).unwrap();
+    assert_eq!(stored.status, "done");
+    assert!(stored.started.is_some());
+    assert!(stored.finished.is_some());
+    assert_eq!(stored.result.unwrap().summary, "built the bank");
+    assert_eq!(stored.usage.unwrap().input_tokens, 12);
+    assert_eq!(stored.log.unwrap().len(), 2);
+
+    let emitted = events(&mut rx);
+    assert!(
+        emitted
+            .iter()
+            .any(|e| e["type"] == "job" && e["job"]["status"] == "queued")
+    );
+    assert!(
+        emitted
+            .iter()
+            .any(|e| e["type"] == "job" && e["job"]["status"] == "running")
+    );
+    assert!(
+        emitted
+            .iter()
+            .any(|e| e["type"] == "job" && e["job"]["status"] == "done")
+    );
+    let logs: Vec<&Value> = emitted.iter().filter(|e| e["type"] == "job.log").collect();
+    assert_eq!(logs.len(), 2);
+    assert_eq!(logs[0]["id"], id);
+    assert_eq!(logs[0]["entry"]["text"], "reading course files");
+    assert_eq!(logs[1]["entry"]["kind"], "text");
+
+    let calls = provider.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].kind, "bank.build");
+    assert_eq!(calls[0].course, "C");
+    assert_eq!(calls[0].prompt, prompt_for("bank.build").unwrap());
+}
+
+#[tokio::test]
+async fn provider_error_fails_job_with_error_and_log() {
+    let (dir, _) = build_library();
+    let hub = Arc::new(EventHub::default());
+    let mut rx = hub.subscribe();
+    let store = JobStore::default();
+    let provider = ScriptedProviderCli::with_reply(Err("provider exploded".to_owned()));
+    let state = app_state(dir.path());
+    let router = api::app_with_job_parts(
+        state.clone(),
+        web_dir(),
+        hub.clone(),
+        store.clone(),
+        Arc::new(runtime(state, &store, &hub, provider.clone())),
+    );
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        "/api/jobs",
+        JSON,
+        r#"{"type":"exam.grade","course":"C","params":{"attempt":"a1"}}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let response = value(&body);
+    assert_eq!(response["status"], "failed");
+    assert_eq!(response["error"], "provider exploded");
+    let id = response["id"].as_str().unwrap();
+    let stored = store.get(id).unwrap();
+    let log = stored.log.unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].kind, "error");
+    assert_eq!(log[0].text, "provider exploded");
+
+    let emitted = events(&mut rx);
+    assert!(
+        emitted
+            .iter()
+            .any(|e| e["type"] == "job" && e["job"]["status"] == "failed")
+    );
+    let error_log = emitted
+        .iter()
+        .find(|e| e["type"] == "job.log" && e["entry"]["kind"] == "error")
+        .unwrap();
+    assert_eq!(error_log["entry"]["text"], "provider exploded");
+    assert_eq!(provider.calls().len(), 1);
+}
+
+#[tokio::test]
+async fn unknown_kind_fails_without_calling_provider() {
+    let (dir, _) = build_library();
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let provider = ScriptedProviderCli::with_reply(Ok(reply("never used")));
+    let finished =
+        runtime(app_state(dir.path()), &store, &hub, provider.clone()).enqueue(job("course.plan"));
+
+    assert_eq!(finished.status, "failed");
+    assert!(finished.error.unwrap().contains("unsupported"));
+    assert!(provider.calls().is_empty());
+}
+
+#[tokio::test]
+async fn restricted_course_is_rejected_before_provider_runs() {
+    let (dir, _) = build_library();
+    std::fs::write(
+        dir.path().join("carrel.json"),
+        r#"{"restricted_folders":["C"]}"#,
+    )
+    .unwrap();
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let provider = ScriptedProviderCli::with_reply(Ok(reply("never used")));
+    let finished =
+        runtime(app_state(dir.path()), &store, &hub, provider.clone()).enqueue(job("bank.build"));
+
+    assert_eq!(finished.status, "failed");
+    assert!(finished.error.unwrap().contains("restricted"));
+    assert!(provider.calls().is_empty());
+}
+
+#[tokio::test]
+async fn supported_kinds_use_placeholder_free_inline_prompts() {
+    for kind in KINDS {
+        let prompt = prompt_for(kind).unwrap_or_else(|| panic!("missing prompt for {kind}"));
+        assert!(
+            !prompt.contains("{{"),
+            "placeholder in {kind} prompt: {prompt}"
+        );
+        assert!(
+            !prompt.contains("}}"),
+            "placeholder in {kind} prompt: {prompt}"
+        );
+        assert!(!prompt.trim().is_empty(), "empty prompt for {kind}");
+    }
+    assert!(prompt_for("course.plan").is_none());
+
+    let (dir, _) = build_library();
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let provider = ScriptedProviderCli::with_reply(Ok(reply("ok")));
+    let executor = runtime(app_state(dir.path()), &store, &hub, provider.clone());
+    for kind in KINDS {
+        assert_eq!(executor.enqueue(job(kind)).status, "done", "kind: {kind}");
+    }
+    let calls = provider.calls();
+    assert_eq!(calls.len(), KINDS.len());
+    for (call, kind) in calls.iter().zip(KINDS) {
+        assert_eq!(call.kind, kind);
+        assert_eq!(call.prompt, prompt_for(kind).unwrap());
+    }
+}
+
+#[tokio::test]
+async fn provider_logs_are_capped_at_2000_entries() {
+    let (dir, _) = build_library();
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let mut scripted = reply("capped");
+    scripted.logs = (0..2500)
+        .map(|i| ProviderLog {
+            kind: "info".into(),
+            text: format!("log-{i}"),
+        })
+        .collect();
+    let provider = ScriptedProviderCli::with_reply(Ok(scripted));
+    let finished =
+        runtime(app_state(dir.path()), &store, &hub, provider).enqueue(job("bank.build"));
+
+    assert_eq!(finished.status, "done");
+    let saved = store.get(&finished.id).unwrap();
+    let log = saved.log.unwrap();
+    assert_eq!(log.len(), 2000);
+    assert_eq!(log[0].text, "log-500");
+    assert_eq!(log[1999].text, "log-2499");
+}

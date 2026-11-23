@@ -158,11 +158,13 @@ From the current Tokio docs:
   Go's disk spill for large multipart fields and explicit body limits elsewhere
   are **not ported yet**.
 - SSE (`GET /api/events`) emits `: connected`, then live `data: <json>` frames
-  from an in-process broadcast hub. `job` events are published on job
-  create/cancel/resume. The 20 s `: ping` heartbeat, `job.log` and `changed`
-  producers, and guest event filtering are **not ported yet**; package imports
-  and exam scan uploads therefore do not publish `changed` events. Tests inject
-  an `EventHub` through `api::app_with_events`.
+  from an in-process broadcast hub. `job` and `job.log` events are published by
+  the queue-only handlers and by the injected `JobRuntime`; tests use
+  `api::app_with_events` for the default executor or `api::app_with_job_parts`
+  for the offline provider seam. The 20 s `: ping` heartbeat, `changed`
+  producers, guest event filtering and revoked-device stream cutoff are
+  **not ported yet**; package imports and exam scan uploads do not publish
+  `changed` events.
 - Content gaps: `/files` now rescans and refreshes `materials.json` for
   course/exercise files only — no PDF extraction, classification or digest
   generation — and `/skipped` validates against the merged syllabus (base plus
@@ -174,6 +176,19 @@ From the current Tokio docs:
 - Tool installs enqueue jobs but download nothing; provider tests always report
   "not installed" and signin does no terminal handoff. There is no
   `POST /tools` or `GET /tools/status` in Go — only the three install routes.
+  `JobRuntime` (`src/jobexec.rs`) is an offline seam: five placeholder-free
+  prompts, inline execution inside `enqueue`, a `ProviderCli` trait with no
+  process spawning, restricted-course refusal, 2000 log entries and 64 KiB
+  output caps. Only `app_with_job_parts` injects it; the default `app()` keeps
+  queue-only execution. Async scheduling, cancellation, provider CLIs, study
+  file writes and `changed` events from jobs are unported.
+- Visual/digest domain (`src/visual.rs`, `src/visual/`, `src/digest.rs`) ports
+  `.fig.json` envelopes, semantic SVG helpers, crop SVG from an existing PNG,
+  Tier B validation, engine guides, `AnalyzeSVG` heuristics and read-only
+  digest status/pages. `render` and `crop` CLI commands exit with an explicit
+  "unported in Rust port" error and create no files; PNG rasterisation, D2,
+  PlantUML, PNG crop creation and atlas bundles are unported. Digest writes go
+  only through the app, never this crate.
 - Static files: `ServeDir` + `ServeFile` SPA fallback (`api/static_files.rs`),
   GET/HEAD only, `/assets/` immutable, others `no-cache`. Do not embed the SPA
   until the API contract is stable.

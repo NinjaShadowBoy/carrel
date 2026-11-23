@@ -163,7 +163,7 @@ pub(crate) fn now_iso() -> String {
     )
 }
 
-fn new_job_id() -> String {
+pub(crate) fn new_job_id() -> String {
     let stamp = now_iso();
     let compact: String = stamp
         .chars()
@@ -186,7 +186,7 @@ pub struct JobStore {
 }
 
 impl JobStore {
-    fn insert(&self, job: Job) {
+    pub(crate) fn insert(&self, job: Job) {
         let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
         jobs.insert(0, job);
     }
@@ -201,7 +201,7 @@ impl JobStore {
             .collect()
     }
 
-    fn get(&self, id: &str) -> Option<Job> {
+    pub(crate) fn get(&self, id: &str) -> Option<Job> {
         self.jobs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -210,7 +210,7 @@ impl JobStore {
             .cloned()
     }
 
-    fn update(&self, id: &str, change: impl FnOnce(&mut Job)) -> Option<Job> {
+    pub(crate) fn update(&self, id: &str, change: impl FnOnce(&mut Job)) -> Option<Job> {
         let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
         let job = jobs.iter_mut().find(|job| job.id == id)?;
         change(job);
@@ -340,7 +340,7 @@ pub async fn create(
     {
         return Err(ApiError::BadRequest("unknown course".to_owned()));
     }
-    let mut job = Job {
+    let job = Job {
         id: String::new(),
         kind: request.kind.clone(),
         course: request.course.clone(),
@@ -362,10 +362,8 @@ pub async fn create(
         usage_by_provider: None,
         usage_by_model: None,
     };
-    let queued = executor.enqueue(job.clone());
-    job.id = queued.id;
-    job.status = queued.status;
-    job.created = queued.created;
+    // The runtime executes inline, so its snapshot is the response payload.
+    let job = executor.enqueue(job);
     tracing::info!(
         job_id = %job.id,
         job_type = %job.kind,

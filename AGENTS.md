@@ -20,9 +20,11 @@ exams target the slides and TPs.
   roles and digest/icon/polish job enqueueing, multipart exam scan uploads, an
   in-memory remote device/pairing/invite/guest protocol with Tailscale stubs,
   material rescans, merged-syllabus validation, tool/provider route stubs, and
-  live SSE job events, and library switching with persisted recent libraries.
-  Live job execution, SSE heartbeat and changed/log producers, JSONL logging,
-  visual/PDF rendering and AI execution are still unported.
+  live SSE job events, library switching with persisted recent libraries, an
+  offline provider-backed job runtime seam, and visual/digest domain helpers.
+  Real provider CLIs, async scheduling, SSE heartbeat/changed producers,
+  guest filtering, JSONL logging, PDF/D2/PlantUML rendering and real AI
+  execution are still unported.
 - **Reference:** sibling `_carrel/` (Go app) defines behaviour; match it and
   `docs/api.md` on any unclear status or shape. Never edit `_carrel/`.
 - **Frontend:** the Vue 3 + TypeScript client is reused unchanged; use Bun.

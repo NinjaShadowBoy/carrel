@@ -23,6 +23,9 @@ pub mod exam_domain;
 #[path = "../remote.rs"]
 pub mod remote_domain;
 
+#[path = "../jobexec.rs"]
+pub mod jobexec_domain;
+
 use crate::app::AppState;
 use crate::fsutil::FsError;
 use axum::{
@@ -57,6 +60,18 @@ pub fn app_with_events(
     let executor: Arc<dyn jobs::JobExecutor> = Arc::new(jobs::InProcessExecutor {
         store: store.clone(),
     });
+    app_with_job_parts(state, web_dir, events, store, executor)
+}
+
+// shortcut: provider runtime is injected only by tests; production uses the
+// queue-only executor. Wire it in main once real provider CLIs exist.
+pub fn app_with_job_parts(
+    state: AppState,
+    web_dir: PathBuf,
+    events: Arc<event_hub::EventHub>,
+    store: jobs::JobStore,
+    executor: Arc<dyn jobs::JobExecutor>,
+) -> Router {
     let remote = Arc::new(remote_domain::RemoteState::default());
     let api = Router::new()
         .route("/app", get(app::info))
