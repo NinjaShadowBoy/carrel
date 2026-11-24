@@ -5,8 +5,11 @@ use crate::api::jobs::Job;
 use crate::app::AppState;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
+use std::fmt;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use tracing::field::{Field, Visit};
+use tracing_subscriber::layer::{Context, Layer};
 
 pub const REPORT_TO: &str = "carrel@alexabena.me";
 pub const REPORT_TAG: &str = "[Carrel report]";
@@ -155,6 +158,150 @@ impl DebugLogRing {
             .into_iter()
             .rev()
             .collect()
+    }
+}
+
+static PROCESS_RING: OnceLock<Arc<DebugLogRing>> = OnceLock::new();
+
+/// Ring shared by the server listeners and the tracing layer in `serve`.
+pub fn process_ring() -> Arc<DebugLogRing> {
+    PROCESS_RING.get_or_init(Default::default).clone()
+}
+
+/// `serve` calls `process_ring` first, so its system routes share that ring;
+/// embedded/test routers still get their own.
+pub fn process_ring_if_set() -> Option<Arc<DebugLogRing>> {
+    PROCESS_RING.get().cloned()
+}
+
+struct RequestId(String);
+
+fn field_value(raw: &str) -> String {
+    clip(raw.trim().trim_matches('"'), 500)
+}
+
+struct RequestIdCollector(Option<String>);
+
+impl Visit for RequestIdCollector {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "request_id" && self.0.is_none() {
+            self.0 = Some(field_value(value));
+        }
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        if field.name() == "request_id" && self.0.is_none() {
+            self.0 = Some(field_value(&format!("{value:?}")));
+        }
+    }
+}
+
+#[derive(Default)]
+struct EventCollector {
+    message: Option<String>,
+    sink: Option<String>,
+    attrs: HashMap<String, String>,
+}
+
+impl EventCollector {
+    fn record(&mut self, name: &str, raw: &str) {
+        let value = field_value(raw);
+        match name {
+            "message" => self.message = Some(value),
+            "sink" => self.sink = Some(value),
+            // Nothing else reaches the ring or JSONL: unlisted fields may carry secrets.
+            "component" | "status" | "duration_ms" | "method" | "job_id" | "job_type" | "kind"
+            | "count"
+                if !value.is_empty() =>
+            {
+                self.attrs.insert(name.to_owned(), value);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Visit for EventCollector {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.record(field.name(), value);
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        self.record(field.name(), &format!("{value:?}"));
+    }
+}
+
+/// Captures WARN/ERROR tracing events into the debug ring and the JSONL sink.
+pub struct TraceRingLayer {
+    ring: Arc<DebugLogRing>,
+}
+
+impl TraceRingLayer {
+    pub fn new(ring: Arc<DebugLogRing>) -> Self {
+        Self { ring }
+    }
+}
+
+impl<S> Layer<S> for TraceRingLayer
+where
+    S: tracing::Subscriber + for<'lookup> tracing_subscriber::registry::LookupSpan<'lookup>,
+{
+    fn on_new_span(
+        &self,
+        attrs: &tracing::span::Attributes<'_>,
+        id: &tracing::Id,
+        ctx: Context<'_, S>,
+    ) {
+        let mut collector = RequestIdCollector(None);
+        attrs.record(&mut collector);
+        if let Some(request_id) = collector.0
+            && let Some(span) = ctx.span(&id)
+        {
+            span.extensions_mut().insert(RequestId(request_id));
+        }
+    }
+
+    fn on_event(&self, event: &tracing::Event<'_>, ctx: Context<'_, S>) {
+        let level = *event.metadata().level();
+        if level != tracing::Level::WARN && level != tracing::Level::ERROR {
+            return;
+        }
+        let mut collector = EventCollector::default();
+        event.record(&mut collector);
+        if matches!(collector.sink.as_deref(), Some("jsonl" | "client_error")) {
+            return;
+        }
+        let msg = collector
+            .message
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| event.metadata().name().to_owned());
+        let request_id = ctx
+            .event_span(event)
+            .and_then(|span| span.extensions().get::<RequestId>().map(|id| id.0.clone()))
+            .or_else(|| {
+                ctx.event_scope(event)?
+                    .from_root()
+                    .find_map(|span| span.extensions().get::<RequestId>().map(|id| id.0.clone()))
+            });
+        let mut attrs = collector.attrs;
+        let component = attrs
+            .remove("component")
+            .unwrap_or_else(|| "app".to_owned());
+        let entry = LogEntry {
+            time: crate::api::jobs::now_iso(),
+            level: if level == tracing::Level::ERROR {
+                "error"
+            } else {
+                "warn"
+            }
+            .to_owned(),
+            msg,
+            component: Some(component),
+            request_id,
+            attrs: (!attrs.is_empty()).then_some(attrs),
+        };
+        self.ring.push(entry.clone());
+        crate::api::telemetry_domain::log((&entry).into());
     }
 }
 
@@ -442,7 +589,6 @@ pub fn record_client_error(ring: &DebugLogRing, body: ClientError, library: &str
         attrs: Some(attrs),
     };
     ring.push(entry.clone());
-    tracing::error!(component = "web", kind = %kind, msg = %message, "client error");
     entry
 }
 

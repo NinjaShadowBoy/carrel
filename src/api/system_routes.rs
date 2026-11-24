@@ -24,7 +24,8 @@ use system::{
 
 pub fn router() -> Router<AppState> {
     super::telemetry_domain::init_from_env();
-    let ring = Arc::new(DebugLogRing::default());
+    // `serve` installs a process ring; embedded/test routers keep isolated rings.
+    let ring = system::process_ring_if_set().unwrap_or_else(|| Arc::new(DebugLogRing::default()));
     Router::new()
         .route("/fs/dirs", get(fs_dirs))
         .route("/report", get(report))

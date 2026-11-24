@@ -249,6 +249,6 @@ pub fn log(entry: Entry) {
         return;
     };
     if let Err(error) = logger.append(entry) {
-        tracing::warn!(error = %error, "jsonl log write failed");
+        tracing::warn!(error = %error, sink = "jsonl", "jsonl log write failed");
     }
 }

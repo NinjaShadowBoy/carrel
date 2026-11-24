@@ -19,6 +19,7 @@ use std::{
     time::Duration,
 };
 use tracing::warn;
+use tracing_subscriber::prelude::*;
 
 #[derive(Parser)]
 #[command(name = "carrel-rs")]
@@ -190,7 +191,13 @@ fn web_dir(explicit: Option<PathBuf>) -> PathBuf {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let _ = tracing_subscriber::fmt::try_init();
+    let subscriber = tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer())
+        .with(api::system_routes::system::TraceRingLayer::new(
+            api::system_routes::system::process_ring(),
+        ));
+    tracing::subscriber::set_global_default(subscriber)
+        .expect("tracing subscriber is already installed");
 
     let cli = Cli::parse();
     match cli.command {
@@ -204,7 +211,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         } => {
             let web = web_dir(explicit_web_dir);
             if !web.join("index.html").is_file() {
-                warn!("web UI not built: no index.html in {}", web.display());
+                warn!(path = %web.display(), "web UI not built: no index.html");
             }
 
             api::telemetry_domain::init_default();

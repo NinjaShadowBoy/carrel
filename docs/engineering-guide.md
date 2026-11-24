@@ -55,8 +55,9 @@ Layer 0 (Foundation): src/config.rs                       OS config dir reads
 Plain `println!`/`eprintln!` disappear on Windows or pollute the stdout that AI
 agents parse. Use `tracing` events with structured fields everywhere.
 
-1. **Current shape.** `main` initializes `tracing_subscriber::fmt::try_init()`;
-   events use `tracing::{info, warn}` with fields. `api_headers` generates a
+1. **Current shape.** `main` installs a `tracing_subscriber` registry combining
+   the fmt layer with `TraceRingLayer`; events use `tracing::{info, warn}` with
+   fields. `api_headers` generates a
    `req-<hex>` ID (atomic + timestamp), echoes it in `X-Request-Id` and accepts
    a validated inbound one.
 2. **Request correlation.** `api_headers` wraps request handling in an
@@ -73,8 +74,13 @@ agents parse. Use `tracing` events with structured fields everywhere.
    config/log/tool/runtime dirs and the last five warn+ JSONL entries (scrubbed;
    attrs and request IDs are never printed). Its D2/PDFium self-checks, provider
    CLI probes and process-wide ring fallback are honest SKIPs, not failures.
-   Capture of server `tracing` events into the ring and the Vue error bridge are
-   **not ported yet**; JSONL is shape-compatible but not byte-compatible with Go.
+   In `serve`, `TraceRingLayer` captures server `tracing` WARN/ERROR events into
+   the shared process ring and the JSONL sink with Go-shaped `level`,
+   `component` and `request_id` fields (from the `api_request` span), an
+   allowlist of scalar attrs, and `sink = "jsonl"` / `sink = "client_error"`
+   markers that stop the sink from logging itself. A per-request `http request`
+   event and the Vue error bridge are **not ported yet**; JSONL is
+   shape-compatible but not byte-compatible with Go.
    Finished jobs append Go-shaped events to `<configDir>/jobs/analytics.jsonl`
    (`src/analytics.rs`), feeding `/api/analytics` with filters, buckets and facets.
    `bucket=week` snaps to Monday; provider price estimation is ported; backfill of

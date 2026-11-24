@@ -16,9 +16,13 @@ mod model;
 
 mod support;
 
+use api::system_routes::system::{ClientError, DebugLogRing, TraceRingLayer, record_client_error};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
+use std::sync::Arc;
 use support::*;
+use tracing::instrument::WithSubscriber;
+use tracing_subscriber::prelude::*;
 
 const JSON: &[(&str, &str)] = &[("content-type", "application/json")];
 
@@ -161,4 +165,97 @@ fn log_filter_applies_the_go_level_threshold() {
     assert_eq!(kept("warn"), "w,e");
     assert_eq!(kept("error"), "e");
     assert_eq!(kept("WARNING"), "w,e");
+}
+
+#[tokio::test]
+async fn trace_layer_captures_warn_with_level_component_and_request_id() {
+    let ring = Arc::new(DebugLogRing::default());
+    let subscriber = tracing_subscriber::registry().with(TraceRingLayer::new(ring.clone()));
+    async {
+        let span = tracing::info_span!("api_request", request_id = "req-12345678");
+        let _guard = span.enter();
+        tracing::warn!(component = "api", status = 503, "captured warning");
+        tracing::info!(component = "api", "ignored info");
+    }
+    .with_subscriber(subscriber)
+    .await;
+
+    let entries = ring.recent_where(100, |_| true);
+    assert_eq!(entries.len(), 1, "entries: {entries:?}");
+    let entry = &entries[0];
+    assert_eq!(entry.level, "warn");
+    assert_eq!(entry.component.as_deref(), Some("api"));
+    assert_eq!(entry.request_id.as_deref(), Some("req-12345678"));
+    assert_eq!(entry.msg, "captured warning");
+    let attrs = entry.attrs.as_ref().unwrap();
+    assert_eq!(attrs.get("status").map(String::as_str), Some("503"));
+    assert_eq!(attrs.get("component"), None);
+}
+
+#[tokio::test]
+async fn trace_layer_drops_unlisted_fields() {
+    let ring = Arc::new(DebugLogRing::default());
+    let subscriber = tracing_subscriber::registry().with(TraceRingLayer::new(ring.clone()));
+    async {
+        tracing::warn!(
+            token = "secret",
+            answer = "secret",
+            path = "secret",
+            "marker"
+        );
+    }
+    .with_subscriber(subscriber)
+    .await;
+
+    let entries = ring.recent_where(100, |_| true);
+    assert_eq!(entries.len(), 1, "entries: {entries:?}");
+    let entry = &entries[0];
+    assert_eq!(entry.level, "warn");
+    assert_eq!(entry.component.as_deref(), Some("app"));
+    assert_eq!(entry.msg, "marker");
+    assert!(
+        entry.attrs.as_ref().is_none_or(|attrs| attrs.is_empty()),
+        "attrs: {:?}",
+        entry.attrs
+    );
+    assert!(!serde_json::to_string(entry).unwrap().contains("secret"));
+}
+
+#[tokio::test]
+async fn trace_layer_skips_sink_marked_events() {
+    let ring = Arc::new(DebugLogRing::default());
+    let subscriber = tracing_subscriber::registry().with(TraceRingLayer::new(ring.clone()));
+    async {
+        tracing::warn!(sink = "jsonl", "recursion marker");
+        tracing::warn!(sink = "client_error", "client marker");
+    }
+    .with_subscriber(subscriber)
+    .await;
+    assert!(ring.recent_where(100, |_| true).is_empty());
+}
+
+#[tokio::test]
+async fn client_error_is_not_duplicated_by_the_trace_layer() {
+    let ring = Arc::new(DebugLogRing::default());
+    let subscriber = tracing_subscriber::registry().with(TraceRingLayer::new(ring.clone()));
+    async {
+        record_client_error(
+            &ring,
+            ClientError {
+                kind: "error".to_owned(),
+                message: "client error marker".to_owned(),
+                route: String::new(),
+                stack: String::new(),
+                request_id: "req-client0001".to_owned(),
+            },
+            "",
+        );
+    }
+    .with_subscriber(subscriber)
+    .await;
+
+    let entries = ring.recent_where(100, |_| true);
+    assert_eq!(entries.len(), 1, "entries: {entries:?}");
+    assert_eq!(entries[0].msg, "client error marker");
+    assert_eq!(entries[0].component.as_deref(), Some("web"));
 }
