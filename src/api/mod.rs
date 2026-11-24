@@ -39,7 +39,7 @@ use crate::app::AppState;
 use crate::fsutil::FsError;
 use axum::{
     Json, Router,
-    extract::{Extension, Request},
+    extract::{DefaultBodyLimit, Extension, Request},
     http::{
         HeaderValue, StatusCode,
         header::{self, CACHE_CONTROL},
@@ -164,6 +164,7 @@ pub fn app_with_shared_parts(
         .layer(Extension(executor))
         .layer(Extension(remote))
         .layer(Extension(events))
+        .layer(DefaultBodyLimit::max(32 * 1024 * 1024))
         .layer(middleware::from_fn(api_headers))
         .with_state(state);
 

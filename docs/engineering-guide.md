@@ -131,9 +131,10 @@ From the current Tokio docs:
   attempts (`study/exam/attempts/*.json`); a per-directory lock guards attempt
   writes. New persistent writes must use the same pattern (temp file in the same
   directory, then rename, with a lock so concurrent requests cannot interleave).
-  fsync and explicit body-size limits are still open. Never write
-  `progress.json`, `threads.json`, `materials.json`, `digest/index.json` or
-  `study/exam/attempts/` by hand — the app owns them.
+  fsync is still open. The API router applies Go's 32 MiB `maxBody` as the
+  default JSON body limit; route-specific multipart caps override it. Never
+  write `progress.json`, `threads.json`, `materials.json`, `digest/index.json`
+  or `study/exam/attempts/` by hand — the app owns them.
 
 ### 3.4 Serde and wire types
 
@@ -185,9 +186,14 @@ From the current Tokio docs:
   are exempted for raw zip and multipart uploads. Package imports accept raw
   zip/octet-stream bodies or the multipart `file` field plus form options, and
   enforce Go's 300 MB cap with a 413. Exam scan uploads use Axum's `Multipart`
-  extractor with a 200 MiB route limit. Go's disk spill for large multipart
-  fields and explicit body limits elsewhere are **not ported yet**; near-cap
-  packages are buffered twice in memory.
+  extractor with a 200 MiB route limit and course-content routes keep a 4 MiB
+  cap. The API router applies Go's `maxBody = 32 << 20` (32 MiB) as the default
+  via `DefaultBodyLimit::max(32 * 1024 * 1024)` on `/api`; inner route layers
+  override it, so the multipart caps above stay intact. Go's disk spill for
+  large multipart fields is **not ported yet**; near-cap packages are buffered
+  twice in memory. An over-limit JSON body differs from Go: Axum rejects it
+  before the handler with a plain-text 413, while Go returns a truncated-JSON
+  400. That status and body-shape gap is accepted for this port.
 - SSE (`GET /api/events`) emits `: connected`, a 20 s `: ping` heartbeat (started
   once in `main` via `EventHub::spawn_heartbeat`), then live `data: <json>` frames
   from an in-process broadcast hub. `job` frames are published by the executor
@@ -216,6 +222,12 @@ From the current Tokio docs:
   are pending. Icon generation and text polish enqueue jobs rather than
   returning synchronous AI results, and digest generation does not reuse Go's
   active per-file job.
+- Validation (`src/library/validate.rs`) now mirrors Go's `course.json` rules
+  and lesson checks (RFC 3339 timestamps, `source:` link jail and existence,
+  diagram source lookup and unrendered `.svg` warnings, module and quiz-concept
+  warnings). Imports surface the shared `Validation` shape and lesson details
+  surface the error list. Syllabus, glossary, reference-sheet and exam-bank
+  rules plus the `carrel validate` CLI remain unported.
 - Tool installs enqueue jobs but download nothing; provider tests always report
   "not installed" and signin does no terminal handoff. There is no
   `POST /tools` or `GET /tools/status` in Go — only the three install routes.
@@ -227,7 +239,8 @@ From the current Tokio docs:
   placeholder-free prompts, inline execution, restricted-course refusal, 2000
   log entries and 64 KiB output caps remain. The default `app()` and test
   constructors stay queue-only. Real provider CLIs, async scheduling, study
-  writes and `changed` events from jobs remain unported.
+  writes remain unported; jobs publish `changed` frames from provider-reported
+  paths plus Go's thread/exam/diagram overlay.
 - Visual/digest domain (`src/visual.rs`, `src/visual/`, `src/digest.rs`) ports
   `.fig.json` envelopes, semantic SVG helpers, crop SVG from an existing PNG,
   Tier B validation, engine guides, `AnalyzeSVG` heuristics and read-only

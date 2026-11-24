@@ -369,10 +369,12 @@ interface LessonDetail {
 // question starts it (full thread.answer prompt); later ones resume it
 // (`claude --resume` / `codex exec resume`, short thread.followup prompt).
 // A new session starts when the provider changes, a lesson file is
-// rewritten or added, after 25 questions, or when resuming fails.
+// rewritten or added, after 8 questions, or when resuming fails.
 // Machine-local: stored in <config>/tutor-sessions.json, not in the library.
-interface TutorSession { provider: "claude" | "codex"; id: string; turns: number;
-  started: ISO; updated: ISO }
+interface TutorSession { provider: "claude" | "codex"; id: string; stamp: string;
+  turns: number; started: ISO; updated: ISO }
+// stamp identifies the lesson files the session read; a changed lesson
+// invalidates the session and starts a new one.
 interface Thread {
   id: string; kind: "ask" | "explain" | "diagram" | "example"; lang: Lang;
   anchor: { quote: string; prefix: string; suffix: string } | null;
@@ -400,6 +402,9 @@ interface LessonProgress { status: "new" | "reading" | "done"; opened?: ISO; com
 | POST | `/courses/:id/lessons/:lid/threads/:tid/messages` | `{text}` | `Thread` (starts `thread.answer`) |
 | DELETE | `/courses/:id/lessons/:lid/threads/:tid` | | `{ok: true}` |
 | DELETE | `/courses/:id/lessons/:lid/tutor` | | `{ok: true}` (forgets the tutor session; threads stay) |
+
+Rust port status: the reset route and its `{ok: true}` shape are exposed, but
+provider-backed tutor creation and resume are not ported yet.
 
 ## Exam
 

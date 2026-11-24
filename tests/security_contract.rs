@@ -143,3 +143,42 @@ async fn api_nope_404_no_store() {
         "no-store"
     );
 }
+
+#[tokio::test]
+async fn json_body_over_32mib_is_413() {
+    let (dir, _) = build_library();
+    let state = app_state(dir.path());
+    let router = router(state);
+    // A real 33 MiB JSON body (the helper sets a matching Content-Length).
+    // PUT /api/remote uses a plain `Json` extractor with no inner route cap,
+    // so the API-wide 32 MiB default is the limit under test.
+    let pad = "x".repeat(33 * 1024 * 1024);
+    let body = format!(r#"{{"enabled":false,"pad":"{pad}"}}"#);
+    let (status, _, _) = request(
+        &router,
+        "PUT",
+        "/api/remote",
+        &[("Content-Type", "application/json")],
+        &body,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn json_body_between_2mib_and_32mib_is_accepted() {
+    let (dir, _) = build_library();
+    let state = app_state(dir.path());
+    let router = router(state);
+    let pad = "x".repeat(3 * 1024 * 1024);
+    let body = format!(r#"{{"enabled":false,"pad":"{pad}"}}"#);
+    let (status, _, _) = request(
+        &router,
+        "PUT",
+        "/api/remote",
+        &[("Content-Type", "application/json")],
+        &body,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+}

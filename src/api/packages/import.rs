@@ -419,25 +419,7 @@ fn merge_bank(
 }
 
 fn validate(course_dir: &Path) -> Validation {
-    let mut out = Validation::default();
-    let Ok(Some(course)) = util::read_object(&course_dir.join("study").join("course.json")) else {
-        out.errors
-            .push("study/course.json: cannot read course settings".to_owned());
-        return out;
-    };
-    let langs: Vec<String> = course
-        .get("languages")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect();
-    if langs.is_empty() {
-        out.errors
-            .push("study/course.json: no languages".to_owned());
-    }
-    out
+    crate::library::validate::validate_course(course_dir)
 }
 
 fn missing_pdfs(

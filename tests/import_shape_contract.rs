@@ -187,3 +187,26 @@ async fn over_cap_content_length_is_413_without_reading_the_body() {
     let doc: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert!(doc["error"].as_str().unwrap().contains("300 MB"));
 }
+
+#[tokio::test]
+async fn multipart_import_over_32mib_is_accepted() {
+    let (dir, root) = build_library();
+    let api = router(app_state(dir.path()));
+    let package = course_package(&api).await;
+
+    // The import route keeps its own 300 MiB cap; the API-wide 32 MiB default
+    // must not reject a large multipart upload before the handler sees it.
+    let pad = "x".repeat(33 * 1024 * 1024);
+    let (content_type, body) = multipart(
+        &[("target", "new"), ("name", "BigImport"), ("pad", &pad)],
+        &package,
+    );
+    let (status, response) = post(&api, "/api/import", Some(&content_type), body).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+    assert!(root.join("BigImport/study/course.json").is_file());
+}

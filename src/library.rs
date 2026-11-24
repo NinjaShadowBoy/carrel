@@ -1,5 +1,8 @@
 //! Read-only access to a Carrel library folder.
 
+#[path = "library/validate.rs"]
+pub mod validate;
+
 use crate::fsutil::{self, FsError};
 use crate::model::{Course, LessonDetail, Syllabus};
 use serde_json::{Map, Value, json};

@@ -583,3 +583,34 @@ async fn exam_scans_response_exposes_no_exam_secrets() {
         assert!(!text.contains(secret), "response leaked {secret}");
     }
 }
+
+#[tokio::test]
+async fn exam_scan_over_32mib_is_accepted() {
+    let (dir, root) = build_library();
+    let state = app_state(dir.path());
+    let router = router(state);
+    let aid = create_attempt(&router).await;
+    let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
+    // The scan route's 200 MiB limit overrides the API-wide 32 MiB default.
+    let big = "x".repeat(33 * 1024 * 1024);
+    let body = multipart(&[("files[]", Some("big.png"), &big)]);
+
+    let (status, bytes, _) = request(&router, "POST", &uri, &[SCAN_CT], &body).await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let path = root
+        .join("C")
+        .join("study")
+        .join("exam")
+        .join("scans")
+        .join(&aid)
+        .join("big.png");
+    assert_eq!(
+        std::fs::metadata(path).unwrap().len(),
+        (33 * 1024 * 1024) as u64
+    );
+}

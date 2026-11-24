@@ -361,6 +361,75 @@ async fn course_round_trip() {
             .join("Copy/study/lessons/0001-a/progress.json")
             .exists()
     );
+
+    let cases = [
+        (
+            "NoTitle",
+            r#"{"languages":["en"],"primary_language":"en","mode":"materials"}"#,
+            vec!["course.json: title is required"],
+        ),
+        (
+            "BlankTitle",
+            r#"{"title":"  ","languages":["en"],"primary_language":"en","mode":"materials"}"#,
+            vec!["course.json: title is required"],
+        ),
+        (
+            "BadColor",
+            r##"{"title":"C","color":"#12345","languages":["en"],"primary_language":"en","mode":"materials"}"##,
+            vec!["course.json: color must be #RRGGBB"],
+        ),
+        (
+            "UnknownLang",
+            r#"{"title":"C","languages":["de"],"primary_language":"de","mode":"materials"}"#,
+            vec!["course.json: unknown language \"de\""],
+        ),
+        (
+            "DupLang",
+            r#"{"title":"C","languages":["en","en"],"primary_language":"en","mode":"materials"}"#,
+            vec!["course.json: language \"en\" listed twice"],
+        ),
+        (
+            "BadPrimary",
+            r#"{"title":"C","languages":["en"],"primary_language":"fr","mode":"materials"}"#,
+            vec!["course.json: primary_language must be one of languages"],
+        ),
+        (
+            "BadMode",
+            r#"{"title":"C","languages":["en"],"primary_language":"en","mode":"other"}"#,
+            vec!["course.json: mode must be materials, sources or mixed"],
+        ),
+        (
+            "BadDate",
+            r#"{"title":"C","languages":["en"],"primary_language":"en","mode":"materials","exam_date":"2026-13-40"}"#,
+            vec!["course.json: exam_date must be YYYY-MM-DD"],
+        ),
+        (
+            "BadTimestamps",
+            r#"{"title":"C","languages":["en"],"primary_language":"en","mode":"materials","created":"yesterday","updated":"also bad"}"#,
+            vec!["course.json: timestamps must be RFC 3339"],
+        ),
+    ];
+    for (name, body, want) in cases {
+        let pkg = make_package(1, body);
+        let (status, response, _) = upload(
+            &pkg_router,
+            &format!("/api/import?target=new&name=Invalid{name}"),
+            Some("application/zip"),
+            &pkg,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{name}: {}",
+            String::from_utf8_lossy(&response)
+        );
+        assert_eq!(
+            json_field(&response, "validation")["errors"],
+            serde_json::json!(want),
+            "{name}"
+        );
+    }
 }
 
 #[tokio::test]

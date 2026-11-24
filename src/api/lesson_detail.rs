@@ -2,7 +2,6 @@
 //! Ported from Go `app.lessonDetail` and `library.LessonProblems`.
 
 use super::exam_domain::store::Store;
-use crate::fsutil;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
@@ -12,17 +11,6 @@ fn read_json(path: &Path) -> Option<Value> {
     let bytes = fs::read(path).ok()?;
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
     serde_json::from_slice(bytes).ok()
-}
-
-/// Go's `model.Text.Empty`: absent, null, an empty string or a map with no
-/// non-empty values.
-fn text_empty(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => true,
-        Some(Value::String(s)) => s.is_empty(),
-        Some(Value::Object(map)) => map.values().all(|v| v.as_str().is_none_or(str::is_empty)),
-        Some(_) => false,
-    }
 }
 
 /// Concepts listed by the lesson's own `lesson.json`, in that order. Titles come
@@ -83,263 +71,9 @@ pub(super) fn concepts(course_dir: &Path, _lid: &str, meta: &Value) -> Vec<Value
     out
 }
 
-struct Fence {
-    info: String,
-    line: usize,
-    body: String,
-    inner: bool,
-}
-
-/// Top-level fenced blocks, matching Go's `fencedBlocks` (up to four leading
-/// spaces, at least three backticks/tildes, closing fence on its own line).
-fn fenced_blocks(md: &str) -> Vec<Fence> {
-    let mut out = Vec::new();
-    let normalized = md.replace("\r\n", "\n");
-    let lines: Vec<&str> = normalized.split('\n').collect();
-    let mut current: Option<Fence> = None;
-    let mut marker = b'`';
-    let mut width = 0usize;
-    let mut body: Vec<String> = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        let trimmed = line.trim_start_matches(' ');
-        if let Some(fence) = current.as_mut() {
-            let run = trimmed.bytes().take_while(|b| *b == marker).count();
-            if run >= width && trimmed[run..].trim().is_empty() {
-                fence.body = body.join("\n");
-                if let Some(done) = current.take() {
-                    out.push(done);
-                }
-                body.clear();
-                continue;
-            }
-            body.push((*line).to_owned());
-        } else {
-            if line.len() - trimmed.len() > 3 || trimmed.len() < 3 {
-                continue;
-            }
-            let bytes = trimmed.as_bytes();
-            if bytes[0] != b'`' && bytes[0] != b'~' {
-                continue;
-            }
-            let run = bytes.iter().take_while(|b| **b == bytes[0]).count();
-            if run < 3 {
-                continue;
-            }
-            marker = bytes[0];
-            width = run;
-            current = Some(Fence {
-                info: trimmed[run..].trim().to_owned(),
-                line: i + 1,
-                body: String::new(),
-                inner: false,
-            });
-            body.clear();
-        }
-    }
-    if let Some(mut fence) = current {
-        fence.body = body.join("\n");
-        fence.inner = true;
-        out.push(fence);
-    }
-    out
-}
-
-fn validate_quiz(quiz: &Value) -> Vec<String> {
-    let mut errors = Vec::new();
-    let id = quiz.get("id").and_then(Value::as_str).unwrap_or("");
-    if id.is_empty() {
-        errors.push("quiz without id".to_owned());
-    }
-    if text_empty(quiz.get("prompt")) {
-        errors.push("no prompt".to_owned());
-    }
-    let options = quiz.get("options").and_then(Value::as_array);
-    let count = options.map_or(0, Vec::len);
-    let key = quiz.get("key");
-    match quiz.get("format").and_then(Value::as_str).unwrap_or("") {
-        "mcq" => {
-            if count < 2 {
-                errors.push("mcq needs at least 2 options".to_owned());
-            }
-            let valid = key
-                .and_then(Value::as_f64)
-                .is_some_and(|k| k == (k as i64) as f64 && k >= 0.0 && (k as i64) < count as i64);
-            if !valid {
-                errors.push("mcq key must be an option index".to_owned());
-            }
-        }
-        "multi" => {
-            if count < 2 {
-                errors.push("multi needs at least 2 options".to_owned());
-            }
-            let valid = key.and_then(Value::as_array).is_some_and(|list| {
-                !list.is_empty()
-                    && list.iter().all(|k| {
-                        k.as_f64()
-                            .is_some_and(|k| k >= 0.0 && (k as i64) < count as i64)
-                    })
-            });
-            if !valid {
-                errors.push("multi key must be a list of option indexes".to_owned());
-            }
-        }
-        "truefalse" => {
-            if !key.is_some_and(|value| value.as_bool().is_some()) {
-                errors.push("truefalse key must be true or false".to_owned());
-            }
-        }
-        "short" => {
-            if text_empty(quiz.get("model_answer")) {
-                errors.push("short quiz needs model_answer".to_owned());
-            }
-        }
-        other => errors.push(format!(
-            "bad format {other:?} (mcq, multi, truefalse, short)"
-        )),
-    }
-    if text_empty(quiz.get("explanation")) && text_empty(quiz.get("model_answer")) {
-        errors.push("needs explanation or model_answer".to_owned());
-    }
-    errors
-}
-
 /// Validation errors of one lesson, or `None` when it is fine or absent.
-// shortcut: omits Go's timestamp, source-link, diagram-file and language-membership
-// checks; add them if the app starts surfacing those diagnostics to learners.
 pub(super) fn problems(course_dir: &Path, lid: &str) -> Option<Vec<String>> {
-    let dir = fsutil::safe_join(&course_dir.join("study").join("lessons"), lid).ok()?;
-    if !dir.is_dir() {
-        return None;
-    }
-    let rel = format!("lessons/{lid}");
-    let mut errors = Vec::new();
-
-    match fs::read(dir.join("lesson.json")) {
-        Ok(bytes) => {
-            let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
-            match serde_json::from_slice::<Value>(bytes) {
-                Ok(meta) => {
-                    let id = meta.get("id").and_then(Value::as_str).unwrap_or("");
-                    if id != lid {
-                        errors.push(format!(
-                            "{rel}/lesson.json: id {id:?} must equal the folder name"
-                        ));
-                    }
-                    if text_empty(meta.get("title")) {
-                        errors.push(format!("{rel}/lesson.json: no title"));
-                    }
-                }
-                Err(error) => errors.push(format!("{rel}/lesson.json: {error}")),
-            }
-        }
-        Err(_) => errors.push(format!("{rel}/lesson.json: missing")),
-    }
-
-    let mut names: Vec<String> = fs::read_dir(&dir)
-        .ok()
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            (matches!(name.as_str(), "lesson.fr.md" | "lesson.en.md") && entry.path().is_file())
-                .then_some(name)
-        })
-        .collect();
-    names.sort();
-
-    let mut quiz_ids: HashMap<String, Vec<String>> = HashMap::new();
-    let mut langs = Vec::new();
-    for name in names {
-        let lang = name
-            .strip_prefix("lesson.")
-            .and_then(|s| s.strip_suffix(".md"))
-            .unwrap_or("")
-            .to_owned();
-        langs.push(lang.clone());
-        let where_ = format!("{rel}/{name}");
-        let md = match fs::read_to_string(dir.join(&name)) {
-            Ok(text) => text.trim_start_matches('\u{feff}').to_owned(),
-            Err(error) => {
-                errors.push(format!("{where_}: {error}"));
-                continue;
-            }
-        };
-        let mut seen = std::collections::HashSet::new();
-        let mut ids = Vec::new();
-        for fence in fenced_blocks(&md) {
-            let kind = fence.info.split_whitespace().next().unwrap_or("");
-            if kind.is_empty() {
-                continue;
-            }
-            let at = format!("{where_}:{}", fence.line);
-            if fence.inner && matches!(kind, "quiz" | "diagram") {
-                errors.push(format!("{at}: unterminated {kind} block"));
-                continue;
-            }
-            match kind {
-                "quiz" => {
-                    let quiz: Value = match serde_json::from_str(&fence.body) {
-                        Ok(quiz) => quiz,
-                        Err(error) => {
-                            errors.push(format!("{at}: quiz block is not valid JSON: {error}"));
-                            continue;
-                        }
-                    };
-                    let id = quiz.get("id").and_then(Value::as_str).unwrap_or("");
-                    for error in validate_quiz(&quiz) {
-                        errors.push(format!("{at}: quiz {id}: {error}"));
-                    }
-                    if !id.is_empty() {
-                        if !seen.insert(id.to_owned()) {
-                            errors.push(format!("{at}: duplicate quiz id {id}"));
-                        }
-                        ids.push(id.to_owned());
-                    }
-                }
-                "diagram" => {
-                    let diagram: Value = match serde_json::from_str(&fence.body) {
-                        Ok(diagram) => diagram,
-                        Err(error) => {
-                            errors.push(format!("{at}: diagram block is not valid JSON: {error}"));
-                            continue;
-                        }
-                    };
-                    if diagram
-                        .get("src")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .is_empty()
-                    {
-                        errors.push(format!("{at}: diagram block without src"));
-                    }
-                }
-                _ => {}
-            }
-        }
-        ids.sort();
-        quiz_ids.insert(lang, ids);
-    }
-
-    if langs.is_empty() {
-        errors.push(format!("{rel}: no lesson.<lang>.md file"));
-    }
-    if langs.len() > 1 {
-        let first = quiz_ids
-            .get(&langs[0])
-            .map_or(String::new(), |ids| ids.join(","));
-        let second = quiz_ids
-            .get(&langs[1])
-            .map_or(String::new(), |ids| ids.join(","));
-        if first != second {
-            errors.push(format!(
-                "{rel}: quiz ids differ between lesson.{}.md ({first}) and lesson.{}.md ({second})",
-                langs[0], langs[1]
-            ));
-        }
-    }
-
-    (!errors.is_empty()).then_some(errors)
+    crate::library::validate::lesson_problems(course_dir, lid)
 }
 
 #[cfg(test)]
@@ -382,6 +116,10 @@ mod tests {
             value,
         )
         .unwrap();
+    }
+
+    fn course(f: &Fixture, value: &str) {
+        std::fs::write(f.root.join("study").join("course.json"), value).unwrap();
     }
 
     #[test]
@@ -544,6 +282,139 @@ mod tests {
                 .any(|e| e
                     .contains("quiz ids differ between lesson.en.md (q1) and lesson.fr.md (q2)")),
             "{got:?}"
+        );
+    }
+
+    #[test]
+    fn problems_reports_bad_lesson_timestamps() {
+        let f = fixture();
+        std::fs::write(
+            f.lesson.join("lesson.json"),
+            r#"{"id":"0001-a","title":"A","created":"yesterday","updated":"2026-01-01"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            problems(&f.root, "0001-a").unwrap(),
+            vec!["lessons/0001-a/lesson.json: timestamps must be RFC 3339".to_owned()]
+        );
+    }
+
+    #[test]
+    fn problems_reports_source_link_escape_and_missing_file() {
+        let f = fixture();
+        std::fs::write(
+            f.lesson.join("lesson.json"),
+            r#"{"id":"0001-a","title":"A","primary_source":{"title":"S","url":"source:../../secret.pdf"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            f.lesson.join("lesson.en.md"),
+            "# A\n\nSee (source:missing.pdf).\n",
+        )
+        .unwrap();
+        let got = problems(&f.root, "0001-a").unwrap();
+        assert!(
+            got.contains(
+                &"lessons/0001-a/lesson.json: source link \"../../secret.pdf\" leaves the course folder".to_owned()
+            ),
+            "{got:?}"
+        );
+        assert!(
+            got.contains(
+                &"lessons/0001-a/lesson.en.md: source link \"missing.pdf\": file not found in the course folder".to_owned()
+            ),
+            "{got:?}"
+        );
+    }
+
+    #[test]
+    fn problems_reports_missing_diagram_source() {
+        let f = fixture();
+        std::fs::write(
+            f.lesson.join("lesson.en.md"),
+            "# A\n\n```diagram\n{\"src\":\"flow\"}\n```\n",
+        )
+        .unwrap();
+        let got = problems(&f.root, "0001-a").unwrap();
+        assert!(
+            got.contains(
+                &"lessons/0001-a/lesson.en.md:3: diagram flow: diagrams/flow (.d2, .fig.json, or .puml) not found".to_owned()
+            ),
+            "{got:?}"
+        );
+    }
+
+    #[test]
+    fn lesson_report_warns_on_unrendered_diagram() {
+        let f = fixture();
+        std::fs::create_dir_all(f.lesson.join("diagrams")).unwrap();
+        std::fs::write(f.lesson.join("diagrams").join("flow.d2"), "shape\n").unwrap();
+        std::fs::write(
+            f.lesson.join("lesson.en.md"),
+            "# A\n\n```diagram\n{\"src\":\"flow.d2\"}\n```\n",
+        )
+        .unwrap();
+        let report = crate::library::validate::lesson_report(&f.root, "0001-a");
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(
+            report.warnings.contains(
+                &"lessons/0001-a/lesson.en.md:3: diagram flow.d2: diagrams/flow.svg not rendered yet".to_owned()
+            ),
+            "{:?}", report.warnings
+        );
+    }
+
+    #[test]
+    fn lesson_report_warns_on_language_outside_course() {
+        let f = fixture();
+        course(
+            &f,
+            r#"{"title":"C","languages":["fr"],"primary_language":"fr","mode":"materials"}"#,
+        );
+        let report = crate::library::validate::lesson_report(&f.root, "0001-a");
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(
+            report
+                .warnings
+                .contains(&"lessons/0001-a: lesson.en.md is not in a course language".to_owned()),
+            "{:?}",
+            report.warnings
+        );
+    }
+
+    #[test]
+    fn lesson_report_warns_on_unknown_module_and_quiz_concept() {
+        let f = fixture();
+        std::fs::write(
+            f.root.join("study").join("syllabus.json"),
+            r#"{"modules":[{"id":"m1"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            f.lesson.join("lesson.json"),
+            r#"{"id":"0001-a","title":"A","module":"ghost"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            f.lesson.join("lesson.en.md"),
+            "# A\n\n```quiz\n{\"id\":\"q1\",\"format\":\"short\",\"prompt\":\"P\",\"model_answer\":\"M\"}\n```\n",
+        )
+        .unwrap();
+        let report = crate::library::validate::lesson_report(&f.root, "0001-a");
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(
+            report.warnings.contains(
+                &"lessons/0001-a/lesson.json: module ghost is not in the syllabus".to_owned()
+            ),
+            "{:?}",
+            report.warnings
+        );
+        assert!(
+            report
+                .warnings
+                .contains(&"lessons/0001-a/lesson.en.md:3: quiz q1 has no concept".to_owned()),
+            "{:?}",
+            report.warnings
         );
     }
 
