@@ -90,6 +90,55 @@ impl Store {
         Ok(v)
     }
 
+    /// Append misconceptions to bank concepts by exact id, mirroring Go's
+    /// `Store.AddMisconceptions`; returns how many entries were added.
+    pub fn add_misconceptions(&self, entries: &[(String, String)]) -> Result<usize, FsError> {
+        if entries.is_empty() {
+            return Ok(0);
+        }
+        let _guard = lock_dir(&self.dir);
+        let mut bank = self.load_bank()?;
+        let now = now_iso();
+        let mut added = 0;
+        if let Some(concepts) = bank.get_mut("concepts").and_then(Value::as_array_mut) {
+            for (concept_id, text) in entries {
+                let text = text.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                for concept in concepts.iter_mut() {
+                    if concept.get("id").and_then(Value::as_str) != Some(concept_id.as_str()) {
+                        continue;
+                    }
+                    let list = concept
+                        .get("misconceptions")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    if list.iter().any(|existing| {
+                        existing
+                            .as_str()
+                            .is_some_and(|value| value.trim().eq_ignore_ascii_case(text))
+                    }) {
+                        continue;
+                    }
+                    let mut list = list;
+                    list.push(Value::String(text.to_owned()));
+                    concept["misconceptions"] = Value::Array(list);
+                    stamp(concept, &now);
+                    added += 1;
+                }
+            }
+        }
+        if added == 0 {
+            return Ok(0);
+        }
+        stamp(&mut bank, &now);
+        let bytes = serde_json::to_vec_pretty(&bank)?;
+        write_bytes_atomic(&self.bank_path(), &bytes)?;
+        Ok(added)
+    }
+
     fn attempt_path(&self, id: &str) -> Result<PathBuf, FsError> {
         if !valid_attempt_id(id) {
             return Err(FsError::Invalid("bad attempt id".into()));
@@ -541,6 +590,21 @@ impl Store {
     }
 }
 
+fn stamp(object: &mut Value, now: &str) {
+    let Some(map) = object.as_object_mut() else {
+        return;
+    };
+    if map
+        .get("created")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .is_empty()
+    {
+        map.insert("created".to_owned(), Value::String(now.to_owned()));
+    }
+    map.insert("updated".to_owned(), Value::String(now.to_owned()));
+}
+
 fn valid_attempt_id(id: &str) -> bool {
     if id.is_empty() || id.len() > 100 {
         return false;
@@ -768,5 +832,38 @@ mod tests {
         let c = now_iso();
         let diff = to_epoch(&c) - to_epoch(&a);
         assert!(diff == 0 || diff == 1, "diff={diff}");
+    }
+
+    #[test]
+    fn add_misconceptions_dedupes_case_insensitively_and_stamps() {
+        let dir = tempfile::tempdir().unwrap();
+        let exam = dir.path().join("exam");
+        std::fs::create_dir_all(&exam).unwrap();
+        std::fs::write(
+            exam.join("bank.json"),
+            r#"{"course":"C","version":1,"concepts":[{"id":"c1","title":"C1","misconceptions":["Already known"]},{"id":"c2","title":"C2"}]}"#,
+        )
+        .unwrap();
+        let store = Store::new(exam.clone(), "C".to_owned(), "en".to_owned());
+        let added = store
+            .add_misconceptions(&[
+                ("c1".to_owned(), "  ALREADY KNOWN  ".to_owned()),
+                ("c1".to_owned(), "  New confusion  ".to_owned()),
+                ("missing".to_owned(), "ignored".to_owned()),
+            ])
+            .unwrap();
+        assert_eq!(added, 1);
+
+        let bank: Value =
+            serde_json::from_slice(&std::fs::read(exam.join("bank.json")).unwrap()).unwrap();
+        assert_eq!(
+            bank["concepts"][0]["misconceptions"],
+            json!(["Already known", "New confusion"])
+        );
+        assert!(bank["concepts"][0]["created"].as_str().unwrap().len() == 20);
+        assert!(bank["concepts"][0]["updated"].as_str().unwrap().len() == 20);
+        assert!(bank["created"].as_str().unwrap().len() == 20);
+        assert!(bank["updated"].as_str().unwrap().len() == 20);
+        assert!(bank["concepts"][1].get("misconceptions").is_none());
     }
 }

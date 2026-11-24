@@ -240,8 +240,11 @@ From the current Tokio docs:
   shown on lesson detail when fresh. Offline `thread.answer` appends the reply
   to `threads.json`, sets the thread status and advances that local session;
   `DELETE .../tutor` removes one session and emits `changed(what: "threads")`.
-  Guest devices get `|learner` session keys and personal progress/thread paths;
-  real provider creation/resume remains unported.
+  Offline tutor replies also get one no-course-page retry for a whole-line
+  `NEED:` and strip `MISCONCEPTION <concept>: <text>` lines into the exam bank
+  (with an extra `changed(what: "exam")`); guest devices get `|learner` session
+  keys and personal progress/thread paths, while real provider creation/resume
+  and course-page search remain unported.
 - Tool installs enqueue jobs but download nothing; provider tests always report
   "not installed" and signin does no terminal handoff. There is no
   `POST /tools` or `GET /tools/status` in Go — only the three install routes.
@@ -253,9 +256,10 @@ From the current Tokio docs:
   placeholder-free prompts, inline execution, restricted-course refusal, 2000
   log entries and 64 KiB output caps remain. The default `app()` and test
   constructors stay queue-only. Real provider CLIs, async scheduling and other
-  study writes remain unported; offline `thread.answer` persists its thread and
-  local tutor session, and jobs publish one `changed` frame from
-  provider-reported paths plus Go's thread/exam/diagram overlay.
+  study writes remain unported except tutor misconceptions in `bank.json`;
+  offline `thread.answer` persists its thread and local tutor session, and jobs
+  publish `changed` frames from provider-reported paths plus Go's thread/exam/
+  diagram overlay and any exam-bank write.
 - Visual/digest domain (`src/visual.rs`, `src/visual/`, `src/digest.rs`) ports
   `.fig.json` envelopes, semantic SVG helpers, crop SVG from an existing PNG,
   Tier B validation, engine guides, `AnalyzeSVG` heuristics and read-only

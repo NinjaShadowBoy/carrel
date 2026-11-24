@@ -1,7 +1,8 @@
 //! Machine-local tutor sessions (Go `internal/app/tutor.go` subset).
 //!
-//! Only the store, lesson stamp and reset are ported: provider CLIs, resume,
-//! `thread.followup` and NEED/MISCONCEPTION handling stay in the Go app.
+//! Only the store, lesson stamp and reset are ported: provider CLIs, resume and
+//! `thread.followup` stay in the Go app; NEED/MISCONCEPTION replies are now
+//! post-processed by the offline job runtime in `jobexec.rs`.
 
 use crate::{
     config::config_dir,

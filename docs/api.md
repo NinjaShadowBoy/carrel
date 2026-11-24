@@ -410,8 +410,11 @@ reply to `threads.json`, sets the thread to `answered` (or `error` with the
 provider error on failure) and writes a local tutor session keyed by the job id.
 Guest devices get their own `|learner` session key, and their progress, threads
 and reset live under `<config>/guests/<learner>/<course>/lessons/<lid>`; owner
-keys stay byte-identical. Real provider sessions, resume and `thread.followup`
-remain unported.
+keys stay byte-identical. A whole-line `NEED: <words>` reply gets one bounded
+retry with Go's no-course-page prompt; `MISCONCEPTION <concept>: <text>` lines are
+stripped from the answer and appended to the exam bank, publishing an extra
+`changed(what: "exam")`. Real provider sessions, resume, course-page search and
+`thread.followup` remain unported.
 
 ## Exam
 

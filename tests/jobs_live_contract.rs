@@ -26,6 +26,7 @@ use app::AppState;
 use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
 use std::{
+    collections::VecDeque,
     ffi::OsString,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
@@ -154,15 +155,19 @@ fn reply(text: &str) -> ProviderReply {
 #[derive(Default)]
 struct ScriptedProviderCli {
     calls: Mutex<Vec<ProviderRequest>>,
-    reply: Mutex<Option<Result<ProviderReply, String>>>,
+    replies: Mutex<VecDeque<Result<ProviderReply, String>>>,
 }
 
 impl ScriptedProviderCli {
-    fn with_reply(result: Result<ProviderReply, String>) -> Arc<Self> {
+    fn with_replies(replies: Vec<Result<ProviderReply, String>>) -> Arc<Self> {
         Arc::new(Self {
             calls: Mutex::new(Vec::new()),
-            reply: Mutex::new(Some(result)),
+            replies: Mutex::new(replies.into()),
         })
+    }
+
+    fn with_reply(result: Result<ProviderReply, String>) -> Arc<Self> {
+        Self::with_replies(vec![result])
     }
 
     fn calls(&self) -> Vec<ProviderRequest> {
@@ -173,10 +178,10 @@ impl ScriptedProviderCli {
 impl ProviderCli for ScriptedProviderCli {
     fn run(&self, request: ProviderRequest) -> Result<ProviderReply, String> {
         self.calls.lock().unwrap().push(request);
-        self.reply
+        self.replies
             .lock()
             .unwrap()
-            .take()
+            .pop_front()
             .unwrap_or_else(|| Ok(ProviderReply::default()))
     }
 }
@@ -723,5 +728,240 @@ async fn thread_answer_provider_error_marks_thread_error_and_keeps_one_changed_f
     assert_eq!(
         changed,
         vec![&json!({"type":"changed","course":"C","what":"threads","id":"0001-a"})]
+    );
+}
+
+#[tokio::test]
+async fn need_asks_once_with_no_pages_prompt_and_merges_usage_and_logs() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(cfg.path());
+    let (dir, _) = build_library();
+    seed_thread(dir.path());
+    let hub = Arc::new(EventHub::default());
+    let mut rx = hub.subscribe();
+    let store = JobStore::default();
+    let mut second = reply("Here is the answer.");
+    second.logs = vec![ProviderLog {
+        kind: "info".into(),
+        text: "second call".into(),
+    }];
+    let provider = ScriptedProviderCli::with_replies(vec![
+        Ok(reply("NEED: two phase commit pages")),
+        Ok(second),
+    ]);
+    let state = app_state(dir.path());
+    let router = api::app_with_job_parts(
+        state.clone(),
+        web_dir(),
+        hub.clone(),
+        store.clone(),
+        Arc::new(runtime(state, &store, &hub, provider.clone())),
+    );
+
+    let (status, body, _) = request(&router, "POST", "/api/jobs", JSON, THREAD_JOB).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let job = value(&body);
+    assert_eq!(job["status"], "done");
+    assert_eq!(job["result"]["summary"], "Here is the answer.");
+    let id = job["id"].as_str().unwrap();
+
+    let calls = provider.calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].prompt, prompt_for("thread.answer").unwrap());
+    assert_eq!(
+        calls[1].prompt,
+        format!(
+            "No course page matches {:?}. Answer the learner now from what you have, and say what the course does not cover. NEED is no longer available.",
+            "two phase commit pages"
+        )
+    );
+    let stored = store.get(id).unwrap();
+    let usage = stored.usage.unwrap();
+    assert_eq!(usage.input_tokens, 24);
+    assert_eq!(usage.output_tokens, 14);
+    let log = stored.log.unwrap();
+    let texts: Vec<&str> = log.iter().map(|entry| entry.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "The tutor asked for course pages about: two phase commit pages",
+            "second call"
+        ]
+    );
+    let threads =
+        value(&std::fs::read(dir.path().join("C/study/lessons/0001-a/threads.json")).unwrap());
+    assert_eq!(threads["threads"][0]["status"], "answered");
+    assert_eq!(
+        threads["threads"][0]["messages"][1]["text"],
+        "Here is the answer."
+    );
+    let emitted = events(&mut rx);
+    let changed: Vec<&Value> = emitted.iter().filter(|e| e["type"] == "changed").collect();
+    assert_eq!(
+        changed,
+        vec![&json!({"type":"changed","course":"C","what":"threads","id":"0001-a"})]
+    );
+}
+
+#[tokio::test]
+async fn second_need_fails_the_job_and_marks_the_thread() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(cfg.path());
+    let (dir, _) = build_library();
+    seed_thread(dir.path());
+    let hub = Arc::new(EventHub::default());
+    let mut rx = hub.subscribe();
+    let store = JobStore::default();
+    let provider = ScriptedProviderCli::with_replies(vec![
+        Ok(reply("NEED: two phase commit pages")),
+        Ok(reply("NEED: still missing pages")),
+    ]);
+    let state = app_state(dir.path());
+    let router = api::app_with_job_parts(
+        state.clone(),
+        web_dir(),
+        hub.clone(),
+        store.clone(),
+        Arc::new(runtime(state, &store, &hub, provider.clone())),
+    );
+
+    let (status, body, _) = request(&router, "POST", "/api/jobs", JSON, THREAD_JOB).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let job = value(&body);
+    let error = "the tutor asked for more pages twice instead of answering";
+    assert_eq!(job["status"], "failed");
+    assert_eq!(job["error"], error);
+    let id = job["id"].as_str().unwrap();
+    let stored = store.get(id).unwrap();
+    assert_eq!(stored.usage.unwrap().input_tokens, 24);
+
+    let threads =
+        value(&std::fs::read(dir.path().join("C/study/lessons/0001-a/threads.json")).unwrap());
+    assert_eq!(threads["threads"][0]["status"], "error");
+    assert_eq!(threads["threads"][0]["error"], error);
+    assert_eq!(
+        threads["threads"][0]["messages"].as_array().unwrap().len(),
+        1
+    );
+    let emitted = events(&mut rx);
+    let errors: Vec<&str> = emitted
+        .iter()
+        .filter(|e| e["type"] == "job.log" && e["entry"]["kind"] == "error")
+        .map(|e| e["entry"]["text"].as_str().unwrap_or(""))
+        .collect();
+    assert_eq!(errors, [error]);
+    let changed: Vec<&Value> = emitted.iter().filter(|e| e["type"] == "changed").collect();
+    assert_eq!(
+        changed,
+        vec![&json!({"type":"changed","course":"C","what":"threads","id":"0001-a"})]
+    );
+    assert_eq!(provider.calls().len(), 2);
+}
+
+#[tokio::test]
+async fn thread_answer_strips_misconceptions_and_records_them_in_the_bank() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(cfg.path());
+    let (dir, _) = build_library();
+    seed_thread(dir.path());
+    let hub = Arc::new(EventHub::default());
+    let mut rx = hub.subscribe();
+    let store = JobStore::default();
+    let provider = ScriptedProviderCli::with_reply(Ok(reply(concat!(
+        "2PC blocks when the coordinator fails.\n",
+        "MISCONCEPTION c1: Thinks participants can abort alone after voting yes.\n"
+    ))));
+    let state = app_state(dir.path());
+    let router = api::app_with_job_parts(
+        state.clone(),
+        web_dir(),
+        hub.clone(),
+        store.clone(),
+        Arc::new(runtime(state, &store, &hub, provider)),
+    );
+
+    let (status, body, _) = request(&router, "POST", "/api/jobs", JSON, THREAD_JOB).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let job = value(&body);
+    assert_eq!(job["status"], "done");
+    assert_eq!(
+        job["result"]["summary"],
+        "2PC blocks when the coordinator fails."
+    );
+    let id = job["id"].as_str().unwrap();
+    let stored = store.get(id).unwrap();
+    let log = stored.log.unwrap();
+    assert!(
+        log.iter()
+            .any(|entry| entry.text == "Recorded 1 misconception(s) in the exam bank")
+    );
+
+    let threads =
+        value(&std::fs::read(dir.path().join("C/study/lessons/0001-a/threads.json")).unwrap());
+    assert_eq!(threads["threads"][0]["status"], "answered");
+    assert_eq!(
+        threads["threads"][0]["messages"][1]["text"],
+        "2PC blocks when the coordinator fails."
+    );
+
+    let bank = value(&std::fs::read(dir.path().join("C/study/exam/bank.json")).unwrap());
+    let c1 = &bank["concepts"][0];
+    assert_eq!(
+        c1["misconceptions"],
+        json!(["Thinks participants can abort alone after voting yes."])
+    );
+    assert!(!c1["created"].as_str().unwrap().is_empty());
+    assert!(!c1["updated"].as_str().unwrap().is_empty());
+    assert!(!bank["created"].as_str().unwrap().is_empty());
+    assert!(!bank["updated"].as_str().unwrap().is_empty());
+
+    let emitted = events(&mut rx);
+    let changed: Vec<&Value> = emitted.iter().filter(|e| e["type"] == "changed").collect();
+    assert_eq!(
+        changed,
+        vec![
+            &json!({"type":"changed","course":"C","what":"threads","id":"0001-a"}),
+            &json!({"type":"changed","course":"C","what":"exam"}),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn marker_only_thread_answer_sets_the_empty_answer_error() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(cfg.path());
+    let (dir, _) = build_library();
+    seed_thread(dir.path());
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let provider = ScriptedProviderCli::with_reply(Ok(reply("MISCONCEPTION c1: only a marker.\n")));
+    let state = app_state(dir.path());
+    let router = api::app_with_job_parts(
+        state.clone(),
+        web_dir(),
+        hub.clone(),
+        store.clone(),
+        Arc::new(runtime(state, &store, &hub, provider)),
+    );
+
+    let (status, body, _) = request(&router, "POST", "/api/jobs", JSON, THREAD_JOB).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let job = value(&body);
+    assert_eq!(job["status"], "done");
+    assert_eq!(job["result"]["summary"], "");
+    let threads =
+        value(&std::fs::read(dir.path().join("C/study/lessons/0001-a/threads.json")).unwrap());
+    assert_eq!(threads["threads"][0]["status"], "error");
+    assert_eq!(
+        threads["threads"][0]["error"],
+        "the tutor returned an empty answer"
+    );
+    assert_eq!(
+        threads["threads"][0]["messages"].as_array().unwrap().len(),
+        1
     );
 }
