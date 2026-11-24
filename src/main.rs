@@ -68,6 +68,19 @@ enum Commands {
     Validate {
         course: PathBuf,
     },
+    Search {
+        course: PathBuf,
+        query: String,
+        #[arg(long, default_value = "5")]
+        k: std::num::NonZeroUsize,
+        #[arg(long)]
+        lessons: bool,
+    },
+    Pages {
+        course: PathBuf,
+        file: String,
+        range: String,
+    },
     Doctor,
 }
 
@@ -104,6 +117,65 @@ fn validate_command(input: &Path) -> i32 {
     } else {
         1
     }
+}
+
+/// `carrel-rs search`: resolve and guard the course, then print Go's hit lines.
+fn search_command(course: &Path, query: &str, k: usize, lessons: bool) -> i32 {
+    let dir = match library::search::course_dir(course) {
+        Ok(dir) => dir,
+        Err(message) => {
+            println!("{message}");
+            return 1;
+        }
+    };
+    if let Some(message) = library::search::restricted_error(&dir) {
+        println!("{message}");
+        return 1;
+    }
+    let mut kinds = vec![library::search::KIND_PAGE];
+    if lessons {
+        kinds.push(library::search::KIND_LESSON);
+    }
+    let hits = library::search::search(
+        &dir,
+        query,
+        &library::search::Options {
+            k,
+            kinds,
+            files: Vec::new(),
+        },
+    );
+    print!("{}", library::search::render_hits(&hits));
+    0
+}
+
+/// `carrel-rs pages`: existing digest text plus one newline, or a status line.
+fn pages_command(course: &Path, file: &str, range: &str) -> i32 {
+    let dir = match library::search::course_dir(course) {
+        Ok(dir) => dir,
+        Err(message) => {
+            println!("{message}");
+            return 1;
+        }
+    };
+    if let Some(message) = library::search::restricted_error(&dir) {
+        println!("{message}");
+        return 1;
+    }
+    let (from, to) = match digest::parse_page_range(range) {
+        Ok(range) => range,
+        Err(error) => {
+            println!("{error}");
+            return 2;
+        }
+    };
+    let text = digest::pages(&dir.join("study"), file, from, to);
+    if text.is_empty() {
+        println!("{}", library::search::no_digest_message(file, from, to));
+        return 1;
+    }
+    println!("{text}");
+    0
 }
 
 fn web_dir(explicit: Option<PathBuf>) -> PathBuf {
@@ -254,6 +326,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = std::io::stdout().flush();
             std::process::exit(flag);
         }
+        Commands::Search {
+            course,
+            query,
+            k,
+            lessons,
+        } => {
+            use std::io::Write;
+            let flag = search_command(&course, &query, k.get(), lessons);
+            let _ = std::io::stdout().flush();
+            std::process::exit(flag);
+        }
+        Commands::Pages {
+            course,
+            file,
+            range,
+        } => {
+            use std::io::Write;
+            let flag = pages_command(&course, &file, &range);
+            let _ = std::io::stdout().flush();
+            std::process::exit(flag);
+        }
         Commands::Doctor => {
             use std::io::Write;
             let flag = doctor::command();
@@ -364,6 +457,46 @@ mod tests {
         }
         let cli = Cli::try_parse_from(["carrel-rs", "doctor"]).unwrap();
         assert!(matches!(cli.command, Commands::Doctor));
+
+        let cli = Cli::try_parse_from([
+            "carrel-rs",
+            "search",
+            "C",
+            "two phase commit",
+            "--k",
+            "3",
+            "--lessons",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Search {
+                course,
+                query,
+                k,
+                lessons,
+            } => {
+                assert_eq!(course, PathBuf::from("C"));
+                assert_eq!(query, "two phase commit");
+                assert_eq!(k.get(), 3);
+                assert!(lessons);
+            }
+            _ => panic!("expected search"),
+        }
+        let cli = Cli::try_parse_from(["carrel-rs", "pages", "C", "Cours1.pdf", "9-12"]).unwrap();
+        match cli.command {
+            Commands::Pages {
+                course,
+                file,
+                range,
+            } => {
+                assert_eq!(course, PathBuf::from("C"));
+                assert_eq!(file, "Cours1.pdf");
+                assert_eq!(range, "9-12");
+            }
+            _ => panic!("expected pages"),
+        }
+        let cli = Cli::try_parse_from(["carrel-rs", "search", "C", "q", "--k", "0"]);
+        assert!(cli.is_err());
 
         let cli = Cli::try_parse_from([
             "carrel-rs",

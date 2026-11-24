@@ -226,8 +226,9 @@ From the current Tokio docs:
   (including `code_trace` and `parsons`) grade offline with Go's rules; rubric
   points stay provider-only and `/grade` returns 400 with a retry job when they
   are pending. Icon generation and text polish enqueue jobs rather than
-  returning synchronous AI results, and digest generation does not reuse Go's
-  active per-file job.
+  returning synchronous AI results. `POST /courses/:id/digests` reuses an
+  active (`queued`/`running`) per-file `materials.digest` job instead of
+  enqueueing a duplicate; failed jobs are retried as Go does.
 - Validation (`src/library/validate.rs`) mirrors Go's course, syllabus,
   glossary, reference-sheet and lesson rules (RFC 3339 timestamps, `source:`
   link jail and existence, diagram source lookup and unrendered `.svg`
@@ -245,8 +246,8 @@ From the current Tokio docs:
   `DELETE .../tutor` removes one session and emits `changed(what: "threads")`.
   Offline tutor replies also get one bounded retry for a whole-line `NEED:`,
   using page-only BM25 over `study/digest/**.md` with Go's cited blocks and
-  14 KB budget (lesson hits, glossary expansion and the search CLI stay
-  unported), and strip `MISCONCEPTION <concept>: <text>` lines into the exam
+  14 KB budget (lessons and glossary expansion are excluded from that retry
+  so it stays byte-identical), and strip `MISCONCEPTION <concept>: <text>` lines into the exam
   bank (with an extra `changed(what: "exam")`); guest devices get `|learner`
   session keys and personal progress/thread paths, while real provider
   creation/resume remains unported.
@@ -272,6 +273,11 @@ From the current Tokio docs:
   "unported in Rust port" error and create no files; PNG rasterisation, D2,
   PlantUML, PNG crop creation and atlas bundles are unported. Digest writes go
   only through the app, never this crate.
+- CLI retrieval: `carrel-rs search` and `carrel-rs pages` (`src/main.rs` plus
+   the self-contained `src/search.rs`) print Go's hit/range line shapes and
+   refuse restricted courses before reading study files. `search` adds lesson
+   sections and glossary expansion; the NEED retry still uses the page-only
+   wrapper. Clap's argument diagnostics replace Go's interleaved flag parser.
 - Static files: `ServeDir` + `ServeFile` SPA fallback (`api/static_files.rs`),
   GET/HEAD only, `/assets/` immutable, others `no-cache`. Do not embed the SPA
   until the API contract is stable.

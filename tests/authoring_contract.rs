@@ -16,6 +16,10 @@ mod model;
 
 mod support;
 
+use api::{
+    event_hub::EventHub,
+    jobs::{InProcessExecutor, JobStore},
+};
 use axum::http::StatusCode;
 use serde_json::json;
 use std::{path::PathBuf, sync::Arc};
@@ -33,6 +37,25 @@ fn router_with_events(state: app::AppState, events: Arc<api::event_hub::EventHub
         web_dir,
         events,
         Arc::new(api::remote_domain::RemoteState::default()),
+    )
+}
+
+fn router_with_store(state: app::AppState, store: JobStore) -> axum::Router {
+    let web_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("_carrel")
+        .join("web")
+        .join("dist");
+    api::app_with_job_parts(
+        state,
+        web_dir,
+        Arc::new(EventHub::default()),
+        store.clone(),
+        Arc::new(InProcessExecutor {
+            store,
+            events: Arc::new(EventHub::default()),
+        }),
     )
 }
 
@@ -322,7 +345,8 @@ async fn put_file_role_updates_materials_json_under_lock() {
 #[tokio::test]
 async fn post_digests_queues_only_pdfs_without_a_digest() {
     let (dir, root) = build_library();
-    let router = router(app_state(dir.path()));
+    let store = JobStore::default();
+    let router = router_with_store(app_state(dir.path()), store);
     let (status, body, _) = request(&router, "POST", "/api/courses/C/digests", JSON, "{}").await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let ids = value(&body)["jobs"].as_array().unwrap().clone();
@@ -336,11 +360,51 @@ async fn post_digests_queues_only_pdfs_without_a_digest() {
     assert_eq!(job["params"]["file"], "notes.pdf");
     assert_eq!(job["title"], "Preparing course file: notes.pdf");
     assert_eq!(job["status"], "queued");
+
+    // Go's ensureDigests reuses the active job for this file instead of adding one.
+    let (status, body, _) = request(&router, "POST", "/api/courses/C/digests", JSON, "{}").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(value(&body)["jobs"], serde_json::json!([id]));
+    let (status, body, _) = request(&router, "GET", "/api/jobs", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let jobs = value(&body);
+    assert_eq!(
+        jobs.as_array().unwrap().len(),
+        1,
+        "digest job duplicated: {jobs}"
+    );
+    assert_eq!(jobs[0]["id"], serde_json::json!(id));
+
     // No provider and no PDF extractor ran: no fake digest was written.
     assert!(!root.join("C").join("study").join("digest").exists());
 
     let (status, _, _) = request(&router, "POST", "/api/courses/Unknown/digests", JSON, "{}").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn post_digests_reuses_running_job_but_not_a_failed_one() {
+    let (dir, _) = build_library();
+    let store = JobStore::default();
+    let router = router_with_store(app_state(dir.path()), store.clone());
+    let (_, body, _) = request(&router, "POST", "/api/courses/C/digests", JSON, "{}").await;
+    let id = value(&body)["jobs"][0].as_str().unwrap().to_owned();
+    store
+        .update(&id, |job| job.status = "running".into())
+        .unwrap();
+
+    let (_, body, _) = request(&router, "POST", "/api/courses/C/digests", JSON, "{}").await;
+    assert_eq!(value(&body)["jobs"], serde_json::json!([id]));
+
+    // A failed job is not active, so a manual retry must enqueue a new one.
+    store
+        .update(&id, |job| job.status = "failed".into())
+        .unwrap();
+    let (_, body, _) = request(&router, "POST", "/api/courses/C/digests", JSON, "{}").await;
+    let retry = value(&body)["jobs"][0].as_str().unwrap().to_owned();
+    assert_ne!(retry, id);
+    let (_, body, _) = request(&router, "GET", "/api/jobs", &[], "").await;
+    assert_eq!(value(&body).as_array().unwrap().len(), 2);
 }
 
 #[tokio::test]

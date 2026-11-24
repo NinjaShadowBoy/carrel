@@ -15,6 +15,9 @@ standalone.
   visual/digest helpers, tool installs, provider jobs and Tailscale stubs.
 - `carrel-rs doctor` prints Go-shaped config paths and a scrubbed tail of recent
   JSONL warnings/errors; D2/PDFium checks and provider CLI probes are SKIPs.
+- `carrel-rs search <course> <query> [--k N] [--lessons]` and
+  `carrel-rs pages <course> <file.pdf> <from>[-<to>]` expose the same BM25 index
+  and digest pages as the Go CLI; restricted courses are refused.
 
 Real provider CLIs and AI execution, async job scheduling, PDF/D2/PlantUML
 rendering, persistent device state and full Tailscale integration are not
@@ -27,6 +30,8 @@ current gap list.
 ```sh
 cargo run -- serve --library <DIR> [--port 4517] [--web-dir DIR]
 cargo run -- doctor
+cargo run -- search <COURSE_DIR> <QUERY> [--k 5] [--lessons]
+cargo run -- pages <COURSE_DIR> <FILE.pdf> <FROM>[-<TO>]
 ```
 
 ## Toolchain

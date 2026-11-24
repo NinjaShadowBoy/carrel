@@ -276,6 +276,21 @@ impl JobStore {
             })
             .cloned()
     }
+
+    /// Go's `FindActive` for the per-file `materials.digest` deduplication.
+    pub(crate) fn find_active_digest(&self, course: &str, file: &str) -> Option<Job> {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|job| {
+                job.kind == "materials.digest"
+                    && job.course == course
+                    && matches!(job.status.as_str(), "queued" | "running")
+                    && job.params.get("file").and_then(Value::as_str) == Some(file)
+            })
+            .cloned()
+    }
 }
 
 /// Go's `App.checkGuestAI`: only guests with no AI tasks left are refused.

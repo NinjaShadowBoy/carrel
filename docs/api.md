@@ -323,7 +323,7 @@ interface NewCourse {
 | PUT | `/courses/:id` | `Partial<Course>` and/or `{mission: string}` | `CourseDetail` |
 | GET | `/courses/:id/materials?path=` | | `{path, entries: {name, dir: boolean, size, ext}[]}` (skips `study/`, `.git`, `node_modules`, `target`, `_build`, `deps`, `.venv`) |
 | GET | `/courses/:id/digests` | | `{path, pages, size, state, digest}[]` (state: `ready`, `stale` or `missing`; one-time PDF transcriptions; `[]` for restricted courses) |
-| POST | `/courses/:id/digests` | | `{jobs: string[]}` (queues `materials.digest` for each PDF not ready) |
+| POST | `/courses/:id/digests` | | `{jobs: string[]}` (queues `materials.digest` for each PDF not ready, or returns the id of an active per-file job) |
 | GET | `/courses/:id/files` | | `{files: {path, size, role, by, why?, rule?, first_seen, planned, digest?, pages?}[], unplanned: string[], pending, restricted, scanned}` (rescans first; roles in formats.md, materials.json) |
 | PUT | `/courses/:id/files/role` | `{path, role}` | same as GET (learner rule on a file or a `folder/`; role "" removes it) |
 | GET | `/courses/:id/file?path=` | | the file, with its content type (PDF opens in the browser viewer) |
@@ -415,9 +415,24 @@ retry: page-only BM25 over `study/digest/**.md` (course and exercise pages weigh
 1.0, notes 0.6) adds Go's cited page blocks up to 14 KB, or the no-course-page
 prompt when nothing matches. `MISCONCEPTION <concept>: <text>` lines are
 stripped from the answer and appended to the exam bank, publishing an extra
-`changed(what: "exam")`. Real provider sessions, resume, lesson hits, glossary
-expansion, the `carrel search`/`carrel pages` CLI commands and `thread.followup`
+`changed(what: "exam")`. Real provider sessions, resume and `thread.followup`
 remain unported.
+
+The same retrieval index now backs two CLI commands. The NEED retry still calls
+the page-only wrapper: no lesson docs and no glossary expansion, so its prompt
+is unchanged.
+
+| Command | Contract |
+|---|---|
+| `carrel-rs search <course> <query> [--k N] [--lessons]` | `k` defaults to 5; page hits print `{file} p. {page} ({score:.2})`, lesson hits print `lesson {id} ({lang}) {heading:?} ({score:.2})`, each followed by `  {snippet}` (whitespace collapsed, first 300 runes, `...` when cut); no hits prints `no match`, exit 0. |
+| `carrel-rs pages <course> <file.pdf> <from>[-<to>]` | `study/digest/<file>.md` sections for the inclusive range, plus one newline, exit 0; a bad range prints `bad page range ...`, exit 2; missing digest or pages prints `no digest pages for ...`, exit 1. |
+
+Both accept a course folder or its `study/` folder. A course marked
+`restricted` in `study/course.json` or in the parent library's
+`carrel.json` `restricted_folders` (case-insensitive) is refused before any
+digest, lesson or glossary file is read: `{base} is a restricted course: search
+and pages do not read it`, exit 1. Clap replaces Go's interleaved flag parser
+and usage/error text for bad arguments; that exact text is a gap.
 
 ## Exam
 

@@ -301,12 +301,13 @@ prompt, which says the task has no tools.
 
 `internal/search` is a local BM25 index over one course's study material,
 built in memory and never written to disk (the B3 retrieval index in
-`docs/cost-and-context.md`). The Rust port now calls the page half of it from
-the `thread.answer` NEED retry: each call rebuilds a fresh index over digest
+`docs/cost-and-context.md`). The Rust port calls the page-only half from the
+`thread.answer` NEED retry: each call rebuilds a fresh index over digest
 sections, takes the best eight pages and adds Go's cited blocks up to 14 KB.
-Go also indexes lessons, expands glossary terms across languages and offers
-two CLI commands, so an agent can fetch the right pages instead of Grep and
-Read the folder:
+It also indexes lessons, expands glossary terms across languages and offers
+two CLI commands (`carrel-rs search` and `carrel-rs pages`), so an agent can
+fetch the right pages instead of Grep and Read the folder. The NEED retry keeps
+calling the page-only, glossary-free wrapper, so its prompt is unchanged:
 
 ```
 carrel search "<course>" "<query>" [--k N] [--lessons]
@@ -330,9 +331,12 @@ the digest sections of a page range as written.
   same term in the other language joins the query at weight 0.5. The
   parenthetical acronym is left out of the match, so
   "validation à deux phases (2PC)" matches the query "validation à deux phases".
-- Freshness: the index is rebuilt on the next search when a source file, or
-  `glossary.json` or `materials.json`, changes size or mtime.
-- Restricted courses are refused by both commands.
+- Freshness: the Go index caches by source size and mtime; the Rust port
+  rebuilds on every call (no on-disk cache).
+- Restricted courses are refused by both commands before any study file is read.
+- Gap: clap's argument diagnostics replace Go's interleaved flag parser and
+  usage text; `Options.files` matches page paths as written, without Go's
+  `relFile` absolute/leading-folder normalisation.
 
 ## Exam engine
 

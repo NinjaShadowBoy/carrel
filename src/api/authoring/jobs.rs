@@ -5,7 +5,7 @@ use super::store;
 use crate::{
     api::{
         ApiError,
-        jobs::{self as job_api, Job},
+        jobs::{self as job_api, Job, JobStore},
     },
     app::AppState,
     fsutil::{self, FsError},
@@ -184,6 +184,7 @@ pub struct JobIds {
 pub async fn post_digests(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Extension(store): Extension<JobStore>,
     Extension(executor): Extension<Arc<dyn job_api::JobExecutor>>,
 ) -> Result<Json<JobIds>, ApiError> {
     let Some(course) = state.library().course(&id)? else {
@@ -198,6 +199,10 @@ pub async fn post_digests(
     let mut jobs = Vec::new();
     for (file, size) in digestable(&dir)? {
         if ready(&dir, &file, size)? {
+            continue;
+        }
+        if let Some(active) = store.find_active_digest(&id, &file) {
+            jobs.push(active.id);
             continue;
         }
         let mut params = Map::new();

@@ -1,5 +1,6 @@
-//! Page-only BM25 retrieval over a course's digests, mirroring Go's
-//! `internal/search`. Used by the NEED retry of `thread.answer`.
+//! BM25 retrieval over a course's digests and lessons, mirroring Go's
+//! `internal/search`. `pages` is the page-only wrapper used by the NEED retry
+//! of `thread.answer`; `search` backs `carrel-rs search`.
 //!
 //! This module is nested in `library.rs` so test crates that include that file
 //! get it too: it depends only on `std`, `serde_json` and `fsutil`. The index is
@@ -12,20 +13,39 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const K: usize = 8;
+pub const KIND_PAGE: &str = "page";
+pub const KIND_LESSON: &str = "lesson";
+
+const NEED_K: usize = 8;
+const DEFAULT_K: usize = 10;
 const K1: f64 = 1.2;
 const B: f64 = 0.75;
+const LESSON_WEIGHT: f64 = 0.8;
+const GLOSSARY_WEIGHT: f64 = 0.5;
 const NEED_BUDGET: usize = 14_000;
 
-/// One ranked digest page. `text` is the section body, without its `## p. N`.
+/// One ranked document. Page hits set `file`/`page`; lesson hits set
+/// `lesson`/`lang`. Both set `heading`, `text` and `score`.
 #[derive(Clone, Debug)]
 pub struct Hit {
+    pub kind: &'static str,
     pub file: String,
     pub page: usize,
-    #[allow(dead_code)] // part of Go's Hit shape; need_prompt uses file/page/text only
+    pub lesson: String,
+    pub lang: String,
     pub heading: String,
     pub text: String,
     pub score: f64,
+}
+
+/// Narrowing for [`search`]. Zero `k` uses Go's default of ten; empty `kinds`
+/// searches pages and lessons; non-empty `files` limits results to those PDF
+/// pages.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    pub k: usize,
+    pub kinds: Vec<&'static str>,
+    pub files: Vec<String>,
 }
 
 struct Doc {
@@ -40,14 +60,41 @@ struct Section {
     body: String,
 }
 
+struct GlossTerm {
+    main: Vec<(String, Vec<String>)>,
+    full: Vec<(String, Vec<String>)>,
+}
+
 /// Best page hits for `query`, ranked with the same BM25 parameters as Go.
+/// Lessons and glossary expansion are deliberately absent: the NEED retry
+/// stays byte-identical to the page-only port.
 pub fn pages(course_dir: &Path, query: &str) -> Vec<Hit> {
+    let opt = Options {
+        k: NEED_K,
+        kinds: vec![KIND_PAGE],
+        files: Vec::new(),
+    };
+    search_with(course_dir, query, &opt, false)
+}
+
+/// Best hits of the requested kinds for `query`, best first. Never fails.
+pub fn search(course_dir: &Path, query: &str, opt: &Options) -> Vec<Hit> {
+    search_with(course_dir, query, opt, true)
+}
+
+fn search_with(course_dir: &Path, query: &str, opt: &Options, glossary: bool) -> Vec<Hit> {
     let query_tokens = tokens(query);
     if query_tokens.is_empty() {
         return Vec::new();
     }
-    let docs = collect_docs(course_dir);
-    rank(&docs, &query_tokens)
+    let lessons = opt.kinds.is_empty() || opt.kinds.iter().any(|kind| *kind == KIND_LESSON);
+    let docs = collect_docs(course_dir, lessons);
+    let terms = if glossary {
+        load_glossary(course_dir)
+    } else {
+        Vec::new()
+    };
+    rank(&docs, &query_tokens, &terms, opt)
 }
 
 /// Go's `needPrompt`: page blocks first, the no-pages fallback otherwise.
@@ -84,9 +131,96 @@ pub fn no_pages_prompt(topic: &str) -> String {
     )
 }
 
+// ------------------------------------------------------------ CLI shape
+
+/// Go's `courseDirArg`: a course folder or its `study/` folder.
+pub fn course_dir(input: &Path) -> Result<PathBuf, String> {
+    let mut abs = std::path::absolute(input).map_err(|error| error.to_string())?;
+    if abs.file_name().is_some_and(|name| name == "study") && abs.join("course.json").is_file() {
+        abs.pop();
+    }
+    if !abs.join("study").join("course.json").is_file() {
+        return Err(format!(
+            "{} is not a course folder (no study/course.json)",
+            abs.display()
+        ));
+    }
+    Ok(abs)
+}
+
+/// Go's `searchableCourse` refusal, checked before any study file is read.
+pub fn restricted_error(course_dir: &Path) -> Option<String> {
+    let base = course_dir.file_name()?.to_string_lossy().into_owned();
+    let mut restricted = json_bool(&course_dir.join("study").join("course.json"), "restricted");
+    if let Some(parent) = course_dir.parent()
+        && let Some(value) = json_value(&parent.join("carrel.json"))
+        && let Some(names) = value.get("restricted_folders").and_then(Value::as_array)
+    {
+        restricted |= names
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|name| name.eq_ignore_ascii_case(&base));
+    }
+    restricted.then(|| format!("{base} is a restricted course: search and pages do not read it"))
+}
+
+/// First line of one CLI hit, Go's `%q` heading rendered with Rust's Debug.
+pub fn hit_line(hit: &Hit) -> String {
+    if hit.kind == KIND_LESSON {
+        format!(
+            "lesson {} ({}) {:?} ({:.2})",
+            hit.lesson, hit.lang, hit.heading, hit.score
+        )
+    } else {
+        format!("{} p. {} ({:.2})", hit.file, hit.page, hit.score)
+    }
+}
+
+/// Go's `snippet`: whitespace squeezed, first `n` runes, `...` when cut.
+pub fn snippet(text: &str, n: usize) -> String {
+    let squeezed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let runes: Vec<char> = squeezed.chars().collect();
+    if runes.len() <= n {
+        return squeezed;
+    }
+    format!("{}...", runes[..n].iter().collect::<String>())
+}
+
+/// Complete stdout of `carrel-rs search` for the given hits.
+pub fn render_hits(hits: &[Hit]) -> String {
+    if hits.is_empty() {
+        return "no match\n".to_owned();
+    }
+    let mut out = String::new();
+    for hit in hits {
+        out.push_str(&hit_line(hit));
+        out.push('\n');
+        out.push_str("  ");
+        out.push_str(&snippet(&hit.text, 300));
+        out.push('\n');
+    }
+    out
+}
+
+/// Stdout of `carrel-rs pages` when the digest or page range has no text.
+pub fn no_digest_message(file: &str, from: i32, to: i32) -> String {
+    format!("no digest pages for {file} p. {from}-{to} (check the file name and the page range)")
+}
+
+fn json_value(path: &Path) -> Option<Value> {
+    let bytes = fs::read(path).ok()?;
+    serde_json::from_slice(&bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes)).ok()
+}
+
+fn json_bool(path: &Path, key: &str) -> bool {
+    json_value(path)
+        .and_then(|value| value.get(key)?.as_bool())
+        .unwrap_or(false)
+}
+
 // ------------------------------------------------------------ sources
 
-fn collect_docs(course_dir: &Path) -> Vec<Doc> {
+fn collect_docs(course_dir: &Path, lessons: bool) -> Vec<Doc> {
     let digest_dir = course_dir.join("study").join("digest");
     let mut files = Vec::new();
     walk(&digest_dir, &digest_dir, "", &mut files);
@@ -104,7 +238,8 @@ fn collect_docs(course_dir: &Path) -> Vec<Doc> {
         let Ok(md) = fs::read_to_string(&abs) else {
             continue;
         };
-        for section in split_sections(&md) {
+        let (_, sections) = split_sections(&md);
+        for section in sections {
             let Some(page) = page_number(&section.heading) else {
                 continue;
             };
@@ -115,8 +250,11 @@ fn collect_docs(course_dir: &Path) -> Vec<Doc> {
             let (tf, length) = term_freq(&indexed);
             docs.push(Doc {
                 hit: Hit {
+                    kind: KIND_PAGE,
                     file: pdf.to_owned(),
                     page,
+                    lesson: String::new(),
+                    lang: String::new(),
                     heading,
                     text: section.body,
                     score: 0.0,
@@ -127,7 +265,114 @@ fn collect_docs(course_dir: &Path) -> Vec<Doc> {
             });
         }
     }
+    if lessons {
+        docs.extend(collect_lesson_docs(course_dir));
+    }
     docs
+}
+
+/// Direct subfolders of `study/lessons/<id>/`, only `lesson.<lang>.md` files.
+fn collect_lesson_docs(course_dir: &Path) -> Vec<Doc> {
+    let lessons_dir = course_dir.join("study").join("lessons");
+    let Ok(dirs) = fs::read_dir(&lessons_dir) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = dirs
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .collect();
+    dirs.sort();
+
+    let mut docs = Vec::new();
+    for dir in dirs {
+        let Some(lesson) = dir.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !fsutil::valid_name(lesson) {
+            continue;
+        }
+        let Ok(files) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut entries: Vec<(String, String, PathBuf)> = Vec::new();
+        for entry in files.flatten() {
+            if entry.file_type().is_ok_and(|kind| !kind.is_file()) {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(lang) = lang_of(&name) else {
+                continue;
+            };
+            entries.push((lang, name, entry.path()));
+        }
+        entries.sort_by(|left, right| left.1.cmp(&right.1));
+        for (lang, _, path) in entries {
+            let Ok(md) = fs::read_to_string(path) else {
+                continue;
+            };
+            let (pre, sections) = split_sections(&md);
+            let heading = first_title(&pre);
+            let body = drop_title(&pre);
+            let body = body.trim();
+            if !body.is_empty() {
+                push_lesson_doc(&mut docs, lesson, &lang, &heading, body, body);
+            }
+            for section in sections {
+                let indexed = format!(
+                    "{}\n{}\n{}\n{}",
+                    section.heading, section.heading, section.heading, section.body
+                );
+                push_lesson_doc(
+                    &mut docs,
+                    lesson,
+                    &lang,
+                    &section.heading,
+                    &section.body,
+                    &indexed,
+                );
+            }
+        }
+    }
+    docs
+}
+
+fn push_lesson_doc(
+    docs: &mut Vec<Doc>,
+    lesson: &str,
+    lang: &str,
+    heading: &str,
+    text: &str,
+    indexed: &str,
+) {
+    let (tf, length) = term_freq(indexed);
+    if length == 0 {
+        return;
+    }
+    docs.push(Doc {
+        hit: Hit {
+            kind: KIND_LESSON,
+            file: String::new(),
+            page: 0,
+            lesson: lesson.to_owned(),
+            lang: lang.to_owned(),
+            heading: heading.to_owned(),
+            text: text.to_owned(),
+            score: 0.0,
+        },
+        weight: LESSON_WEIGHT,
+        tf,
+        length,
+    });
+}
+
+fn lang_of(name: &str) -> Option<String> {
+    let lang = name.strip_prefix("lesson.")?.strip_suffix(".md")?;
+    if lang.is_empty() || lang.contains('.') {
+        None
+    } else {
+        Some(lang.to_owned())
+    }
 }
 
 fn walk(root: &Path, dir: &Path, prefix: &str, out: &mut Vec<(PathBuf, String)>) {
@@ -412,18 +657,124 @@ fn has_word(text: &str, word: &str) -> bool {
     false
 }
 
+// ------------------------------------------------------------ glossary
+
+/// `study/glossary.json`: only terms with tokens in at least two languages.
+/// `main` drops parenthetical acronyms so the term matches without them;
+/// `full` keeps them so the other language's acronym can be added.
+fn load_glossary(course_dir: &Path) -> Vec<GlossTerm> {
+    let Some(doc) = json_value(&course_dir.join("study").join("glossary.json")) else {
+        return Vec::new();
+    };
+    let Some(terms) = doc.get("terms").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for term in terms {
+        let Some(by_lang) = term.get("term").and_then(Value::as_object) else {
+            continue;
+        };
+        let mut gloss = GlossTerm {
+            main: Vec::new(),
+            full: Vec::new(),
+        };
+        for (lang, value) in by_lang {
+            let Some(text) = value.as_str() else {
+                continue;
+            };
+            let full = tokens(text);
+            let main = tokens(&strip_parenthetical(text));
+            if !full.is_empty() {
+                gloss.full.push((lang.clone(), full));
+            }
+            if !main.is_empty() {
+                gloss.main.push((lang.clone(), main));
+            }
+        }
+        if gloss.main.len() >= 2 {
+            out.push(gloss);
+        }
+    }
+    out
+}
+
+/// Go's `\([^)]*\)` removal, without a regex dependency.
+fn strip_parenthetical(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '('
+            && let Some(end) = chars[i + 1..].iter().position(|c| *c == ')')
+        {
+            i += end + 2;
+            out.push(' ');
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Query terms weigh 1; a term found in one language adds the full term in
+/// every other language at 0.5, never lowering a token already present.
+fn expand(terms: &[GlossTerm], query_tokens: &[String]) -> Vec<(String, f64)> {
+    let mut weights: Vec<(String, f64)> = Vec::new();
+    for token in query_tokens {
+        if let Some(entry) = weights.iter_mut().find(|(term, _)| term == token) {
+            entry.1 = 1.0;
+        } else {
+            weights.push((token.clone(), 1.0));
+        }
+    }
+    for gloss in terms {
+        for (lang, toks) in &gloss.main {
+            if !contains_seq(query_tokens, toks) {
+                continue;
+            }
+            for (other, others) in &gloss.full {
+                if other == lang {
+                    continue;
+                }
+                for token in others {
+                    match weights.iter_mut().find(|(term, _)| term == token) {
+                        Some((_, weight)) if *weight < GLOSSARY_WEIGHT => {
+                            *weight = GLOSSARY_WEIGHT;
+                        }
+                        None => weights.push((token.clone(), GLOSSARY_WEIGHT)),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    weights
+}
+
+fn contains_seq(xs: &[String], seq: &[String]) -> bool {
+    seq.len() <= xs.len()
+        && (0..=xs.len() - seq.len()).any(|start| xs[start..start + seq.len()] == *seq)
+}
+
 // ------------------------------------------------------------ BM25
 
-fn rank(docs: &[Doc], query_tokens: &[String]) -> Vec<Hit> {
+fn rank(docs: &[Doc], query_tokens: &[String], gloss: &[GlossTerm], opt: &Options) -> Vec<Hit> {
     if docs.is_empty() {
         return Vec::new();
     }
-    let mut query_weights: Vec<(String, f64)> = Vec::new();
-    for token in query_tokens {
-        if !query_weights.iter().any(|(term, _)| term == token) {
-            query_weights.push((token.clone(), 1.0));
+    let query_weights = expand(gloss, query_tokens);
+    let keep = |doc: &Doc| {
+        if !opt.kinds.is_empty() && !opt.kinds.contains(&doc.hit.kind) {
+            return false;
         }
-    }
+        if !opt.files.is_empty()
+            && (doc.hit.kind != KIND_PAGE || !opt.files.iter().any(|file| file == &doc.hit.file))
+        {
+            return false;
+        }
+        true
+    };
 
     let mut postings: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
     let mut total = 0;
@@ -444,6 +795,9 @@ fn rank(docs: &[Doc], query_tokens: &[String]) -> Vec<Hit> {
         let df = ps.len() as f64;
         let idf = (1.0 + (n - df + 0.5) / (df + 0.5)).ln();
         for (id, tf) in ps {
+            if !keep(&docs[*id]) {
+                continue;
+            }
             let norm = 1.0 - B + B * docs[*id].length as f64 / avgdl;
             scores[*id] += qw * idf * *tf as f64 * (K1 + 1.0) / (*tf as f64 + K1 * norm);
         }
@@ -459,7 +813,7 @@ fn rank(docs: &[Doc], query_tokens: &[String]) -> Vec<Hit> {
             .partial_cmp(&scores[*a])
             .unwrap_or(Ordering::Equal)
     });
-    ids.truncate(K);
+    ids.truncate(if opt.k == 0 { DEFAULT_K } else { opt.k });
     ids.into_iter()
         .map(|id| {
             let mut hit = docs[id].hit.clone();
@@ -488,9 +842,10 @@ fn page_number(heading: &str) -> Option<usize> {
         .flatten()
 }
 
-fn split_sections(md: &str) -> Vec<Section> {
+fn split_sections(md: &str) -> (String, Vec<Section>) {
     let mut sections = Vec::new();
     let mut current: Option<Section> = None;
+    let mut pre: Vec<&str> = Vec::new();
     let mut body: Vec<&str> = Vec::new();
     let mut fenced = false;
     for line in md.split('\n') {
@@ -514,13 +869,34 @@ fn split_sections(md: &str) -> Vec<Section> {
         }
         if current.is_some() {
             body.push(line);
+        } else {
+            pre.push(line);
         }
     }
     if let Some(mut section) = current {
         section.body = body.join("\n").trim().to_owned();
         sections.push(section);
     }
-    sections
+    (pre.join("\n").trim().to_owned(), sections)
+}
+
+fn first_title(text: &str) -> String {
+    text.split('\n')
+        .find_map(|line| line.strip_prefix("# "))
+        .unwrap_or("")
+        .trim()
+        .to_owned()
+}
+
+fn drop_title(text: &str) -> &str {
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        if line.starts_with("# ") {
+            return &text[offset + line.len()..];
+        }
+        offset += line.len();
+    }
+    text
 }
 
 fn page_title(body: &str) -> String {
@@ -815,5 +1191,153 @@ mod tests {
         let hits = pages(dir.path(), "alpha");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].page, 1);
+    }
+
+    #[test]
+    fn lesson_scan_reads_only_lesson_lang_files_in_direct_subfolders() {
+        let dir = tempfile::tempdir().unwrap();
+        let lesson = dir.path().join("study").join("lessons").join("0001-a");
+        fs::create_dir_all(lesson.join("nested")).unwrap();
+        fs::write(
+            lesson.join("lesson.en.md"),
+            "# Title\nPreamble alpha\n\n## Section beta\nBody beta\n",
+        )
+        .unwrap();
+        fs::write(lesson.join("lesson.fr.md"), "# Titre\nPreamble alpha\n").unwrap();
+        fs::write(lesson.join("lesson.en.extra.md"), "gamma\n").unwrap();
+        fs::write(lesson.join("nested").join("lesson.de.md"), "delta\n").unwrap();
+
+        let docs = collect_lesson_docs(dir.path());
+        assert_eq!(docs.len(), 3);
+        assert!(docs.iter().all(|doc| doc.hit.kind == KIND_LESSON));
+        assert_eq!(docs[0].hit.lang, "en");
+        assert_eq!(docs[0].hit.heading, "Title");
+        assert!(!docs[0].tf.contains_key("title"));
+        assert_eq!(docs[1].hit.heading, "Section beta");
+        assert_eq!(docs[1].tf.get("beta"), Some(&4));
+        assert_eq!(docs[2].hit.lang, "fr");
+        assert_eq!(docs[2].hit.heading, "Titre");
+        assert!(docs.iter().all(|doc| doc.hit.lesson == "0001-a"));
+    }
+
+    #[test]
+    fn glossary_expansion_adds_the_other_language_at_half_weight() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("study")).unwrap();
+        fs::write(
+            dir.path().join("study").join("glossary.json"),
+            r#"{"terms":[{"term":{"fr":"validation à deux phases (2PC)","en":"two-phase commit"}},{"term":"plain string"}]}"#,
+        )
+        .unwrap();
+        let gloss = load_glossary(dir.path());
+        assert_eq!(gloss.len(), 1);
+
+        let weights = expand(&gloss, &tokens("validation à deux phases"));
+        assert_eq!(
+            weights
+                .iter()
+                .find(|(term, _)| term == "commit")
+                .map(|(_, w)| *w),
+            Some(0.5)
+        );
+        assert_eq!(
+            weights
+                .iter()
+                .find(|(term, _)| term == "valid")
+                .map(|(_, w)| *w),
+            Some(1.0)
+        );
+        // The acronym was dropped from the match side, so "2pc" alone does not expand.
+        assert!(
+            !expand(&gloss, &tokens("2pc"))
+                .iter()
+                .any(|(term, _)| term == "commit")
+        );
+    }
+
+    #[test]
+    fn k_kinds_and_files_narrow_the_cli_results() {
+        let dir = course_with_digest("Cours1.pdf.md", "## p. 1\nalpha target\n");
+        let lesson = dir.path().join("study").join("lessons").join("0001-a");
+        fs::create_dir_all(&lesson).unwrap();
+        fs::write(
+            lesson.join("lesson.en.md"),
+            "## alpha section\nalpha alpha\n",
+        )
+        .unwrap();
+
+        let all = search(dir.path(), "alpha", &Options::default());
+        assert!(all.iter().any(|hit| hit.kind == KIND_PAGE));
+        assert!(all.iter().any(|hit| hit.kind == KIND_LESSON));
+
+        let one = search(
+            dir.path(),
+            "alpha",
+            &Options {
+                k: 1,
+                kinds: vec![KIND_LESSON],
+                files: Vec::new(),
+            },
+        );
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].kind, KIND_LESSON);
+
+        let pages_only = search(
+            dir.path(),
+            "alpha",
+            &Options {
+                kinds: vec![KIND_PAGE],
+                files: vec!["Cours1.pdf".to_owned()],
+                ..Options::default()
+            },
+        );
+        assert_eq!(pages_only.len(), 1);
+        assert_eq!(pages_only[0].kind, KIND_PAGE);
+        assert!(
+            search(
+                dir.path(),
+                "alpha",
+                &Options {
+                    kinds: vec![KIND_PAGE],
+                    files: vec!["other.pdf".to_owned()],
+                    ..Options::default()
+                },
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn need_pages_stays_page_only_without_glossary_expansion() {
+        let dir = course_with_digest("Cours1.pdf.md", "## p. 1\nalpha\n\n## p. 2\nomega\n");
+        let lesson = dir.path().join("study").join("lessons").join("0001-a");
+        fs::create_dir_all(&lesson).unwrap();
+        fs::write(lesson.join("lesson.en.md"), "## alpha\nalpha alpha alpha\n").unwrap();
+        fs::write(
+            dir.path().join("study").join("glossary.json"),
+            r#"{"terms":[{"term":{"fr":"alpha","en":"omega"}}]}"#,
+        )
+        .unwrap();
+
+        let hits = pages(dir.path(), "alpha");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].kind, KIND_PAGE);
+        assert_eq!(hits[0].page, 1);
+        let plain = rank(
+            &collect_docs(dir.path(), false),
+            &tokens("alpha"),
+            &[],
+            &Options {
+                k: NEED_K,
+                kinds: vec![KIND_PAGE],
+                files: Vec::new(),
+            },
+        );
+        assert_eq!(hits[0].score, plain[0].score);
+        assert!(
+            search(dir.path(), "alpha", &Options::default())
+                .iter()
+                .any(|hit| hit.kind == KIND_LESSON)
+        );
     }
 }
