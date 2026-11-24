@@ -200,6 +200,7 @@ impl Visit for RequestIdCollector {
 struct EventCollector {
     message: Option<String>,
     sink: Option<String>,
+    path: Option<String>,
     attrs: HashMap<String, String>,
 }
 
@@ -209,6 +210,8 @@ impl EventCollector {
         match name {
             "message" => self.message = Some(value),
             "sink" => self.sink = Some(value),
+            // Paths are only safe to expose on the middleware's own HTTP events.
+            "path" => self.path = Some(value),
             // Nothing else reaches the ring or JSONL: unlisted fields may carry secrets.
             "component" | "status" | "duration_ms" | "method" | "job_id" | "job_type" | "kind"
             | "count"
@@ -263,11 +266,21 @@ where
 
     fn on_event(&self, event: &tracing::Event<'_>, ctx: Context<'_, S>) {
         let level = *event.metadata().level();
-        if level != tracing::Level::WARN && level != tracing::Level::ERROR {
+        if level != tracing::Level::WARN
+            && level != tracing::Level::ERROR
+            && level != tracing::Level::INFO
+        {
             return;
         }
         let mut collector = EventCollector::default();
         event.record(&mut collector);
+        let is_http = collector
+            .attrs
+            .get("component")
+            .is_some_and(|value| value == "http");
+        if level == tracing::Level::INFO && !is_http {
+            return;
+        }
         if matches!(collector.sink.as_deref(), Some("jsonl" | "client_error")) {
             return;
         }
@@ -284,17 +297,15 @@ where
                     .find_map(|span| span.extensions().get::<RequestId>().map(|id| id.0.clone()))
             });
         let mut attrs = collector.attrs;
+        if is_http && let Some(path) = collector.path {
+            attrs.insert("path".to_owned(), path);
+        }
         let component = attrs
             .remove("component")
             .unwrap_or_else(|| "app".to_owned());
         let entry = LogEntry {
             time: crate::api::jobs::now_iso(),
-            level: if level == tracing::Level::ERROR {
-                "error"
-            } else {
-                "warn"
-            }
-            .to_owned(),
+            level: level.as_str().to_ascii_lowercase(),
             msg,
             component: Some(component),
             request_id,

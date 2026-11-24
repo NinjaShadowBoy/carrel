@@ -250,6 +250,34 @@ fn is_loopback_host(raw: &str) -> bool {
     )
 }
 
+fn emit_http_request(
+    level: tracing::Level,
+    method: &str,
+    path: &str,
+    status: StatusCode,
+    duration_ms: u128,
+) {
+    macro_rules! emit {
+        ($level:ident) => {
+            tracing::$level!(
+                component = "http",
+                method = method,
+                path = path,
+                status = status.as_u16(),
+                duration_ms = duration_ms,
+                "http request"
+            )
+        };
+    }
+    match level {
+        tracing::Level::ERROR => emit!(error),
+        tracing::Level::WARN => emit!(warn),
+        tracing::Level::INFO => emit!(info),
+        tracing::Level::DEBUG => emit!(debug),
+        tracing::Level::TRACE => emit!(trace),
+    };
+}
+
 pub async fn api_headers(request: Request, next: Next) -> Response {
     // The LAN gate already checked the Host allowlist and Origin/Host equality.
     let lan = request.extensions().get::<ListenerMode>() == Some(&ListenerMode::Lan);
@@ -296,10 +324,17 @@ pub async fn api_headers(request: Request, next: Next) -> Response {
         .map(str::to_owned)
         .unwrap_or_else(new_request_id);
     let span = tracing::info_span!("api_request", request_id = %request_id);
+    let event_span = span.clone();
 
     // Every write needs JSON, even with an empty body; raw package uploads stay exempt.
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
+    let start = std::time::Instant::now();
+    let log_path = if path == "/" {
+        "/api".to_owned()
+    } else {
+        format!("/api{path}")
+    };
     let upload_route = matches!(
         path.as_str(),
         "/import" | "/api/import" | "/import/inspect" | "/api/import/inspect"
@@ -341,6 +376,14 @@ pub async fn api_headers(request: Request, next: Next) -> Response {
                 header::X_CONTENT_TYPE_OPTIONS,
                 HeaderValue::from_static("nosniff"),
             );
+            let _guard = event_span.enter();
+            emit_http_request(
+                tracing::Level::WARN,
+                method.as_str(),
+                &log_path,
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                start.elapsed().as_millis(),
+            );
             return response;
         }
     }
@@ -364,5 +407,22 @@ pub async fn api_headers(request: Request, next: Next) -> Response {
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
+    let status = response.status();
+    if !(method == axum::http::Method::GET && log_path == "/api/events" && status.as_u16() < 400) {
+        let duration_ms = start.elapsed().as_millis();
+        let level = if status.as_u16() >= 500 {
+            tracing::Level::ERROR
+        } else if status.is_client_error() {
+            tracing::Level::WARN
+        } else if (method != axum::http::Method::GET && method != axum::http::Method::HEAD)
+            || duration_ms > 500
+        {
+            tracing::Level::INFO
+        } else {
+            tracing::Level::DEBUG
+        };
+        let _guard = event_span.enter();
+        emit_http_request(level, method.as_str(), &log_path, status, duration_ms);
+    }
     response
 }

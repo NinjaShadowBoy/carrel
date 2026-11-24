@@ -198,6 +198,7 @@ async fn trace_layer_drops_unlisted_fields() {
     let subscriber = tracing_subscriber::registry().with(TraceRingLayer::new(ring.clone()));
     async {
         tracing::warn!(
+            component = "app",
             token = "secret",
             answer = "secret",
             path = "secret",
@@ -219,6 +220,44 @@ async fn trace_layer_drops_unlisted_fields() {
         entry.attrs
     );
     assert!(!serde_json::to_string(entry).unwrap().contains("secret"));
+}
+
+#[tokio::test]
+async fn trace_layer_captures_http_info_with_go_fields() {
+    let ring = Arc::new(DebugLogRing::default());
+    let subscriber = tracing_subscriber::registry().with(TraceRingLayer::new(ring.clone()));
+    async {
+        let span = tracing::info_span!("api_request", request_id = "req-http0001");
+        let _guard = span.enter();
+        tracing::info!(
+            component = "http",
+            method = "PUT",
+            path = "/api/app/settings",
+            status = 204,
+            duration_ms = 12,
+            "http request"
+        );
+        tracing::info!(component = "api", "ordinary info");
+    }
+    .with_subscriber(subscriber)
+    .await;
+
+    let entries = ring.recent_where(100, |_| true);
+    assert_eq!(entries.len(), 1, "entries: {entries:?}");
+    let entry = &entries[0];
+    assert_eq!(entry.level, "info");
+    assert_eq!(entry.component.as_deref(), Some("http"));
+    assert_eq!(entry.request_id.as_deref(), Some("req-http0001"));
+    assert_eq!(entry.msg, "http request");
+    let attrs = entry.attrs.as_ref().unwrap();
+    assert_eq!(attrs.get("method").map(String::as_str), Some("PUT"));
+    assert_eq!(
+        attrs.get("path").map(String::as_str),
+        Some("/api/app/settings")
+    );
+    assert_eq!(attrs.get("status").map(String::as_str), Some("204"));
+    assert_eq!(attrs.get("duration_ms").map(String::as_str), Some("12"));
+    assert_eq!(attrs.get("component"), None);
 }
 
 #[tokio::test]

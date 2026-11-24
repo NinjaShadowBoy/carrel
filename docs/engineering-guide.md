@@ -74,13 +74,17 @@ agents parse. Use `tracing` events with structured fields everywhere.
    config/log/tool/runtime dirs and the last five warn+ JSONL entries (scrubbed;
    attrs and request IDs are never printed). Its D2/PDFium self-checks, provider
    CLI probes and process-wide ring fallback are honest SKIPs, not failures.
-   In `serve`, `TraceRingLayer` captures server `tracing` WARN/ERROR events into
-   the shared process ring and the JSONL sink with Go-shaped `level`,
-   `component` and `request_id` fields (from the `api_request` span), an
-   allowlist of scalar attrs, and `sink = "jsonl"` / `sink = "client_error"`
-   markers that stop the sink from logging itself. A per-request `http request`
-   event and the Vue error bridge are **not ported yet**; JSONL is
-   shape-compatible but not byte-compatible with Go.
+   In `serve`, `TraceRingLayer` captures WARN/ERROR events and INFO
+   `http request` events into the shared process ring and the JSONL sink with
+   Go-shaped `level`, `component` and `request_id` fields (from the
+   `api_request` span), an allowlist of scalar attrs, and `sink = "jsonl"` /
+   `sink = "client_error"` markers that stop the sink from logging itself;
+   paths are collected only for `component = "http"`. A per-request
+   `http request` event is emitted by `api_headers` per `/api` call with
+   Go's level rules and `method`, `path`, `status` and `duration_ms` fields,
+   except successful SSE stream opens; DEBUG stays below the default serve
+   level. Go's optional-sidecar 404 downgrade to DEBUG is not ported, so those
+   404s log as WARN. JSONL is shape-compatible but not byte-compatible with Go.
    Finished jobs append Go-shaped events to `<configDir>/jobs/analytics.jsonl`
    (`src/analytics.rs`), feeding `/api/analytics` with filters, buckets and facets.
    `bucket=week` snaps to Monday; provider price estimation is ported; backfill of
