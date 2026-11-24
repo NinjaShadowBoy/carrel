@@ -25,18 +25,74 @@ use api::jobs::{Job, JobExecutor, JobStore, JobUsage, changed_parts};
 use app::AppState;
 use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
+};
 use support::{app_state, build_library, request};
 
 const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
-const KINDS: [&str; 5] = [
+const KINDS: [&str; 6] = [
     "exam.grade",
     "bank.build",
     "diagram.redraw",
     "text.polish",
     "icon.generate",
+    "thread.answer",
 ];
+const THREAD_JOB: &str =
+    r#"{"type":"thread.answer","course":"C","params":{"lesson":"0001-a","thread":"t-test"}}"#;
+
+// Only the tutor tests swap CARREL_CONFIG_DIR; other tests in this binary never
+// read it, and the guard serialises the writers among themselves.
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+struct ConfigEnv {
+    _guard: MutexGuard<'static, ()>,
+    previous: Option<OsString>,
+}
+
+impl ConfigEnv {
+    fn set(path: &Path) -> Self {
+        let guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let previous = std::env::var_os("CARREL_CONFIG_DIR");
+        // SAFETY: the lock above serialises every writer in this test binary.
+        unsafe { std::env::set_var("CARREL_CONFIG_DIR", path) };
+        Self {
+            _guard: guard,
+            previous,
+        }
+    }
+}
+
+impl Drop for ConfigEnv {
+    fn drop(&mut self) {
+        match &self.previous {
+            Some(value) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", value) },
+            None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
+        }
+    }
+}
+
+fn write_provider_config(dir: &Path) {
+    std::fs::write(
+        dir.join("config.json"),
+        r#"{"settings":{"provider":"codex"}}"#,
+    )
+    .unwrap();
+}
+
+fn seed_thread(dir: &Path) {
+    let path = dir.join("C/study/lessons/0001-a/threads.json");
+    std::fs::write(
+        path,
+        r#"{"threads":[{"id":"t-test","kind":"ask","lang":"en","anchor":null,"status":"pending",
+        "messages":[{"role":"learner","text":"Why?","at":"2026-11-24T10:00:00Z"}],
+        "created":"2026-11-24T10:00:00Z"}]}"#,
+    )
+    .unwrap();
+}
 
 fn value(body: &[u8]) -> Value {
     serde_json::from_slice(body).unwrap()
@@ -56,7 +112,12 @@ fn job(kind: &str) -> Job {
         id: String::new(),
         kind: kind.to_owned(),
         course: "C".to_owned(),
-        params: Map::new(),
+        params: {
+            let mut params = Map::new();
+            params.insert("lesson".into(), Value::String("0001-a".into()));
+            params.insert("thread".into(), Value::String("t-test".into()));
+            params
+        },
         title: kind.to_owned(),
         status: String::new(),
         created: String::new(),
@@ -473,5 +534,106 @@ async fn changed_paths_publish_provider_parts_and_kind_overlay() {
             &json!({"type":"changed","course":"C","what":"course"}),
             &json!({"type":"changed","course":"C","what":"lesson","id":"0001-a"}),
         ]
+    );
+}
+
+#[tokio::test]
+async fn thread_answer_persists_reply_session_and_one_changed_frame() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(cfg.path());
+    let (dir, _) = build_library();
+    seed_thread(dir.path());
+    let hub = Arc::new(EventHub::default());
+    let mut rx = hub.subscribe();
+    let store = JobStore::default();
+    let provider = ScriptedProviderCli::with_reply(Ok(reply("Use the formula above.")));
+    let state = app_state(dir.path());
+    let router = api::app_with_job_parts(
+        state.clone(),
+        web_dir(),
+        hub.clone(),
+        store.clone(),
+        Arc::new(runtime(state, &store, &hub, provider)),
+    );
+
+    let (status, body, _) = request(&router, "POST", "/api/jobs", JSON, THREAD_JOB).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let job = value(&body);
+    assert_eq!(job["status"], "done");
+    assert_eq!(job["result"]["summary"], "Use the formula above.");
+    let id = job["id"].as_str().unwrap();
+
+    let threads =
+        value(&std::fs::read(dir.path().join("C/study/lessons/0001-a/threads.json")).unwrap());
+    let thread = &threads["threads"][0];
+    assert_eq!(thread["status"], "answered");
+    assert!(thread["error"].is_null());
+    let messages = thread["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1]["role"], "tutor");
+    assert_eq!(messages[1]["text"], "Use the formula above.");
+    assert_eq!(messages[1]["job"], id);
+    assert!(!messages[1]["at"].as_str().unwrap().is_empty());
+
+    let sessions = value(&std::fs::read(cfg.path().join("tutor-sessions.json")).unwrap());
+    let key = library::tutor::key(&dir.path().canonicalize().unwrap().join("C"), "0001-a");
+    let session = &sessions[key.as_str()];
+    assert_eq!(session["provider"], "codex");
+    assert_eq!(
+        session["stamp"].as_str().unwrap(),
+        library::tutor::lesson_stamp(&dir.path().join("C/study/lessons/0001-a"))
+    );
+    assert_eq!(session["turns"], 1);
+    assert!(session["id"].as_str().unwrap().contains(id));
+    assert!(!session["started"].as_str().unwrap().is_empty());
+    assert!(!session["updated"].as_str().unwrap().is_empty());
+
+    let emitted = events(&mut rx);
+    let changed: Vec<&Value> = emitted.iter().filter(|e| e["type"] == "changed").collect();
+    assert_eq!(
+        changed,
+        vec![&json!({"type":"changed","course":"C","what":"threads","id":"0001-a"})]
+    );
+}
+
+#[tokio::test]
+async fn thread_answer_provider_error_marks_thread_error_and_keeps_one_changed_frame() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    let (dir, _) = build_library();
+    seed_thread(dir.path());
+    let hub = Arc::new(EventHub::default());
+    let mut rx = hub.subscribe();
+    let store = JobStore::default();
+    let provider = ScriptedProviderCli::with_reply(Err("provider exploded".to_owned()));
+    let state = app_state(dir.path());
+    let router = api::app_with_job_parts(
+        state.clone(),
+        web_dir(),
+        hub.clone(),
+        store.clone(),
+        Arc::new(runtime(state, &store, &hub, provider)),
+    );
+
+    let (status, body, _) = request(&router, "POST", "/api/jobs", JSON, THREAD_JOB).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let job = value(&body);
+    assert_eq!(job["status"], "failed");
+    assert_eq!(job["error"], "provider exploded");
+
+    let threads =
+        value(&std::fs::read(dir.path().join("C/study/lessons/0001-a/threads.json")).unwrap());
+    let thread = &threads["threads"][0];
+    assert_eq!(thread["status"], "error");
+    assert_eq!(thread["error"], "provider exploded");
+    assert_eq!(thread["messages"].as_array().unwrap().len(), 1);
+    assert!(!cfg.path().join("tutor-sessions.json").exists());
+
+    let emitted = events(&mut rx);
+    let changed: Vec<&Value> = emitted.iter().filter(|e| e["type"] == "changed").collect();
+    assert_eq!(
+        changed,
+        vec![&json!({"type":"changed","course":"C","what":"threads","id":"0001-a"})]
     );
 }

@@ -9,7 +9,10 @@ use crate::{
         remote_domain::valid_learner,
     },
     app::AppState,
+    config::Config,
     fsutil::{self, FsError},
+    library::tutor,
+    model::TutorSession,
 };
 use axum::{
     Json,
@@ -359,6 +362,91 @@ fn threads_path(state: &AppState, id: &str, lid: &str) -> Result<std::path::Path
 
 fn load_threads(path: &std::path::Path) -> Result<ThreadsFile, ApiError> {
     Ok(support::read_json(path)?.unwrap_or_default())
+}
+
+/// Go's `finishThread` plus the local half of `runTutor`: records the provider
+/// result on the thread and advances the lesson's machine-local tutor session.
+pub(crate) fn finish_thread(
+    state: &AppState,
+    course: &str,
+    lid: &str,
+    tid: &str,
+    job_id: &str,
+    result: Result<&str, &str>,
+) -> Result<(), ApiError> {
+    if !fsutil::valid_name(tid) {
+        return Err(ApiError::BadRequest("invalid thread id".into()));
+    }
+    let path = threads_path(state, course, lid)?;
+    let now = support::now_utc();
+    let answer = store::with_lock(&path, || {
+        let mut file = load_threads(&path)?;
+        let Some(thread) = file.threads.iter_mut().find(|thread| thread.id == tid) else {
+            // shortcut: a deleted thread is a no-op here; Go fails the job.
+            tracing::warn!(job_id = %job_id, thread = %tid, "thread vanished before the answer");
+            return Ok(None);
+        };
+        match result {
+            Err(error) => {
+                thread.status = "error".into();
+                thread.error = Some(error.to_owned());
+                store::write_json(&path, &file)?;
+                Ok(None)
+            }
+            Ok(text) if text.trim().is_empty() => {
+                thread.status = "error".into();
+                thread.error = Some("the tutor returned an empty answer".into());
+                store::write_json(&path, &file)?;
+                Ok(None)
+            }
+            Ok(text) => {
+                thread.messages.push(Message {
+                    role: "tutor".into(),
+                    text: text.to_owned(),
+                    at: now.clone(),
+                    job: Some(job_id.to_owned()),
+                });
+                thread.status = "answered".into();
+                thread.error = None;
+                store::write_json(&path, &file)?;
+                Ok(Some(text.to_owned()))
+            }
+        }
+    })?;
+    if answer.is_none() {
+        return Ok(());
+    }
+
+    let course_dir = fsutil::safe_join(StdPath::new(&state.library_root_display()), course)?;
+    let lesson_dir = support::lesson_dir(state, course, lid)?;
+    let stamp = tutor::lesson_stamp(&lesson_dir);
+    let provider = Config::load()
+        .settings
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let key = tutor::key(&course_dir, lid);
+    let session = match tutor::get(&key)? {
+        Some(existing) if tutor::fresh(&existing, &provider, &stamp) => TutorSession {
+            turns: existing.turns + 1,
+            updated: now.clone(),
+            ..existing
+        },
+        _ => TutorSession {
+            provider,
+            // Offline providers return no session id; the job id identifies the turn.
+            id: format!("offline-{job_id}"),
+            stamp,
+            turns: 1,
+            started: now.clone(),
+            updated: now,
+        },
+    };
+    if let Err(error) = tutor::put(&key, &session) {
+        tracing::warn!(job_id = %job_id, error = %error, "could not save tutor session");
+    }
+    Ok(())
 }
 
 pub async fn post_thread(

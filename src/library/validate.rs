@@ -34,6 +34,19 @@ fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_slice(bytes).ok()
 }
 
+/// Missing files stay silent; malformed or unreadable files report a parse error.
+fn read_json_checked(path: &Path) -> Result<Option<Value>, String> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+    serde_json::from_slice(bytes)
+        .map(Some)
+        .map_err(|error| error.to_string())
+}
+
 /// Go's `model.Text.Empty`: absent, null, an empty string or a map with no
 /// non-empty values.
 pub fn text_empty(value: Option<&Value>) -> bool {
@@ -42,6 +55,34 @@ pub fn text_empty(value: Option<&Value>) -> bool {
         Some(Value::String(s)) => s.is_empty(),
         Some(Value::Object(map)) => map.values().all(|v| v.as_str().is_none_or(str::is_empty)),
         Some(_) => false,
+    }
+}
+
+/// Go's `model.Text.IsZero`: only absent or null, not an empty string/map.
+fn text_is_zero(value: Option<&Value>) -> bool {
+    matches!(value, None | Some(Value::Null))
+}
+
+/// Go's `model.Text.HasLang`: a plain string counts as the primary language.
+fn has_lang(value: Option<&Value>, lang: &str, primary: &str) -> bool {
+    match value {
+        Some(Value::String(s)) => lang == primary && !s.is_empty(),
+        Some(Value::Object(map)) => map
+            .get(lang)
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty()),
+        _ => false,
+    }
+}
+
+fn check_text(out: &mut Validation, where_: &str, value: Option<&Value>, info: &CourseInfo) {
+    if info.languages.len() <= 1 || text_is_zero(value) {
+        return;
+    }
+    for lang in &info.languages {
+        if !has_lang(value, lang, &info.primary_language) {
+            out.warnings.push(format!("{where_}: no {lang} text"));
+        }
     }
 }
 
@@ -204,17 +245,247 @@ pub fn course_json_errors(data: &[u8]) -> Vec<String> {
     errors
 }
 
-/// Validation of a course after a package import.
+/// Validation of every study file of a course, mirroring Go's `ValidateCourse`.
+/// The exam bank belongs to a later porting wave.
 pub fn validate_course(course_dir: &Path) -> Validation {
     let mut out = Validation::default();
-    let path = course_dir.join("study").join("course.json");
-    let Ok(data) = fs::read(path) else {
+    let study = course_dir.join("study");
+    let Ok(data) = fs::read(study.join("course.json")) else {
         out.errors
             .push("course.json: cannot read course settings".to_owned());
         return out;
     };
     out.errors = course_json_errors(&data);
+    let mut info = course_info(course_dir);
+
+    // syllabus.json
+    let mut module_set = HashSet::new();
+    let mut lesson_ids = HashSet::new();
+    match read_json_checked(&study.join("syllabus.json")) {
+        Err(error) => out.errors.push(format!("syllabus.json: {error}")),
+        Ok(Some(syllabus)) => {
+            out.errors.extend(timestamp_errors(
+                "syllabus.json",
+                &[
+                    syllabus
+                        .get("created")
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
+                    syllabus
+                        .get("updated")
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
+                ],
+            ));
+            let modules = match syllabus.get("modules") {
+                None | Some(Value::Null) => {
+                    out.errors
+                        .push("syllabus.json: modules is required".to_owned());
+                    None
+                }
+                Some(Value::Array(list)) => Some(list),
+                Some(_) => None,
+            };
+            for (mi, module) in modules.into_iter().flatten().enumerate() {
+                let id = module.get("id").and_then(Value::as_str).unwrap_or("");
+                if id.is_empty() {
+                    out.errors
+                        .push(format!("syllabus.json: module #{} has no id", mi + 1));
+                    continue;
+                }
+                if !module_set.insert(id.to_owned()) {
+                    out.errors
+                        .push(format!("syllabus.json: duplicate module id {id}"));
+                }
+                if id == "other" {
+                    out.warnings.push(format!(
+                        "syllabus.json: module id {id:?} is reserved for lessons outside the syllabus"
+                    ));
+                }
+                if text_empty(module.get("title")) {
+                    out.errors
+                        .push(format!("syllabus.json: module {id} has no title"));
+                }
+                check_text(
+                    &mut out,
+                    &format!("syllabus.json: module {id} title"),
+                    module.get("title"),
+                    &info,
+                );
+                for (li, lesson) in module
+                    .get("lessons")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
+                    let lid = lesson.get("id").and_then(Value::as_str).unwrap_or("");
+                    if lid.is_empty() {
+                        out.errors.push(format!(
+                            "syllabus.json: module {id} lesson #{} has no id",
+                            li + 1
+                        ));
+                        continue;
+                    }
+                    out.errors.extend(timestamp_errors(
+                        &format!("syllabus.json lesson {lid}"),
+                        &[lesson.get("created").and_then(Value::as_str).unwrap_or("")],
+                    ));
+                    if !fsutil::valid_name(lid) || lid.starts_with('.') || lid.contains(' ') {
+                        out.errors.push(format!(
+                            "syllabus.json: lesson id {lid:?} must be a simple folder name"
+                        ));
+                    }
+                    if !lesson_ids.insert(lid.to_owned()) {
+                        out.errors
+                            .push(format!("syllabus.json: duplicate lesson id {lid}"));
+                    }
+                    if text_empty(lesson.get("title")) {
+                        out.errors
+                            .push(format!("syllabus.json: lesson {lid} has no title"));
+                    }
+                    check_text(
+                        &mut out,
+                        &format!("syllabus.json: lesson {lid} title"),
+                        lesson.get("title"),
+                        &info,
+                    );
+                    let summary = lesson.get("summary");
+                    if !text_is_zero(summary) {
+                        check_text(
+                            &mut out,
+                            &format!("syllabus.json: lesson {lid} summary"),
+                            summary,
+                            &info,
+                        );
+                    }
+                    if lesson.get("concepts").is_none_or(Value::is_null) {
+                        out.warnings
+                            .push(format!("syllabus.json: lesson {lid} lists no concepts"));
+                    }
+                }
+            }
+        }
+        Ok(None) => {}
+    }
+    info.modules = module_set;
+    info.lesson_ids = lesson_ids;
+
+    // lessons on disk
+    let disk_ids = std::mem::take(&mut info.disk_lesson_ids);
+    info.lesson_ids.extend(disk_ids.iter().cloned());
+    let lessons_dir = study.join("lessons");
+    for lid in &disk_ids {
+        let Ok(dir) = fsutil::safe_join(&lessons_dir, lid) else {
+            continue;
+        };
+        validate_lesson(&mut out, course_dir, &dir, lid, &info);
+    }
+
+    // glossary.json
+    match read_json_checked(&study.join("glossary.json")) {
+        Err(error) => out.errors.push(format!("glossary.json: {error}")),
+        Ok(Some(glossary)) => {
+            out.errors.extend(timestamp_errors(
+                "glossary.json",
+                &[
+                    glossary
+                        .get("created")
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
+                    glossary
+                        .get("updated")
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
+                ],
+            ));
+            let terms = match glossary.get("terms") {
+                None | Some(Value::Null) => {
+                    out.errors
+                        .push("glossary.json: terms is required".to_owned());
+                    None
+                }
+                Some(Value::Array(list)) => Some(list),
+                Some(_) => None,
+            };
+            let mut ids = HashSet::new();
+            for (i, term) in terms.into_iter().flatten().enumerate() {
+                let tid = term.get("id").and_then(Value::as_str).unwrap_or("");
+                if tid.is_empty() {
+                    out.errors
+                        .push(format!("glossary.json: term #{} has no id", i + 1));
+                    continue;
+                }
+                out.errors.extend(timestamp_errors(
+                    &format!("glossary.json term {tid}"),
+                    &[
+                        term.get("created").and_then(Value::as_str).unwrap_or(""),
+                        term.get("updated").and_then(Value::as_str).unwrap_or(""),
+                    ],
+                ));
+                if !ids.insert(tid.to_owned()) {
+                    out.errors
+                        .push(format!("glossary.json: duplicate term id {tid}"));
+                }
+                if text_empty(term.get("term")) {
+                    out.errors.push(format!("glossary.json: {tid} has no term"));
+                }
+                if text_empty(term.get("definition")) {
+                    out.errors
+                        .push(format!("glossary.json: {tid} has no definition"));
+                }
+                check_text(
+                    &mut out,
+                    &format!("glossary.json: {tid} term"),
+                    term.get("term"),
+                    &info,
+                );
+                check_text(
+                    &mut out,
+                    &format!("glossary.json: {tid} definition"),
+                    term.get("definition"),
+                    &info,
+                );
+                for lesson in term
+                    .get("lessons")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    if !info.lesson_ids.contains(lesson) {
+                        out.warnings.push(format!(
+                            "glossary.json: {tid} links unknown lesson {lesson}"
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(None) => {}
+    }
+
+    // reference sheets
+    if let Ok(entries) = fs::read_dir(study.join("reference")) {
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| !kind.is_dir()))
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".md") && !valid_reference_name(name))
+            .collect();
+        names.sort();
+        for name in names {
+            out.warnings
+                .push(format!("reference/{name}: name must be <slug>.<fr|en>.md"));
+        }
+    }
     out
+}
+
+/// Go's `refRe`: `<slug>.<fr|en>.md` with a non-empty slug.
+fn valid_reference_name(name: &str) -> bool {
+    name.strip_suffix(".md")
+        .and_then(|base| base.rsplit_once('.'))
+        .is_some_and(|(slug, lang)| !slug.is_empty() && matches!(lang, "fr" | "en"))
 }
 
 struct Fence {
@@ -453,7 +724,26 @@ fn check_source(out: &mut Validation, course_dir: &Path, where_: &str, target: &
 #[derive(Default)]
 struct CourseInfo {
     languages: Vec<String>,
+    primary_language: String,
     modules: HashSet<String>,
+    lesson_ids: HashSet<String>,
+    disk_lesson_ids: HashSet<String>,
+}
+
+fn disk_lessons(course_dir: &Path) -> Vec<String> {
+    let mut ids: Vec<String> = fs::read_dir(course_dir.join("study").join("lessons"))
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && !entry.file_name().to_string_lossy().starts_with('.')
+        })
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    ids.sort();
+    ids
 }
 
 fn course_info(course_dir: &Path) -> CourseInfo {
@@ -468,17 +758,42 @@ fn course_info(course_dir: &Path) -> CourseInfo {
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect();
+        info.primary_language = course
+            .get("primary_language")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+    }
+    if info.primary_language.is_empty() {
+        info.primary_language = info
+            .languages
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "en".to_owned());
     }
     if let Some(syllabus) = read_json(&study.join("syllabus.json")) {
-        info.modules = syllabus
+        for module in syllabus
             .get("modules")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(|m| m.get("id").and_then(Value::as_str))
-            .map(str::to_owned)
-            .collect();
+        {
+            if let Some(id) = module.get("id").and_then(Value::as_str) {
+                info.modules.insert(id.to_owned());
+            }
+            for lesson in module
+                .get("lessons")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(id) = lesson.get("id").and_then(Value::as_str) {
+                    info.lesson_ids.insert(id.to_owned());
+                }
+            }
+        }
     }
+    info.disk_lesson_ids = disk_lessons(course_dir).into_iter().collect();
     info
 }
 

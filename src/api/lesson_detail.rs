@@ -122,6 +122,14 @@ mod tests {
         std::fs::write(f.root.join("study").join("course.json"), value).unwrap();
     }
 
+    fn study_file(f: &Fixture, name: &str, value: &str) {
+        std::fs::write(f.root.join("study").join(name), value).unwrap();
+    }
+
+    fn validate(f: &Fixture) -> crate::model::Validation {
+        crate::library::validate::validate_course(&f.root)
+    }
+
     #[test]
     fn concepts_keep_lesson_order_and_fall_back_to_plain_ids() {
         let f = fixture();
@@ -422,5 +430,166 @@ mod tests {
     fn problems_none_for_healthy_lesson() {
         let f = fixture();
         assert_eq!(problems(&f.root, "0001-a"), None);
+    }
+
+    #[test]
+    fn validate_course_reports_exact_syllabus_errors_and_warnings() {
+        let f = fixture();
+        course(
+            &f,
+            r#"{"title":"C","languages":["fr","en"],"primary_language":"fr","mode":"materials"}"#,
+        );
+        study_file(
+            &f,
+            "syllabus.json",
+            r#"{
+                "created":"yesterday",
+                "modules":[
+                    {"title":"skip"},
+                    {"id":"m1","title":{"fr":"M1"},"lessons":[
+                        {"title":"skip"},
+                        {"id":"bad id!","created":"nope","title":"","summary":null}
+                    ]},
+                    {"id":"m1","title":{"fr":"dup"}},
+                    {"id":"other","title":{"fr":"Other"}}
+                ]
+            }"#,
+        );
+        let got = validate(&f);
+        assert_eq!(
+            got.errors,
+            vec![
+                "syllabus.json: timestamps must be RFC 3339",
+                "syllabus.json: module #1 has no id",
+                "syllabus.json: module m1 lesson #1 has no id",
+                "syllabus.json lesson bad id!: timestamps must be RFC 3339",
+                "syllabus.json: lesson id \"bad id!\" must be a simple folder name",
+                "syllabus.json: lesson bad id! has no title",
+                "syllabus.json: duplicate module id m1",
+            ]
+        );
+        assert_eq!(
+            got.warnings,
+            vec![
+                "syllabus.json: module m1 title: no en text",
+                "syllabus.json: lesson bad id! title: no fr text",
+                "syllabus.json: lesson bad id! title: no en text",
+                "syllabus.json: lesson bad id! lists no concepts",
+                "syllabus.json: module m1 title: no en text",
+                "syllabus.json: module id \"other\" is reserved for lessons outside the syllabus",
+                "syllabus.json: module other title: no en text",
+            ]
+        );
+    }
+
+    #[test]
+    fn validate_course_checks_summary_only_when_present() {
+        let f = fixture();
+        course(
+            &f,
+            r#"{"title":"C","languages":["fr","en"],"primary_language":"fr","mode":"materials"}"#,
+        );
+        study_file(
+            &f,
+            "syllabus.json",
+            r#"{"modules":[{"id":"m1","title":{"fr":"M","en":"M"},"lessons":[
+                {"id":"0001-a","title":{"fr":"A","en":"A"},"summary":"","concepts":null}
+            ]}]}"#,
+        );
+        let got = validate(&f);
+        assert!(got.errors.is_empty(), "{:?}", got.errors);
+        assert_eq!(
+            got.warnings,
+            vec![
+                "syllabus.json: lesson 0001-a summary: no fr text",
+                "syllabus.json: lesson 0001-a summary: no en text",
+                "syllabus.json: lesson 0001-a lists no concepts",
+            ]
+        );
+    }
+
+    #[test]
+    fn validate_course_reports_exact_glossary_errors_and_unknown_lesson() {
+        let f = fixture();
+        course(
+            &f,
+            r#"{"title":"C","languages":["fr","en"],"primary_language":"fr","mode":"materials"}"#,
+        );
+        study_file(
+            &f,
+            "glossary.json",
+            r#"{"created":"nope","terms":[
+                {"term":"skip"},
+                {"id":"t1","created":"bad","term":"","definition":null,"lessons":["0001-a","ghost"]},
+                {"id":"t1","term":{"fr":"T"},"definition":{"fr":"D"}},
+                {"definition":"x"}
+            ]}"#,
+        );
+        let got = validate(&f);
+        assert_eq!(
+            got.errors,
+            vec![
+                "glossary.json: timestamps must be RFC 3339",
+                "glossary.json: term #1 has no id",
+                "glossary.json term t1: timestamps must be RFC 3339",
+                "glossary.json: t1 has no term",
+                "glossary.json: t1 has no definition",
+                "glossary.json: duplicate term id t1",
+                "glossary.json: term #4 has no id",
+            ]
+        );
+        assert_eq!(
+            got.warnings,
+            vec![
+                "glossary.json: t1 term: no fr text",
+                "glossary.json: t1 term: no en text",
+                "glossary.json: t1 links unknown lesson ghost",
+                "glossary.json: t1 term: no en text",
+                "glossary.json: t1 definition: no en text",
+            ]
+        );
+    }
+
+    #[test]
+    fn validate_course_requires_arrays_and_reports_bad_json() {
+        let f = fixture();
+        course(
+            &f,
+            r#"{"title":"C","languages":["en"],"primary_language":"en","mode":"materials"}"#,
+        );
+        study_file(&f, "syllabus.json", r#"{"modules":null}"#);
+        study_file(&f, "glossary.json", r#"{"terms":null}"#);
+        assert_eq!(
+            validate(&f).errors,
+            vec![
+                "syllabus.json: modules is required",
+                "glossary.json: terms is required",
+            ]
+        );
+        study_file(&f, "syllabus.json", "{oops");
+        let got = validate(&f);
+        assert_eq!(got.errors.len(), 2);
+        assert!(got.errors[0].starts_with("syllabus.json: "), "{got:?}");
+    }
+
+    #[test]
+    fn validate_course_warns_on_bad_reference_filename() {
+        let f = fixture();
+        course(
+            &f,
+            r#"{"title":"C","languages":["en"],"primary_language":"en","mode":"materials"}"#,
+        );
+        let reference = f.root.join("study").join("reference");
+        std::fs::create_dir_all(reference.join("folder.md")).unwrap();
+        for name in ["ok.fr.md", "ok.en.md", "x.fr.en.md", "notes.txt"] {
+            std::fs::write(reference.join(name), "# R\n").unwrap();
+        }
+        std::fs::write(reference.join("bad.md"), "# R\n").unwrap();
+        let got = validate(&f);
+        assert!(got.errors.is_empty(), "{:?}", got.errors);
+        assert_eq!(
+            got.warnings,
+            vec!["reference/bad.md: name must be <slug>.<fr|en>.md"]
+        );
     }
 }

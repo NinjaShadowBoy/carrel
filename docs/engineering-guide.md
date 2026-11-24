@@ -222,17 +222,20 @@ From the current Tokio docs:
   are pending. Icon generation and text polish enqueue jobs rather than
   returning synchronous AI results, and digest generation does not reuse Go's
   active per-file job.
-- Validation (`src/library/validate.rs`) now mirrors Go's `course.json` rules
-  and lesson checks (RFC 3339 timestamps, `source:` link jail and existence,
-  diagram source lookup and unrendered `.svg` warnings, module and quiz-concept
-  warnings). Imports surface the shared `Validation` shape and lesson details
-  surface the error list. Syllabus, glossary, reference-sheet and exam-bank
-  rules plus the `carrel validate` CLI remain unported.
+- Validation (`src/library/validate.rs`) mirrors Go's course, syllabus,
+  glossary, reference-sheet and lesson rules (RFC 3339 timestamps, `source:`
+  link jail and existence, diagram source lookup and unrendered `.svg`
+  warnings, bilingual text checks, module/quiz-concept and unknown-lesson
+  warnings). Imports surface the shared `Validation` shape, lesson details
+  surface the error list, and `carrel-rs validate <course-dir>` prints
+  warnings, errors and `OK` with Go's exit flag. Exam-bank validation remains
+  unported.
 - Tutor sessions (`src/tutor.rs`) persist in `<config>/tutor-sessions.json`, use
   Go's `lang:modTime:size` lesson stamp and eight-turn freshness rule, and are
-  shown on lesson detail when fresh. `DELETE .../tutor` removes one session and
-  emits `changed(what: "threads")`; guest `|learner` keys and provider-backed
-  creation/resume remain unported.
+  shown on lesson detail when fresh. Offline `thread.answer` appends the reply
+  to `threads.json`, sets the thread status and advances that local session;
+  `DELETE .../tutor` removes one session and emits `changed(what: "threads")`.
+  Guest `|learner` keys and real provider creation/resume remain unported.
 - Tool installs enqueue jobs but download nothing; provider tests always report
   "not installed" and signin does no terminal handoff. There is no
   `POST /tools` or `GET /tools/status` in Go — only the three install routes.
@@ -243,9 +246,10 @@ From the current Tokio docs:
   panicking provider leaves the job `failed` with `job panicked`. Five
   placeholder-free prompts, inline execution, restricted-course refusal, 2000
   log entries and 64 KiB output caps remain. The default `app()` and test
-  constructors stay queue-only. Real provider CLIs, async scheduling, study
-  writes remain unported; jobs publish `changed` frames from provider-reported
-  paths plus Go's thread/exam/diagram overlay.
+  constructors stay queue-only. Real provider CLIs, async scheduling and other
+  study writes remain unported; offline `thread.answer` persists its thread and
+  local tutor session, and jobs publish one `changed` frame from
+  provider-reported paths plus Go's thread/exam/diagram overlay.
 - Visual/digest domain (`src/visual.rs`, `src/visual/`, `src/digest.rs`) ports
   `.fig.json` envelopes, semantic SVG helpers, crop SVG from an existing PNG,
   Tier B validation, engine guides, `AnalyzeSVG` heuristics and read-only

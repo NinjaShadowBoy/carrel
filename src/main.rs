@@ -11,7 +11,12 @@ mod visual;
 
 use axum::{Router, middleware};
 use clap::{Parser, Subcommand};
-use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tracing::warn;
 
 #[derive(Parser)]
@@ -59,6 +64,44 @@ enum Commands {
     Guide {
         names: Vec<String>,
     },
+    Validate {
+        course: PathBuf,
+    },
+}
+
+/// Go's `courseDirArg` plus `Validate`: prints findings and returns the exit flag.
+fn validate_command(input: &Path) -> i32 {
+    let mut course = match std::path::absolute(input) {
+        Ok(path) => path,
+        Err(error) => {
+            println!("{error}");
+            return 1;
+        }
+    };
+    if course.file_name().is_some_and(|name| name == "study") && course.join("course.json").exists()
+    {
+        course.pop();
+    }
+    if !course.join("study").join("course.json").exists() {
+        println!(
+            "{} is not a course folder (no study/course.json)",
+            course.display()
+        );
+        return 1;
+    }
+    let report = library::validate::validate_course(&course);
+    for warning in &report.warnings {
+        println!("warning: {warning}");
+    }
+    for error in &report.errors {
+        println!("{error}");
+    }
+    if report.errors.is_empty() {
+        println!("OK");
+        0
+    } else {
+        1
+    }
 }
 
 fn web_dir(explicit: Option<PathBuf>) -> PathBuf {
@@ -203,6 +246,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Ok(())
         }
+        Commands::Validate { course } => {
+            use std::io::Write;
+            let flag = validate_command(&course);
+            let _ = std::io::stdout().flush();
+            std::process::exit(flag);
+        }
     }
 }
 
@@ -300,6 +349,11 @@ mod tests {
         }
         let cli = Cli::try_parse_from(["carrel-rs", "crop", "C", "a.pdf", "24", "out"]).unwrap();
         assert!(matches!(cli.command, Commands::Crop { dpi: 200, .. }));
+        let cli = Cli::try_parse_from(["carrel-rs", "validate", "C"]).unwrap();
+        match cli.command {
+            Commands::Validate { course } => assert_eq!(course, PathBuf::from("C")),
+            _ => panic!("expected validate"),
+        }
 
         let cli = Cli::try_parse_from([
             "carrel-rs",

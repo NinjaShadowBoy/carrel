@@ -24,12 +24,46 @@ use api::jobs::{JobExecutor, JobStore};
 use app::AppState;
 use axum::{Router, http::StatusCode};
 use serde_json::Value;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
+};
 use support::{app_state, build_library, request};
 use tokio::sync::broadcast::Receiver;
 
 const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
+
+// Only the offline tutor test swaps CARREL_CONFIG_DIR; the other tests in this
+// binary never read it. The guard serialises the guarded writers.
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+struct ConfigEnv {
+    _guard: MutexGuard<'static, ()>,
+    previous: Option<OsString>,
+}
+
+impl ConfigEnv {
+    fn set(path: &Path) -> Self {
+        let guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let previous = std::env::var_os("CARREL_CONFIG_DIR");
+        // SAFETY: the lock above serialises every writer in this test binary.
+        unsafe { std::env::set_var("CARREL_CONFIG_DIR", path) };
+        Self {
+            _guard: guard,
+            previous,
+        }
+    }
+}
+
+impl Drop for ConfigEnv {
+    fn drop(&mut self) {
+        match &self.previous {
+            Some(value) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", value) },
+            None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
+        }
+    }
+}
 
 fn value(body: &[u8]) -> Value {
     serde_json::from_slice(body).unwrap()
@@ -42,6 +76,21 @@ fn web_dir() -> PathBuf {
         .join("_carrel")
         .join("web")
         .join("dist")
+}
+
+fn seed_thread_and_config(dir: &Path, cfg: &Path) {
+    std::fs::write(
+        dir.join("C/study/lessons/0001-a/threads.json"),
+        r#"{"threads":[{"id":"t-test","kind":"ask","lang":"en","anchor":null,"status":"pending",
+        "messages":[{"role":"learner","text":"Why?","at":"2026-11-24T10:00:00Z"}],
+        "created":"2026-11-24T10:00:00Z"}]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        cfg.join("config.json"),
+        r#"{"settings":{"provider":"codex"}}"#,
+    )
+    .unwrap();
 }
 
 /// Same composition as `main`'s Serve arm, with an injected provider seam.
@@ -289,5 +338,58 @@ async fn panicking_provider_fails_job_instead_of_leaving_it_running() {
         emitted.iter().any(|event| {
             event["type"] == "job.log" && event["entry"]["text"] == "job panicked"
         })
+    );
+}
+
+#[tokio::test]
+async fn production_thread_answer_writes_thread_and_local_session_offline() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    let (dir, _) = build_library();
+    seed_thread_and_config(dir.path(), cfg.path());
+    let state = app_state(dir.path());
+    let (router, hub, store) = production_router(state, Arc::new(OfflineProvider));
+    let mut rx = hub.subscribe();
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        "/api/jobs",
+        JSON,
+        r#"{"type":"thread.answer","course":"C","params":{"lesson":"0001-a","thread":"t-test"}}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let job = value(&body);
+    assert_eq!(job["status"], "done");
+    assert_eq!(job["result"]["summary"], OFFLINE_SUMMARY);
+    let id = job["id"].as_str().unwrap();
+    assert_eq!(store.get(id).unwrap().status, "done");
+
+    let threads =
+        value(&std::fs::read(dir.path().join("C/study/lessons/0001-a/threads.json")).unwrap());
+    let thread = &threads["threads"][0];
+    assert_eq!(thread["status"], "answered");
+    let messages = thread["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1]["role"], "tutor");
+    assert_eq!(messages[1]["text"], OFFLINE_SUMMARY);
+    assert_eq!(messages[1]["job"], id);
+
+    let sessions = value(&std::fs::read(cfg.path().join("tutor-sessions.json")).unwrap());
+    let key = library::tutor::key(&dir.path().canonicalize().unwrap().join("C"), "0001-a");
+    let session = &sessions[key.as_str()];
+    assert_eq!(session["provider"], "codex");
+    assert_eq!(
+        session["stamp"].as_str().unwrap(),
+        library::tutor::lesson_stamp(&dir.path().join("C/study/lessons/0001-a"))
+    );
+    assert_eq!(session["turns"], 1);
+
+    let emitted = events(&mut rx);
+    let changed: Vec<&Value> = emitted.iter().filter(|e| e["type"] == "changed").collect();
+    assert_eq!(
+        changed,
+        vec![&serde_json::json!({"type":"changed","course":"C","what":"threads","id":"0001-a"})]
     );
 }

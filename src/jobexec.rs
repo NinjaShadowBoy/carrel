@@ -35,6 +35,9 @@ pub fn prompt_for(kind: &str) -> Option<&'static str> {
         "icon.generate" => Some(
             "Design a crisp, minimal monochrome 24x24 SVG icon for the course. Return only the SVG markup.",
         ),
+        "thread.answer" => Some(
+            "Answer the learner's question about this lesson using the lesson material. Return only the answer.",
+        ),
         _ => None,
     }
 }
@@ -146,6 +149,28 @@ impl JobRuntime {
         }
     }
 
+    /// Persist the provider result on the tutor thread; events stay in `publish_changed`.
+    fn finish_thread(&self, job: &Job, result: Result<&str, &str>) {
+        if job.kind != "thread.answer" {
+            return;
+        }
+        let lesson = param_str(&job.params, "lesson");
+        let thread = param_str(&job.params, "thread");
+        if lesson.is_empty() || thread.is_empty() {
+            return;
+        }
+        if let Err(error) = crate::api::content_routes::interactions::finish_thread(
+            &self.state,
+            &job.course,
+            lesson,
+            thread,
+            &job.id,
+            result,
+        ) {
+            tracing::warn!(job_id = %job.id, error = ?error, "could not finish tutor thread");
+        }
+    }
+
     fn save(&self, job: &Job) {
         if self
             .store
@@ -192,10 +217,12 @@ impl JobRuntime {
             Ok(reply) => reply,
             // Go defers publishChanged once the provider returns, even on error.
             Err(error) => {
+                self.finish_thread(job, Err(error.as_str()));
                 self.publish_changed(job, &[]);
                 return Err(error);
             }
         };
+        let answer = reply.text.clone();
         let changed = reply.changed;
         for entry in reply.logs {
             self.push_log(job, &entry.kind, &entry.text);
@@ -208,6 +235,7 @@ impl JobRuntime {
         } else {
             reply.text
         };
+        self.finish_thread(job, Ok(answer.as_str()));
         job.result = Some(JobResult {
             summary: clip(&summary, MAX_OUTPUT_CHARS),
             changed,

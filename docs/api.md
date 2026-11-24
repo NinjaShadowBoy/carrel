@@ -405,8 +405,10 @@ interface LessonProgress { status: "new" | "reading" | "done"; opened?: ISO; com
 
 Rust port status: sessions persist in `<config>/tutor-sessions.json`, are shown
 on lesson detail when fresh, and the reset route forgets one session and emits
-`changed(what: "threads")`. Provider-backed tutor creation and resume are not
-ported yet, so no live session is created by the offline runtime.
+`changed(what: "threads")`. An offline `thread.answer` job now appends the tutor
+reply to `threads.json`, sets the thread to `answered` (or `error` with the
+provider error on failure) and writes a local tutor session keyed by the job id.
+Real provider sessions, resume and `thread.followup` remain unported.
 
 ## Exam
 
