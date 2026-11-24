@@ -21,10 +21,10 @@ use api::event_hub::EventHub;
 use api::jobexec_domain::{
     JobRuntime, ProviderCli, ProviderLog, ProviderReply, ProviderRequest, prompt_for,
 };
-use api::jobs::{Job, JobExecutor, JobStore, JobUsage};
+use api::jobs::{Job, JobExecutor, JobStore, JobUsage, changed_parts};
 use app::AppState;
 use axum::http::StatusCode;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use support::{app_state, build_library, request};
@@ -86,6 +86,7 @@ fn reply(text: &str) -> ProviderReply {
             output_tokens: 7,
             ..JobUsage::default()
         },
+        changed: Vec::new(),
     }
 }
 
@@ -275,8 +276,16 @@ async fn provider_error_fails_job_with_error_and_log() {
     assert_eq!(log[0].text, "provider exploded");
 
     let emitted = events(&mut rx);
-    assert_eq!(event_types(&emitted), ["job", "job", "job.log", "job"]);
+    assert_eq!(
+        event_types(&emitted),
+        ["job", "job", "changed", "job.log", "job"]
+    );
     assert_eq!(job_statuses(&emitted), ["queued", "running", "failed"]);
+    assert!(
+        emitted
+            .iter()
+            .any(|event| event == &json!({"type":"changed","course":"C","what":"exam"}))
+    );
     assert_log_free_frames(&emitted);
     let error_log = emitted
         .iter()
@@ -373,4 +382,96 @@ async fn provider_logs_are_capped_at_2000_entries() {
     assert_eq!(log.len(), 2000);
     assert_eq!(log[0].text, "log-500");
     assert_eq!(log[1999].text, "log-2499");
+}
+
+#[test]
+fn changed_parts_maps_paths_in_go_order_with_first_seen_dedup() {
+    let paths = vec![
+        "syllabus.json".to_owned(),
+        "glossary.json".to_owned(),
+        "exam/q.json".to_owned(),
+        "lessons/0001-a/threads.json".to_owned(),
+        "lessons/0001-a/progress.json".to_owned(),
+        "lessons/0002-b/notes.md".to_owned(),
+        "lessons/0003-c".to_owned(),
+        "other.md".to_owned(),
+        "syllabus.json".to_owned(),
+        "exam/attempts/a1.json".to_owned(),
+        "lessons/0001-a/threads.json".to_owned(),
+    ];
+    assert_eq!(
+        changed_parts(&paths),
+        vec![
+            ("syllabus".to_owned(), "".to_owned()),
+            ("glossary".to_owned(), "".to_owned()),
+            ("exam".to_owned(), "".to_owned()),
+            ("threads".to_owned(), "0001-a".to_owned()),
+            ("lesson".to_owned(), "0001-a".to_owned()),
+            ("lesson".to_owned(), "0002-b".to_owned()),
+            ("lesson".to_owned(), "0003-c".to_owned()),
+            ("course".to_owned(), "".to_owned()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn changed_paths_publish_provider_parts_and_kind_overlay() {
+    let (dir, _) = build_library();
+    let hub = Arc::new(EventHub::default());
+    let mut rx = hub.subscribe();
+    let store = JobStore::default();
+    let mut scripted = reply("redrawn");
+    scripted.changed = vec![
+        "syllabus.json".to_owned(),
+        "lessons/0001-a/threads.json".to_owned(),
+        "lessons/0001-a/threads.json".to_owned(),
+        "glossary.json".to_owned(),
+        "other.md".to_owned(),
+    ];
+    let provider = ScriptedProviderCli::with_reply(Ok(scripted));
+    let state = app_state(dir.path());
+    let router = api::app_with_job_parts(
+        state.clone(),
+        web_dir(),
+        hub.clone(),
+        store.clone(),
+        Arc::new(runtime(state, &store, &hub, provider.clone())),
+    );
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        "/api/jobs",
+        JSON,
+        r#"{"type":"diagram.redraw","course":"C","params":{"lesson":"0001-a"}}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let response = value(&body);
+    assert_eq!(response["status"], "done");
+    assert_eq!(
+        response["result"]["changed"],
+        json!([
+            "syllabus.json",
+            "lessons/0001-a/threads.json",
+            "lessons/0001-a/threads.json",
+            "glossary.json",
+            "other.md",
+        ])
+    );
+    let stored = store.get(response["id"].as_str().unwrap()).unwrap();
+    assert_eq!(stored.result.unwrap().changed.len(), 5);
+
+    let emitted = events(&mut rx);
+    let changed: Vec<&Value> = emitted.iter().filter(|e| e["type"] == "changed").collect();
+    assert_eq!(
+        changed,
+        vec![
+            &json!({"type":"changed","course":"C","what":"syllabus"}),
+            &json!({"type":"changed","course":"C","what":"threads","id":"0001-a"}),
+            &json!({"type":"changed","course":"C","what":"glossary"}),
+            &json!({"type":"changed","course":"C","what":"course"}),
+            &json!({"type":"changed","course":"C","what":"lesson","id":"0001-a"}),
+        ]
+    );
 }

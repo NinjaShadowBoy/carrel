@@ -5,7 +5,8 @@
 
 use crate::api::event_hub::EventHub;
 use crate::api::jobs::{
-    Job, JobExecutor, JobLogEntry, JobResult, JobStore, JobUsage, new_job_id, now_iso,
+    Job, JobExecutor, JobLogEntry, JobResult, JobStore, JobUsage, changed_parts, new_job_id,
+    now_iso, param_str,
 };
 use crate::app::AppState;
 use serde_json::{Value, json};
@@ -57,6 +58,8 @@ pub struct ProviderReply {
     pub structured: Option<Value>,
     pub logs: Vec<ProviderLog>,
     pub usage: JobUsage,
+    /// Study paths the provider reports as changed, mirrored into `JobResult`.
+    pub changed: Vec<String>,
 }
 
 /// Seam for a provider CLI adapter. No process is spawned here.
@@ -80,6 +83,7 @@ impl ProviderCli for OfflineProvider {
                 text: OFFLINE_SUMMARY.to_owned(),
             }],
             usage: JobUsage::default(),
+            changed: Vec::new(),
         })
     }
 }
@@ -111,6 +115,35 @@ impl JobRuntime {
         snapshot.log = None;
         self.events
             .publish(json!({ "type": "job", "job": snapshot }));
+    }
+
+    /// Go's `publishChanged`: provider paths mapped by `ChangedParts`, then the
+    /// kind overlay from `job.params["lesson"]`, deduped by first-seen pair.
+    fn publish_changed(&self, job: &Job, changed: &[String]) {
+        let mut parts = changed_parts(changed);
+        let lesson = param_str(&job.params, "lesson").to_owned();
+        match job.kind.as_str() {
+            "thread.answer" => parts.push(("threads".to_owned(), lesson)),
+            "exam.grade" => parts.push(("exam".to_owned(), String::new())),
+            "diagram.redraw" => parts.push(("lesson".to_owned(), lesson)),
+            _ => {}
+        }
+        let mut seen: Vec<(String, String)> = Vec::new();
+        for part in parts {
+            if seen.contains(&part) {
+                continue;
+            }
+            seen.push(part.clone());
+            let mut event = json!({
+                "type": "changed",
+                "course": job.course,
+                "what": part.0,
+            });
+            if !part.1.is_empty() {
+                event["id"] = json!(part.1);
+            }
+            self.events.publish(event);
+        }
     }
 
     fn save(&self, job: &Job) {
@@ -151,11 +184,19 @@ impl JobRuntime {
         if course.restricted {
             return Err("restricted courses cannot run AI jobs".to_owned());
         }
-        let reply = self.provider.run(ProviderRequest {
+        let reply = match self.provider.run(ProviderRequest {
             kind: job.kind.clone(),
             prompt: prompt.to_owned(),
             course: job.course.clone(),
-        })?;
+        }) {
+            Ok(reply) => reply,
+            // Go defers publishChanged once the provider returns, even on error.
+            Err(error) => {
+                self.publish_changed(job, &[]);
+                return Err(error);
+            }
+        };
+        let changed = reply.changed;
         for entry in reply.logs {
             self.push_log(job, &entry.kind, &entry.text);
         }
@@ -169,7 +210,7 @@ impl JobRuntime {
         };
         job.result = Some(JobResult {
             summary: clip(&summary, MAX_OUTPUT_CHARS),
-            changed: Vec::new(),
+            changed,
         });
         job.usage = Some(reply.usage);
         Ok(())
@@ -214,6 +255,9 @@ impl JobExecutor for JobRuntime {
         job.finished = Some(now_iso());
         super::analytics::record_job_event(&job);
         self.save(&job);
+        if let Some(result) = &job.result {
+            self.publish_changed(&job, &result.changed);
+        }
         self.publish_job(&job);
         job
     }

@@ -154,6 +154,32 @@ fn event_from_job_maps_go_categories_and_derives_tokens_and_duration() {
     assert!((ev.cost_usd - 0.125).abs() < f64::EPSILON);
     assert!(ev.cost_estimated);
 
+    let mut estimated = job.clone();
+    estimated.provider = "opencode".to_owned();
+    estimated.model = "openai/gpt-5-20250807".to_owned();
+    if let Some(usage) = estimated.usage.as_mut() {
+        usage.input_tokens = 1000;
+        usage.output_tokens = 100;
+        usage.cache_read_tokens = None;
+        usage.cache_write_tokens = None;
+        usage.cached_output = None;
+        usage.cost_usd = None;
+        usage.cost_estimated = None;
+    }
+    let estimated_ev = event_from_job(&estimated);
+    assert!(
+        (estimated_ev.cost_usd - 0.00225).abs() < 1e-9,
+        "estimated cost {}",
+        estimated_ev.cost_usd
+    );
+    assert!(estimated_ev.cost_estimated);
+
+    let mut unknown = estimated.clone();
+    unknown.model = "totally-unknown-model".to_owned();
+    let unknown_ev = event_from_job(&unknown);
+    assert_eq!(unknown_ev.cost_usd, 0.0);
+    assert!(!unknown_ev.cost_estimated);
+
     for (task, category) in [
         ("thread.answer", "question"),
         ("lesson.create", "lesson"),

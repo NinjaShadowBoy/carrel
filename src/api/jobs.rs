@@ -293,8 +293,40 @@ impl JobExecutor for InProcessExecutor {
     }
 }
 
-fn param_str<'a>(params: &'a Map<String, Value>, key: &str) -> &'a str {
+pub(crate) fn param_str<'a>(params: &'a Map<String, Value>, key: &str) -> &'a str {
     params.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+/// Go's `ChangedParts`: map observed study paths to `(what, id)` pairs in first
+/// appearance order, collapsing duplicate pairs.
+pub fn changed_parts(paths: &[String]) -> Vec<(String, String)> {
+    fn add(out: &mut Vec<(String, String)>, what: &str, id: &str) {
+        let pair = (what.to_owned(), id.to_owned());
+        if !out.contains(&pair) {
+            out.push(pair);
+        }
+    }
+    let mut out = Vec::new();
+    for path in paths {
+        if path == "syllabus.json" {
+            add(&mut out, "syllabus", "");
+        } else if path == "glossary.json" {
+            add(&mut out, "glossary", "");
+        } else if path.starts_with("exam/") {
+            add(&mut out, "exam", "");
+        } else if let Some(rest) = path.strip_prefix("lessons/") {
+            let mut split = rest.splitn(2, '/');
+            let lesson = split.next().unwrap_or("");
+            if split.next() == Some("threads.json") {
+                add(&mut out, "threads", lesson);
+            } else {
+                add(&mut out, "lesson", lesson);
+            }
+        } else {
+            add(&mut out, "course", "");
+        }
+    }
+    out
 }
 
 fn require_name(params: &Map<String, Value>, key: &str) -> Result<(), ApiError> {

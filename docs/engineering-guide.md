@@ -74,8 +74,8 @@ agents parse. Use `tracing` events with structured fields everywhere.
    is shape-compatible but not byte-compatible with Go.
    Finished jobs append Go-shaped events to `<configDir>/jobs/analytics.jsonl`
    (`src/analytics.rs`), feeding `/api/analytics` with filters, buckets and facets.
-   `bucket=week` snaps to Monday; provider price estimation, backfill of
-   pre-init jobs and real provider usage are unported.
+   `bucket=week` snaps to Monday; provider price estimation is ported; backfill of
+   pre-init jobs and real provider usage are still unported.
 4. **Privacy.** Log IDs, counts, durations, status codes and concise errors
    only. Never log tokens, cookies, pairing codes, raw student answers or PDF
    dumps — redact before emitting, not after storing.
@@ -193,7 +193,8 @@ From the current Tokio docs:
   from an in-process broadcast hub. `job` frames are published by the executor
   (enqueue and runtime status transitions) and by the cancel route, `job.log`
   only by `JobRuntime`, and `changed` events by package import, exam scan,
-  lesson-open, exam-submit and course create/update handlers.
+  lesson-open, exam-submit, course create/update and finished-job handlers
+  (provider-reported study paths plus Go's job-kind overlay).
   Guests see all `changed` events and only their own jobs; revoked devices lose
   their stream on the next tick. The first lesson open stamps progress and
   publishes `lesson`; exam submit publishes `exam` and, when `auto_grade` is on
