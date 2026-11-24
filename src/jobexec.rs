@@ -212,6 +212,7 @@ impl JobExecutor for JobRuntime {
             tracing::info!(job_id = %job.id, job_type = %job.kind, "job finished");
         }
         job.finished = Some(now_iso());
+        super::analytics::record_job_event(&job);
         self.save(&job);
         self.publish_job(&job);
         job

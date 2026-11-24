@@ -1,9 +1,10 @@
 //! `GET /api/analytics` — persistent usage/cost report.
 
-use super::jobs::now_iso;
-use axum::Json;
-use serde::Serialize;
-use std::collections::BTreeMap;
+use super::jobs::{Job, JobUsage, now_iso};
+use axum::{Json, extract::Query};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Default, Serialize)]
 pub struct AnalyticsTotals {
@@ -29,6 +30,39 @@ pub struct AnalyticsTotals {
     pub avg_cost_usd: f64,
     pub avg_tokens: f64,
     pub cache_hit_ratio: f64,
+}
+
+impl AnalyticsTotals {
+    fn add_event(&mut self, ev: &AnalyticsEvent) {
+        self.input += ev.input;
+        self.output += ev.output;
+        self.cache_read += ev.cache_read;
+        self.cache_write += ev.cache_write;
+        self.cached_output += ev.cached_output;
+        self.turns += ev.turns;
+        self.llm_trips += ev.llm_trips;
+        self.tool_calls += ev.tool_calls;
+        self.duration_ms += ev.duration_ms;
+        self.cost_usd += ev.cost_usd;
+        self.diagrams_rendered += ev.diagrams_rendered;
+        self.diagrams_redrawn += ev.diagrams_redrawn;
+        self.lessons_in_syllabus += ev.lessons_in_syllabus;
+        self.jobs += 1;
+        self.cost_estimated |= ev.cost_estimated;
+    }
+
+    fn finalize(&mut self) {
+        let n = self.jobs.max(1);
+        self.total_tokens = self.input + self.output + self.cache_read + self.cached_output;
+        self.duration_min = self.duration_ms as f64 / 60_000.0;
+        self.avg_duration_ms = self.duration_ms as f64 / n as f64;
+        self.avg_cost_usd = self.cost_usd / n as f64;
+        self.avg_tokens = self.total_tokens as f64 / n as f64;
+        if self.total_tokens > 0 {
+            self.cache_hit_ratio =
+                (self.cache_read + self.cached_output) as f64 / self.total_tokens as f64;
+        }
+    }
 }
 
 fn is_false(value: &bool) -> bool {
@@ -66,7 +100,8 @@ pub struct AnalyticsBucket {
     pub lessons_in_syllabus: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AnalyticsEvent {
     pub id: String,
     pub job_id: String,
@@ -127,19 +162,360 @@ pub struct AnalyticsReport {
     pub facets: AnalyticsFacet,
 }
 
-pub async fn report() -> Json<AnalyticsReport> {
-    // shortcut: no persisted run log in this port yet, so every report is empty;
-    // upgrade when RecordEvent has a Rust equivalent.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct AnalyticsQuery {
+    course: String,
+    category: String,
+    task: String,
+    provider: String,
+    model: String,
+    from: String,
+    to: String,
+    bucket: String,
+}
+
+/// Go's `model.TaskCategory`.
+fn task_category(task: &str) -> &'static str {
+    match task {
+        "thread.answer" => "question",
+        "lesson.create" | "lesson.translate" | "diagram.redraw" | "reference.create"
+        | "resources.find" => "lesson",
+        "course.plan" => "course",
+        "bank.build" | "bank.extend" | "exam.grade" => "exam",
+        "materials.digest" | "materials.classify" => "digest",
+        _ => "other",
+    }
+}
+
+fn number(text: &str, from: usize, to: usize) -> Option<i64> {
+    text.get(from..to)?.parse().ok()
+}
+
+/// RFC3339 UTC milliseconds, without a date dependency. Accepts `Z` and
+/// numeric offsets; unparseable timestamps yield no duration.
+fn epoch_millis(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    if bytes.len() < 20
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return None;
+    }
+    let year = number(text, 0, 4)?;
+    let month = number(text, 5, 7)?;
+    let day = number(text, 8, 10)?;
+    let hour = number(text, 11, 13)?;
+    let minute = number(text, 14, 16)?;
+    let second = number(text, 17, 19)?;
+
+    // Days from the civil epoch (Howard Hinnant's algorithm).
+    let y = year - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let mut millis = (days * 86_400 + hour * 3_600 + minute * 60 + second) * 1000;
+
+    let mut rest = &text[19..];
+    if let Some(fraction) = rest.strip_prefix('.') {
+        let digits: Vec<u8> = fraction.bytes().take_while(u8::is_ascii_digit).collect();
+        if digits.is_empty() {
+            return None;
+        }
+        let mut scale = 100;
+        for digit in digits.iter().take(3) {
+            millis += i64::from(digit - b'0') * scale;
+            scale /= 10;
+        }
+        rest = &fraction[digits.len()..];
+    }
+    if let Some(tail) = rest.strip_prefix('Z') {
+        if !tail.is_empty() {
+            return None;
+        }
+    } else if rest.len() == 6
+        && matches!(rest.as_bytes()[0], b'+' | b'-')
+        && rest.as_bytes()[3] == b':'
+    {
+        let sign = if rest.starts_with('-') { -1 } else { 1 };
+        let offset = (number(rest, 1, 3)? * 3_600 + number(rest, 4, 6)? * 60) * 1000;
+        millis -= sign * offset;
+    } else {
+        return None;
+    }
+    Some(millis)
+}
+
+fn duration_between(started: Option<&str>, finished: Option<&str>) -> i64 {
+    let (Some(started), Some(finished)) = (started, finished) else {
+        return 0;
+    };
+    let (Some(start), Some(end)) = (epoch_millis(started), epoch_millis(finished)) else {
+        return 0;
+    };
+    (end - start).max(0)
+}
+
+fn usage_number(usage: Option<&JobUsage>, get: impl FnOnce(&JobUsage) -> Option<i64>) -> i64 {
+    usage.and_then(get).unwrap_or(0)
+}
+
+/// Go's `eventFromJob`: one event per finished job, including failed ones.
+pub fn event_from_job(job: &Job) -> AnalyticsEvent {
+    let usage = job.usage.as_ref();
+    let turns = usage_number(usage, |u| u.turns);
+    let trips = usage_number(usage, |u| u.llm_trips);
+    let duration = duration_between(job.started.as_deref(), job.finished.as_deref());
+    let id = job.id.strip_prefix("j-").unwrap_or(&job.id);
+    AnalyticsEvent {
+        id: format!("an-{id}"),
+        job_id: job.id.clone(),
+        timestamp: job.finished.clone().unwrap_or_default(),
+        started: job.started.clone().unwrap_or_default(),
+        finished: job.finished.clone().unwrap_or_default(),
+        task: job.kind.clone(),
+        category: task_category(&job.kind).to_owned(),
+        status: job.status.clone(),
+        course: job.course.clone(),
+        lesson: job
+            .params
+            .get("lesson")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned(),
+        provider: job.provider.clone(),
+        model: job.model.clone(),
+        tier: job.tier.clone().unwrap_or_default(),
+        duration_ms: if duration != 0 {
+            duration
+        } else {
+            usage_number(usage, |u| u.duration_ms)
+        },
+        llm_trips: if trips > 0 { trips } else { turns },
+        turns,
+        tool_calls: usage_number(usage, |u| u.tool_calls),
+        input: usage.map_or(0, |u| u.input_tokens),
+        output: usage.map_or(0, |u| u.output_tokens),
+        cache_read: usage_number(usage, |u| u.cache_read_tokens),
+        cache_write: usage_number(usage, |u| u.cache_write_tokens),
+        cached_output: usage_number(usage, |u| u.cached_output),
+        total_tokens: usage.map_or(0, |u| {
+            u.input_tokens
+                + u.output_tokens
+                + u.cache_read_tokens.unwrap_or(0)
+                + u.cached_output.unwrap_or(0)
+        }),
+        // shortcut: Go's provider price table is not ported, so a provider cost
+        // is taken as-is and no local estimate is invented; upgrade if prices land.
+        cost_usd: usage.map_or(0.0, |u| u.cost_usd.unwrap_or(0.0)),
+        cost_estimated: usage.is_some_and(|u| u.cost_estimated.unwrap_or(false)),
+        diagrams_rendered: usage_number(usage, |u| u.diagrams_rendered),
+        diagrams_redrawn: usage_number(usage, |u| u.diagrams_redrawn),
+        lessons_in_syllabus: usage_number(usage, |u| u.lessons_in_syllabus),
+    }
+}
+
+/// Best-effort final-state recording, called by the job runtime after `finished`.
+pub fn record_job_event(job: &Job) {
+    super::analytics_domain::record(event_from_job(job));
+}
+
+fn add_totals(dst: &mut BTreeMap<String, AnalyticsTotals>, key: &str, ev: &AnalyticsEvent) {
+    let key = if key.is_empty() { "other" } else { key };
+    dst.entry(key.to_owned()).or_default().add_event(ev);
+}
+
+fn filter_events(events: Vec<AnalyticsEvent>, query: &AnalyticsQuery) -> Vec<AnalyticsEvent> {
+    events
+        .into_iter()
+        .filter(|ev| {
+            let day = ev.timestamp.get(..10).unwrap_or(&ev.timestamp);
+            (query.course.is_empty() || ev.course == query.course)
+                && (query.category.is_empty() || ev.category == query.category)
+                && (query.task.is_empty() || ev.task == query.task)
+                && (query.provider.is_empty() || ev.provider == query.provider)
+                && (query.model.is_empty() || ev.model == query.model)
+                && (query.from.is_empty() || day >= query.from.as_str())
+                && (query.to.is_empty() || day <= query.to.as_str())
+        })
+        .collect()
+}
+
+fn event_facets(events: &[AnalyticsEvent]) -> AnalyticsFacet {
+    let (mut courses, mut tasks, mut categories, mut providers, mut models) = (
+        BTreeSet::new(),
+        BTreeSet::new(),
+        BTreeSet::new(),
+        BTreeSet::new(),
+        BTreeSet::new(),
+    );
+    for ev in events {
+        if !ev.course.is_empty() {
+            courses.insert(&ev.course);
+        }
+        if !ev.task.is_empty() {
+            tasks.insert(&ev.task);
+        }
+        if !ev.category.is_empty() {
+            categories.insert(&ev.category);
+        }
+        if !ev.provider.is_empty() {
+            providers.insert(&ev.provider);
+        }
+        if !ev.model.is_empty() {
+            models.insert(&ev.model);
+        }
+    }
+    AnalyticsFacet {
+        courses: courses.into_iter().cloned().collect(),
+        tasks: tasks.into_iter().cloned().collect(),
+        categories: categories.into_iter().cloned().collect(),
+        providers: providers.into_iter().cloned().collect(),
+        models: models.into_iter().cloned().collect(),
+    }
+}
+
+/// Invalid buckets fall back to day; `run` keys by full timestamp and omits the
+/// category so chart overlays stay per-run.
+fn bucket_key<'a>(timestamp: &'a str, bucket: &str) -> &'a str {
+    if bucket == "run" {
+        return timestamp;
+    }
+    // shortcut: Go's week bucket snaps to Monday; without a date dependency
+    // week shares the day bucket. Upgrade when a calendar helper is added.
+    timestamp.get(..10).unwrap_or(timestamp)
+}
+
+fn build_series(events: &[AnalyticsEvent], bucket: &str) -> Vec<AnalyticsBucket> {
+    let bucket = if matches!(bucket, "run" | "day" | "week") {
+        bucket
+    } else {
+        "day"
+    };
+    let mut groups: BTreeMap<String, Vec<&AnalyticsEvent>> = BTreeMap::new();
+    for ev in events {
+        let category = if bucket == "run" {
+            ""
+        } else {
+            ev.category.as_str()
+        };
+        let key = format!("{}\0{category}", bucket_key(&ev.timestamp, bucket));
+        groups.entry(key).or_default().push(ev);
+    }
+    groups
+        .into_iter()
+        .map(|(key, list)| {
+            let (at, category) = key.split_once('\0').unwrap_or((key.as_str(), ""));
+            let mut totals = AnalyticsTotals::default();
+            for ev in &list {
+                totals.add_event(ev);
+            }
+            totals.finalize();
+            let first = list[0];
+            AnalyticsBucket {
+                bucket: at.to_owned(),
+                timestamp: if at.len() == 10 {
+                    format!("{at}T00:00:00Z")
+                } else {
+                    at.to_owned()
+                },
+                category: category.to_owned(),
+                task: if bucket == "run" {
+                    first.task.clone()
+                } else {
+                    String::new()
+                },
+                model: first.model.clone(),
+                provider: first.provider.clone(),
+                course: first.course.clone(),
+                runs: list.len() as i64,
+                duration_ms: totals.duration_ms,
+                duration_min: totals.duration_min,
+                cost_usd: totals.cost_usd,
+                total_tokens: totals.total_tokens,
+                input: totals.input,
+                output: totals.output,
+                cache_read: totals.cache_read,
+                cache_write: totals.cache_write,
+                cached_output: totals.cached_output,
+                llm_trips: totals.llm_trips,
+                tool_calls: totals.tool_calls,
+                diagrams_rendered: totals.diagrams_rendered,
+                diagrams_redrawn: totals.diagrams_redrawn,
+                lessons_in_syllabus: totals.lessons_in_syllabus,
+            }
+        })
+        .collect()
+}
+
+pub async fn report(Query(query): Query<AnalyticsQuery>) -> Json<AnalyticsReport> {
+    let all = super::analytics_domain::events();
+    let facets = event_facets(&all);
+    let events = filter_events(all, &query);
+
+    let mut totals = AnalyticsTotals::default();
+    let mut by_category = BTreeMap::new();
+    let mut by_task = BTreeMap::new();
+    let mut by_model = BTreeMap::new();
+    let mut by_provider = BTreeMap::new();
+    let mut by_course = BTreeMap::new();
+    let mut course_lessons: BTreeMap<String, i64> = BTreeMap::new();
+
+    for ev in &events {
+        totals.add_event(ev);
+        add_totals(&mut by_category, &ev.category, ev);
+        add_totals(&mut by_task, &ev.task, ev);
+        add_totals(&mut by_model, &ev.model, ev);
+        add_totals(&mut by_provider, &ev.provider, ev);
+        add_totals(&mut by_course, &ev.course, ev);
+        if ev.lessons_in_syllabus > 0 {
+            let key = if ev.course.is_empty() {
+                "other"
+            } else {
+                &ev.course
+            };
+            course_lessons.insert(key.to_owned(), ev.lessons_in_syllabus);
+        }
+    }
+
+    let mut total_lessons = 0;
+    for (name, value) in &mut by_course {
+        value.lessons_in_syllabus = course_lessons.get(name).copied().unwrap_or(0);
+        total_lessons += value.lessons_in_syllabus;
+    }
+    totals.lessons_in_syllabus = total_lessons;
+    totals.finalize();
+    for group in [
+        &mut by_category,
+        &mut by_task,
+        &mut by_model,
+        &mut by_provider,
+        &mut by_course,
+    ] {
+        for value in group.values_mut() {
+            value.finalize();
+        }
+    }
+
+    let series = build_series(&events, &query.bucket);
+    let skip = events.len().saturating_sub(500);
+    let recent = events.into_iter().skip(skip).collect();
     Json(AnalyticsReport {
         generated_at: now_iso(),
-        totals: AnalyticsTotals::default(),
-        by_category: BTreeMap::new(),
-        by_task: BTreeMap::new(),
-        by_model: BTreeMap::new(),
-        by_provider: BTreeMap::new(),
-        by_course: BTreeMap::new(),
-        series: Vec::new(),
-        events: Vec::new(),
-        facets: AnalyticsFacet::default(),
+        totals,
+        by_category,
+        by_task,
+        by_model,
+        by_provider,
+        by_course,
+        series,
+        events: recent,
+        facets,
     })
 }

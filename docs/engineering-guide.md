@@ -72,6 +72,10 @@ agents parse. Use `tracing` events with structured fields everywhere.
    `request_id` beside `limit`. Capture of server `tracing` events into the
    ring, the Vue error bridge and `carrel doctor` are **not ported yet**; JSONL
    is shape-compatible but not byte-compatible with Go.
+   Finished jobs append Go-shaped events to `<configDir>/jobs/analytics.jsonl`
+   (`src/analytics.rs`), feeding `/api/analytics` with filters, buckets and facets.
+   `bucket=week` falls back to day; provider price estimation, backfill of
+   pre-init jobs and real provider usage are unported.
 4. **Privacy.** Log IDs, counts, durations, status codes and concise errors
    only. Never log tokens, cookies, pairing codes, raw student answers or PDF
    dumps — redact before emitting, not after storing.
@@ -191,8 +195,9 @@ From the current Tokio docs:
   publishes `lesson`; exam submit publishes `exam` and, when `auto_grade` is on
   (Go's default), enqueues one `exam.grade` job unless an active matching grade
   job already exists. Lesson imports emit
-  `glossary`/`exam` events when their counts are positive; there is no
-  `changed(what: "devices")` producer, and tests drive the hub manually (no live
+  `glossary`/`exam` events when their counts are positive; `changed(what: "devices")`
+  is published after a successful pair, self session revoke or guest-device revoke
+  (one event per revoked device id). Tests drive the hub manually (no live
   timer). Production shares one hub, store, runtime and remote state through
   `api::app_with_shared_parts`; `app_with_events` and `app_with_job_parts` remain
   queue-only/injected test constructors.

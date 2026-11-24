@@ -29,6 +29,9 @@ pub mod remote_domain;
 #[path = "../jobexec.rs"]
 pub mod jobexec_domain;
 
+#[path = "../analytics.rs"]
+pub mod analytics_domain;
+
 #[path = "../telemetry.rs"]
 pub mod telemetry_domain;
 

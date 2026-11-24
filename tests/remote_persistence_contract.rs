@@ -75,6 +75,23 @@ fn text(body: &[u8]) -> String {
     String::from_utf8_lossy(body).into_owned()
 }
 
+fn drain(rx: &mut tokio::sync::broadcast::Receiver<String>) -> Vec<Value> {
+    let mut out = Vec::new();
+    while let Ok(raw) = rx.try_recv() {
+        out.push(value(raw.as_bytes()));
+    }
+    out
+}
+
+fn assert_device_event(event: &Value, id: &str) {
+    assert_eq!(event["type"], "changed");
+    assert_eq!(event["what"], "devices");
+    assert_eq!(event["id"], id);
+    assert!(event.get("course").is_none(), "unexpected course: {event}");
+    assert!(event.get("cookie").is_none(), "unexpected cookie: {event}");
+    assert!(event.get("secret").is_none(), "unexpected secret: {event}");
+}
+
 async fn post(
     router: &Router,
     uri: &str,
@@ -507,4 +524,145 @@ async fn settings_driven_daily_ai_and_guest_ai_left_use_todays_jobs() {
         Some(previous) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", previous) },
         None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
     }
+}
+
+#[tokio::test]
+async fn pair_publishes_changed_devices_with_paired_device_id() {
+    let _guard = ENV_LOCK.lock().await;
+    let (lib, _) = build_library();
+    let path = devices_path(lib.path());
+    let (router, shared, events) = harness(&lib, &path);
+    enable(&shared);
+    let mut rx = events.subscribe();
+
+    let code = "devpaircode";
+    let (device, issued) = pair_with_code(&router, &shared, code, "study", None).await;
+    let device_id = device["id"].as_str().unwrap();
+    let secret = issued.split_once('.').unwrap().1;
+
+    let published = drain(&mut rx);
+    assert_eq!(published.len(), 1, "unexpected events: {published:?}");
+    assert_device_event(&published[0], device_id);
+    let raw = published[0].to_string();
+    assert!(!raw.contains(code), "pairing code leaked: {raw}");
+    assert!(!raw.contains(secret), "cookie secret leaked: {raw}");
+}
+
+#[tokio::test]
+async fn session_delete_publishes_changed_devices_with_caller_device_id() {
+    let _guard = ENV_LOCK.lock().await;
+    let (lib, _) = build_library();
+    let path = devices_path(lib.path());
+    let (router, shared, events) = harness(&lib, &path);
+    enable(&shared);
+    let (device, issued) = pair_with_code(&router, &shared, "sessioncode", "study", None).await;
+    let device_id = device["id"].as_str().unwrap().to_owned();
+    let mut rx = events.subscribe();
+
+    let headers = auth_headers(&issued);
+    let (status, _, _) = request(
+        &router,
+        "DELETE",
+        "/api/remote/session",
+        &borrow_headers(&headers),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let published = drain(&mut rx);
+    assert_eq!(published.len(), 1, "unexpected events: {published:?}");
+    assert_device_event(&published[0], &device_id);
+
+    let (status, _, _) = request(
+        &router,
+        "DELETE",
+        "/api/remote/session",
+        &borrow_headers(&headers),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        drain(&mut rx).is_empty(),
+        "revoked retry should not publish"
+    );
+}
+
+#[tokio::test]
+async fn guest_delete_publishes_changed_devices_for_each_revoked_device() {
+    let _guard = ENV_LOCK.lock().await;
+    let (lib, _) = build_library();
+    let path = devices_path(lib.path());
+    let (router, shared, events) = harness(&lib, &path);
+    enable(&shared);
+
+    let (alice1, _) = pair_with_code(&router, &shared, "alicecode1", "guest", Some("alice")).await;
+    let (alice2, _) = pair_with_code(&router, &shared, "alicecode2", "guest", Some("alice")).await;
+    let (bob, _) = pair_with_code(&router, &shared, "bobcode1", "guest", Some("bob")).await;
+    let alice1_id = alice1["id"].as_str().unwrap().to_owned();
+    let alice2_id = alice2["id"].as_str().unwrap().to_owned();
+    let bob_id = bob["id"].as_str().unwrap().to_owned();
+    let mut rx = events.subscribe();
+
+    let (status, body, _) = request(&router, "DELETE", "/api/remote/guests/alice", &[], "").await;
+    assert_eq!(status, StatusCode::OK, "{}", text(&body));
+    let published = drain(&mut rx);
+    assert_eq!(published.len(), 2, "unexpected events: {published:?}");
+    let mut ids: Vec<&str> = published
+        .iter()
+        .map(|event| event["id"].as_str().unwrap())
+        .collect();
+    ids.sort_unstable();
+    let mut expected = vec![alice1_id.as_str(), alice2_id.as_str()];
+    expected.sort_unstable();
+    assert_eq!(ids, expected);
+    for event in &published {
+        let id = event["id"].as_str().unwrap().to_owned();
+        assert_device_event(event, &id);
+    }
+    assert!(!ids.contains(&bob_id.as_str()), "bob's id must not publish");
+
+    let (status, _, _) = request(&router, "DELETE", "/api/remote/guests/nobody", &[], "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(
+        drain(&mut rx).is_empty(),
+        "unknown guest should not publish"
+    );
+}
+
+#[tokio::test]
+async fn invite_and_owner_device_revoke_publish_no_devices_event() {
+    let _guard = ENV_LOCK.lock().await;
+    let (lib, _) = build_library();
+    let path = devices_path(lib.path());
+    let (router, shared, events) = harness(&lib, &path);
+    enable(&shared);
+    let (device, _) = pair_with_code(&router, &shared, "ownercode", "study", None).await;
+    let mut rx = events.subscribe();
+
+    let invite = new_invite_code(&router, &shared, "invitecode", "alice").await;
+    assert!(drain(&mut rx).is_empty(), "invite should not publish");
+
+    let (status, body, _) = request(
+        &router,
+        "DELETE",
+        &format!("/api/remote/invites/{}", invite["id"].as_str().unwrap()),
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", text(&body));
+    let (status, body, _) = request(
+        &router,
+        "DELETE",
+        &format!("/api/remote/devices/{}", device["id"].as_str().unwrap()),
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", text(&body));
+    assert!(
+        drain(&mut rx).is_empty(),
+        "invite revoke and owner device revoke must not publish"
+    );
 }

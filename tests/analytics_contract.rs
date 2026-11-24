@@ -1,0 +1,296 @@
+// Offline contract for the persistent analytics log and GET /api/analytics.
+#![allow(dead_code)]
+
+#[path = "../src/api/mod.rs"]
+mod api;
+#[path = "../src/app.rs"]
+mod app;
+#[path = "../src/config.rs"]
+mod config;
+#[path = "../src/fsutil.rs"]
+mod fsutil;
+#[path = "../src/library.rs"]
+mod library;
+#[path = "../src/model.rs"]
+mod model;
+
+mod support;
+
+use api::analytics::{AnalyticsEvent, event_from_job};
+use api::analytics_domain::AnalyticsStore;
+use api::event_hub::EventHub;
+use api::jobexec_domain::{JobRuntime, OfflineProvider};
+use api::jobs::{Job, JobExecutor, JobStore, JobUsage};
+use axum::http::StatusCode;
+use serde_json::{Map, Value, json};
+use std::path::PathBuf;
+use std::sync::Arc;
+use support::{app_state, build_library, request};
+
+const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
+
+fn value(body: &[u8]) -> Value {
+    serde_json::from_slice(body).unwrap()
+}
+
+fn event(id: &str, task: &str, category: &str, course: &str, timestamp: &str) -> AnalyticsEvent {
+    AnalyticsEvent {
+        id: id.to_owned(),
+        job_id: format!("j-{id}"),
+        timestamp: timestamp.to_owned(),
+        started: timestamp.to_owned(),
+        finished: timestamp.to_owned(),
+        task: task.to_owned(),
+        category: category.to_owned(),
+        status: "done".to_owned(),
+        course: course.to_owned(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn store_appends_jsonl_and_skips_malformed_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = AnalyticsStore::new(dir.path().join("jobs"));
+    store
+        .append(&event(
+            "an-1",
+            "bank.build",
+            "exam",
+            "C",
+            "2026-01-02T03:04:05Z",
+        ))
+        .unwrap();
+    store
+        .append(&event(
+            "an-2",
+            "exam.grade",
+            "exam",
+            "SD",
+            "2026-01-03T04:05:06Z",
+        ))
+        .unwrap();
+
+    let path = dir.path().join("jobs").join("analytics.jsonl");
+    let raw = std::fs::read_to_string(&path).unwrap();
+    assert!(raw.ends_with('\n'));
+    std::fs::write(&path, format!("\u{feff}{raw}{{not json\n\n[]\n")).unwrap();
+
+    let read = store.read();
+    assert_eq!(read.len(), 2);
+    assert_eq!(read[0].id, "an-1");
+    assert_eq!(read[0].task, "bank.build");
+    assert_eq!(read[1].id, "an-2");
+    assert_eq!(read[1].course, "SD");
+    assert!(
+        AnalyticsStore::new(dir.path().join("missing"))
+            .read()
+            .is_empty()
+    );
+}
+
+#[test]
+fn event_from_job_maps_go_categories_and_derives_tokens_and_duration() {
+    let mut params = Map::new();
+    params.insert("lesson".to_owned(), Value::String("0001-a".to_owned()));
+    let job = Job {
+        id: "j-abc123".to_owned(),
+        kind: "thread.answer".to_owned(),
+        course: "SD".to_owned(),
+        params,
+        title: String::new(),
+        status: "done".to_owned(),
+        created: String::new(),
+        started: Some("2026-01-02T03:04:00Z".to_owned()),
+        finished: Some("2026-01-02T03:05:30Z".to_owned()),
+        provider: "opencode".to_owned(),
+        model: "big-pickle".to_owned(),
+        tier: None,
+        effort: None,
+        after: None,
+        result: None,
+        error: None,
+        log: None,
+        usage: Some(JobUsage {
+            input_tokens: 100,
+            output_tokens: 20,
+            cache_read_tokens: Some(30),
+            cache_write_tokens: Some(5),
+            cached_output: Some(4),
+            turns: Some(2),
+            tool_calls: Some(3),
+            duration_ms: Some(9000),
+            cost_usd: Some(0.125),
+            cost_estimated: Some(true),
+            ..Default::default()
+        }),
+        usage_by_provider: None,
+        usage_by_model: None,
+    };
+
+    let ev = event_from_job(&job);
+    assert_eq!(ev.id, "an-abc123");
+    assert_eq!(ev.job_id, "j-abc123");
+    assert_eq!(ev.timestamp, "2026-01-02T03:05:30Z");
+    assert_eq!(ev.started, "2026-01-02T03:04:00Z");
+    assert_eq!(ev.finished, "2026-01-02T03:05:30Z");
+    assert_eq!(ev.task, "thread.answer");
+    assert_eq!(ev.category, "question");
+    assert_eq!(ev.status, "done");
+    assert_eq!(ev.course, "SD");
+    assert_eq!(ev.lesson, "0001-a");
+    assert_eq!(ev.provider, "opencode");
+    assert_eq!(ev.model, "big-pickle");
+    assert_eq!(ev.duration_ms, 90_000, "timestamps beat usage duration");
+    assert_eq!(ev.llm_trips, 2, "trips fall back to turns");
+    assert_eq!(ev.turns, 2);
+    assert_eq!(ev.tool_calls, 3);
+    assert_eq!(ev.input, 100);
+    assert_eq!(ev.output, 20);
+    assert_eq!(ev.cache_read, 30);
+    assert_eq!(ev.cache_write, 5);
+    assert_eq!(ev.cached_output, 4);
+    assert_eq!(ev.total_tokens, 154, "cache writes are not double counted");
+    assert!((ev.cost_usd - 0.125).abs() < f64::EPSILON);
+    assert!(ev.cost_estimated);
+
+    for (task, category) in [
+        ("thread.answer", "question"),
+        ("lesson.create", "lesson"),
+        ("lesson.translate", "lesson"),
+        ("diagram.redraw", "lesson"),
+        ("reference.create", "lesson"),
+        ("resources.find", "lesson"),
+        ("course.plan", "course"),
+        ("bank.build", "exam"),
+        ("bank.extend", "exam"),
+        ("exam.grade", "exam"),
+        ("materials.digest", "digest"),
+        ("materials.classify", "digest"),
+        ("tools.plantuml", "other"),
+    ] {
+        let mut variant = job.clone();
+        variant.kind = task.to_owned();
+        assert_eq!(event_from_job(&variant).category, category, "task {task}");
+    }
+}
+
+#[tokio::test]
+async fn finished_jobs_reach_the_filtered_report() {
+    let cfg = tempfile::tempdir().unwrap();
+    api::analytics_domain::init(cfg.path().join("jobs"));
+
+    let (dir, _) = build_library();
+    let state = app_state(dir.path());
+    let events = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let executor: Arc<dyn JobExecutor> = Arc::new(JobRuntime::new(
+        state.clone(),
+        store.clone(),
+        events.clone(),
+        Arc::new(OfflineProvider),
+    ));
+    let web_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("_carrel/web/dist");
+    let router = api::app_with_shared_parts(
+        state,
+        web_dir,
+        events,
+        store,
+        executor,
+        Arc::new(api::remote_domain::RemoteState::default()),
+    );
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        "/api/jobs",
+        JSON,
+        r#"{"type":"bank.build","course":"C","params":{}}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let created = value(&body);
+    assert_eq!(created["status"], "done");
+
+    let (status, body, _) = request(&router, "GET", "/api/analytics", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let report = value(&body);
+    assert_eq!(report["totals"]["jobs"], 1);
+    assert_eq!(report["by_category"]["exam"]["jobs"], 1);
+    assert_eq!(report["by_task"]["bank.build"]["jobs"], 1);
+    assert_eq!(report["events"].as_array().unwrap().len(), 1);
+    let ev = &report["events"][0];
+    assert_eq!(
+        ev["id"],
+        format!(
+            "an-{}",
+            created["id"].as_str().unwrap().strip_prefix("j-").unwrap()
+        )
+    );
+    assert_eq!(ev["job_id"], created["id"]);
+    assert_eq!(ev["status"], "done");
+    assert_eq!(ev["course"], "C");
+    assert_eq!(ev["total_tokens"], 0);
+    assert_eq!(ev["input"], 0);
+    assert_eq!(ev["output"], 0);
+    assert_eq!(ev["cost_usd"], 0.0);
+    assert_eq!(report["facets"]["courses"], json!(["C"]));
+    assert_eq!(report["facets"]["categories"], json!(["exam"]));
+    let timestamp = ev["timestamp"].as_str().unwrap();
+    let series = report["series"].as_array().unwrap();
+    assert_eq!(series.len(), 1);
+    assert_eq!(series[0]["bucket"], &timestamp[..10]);
+    assert_eq!(series[0]["category"], "exam");
+    assert_eq!(series[0]["runs"], 1);
+
+    let (status, body, _) =
+        request(&router, "POST", "/api/tools/plantuml/install", JSON, "{}").await;
+    assert_eq!(status, StatusCode::OK);
+    let failed = value(&body);
+    assert_eq!(failed["status"], "failed");
+    let (_, body, _) = request(&router, "GET", "/api/analytics", &[], "").await;
+    let report = value(&body);
+    assert_eq!(report["totals"]["jobs"], 2, "failed jobs count too");
+    assert_eq!(report["by_category"]["other"]["jobs"], 1);
+    assert_eq!(
+        report["by_course"]["other"]["jobs"], 1,
+        "empty keys become other"
+    );
+    assert_eq!(report["facets"]["categories"], json!(["exam", "other"]));
+
+    let (_, body, _) = request(&router, "GET", "/api/analytics?course=ZZZ", &[], "").await;
+    let empty = value(&body);
+    assert_eq!(empty["totals"]["jobs"], 0);
+    assert_eq!(empty["by_category"], json!({}));
+    assert_eq!(empty["events"], json!([]));
+    assert_eq!(empty["series"], json!([]));
+    assert_eq!(
+        empty["facets"]["courses"],
+        json!(["C"]),
+        "facets come from all events, not the filtered set"
+    );
+
+    let (_, body, _) = request(&router, "GET", "/api/analytics?from=2999-01-01", &[], "").await;
+    assert_eq!(value(&body)["totals"]["jobs"], 0);
+
+    let (_, body, _) = request(
+        &router,
+        "GET",
+        "/api/analytics?bucket=run&task=bank.build",
+        &[],
+        "",
+    )
+    .await;
+    let runs = value(&body);
+    assert_eq!(runs["totals"]["jobs"], 1);
+    assert_eq!(runs["events"].as_array().unwrap().len(), 1);
+    let series = runs["series"].as_array().unwrap();
+    assert_eq!(series.len(), 1);
+    assert_eq!(series[0]["bucket"], timestamp);
+    assert_eq!(series[0]["task"], "bank.build");
+    assert!(series[0].get("category").is_none());
+    assert_eq!(series[0]["runs"], 1);
+}

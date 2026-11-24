@@ -1,6 +1,7 @@
 //! Remote device, pairing, invite, session and guest management routes.
 //! The same routes are mounted on the owner and phone listeners by `api::listener`.
 
+use crate::api::event_hub::EventHub;
 use crate::api::jobs::JobStore;
 use crate::api::listener::ListenerMode;
 use crate::api::remote_domain::{
@@ -191,6 +192,7 @@ async fn delete_device(
 
 async fn post_pair(
     Extension(remote): Extension<Arc<RemoteState>>,
+    Extension(events): Extension<Arc<EventHub>>,
     headers: HeaderMap,
     gated: Option<Extension<ListenerMode>>,
     Json(body): Json<PairBody>,
@@ -214,6 +216,7 @@ async fn post_pair(
         from_internet.then_some("guest"),
     ) {
         Ok((device, cookie)) => {
+            let device_id = device.id.clone();
             let mut response = Json(device).into_response();
             let secure = gated.is_none()
                 && headers
@@ -226,7 +229,10 @@ async fn post_pair(
                 cookie
             };
             match set_cookie(&mut response, &value, COOKIE_MAX_AGE) {
-                Ok(()) => response,
+                Ok(()) => {
+                    events.publish(json!({"type": "changed", "what": "devices", "id": device_id}));
+                    response
+                }
                 Err(status) => error_response(status, "cannot build device cookie"),
             }
         }
@@ -236,6 +242,7 @@ async fn post_pair(
 
 async fn delete_session(
     Extension(remote): Extension<Arc<RemoteState>>,
+    Extension(events): Extension<Arc<EventHub>>,
     headers: HeaderMap,
 ) -> Response {
     let Some(cookie) = cookie_value(&headers, DEVICE_COOKIE) else {
@@ -247,6 +254,7 @@ async fn delete_session(
     if let Err(error) = remote.revoke_device(&device.id) {
         return mapped(error);
     }
+    events.publish(json!({"type": "changed", "what": "devices", "id": device.id}));
     let mut response = StatusCode::NO_CONTENT.into_response();
     match set_cookie(&mut response, "", 0) {
         Ok(()) => response,
@@ -274,12 +282,24 @@ async fn get_guests(
 async fn delete_guest(
     Path(learner): Path<String>,
     Extension(remote): Extension<Arc<RemoteState>>,
+    Extension(events): Extension<Arc<EventHub>>,
 ) -> Response {
     if !crate::api::remote_domain::valid_learner(&learner) {
         return mapped(RemoteError::InvalidLearner);
     }
+    let revoked_ids: Vec<String> = remote
+        .guests()
+        .into_iter()
+        .find(|guest| guest.learner == learner)
+        .map(|guest| guest.devices.into_iter().map(|device| device.id).collect())
+        .unwrap_or_default();
     match remote.delete_guest(&learner) {
-        Ok(true) => Json(json!({ "ok": true })).into_response(),
+        Ok(true) => {
+            for id in revoked_ids {
+                events.publish(json!({"type": "changed", "what": "devices", "id": id}));
+            }
+            Json(json!({ "ok": true })).into_response()
+        }
         Ok(false) => error_response(StatusCode::NOT_FOUND, "unknown guest"),
         Err(error) => mapped(error),
     }

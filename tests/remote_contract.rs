@@ -47,6 +47,7 @@ fn harness() -> (tempfile::TempDir, Router, Shared) {
     let router = Router::new()
         .nest("/api", api::remote_routes::router())
         .layer(Extension(shared.clone()))
+        .layer(Extension(Arc::new(api::event_hub::EventHub::default())))
         .with_state(state);
     (dir, router, shared)
 }

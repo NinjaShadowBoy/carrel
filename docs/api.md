@@ -594,7 +594,7 @@ start can be resumed.
 type Event =
   | { type: "job"; job: Job }                                   // created or status changed
   | { type: "job.log"; id: string; entry: JobLogEntry }
-  | { type: "changed"; course: string; what: "course" | "syllabus" | "lesson" | "threads" | "exam" | "glossary"; id?: string };
+  | { type: "changed"; course: string; what: "course" | "syllabus" | "lesson" | "threads" | "exam" | "glossary" | "devices"; id?: string };
 ```
 
 The frontend refetches the affected view on `changed`. A heartbeat comment is

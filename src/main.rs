@@ -89,6 +89,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             api::telemetry_domain::init_default();
+            api::analytics_domain::init_default();
             let state = app::AppState::new(&library, env!("CARGO_PKG_VERSION"))?;
             let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
             tracing::info!("listening on {}", listener.local_addr()?);
