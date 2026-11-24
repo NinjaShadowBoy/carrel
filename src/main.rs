@@ -32,7 +32,7 @@ struct Cli {
 enum Commands {
     Serve {
         #[arg(long)]
-        library: PathBuf,
+        library: Option<PathBuf>,
         #[arg(long, default_value_t = 4517)]
         port: u16,
         #[arg(long)]
@@ -98,6 +98,19 @@ fn version_output() -> &'static str {
 
 fn is_version_alias(arg: &std::ffi::OsStr) -> bool {
     arg == std::ffi::OsStr::new("--version") || arg == std::ffi::OsStr::new("-v")
+}
+
+fn choose_library_root(explicit: Option<PathBuf>, recent: &[String]) -> Result<PathBuf, String> {
+    if let Some(path) = explicit {
+        return std::path::absolute(path).map_err(|error| error.to_string());
+    }
+    for candidate in recent {
+        let path = Path::new(candidate);
+        if library::Library::open(path).is_ok() {
+            return std::path::absolute(path).map_err(|error| error.to_string());
+        }
+    }
+    Err("no library configured: pass --library or set a recent library".to_owned())
 }
 
 /// Go's `courseDirArg` plus `Validate`: prints findings and returns the exit flag.
@@ -308,6 +321,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             lan_port,
             lan_bind,
         } => {
+            let library = choose_library_root(library, &config::Config::load().recent_libraries)?;
             let web = web_dir(explicit_web_dir);
             if !web.join("index.html").is_file() {
                 warn!(path = %web.display(), "web UI not built: no index.html");
@@ -645,6 +659,36 @@ mod tests {
             }
             _ => panic!("expected serve"),
         }
+    }
+
+    #[test]
+    fn serve_library_falls_back_to_first_recent_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        std::fs::write(first.join("carrel.json"), "{}").unwrap();
+        std::fs::write(second.join("carrel.json"), "{}").unwrap();
+        let stale = dir.path().join("missing").to_string_lossy().into_owned();
+
+        assert_eq!(
+            choose_library_root(
+                Some(second.clone()),
+                &[first.to_string_lossy().into_owned()]
+            )
+            .unwrap(),
+            std::path::absolute(&second).unwrap()
+        );
+        assert_eq!(
+            choose_library_root(None, &[stale.clone(), first.to_string_lossy().into_owned()])
+                .unwrap(),
+            std::path::absolute(&first).unwrap()
+        );
+        assert_eq!(
+            choose_library_root(None, &[stale]).unwrap_err(),
+            "no library configured: pass --library or set a recent library"
+        );
     }
 
     #[test]

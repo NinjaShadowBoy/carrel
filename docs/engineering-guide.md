@@ -293,8 +293,12 @@ From the current Tokio docs:
    `carrel-rs pending` uses the same store to emit Go's submitted-attempt
    grading context: typed field order, 2-space JSON with a trailing newline,
    `item_done`/unresolved-contest filtering, and fail-soft diagram sources from
-   `.d2`/`.fig.json`/`.puml` capped at 8 KiB. Clap's argument diagnostics
-   replace Go's interleaved flag parser.
+   `.d2`/`.fig.json`/`.puml` capped at 8 KiB. `carrel-rs version` and its
+   `--version`/`-v` aliases print the crate version. `serve --library` is now
+   optional: an explicit path wins, otherwise the first recent library that
+   opens is used. A true no-library state (HTTP 409 with `library: null`) is
+   still skipped; startup fails clearly when neither source exists. Clap's
+   argument diagnostics replace Go's interleaved flag parser.
 - Static files: `ServeDir` + `ServeFile` SPA fallback (`api/static_files.rs`),
   GET/HEAD only, `/assets/` immutable, others `no-cache`. Do not embed the SPA
   until the API contract is stable.
