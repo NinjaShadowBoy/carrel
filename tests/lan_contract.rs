@@ -17,7 +17,7 @@ mod model;
 mod support;
 
 use axum::{Router, http::StatusCode, middleware};
-use std::sync::Arc;
+use std::{net::SocketAddr, sync::Arc};
 use support::*;
 
 use api::listener::{LanHosts, ListenerMode, listener_gate};
@@ -27,8 +27,13 @@ type Shared = Arc<RemoteState>;
 
 const LAN_HOST: &str = "192.168.1.10:4580";
 const LAN_ORIGIN: &str = "http://192.168.1.10:4580";
+const LAN_PEER_IP: &str = "192.168.1.20";
 const JSON: (&str, &str) = ("Content-Type", "application/json");
 const X_CARREL: (&str, &str) = ("X-Carrel", "1");
+
+fn peer(ip: &str) -> SocketAddr {
+    format!("{ip}:51000").parse().unwrap()
+}
 
 struct Harness {
     _lib: tempfile::TempDir,
@@ -79,6 +84,13 @@ fn lan_headers<'a>(extra: &'a [(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
     let mut headers = vec![("Host", LAN_HOST), ("Origin", LAN_ORIGIN)];
     headers.extend_from_slice(extra);
     headers
+}
+
+/// Create one owner-side pairing or invite and return its one-time code.
+async fn owner_code(h: &Harness, route: &str, body: &str) -> String {
+    let (status, body, _) = request(&h.owner, "POST", route, &[JSON], body).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    value(&body)["code"].as_str().unwrap().to_owned()
 }
 
 fn cookie(headers: &axum::http::HeaderMap) -> String {
@@ -305,21 +317,9 @@ async fn host_origin_and_tailnet_name_are_checked() {
 }
 
 #[tokio::test]
-async fn forwarded_headers_are_not_trusted() {
+async fn spoofed_forwarded_headers_from_lan_peer_are_ignored() {
     let h = harness();
-    // A guest invite behind a claimed funnel must still redeem normally: only
-    // the trusted listener gate decides where a request came from.
-    h.remote.set_codes(["lan-guest-invite"]);
-    let (status, body, _) = request(
-        &h.owner,
-        "POST",
-        "/api/remote/invites",
-        &[JSON],
-        r#"{"scope":"guest"}"#,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-
+    let code = owner_code(&h, "/api/remote/pairing", r#"{"scope":"study"}"#).await;
     let extra = [
         JSON,
         X_CARREL,
@@ -327,17 +327,231 @@ async fn forwarded_headers_are_not_trusted() {
         ("x-forwarded-proto", "https"),
         ("x-forwarded-for", "203.0.113.9"),
     ];
-    let (status, body, headers) = request(
+    let body = format!(r#"{{"code":"{code}","name":"Phone"}}"#);
+    let (status, body, headers) = request_from(
+        peer(LAN_PEER_IP),
         &h.lan,
         "POST",
         "/api/remote/pair",
         &lan_headers(&extra),
-        r#"{"code":"lan-guest-invite","name":"Guest"}"#,
+        &body,
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let device = value(&body);
+    assert_eq!(device["scope"], "study");
+    assert_eq!(device["last_ip"], LAN_PEER_IP);
     let set_cookie = headers[axum::http::header::SET_COOKIE].to_str().unwrap();
     assert!(!set_cookie.contains("Secure"));
+}
+
+#[tokio::test]
+async fn funnel_from_loopback_peer_is_guest_only() {
+    let h = harness();
+    let study_code = owner_code(&h, "/api/remote/pairing", r#"{"scope":"study"}"#).await;
+    let guest_code = owner_code(&h, "/api/remote/invites", r#"{"scope":"guest"}"#).await;
+    let extra = [
+        JSON,
+        X_CARREL,
+        ("x-forwarded-for", "100.64.0.7"),
+        ("x-forwarded-proto", "https"),
+        ("tailscale-funnel-request", "?1"),
+    ];
+
+    let body = format!(r#"{{"code":"{study_code}","name":"Study"}}"#);
+    let (status, body, _) = request_from(
+        peer("127.0.0.1"),
+        &h.lan,
+        "POST",
+        "/api/remote/pair",
+        &lan_headers(&extra),
+        &body,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    // PairAs rejects a non-guest code in the guest bucket, leaving the guest
+    // invite below usable.
+    assert!(String::from_utf8_lossy(&body).contains("pairing code"));
+
+    let body = format!(r#"{{"code":"{guest_code}","name":"Guest"}}"#);
+    let (status, body, headers) = request_from(
+        peer("127.0.0.1"),
+        &h.lan,
+        "POST",
+        "/api/remote/pair",
+        &lan_headers(&extra),
+        &body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let device = value(&body);
+    assert_eq!(device["scope"], "guest");
+    assert_eq!(device["last_ip"], "100.64.0.7");
+    assert!(
+        headers[axum::http::header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Secure")
+    );
+}
+
+#[tokio::test]
+async fn non_guest_device_cannot_use_funnel_address() {
+    let h = harness();
+    let device_cookie = pair(&h, "study", "lan-private-code").await;
+    let extra = [
+        ("Cookie", device_cookie.as_str()),
+        ("x-forwarded-for", "100.64.0.7"),
+        ("tailscale-funnel-request", "?1"),
+    ];
+    let (status, body, _) = request_from(
+        peer("127.0.0.1"),
+        &h.lan,
+        "GET",
+        "/api/app",
+        &lan_headers(&extra),
+        "",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    assert!(String::from_utf8_lossy(&body).contains("guests"));
+
+    // The same device still works from its private address.
+    let extra = [("Cookie", device_cookie.as_str())];
+    let (status, _, _) = request_from(
+        peer(LAN_PEER_IP),
+        &h.lan,
+        "GET",
+        "/api/app",
+        &lan_headers(&extra),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn trusted_forwarded_ip_is_recorded_as_last_ip() {
+    let h = harness();
+    let code = owner_code(&h, "/api/remote/pairing", r#"{"scope":"study"}"#).await;
+    let extra = [
+        JSON,
+        X_CARREL,
+        ("x-forwarded-for", " 100.64.0.7 , 10.0.0.1"),
+    ];
+    let body = format!(r#"{{"code":"{code}","name":"Phone"}}"#);
+    let (status, body, headers) = request_from(
+        peer("127.0.0.1"),
+        &h.lan,
+        "POST",
+        "/api/remote/pair",
+        &lan_headers(&extra),
+        &body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(value(&body)["last_ip"], "100.64.0.7");
+
+    // Authenticated calls refresh last_ip from the same trusted chain.
+    let cookie = cookie(&headers);
+    let extra = [
+        ("Cookie", cookie.as_str()),
+        ("x-forwarded-for", "198.51.100.2"),
+    ];
+    let (status, body, _) = request_from(
+        peer("127.0.0.1"),
+        &h.lan,
+        "GET",
+        "/api/app",
+        &lan_headers(&extra),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(value(&body)["device"]["last_ip"], "198.51.100.2");
+}
+
+#[tokio::test]
+async fn secure_cookie_only_with_trusted_forwarded_https() {
+    let h = harness();
+    let mut codes = Vec::new();
+    for _ in 0..3 {
+        codes.push(owner_code(&h, "/api/remote/invites", r#"{"scope":"guest"}"#).await);
+    }
+    let https = [
+        JSON,
+        X_CARREL,
+        ("x-forwarded-for", "100.64.0.9"),
+        ("x-forwarded-proto", "https"),
+    ];
+    let pair = |code: &str| format!(r#"{{"code":"{code}","name":"Guest"}}"#);
+
+    let (status, body, headers) = request_from(
+        peer("127.0.0.1"),
+        &h.lan,
+        "POST",
+        "/api/remote/pair",
+        &lan_headers(&https),
+        &pair(&codes[0]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert!(
+        headers[axum::http::header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Secure")
+    );
+
+    let (status, body, headers) = request_from(
+        peer(LAN_PEER_IP),
+        &h.lan,
+        "POST",
+        "/api/remote/pair",
+        &lan_headers(&https),
+        &pair(&codes[1]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert!(
+        !headers[axum::http::header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Secure")
+    );
+
+    let http = [
+        JSON,
+        X_CARREL,
+        ("x-forwarded-for", "100.64.0.9"),
+        ("x-forwarded-proto", "http"),
+    ];
+    let (status, body, headers) = request_from(
+        peer("127.0.0.1"),
+        &h.lan,
+        "POST",
+        "/api/remote/pair",
+        &lan_headers(&http),
+        &pair(&codes[2]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert!(
+        !headers[axum::http::header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Secure")
+    );
 }
 
 #[tokio::test]

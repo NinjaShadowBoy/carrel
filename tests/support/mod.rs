@@ -2,9 +2,10 @@ use crate::app::AppState;
 use axum::{
     Router,
     body::Body,
+    extract::ConnectInfo,
     http::{Request, StatusCode, header},
 };
-use std::path::PathBuf;
+use std::{net::SocketAddr, path::PathBuf};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
@@ -76,6 +77,31 @@ pub async fn request(
     headers: &[(&str, &str)],
     body: &str,
 ) -> (StatusCode, Vec<u8>, axum::http::HeaderMap) {
+    send(None, router, method, uri, headers, body).await
+}
+
+/// Inject the TCP peer that production receives from `ConnectInfo`. Requests
+/// made through `request` have no peer and stay untrusted (fail closed).
+#[allow(dead_code)]
+pub async fn request_from(
+    peer: SocketAddr,
+    router: &Router,
+    method: &str,
+    uri: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> (StatusCode, Vec<u8>, axum::http::HeaderMap) {
+    send(Some(peer), router, method, uri, headers, body).await
+}
+
+async fn send(
+    peer: Option<SocketAddr>,
+    router: &Router,
+    method: &str,
+    uri: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> (StatusCode, Vec<u8>, axum::http::HeaderMap) {
     let mut builder = Request::builder().method(method).uri(uri);
     let mut has_host = false;
     let mut has_cl = false;
@@ -94,7 +120,10 @@ pub async fn request(
     if !has_cl && !body.is_empty() {
         builder = builder.header(header::CONTENT_LENGTH, body.len().to_string());
     }
-    let req = builder.body(Body::from(body.to_string())).unwrap();
+    let mut req = builder.body(Body::from(body.to_string())).unwrap();
+    if let Some(peer) = peer {
+        req.extensions_mut().insert(ConnectInfo(peer));
+    }
     let resp = router.clone().oneshot(req).await.unwrap();
     let status = resp.status();
     let hdrs = resp.headers().clone();

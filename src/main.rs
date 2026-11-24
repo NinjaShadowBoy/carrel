@@ -9,7 +9,7 @@ mod visual;
 
 use axum::{Router, middleware};
 use clap::{Parser, Subcommand};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use tracing::warn;
 
 #[derive(Parser)]
@@ -164,12 +164,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     )
                 }));
                 tokio::spawn(async move {
-                    if let Err(error) = axum::serve(lan_listener, lan).await {
+                    if let Err(error) = axum::serve(
+                        lan_listener,
+                        lan.into_make_service_with_connect_info::<SocketAddr>(),
+                    )
+                    .await
+                    {
                         tracing::error!(error = %error, "phone listener stopped");
                     }
                 });
             }
-            axum::serve(listener, owner).await?;
+            axum::serve(
+                listener,
+                owner.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await?;
             Ok(())
         }
         Commands::Render { files, .. } => {

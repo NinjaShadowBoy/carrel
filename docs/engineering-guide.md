@@ -162,9 +162,11 @@ From the current Tokio docs:
 - Remote devices and invites persist in `<config>/devices.json` with SHA-256-only
   secret storage (`src/remote.rs`); QR pairings stay process-local. Load tolerates
   a missing file and BOM, fails closed on malformed data, and saves atomically on
-  pair/invite/revoke/prune and throttled `last_seen`. Real Tailscale CLI, trusted
-  forwarded-IP peer detection and funnel URLs remain unported. Pairing and invite
-  codes use time+sequence hashes, not randomness; tests inject deterministic codes.
+  pair/invite/revoke/prune and throttled `last_seen`. Forwarded-IP trust is
+  ported (loopback peer, exact funnel marker, feeding `last_ip` and Secure
+  cookies); real Tailscale CLI detection and funnel URLs stay unported. Pairing
+  and invite codes use time+sequence hashes, not randomness; tests inject
+  deterministic codes.
   The LAN Host allowlist covers loopback, `remote.hosts`, one primary local IP and
   a stub tailnet name, not every interface or OS hostname. Tailscale setup/funnel
   return stubs, and `PUT /api/remote` cannot open/close the listener at runtime.

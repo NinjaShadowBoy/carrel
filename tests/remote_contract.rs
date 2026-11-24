@@ -22,15 +22,29 @@ mod support;
 
 use axum::{
     Router,
-    extract::Extension,
+    extract::{Extension, Request},
     http::{HeaderMap, StatusCode, header},
+    middleware::{self, Next},
+    response::Response,
 };
-use std::sync::Arc;
+use std::{net::SocketAddr, sync::Arc};
 use support::*;
 
 type Shared = Arc<api::remote_domain::RemoteState>;
 
 const FIXED_NOW_MS: u64 = 1_769_400_000_000;
+
+fn trusted_peer() -> SocketAddr {
+    "127.0.0.1:51000".parse().unwrap()
+}
+
+/// The listener gate inserts this in production; the direct test router must
+/// do the same so ConnectInfo and forwarded headers drive the trust decision.
+async fn inject_trust(mut request: Request, next: Next) -> Response {
+    let trust = api::listener::RequestTrust::from_request(&request);
+    request.extensions_mut().insert(trust);
+    next.run(request).await
+}
 
 fn value(body: &[u8]) -> serde_json::Value {
     serde_json::from_slice(body).unwrap()
@@ -48,6 +62,7 @@ fn harness() -> (tempfile::TempDir, Router, Shared) {
         .nest("/api", api::remote_routes::router())
         .layer(Extension(shared.clone()))
         .layer(Extension(Arc::new(api::event_hub::EventHub::default())))
+        .layer(middleware::from_fn(inject_trust))
         .with_state(state);
     (dir, router, shared)
 }
@@ -61,6 +76,18 @@ async fn post(
     let mut headers = vec![("Content-Type", "application/json")];
     headers.extend_from_slice(extra);
     request(router, "POST", uri, &headers, body).await
+}
+
+async fn post_from(
+    router: &Router,
+    peer: SocketAddr,
+    uri: &str,
+    body: &str,
+    extra: &[(&str, &str)],
+) -> (StatusCode, Vec<u8>, HeaderMap) {
+    let mut headers = vec![("Content-Type", "application/json")];
+    headers.extend_from_slice(extra);
+    request_from(peer, router, "POST", uri, &headers, body).await
 }
 
 async fn enable(router: &Router) {
@@ -340,9 +367,15 @@ async fn internet_lockout_is_separate_and_guest_only() {
     let (status, body, _) = post(&router, "/api/remote/invites", r#"{"scope":"guest"}"#, &[]).await;
     assert_eq!(status, StatusCode::OK, "{}", text(&body));
 
-    let funnel = [("tailscale-funnel-request", "?1")];
-    let (status, body, _) = post(
+    // tailscaled supplies X-Forwarded-For on funnel traffic; only a loopback
+    // TCP peer makes that header (and the funnel marker) trustworthy.
+    let funnel = [
+        ("x-forwarded-for", "100.64.0.7"),
+        ("tailscale-funnel-request", "?1"),
+    ];
+    let (status, body, _) = post_from(
         &router,
+        trusted_peer(),
         "/api/remote/pair",
         r#"{"code":"homecode"}"#,
         &funnel,
@@ -352,13 +385,28 @@ async fn internet_lockout_is_separate_and_guest_only() {
 
     // The wrong-scope attempt above already counted in the guest bucket.
     for _ in 0..9 {
-        let (status, _, _) = post(&router, "/api/remote/pair", r#"{"code":"nope"}"#, &funnel).await;
+        let (status, _, _) = post_from(
+            &router,
+            trusted_peer(),
+            "/api/remote/pair",
+            r#"{"code":"nope"}"#,
+            &funnel,
+        )
+        .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
-    let (status, _, _) = post(&router, "/api/remote/pair", r#"{"code":"nope"}"#, &funnel).await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
-    let (status, _, _) = post(
+    let (status, _, _) = post_from(
         &router,
+        trusted_peer(),
+        "/api/remote/pair",
+        r#"{"code":"nope"}"#,
+        &funnel,
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let (status, _, _) = post_from(
+        &router,
+        trusted_peer(),
         "/api/remote/pair",
         r#"{"code":"guestinvite"}"#,
         &funnel,
@@ -369,6 +417,34 @@ async fn internet_lockout_is_separate_and_guest_only() {
     // Strangers on the public address cannot lock the owner's home pairing.
     let (status, body, _) = post(&router, "/api/remote/pair", r#"{"code":"homecode"}"#, &[]).await;
     assert_eq!(status, StatusCode::OK, "{}", text(&body));
+}
+
+#[tokio::test]
+async fn owner_ignores_spoofed_funnel_headers() {
+    let (_dir, router, shared) = harness();
+    enable(&router).await;
+    new_pairing(&router, &shared, "ownercode", "study").await;
+
+    // Without a local proxy header the funnel marker is just a spoofed header,
+    // even when the TCP peer itself is loopback.
+    let (status, body, headers) = post_from(
+        &router,
+        trusted_peer(),
+        "/api/remote/pair",
+        r#"{"code":"ownercode","name":"PC"}"#,
+        &[("tailscale-funnel-request", "?1")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", text(&body));
+    assert_eq!(value(&body)["scope"], "study");
+    assert!(
+        !headers
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("Secure")
+    );
 }
 
 #[tokio::test]

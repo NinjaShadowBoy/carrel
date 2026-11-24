@@ -3,7 +3,7 @@
 
 use crate::api::event_hub::EventHub;
 use crate::api::jobs::JobStore;
-use crate::api::listener::ListenerMode;
+use crate::api::listener::RequestTrust;
 use crate::api::remote_domain::{
     FunnelBody, GuestsResponse, PairBody, PutRemoteBody, RemoteError, RemoteState, RuntimeUpdate,
     ScopeBody,
@@ -194,16 +194,14 @@ async fn post_pair(
     Extension(remote): Extension<Arc<RemoteState>>,
     Extension(events): Extension<Arc<EventHub>>,
     headers: HeaderMap,
-    gated: Option<Extension<ListenerMode>>,
+    trust: Option<Extension<RequestTrust>>,
     Json(body): Json<PairBody>,
 ) -> Response {
-    // shortcut: raw funnel/proxy headers are read only by ungated direct-router
-    // tests; the real listener always inserts ListenerMode, so they are ignored.
-    let from_internet = gated.is_none()
-        && headers
-            .get("tailscale-funnel-request")
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| value.trim() == "?1");
+    let (client_ip, from_internet, secure) = trust
+        .as_ref()
+        .map_or(("", false, false), |Extension(trust)| {
+            (trust.client_ip.as_str(), trust.from_internet, trust.secure)
+        });
     let user_agent = headers
         .get(header::USER_AGENT)
         .and_then(|value| value.to_str().ok())
@@ -212,17 +210,12 @@ async fn post_pair(
         &body.code,
         &body.name,
         user_agent,
-        "",
+        client_ip,
         from_internet.then_some("guest"),
     ) {
         Ok((device, cookie)) => {
             let device_id = device.id.clone();
             let mut response = Json(device).into_response();
-            let secure = gated.is_none()
-                && headers
-                    .get("x-forwarded-proto")
-                    .and_then(|value| value.to_str().ok())
-                    .is_some_and(|value| value.eq_ignore_ascii_case("https"));
             let value = if secure {
                 format!("{cookie}; Secure")
             } else {
@@ -244,11 +237,15 @@ async fn delete_session(
     Extension(remote): Extension<Arc<RemoteState>>,
     Extension(events): Extension<Arc<EventHub>>,
     headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
 ) -> Response {
+    let client_ip = trust
+        .as_ref()
+        .map_or("", |Extension(trust)| trust.client_ip.as_str());
     let Some(cookie) = cookie_value(&headers, DEVICE_COOKIE) else {
         return error_response(StatusCode::BAD_REQUEST, "not a paired device");
     };
-    let Some(device) = remote.authenticate(cookie, "") else {
+    let Some(device) = remote.authenticate(cookie, client_ip) else {
         return error_response(StatusCode::BAD_REQUEST, "not a paired device");
     };
     if let Err(error) = remote.revoke_device(&device.id) {

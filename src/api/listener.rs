@@ -3,21 +3,24 @@
 //! The owner router is unchanged apart from refusing to pair with itself.
 //! The LAN router shares the same routes but treats every request as remote:
 //! DNS-rebinding, same-origin and device-scope checks happen here, before
-//! `api_headers` sees the request. No Tailscale CLI or forwarded headers are
-//! involved.
+//! `api_headers` sees the request. Forwarded headers are trusted only from a
+//! loopback TCP peer (a local proxy); there is still no Tailscale CLI.
 
 use crate::api::remote_domain::{DeviceInfo, RemoteState};
 use crate::api::remote_routes::DEVICE_COOKIE;
 use axum::{
     Json,
     body::{Body, to_bytes},
-    extract::Request,
-    http::{HeaderValue, Method, StatusCode, header},
+    extract::{ConnectInfo, Request},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
 use serde_json::json;
-use std::{net::UdpSocket, sync::Arc};
+use std::{
+    net::{SocketAddr, UdpSocket},
+    sync::Arc,
+};
 
 /// Stand-in for the Tailscale MagicDNS name while CLI detection is unported.
 pub const STUB_TAILNET_NAME: &str = "pc.tail1234.ts.net";
@@ -28,6 +31,69 @@ pub const STUB_TAILNET_NAME: &str = "pc.tail1234.ts.net";
 pub enum ListenerMode {
     Owner,
     Lan,
+}
+
+/// Go's `peerIP` → `viaProxy` → `fromInternet`/`clientIP`/`secure` chain,
+/// resolved once per request. A request without a TCP peer stays untrusted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RequestTrust {
+    pub peer_ip: String,
+    pub via_proxy: bool,
+    pub from_internet: bool,
+    pub client_ip: String,
+    pub secure: bool,
+}
+
+impl RequestTrust {
+    /// Read the peer injected by `ConnectInfo` and the forwarded headers.
+    pub fn from_request(request: &Request) -> Self {
+        request
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|peer| Self::from_peer_and_headers(peer.0, request.headers()))
+            .unwrap_or_default()
+    }
+
+    pub fn from_peer_and_headers(peer: SocketAddr, headers: &HeaderMap) -> Self {
+        let peer_ip = peer.ip().to_string();
+        let forwarded_for = header_str(headers, "x-forwarded-for");
+        let forwarded_proto = header_str(headers, "x-forwarded-proto");
+        let via_proxy =
+            peer.ip().is_loopback() && (!forwarded_for.is_empty() || !forwarded_proto.is_empty());
+        let from_internet = via_proxy && header_str(headers, "tailscale-funnel-request") == "?1";
+        let first_hop = forwarded_for.split(',').next().unwrap_or("").trim();
+        let client_ip = if via_proxy && !first_hop.is_empty() {
+            first_hop.to_owned()
+        } else {
+            peer_ip.clone()
+        };
+        // No TLS terminator in this port: HTTPS only via a trusted local proxy.
+        let secure = via_proxy && forwarded_proto.eq_ignore_ascii_case("https");
+        Self {
+            peer_ip,
+            via_proxy,
+            from_internet,
+            client_ip,
+            secure,
+        }
+    }
+
+    /// The owner listener is a direct local connection: proxy headers grant
+    /// nothing, but the peer is still the caller's address for `last_ip`.
+    fn direct(mut self) -> Self {
+        self.via_proxy = false;
+        self.from_internet = false;
+        self.secure = false;
+        self.client_ip = self.peer_ip.clone();
+        self
+    }
+}
+
+fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
 }
 
 /// Hosts accepted by the LAN listener's Host header.
@@ -225,9 +291,11 @@ pub async fn listener_gate(
     mut request: Request,
     next: Next,
 ) -> Response {
+    let trust = RequestTrust::from_request(&request);
     match mode {
         ListenerMode::Owner => {
             request.extensions_mut().insert(ListenerMode::Owner);
+            request.extensions_mut().insert(trust.direct());
             if request.method() == Method::POST && request.uri().path() == "/api/remote/pair" {
                 return json_error(StatusCode::BAD_REQUEST, "pair from the phone, not the PC");
             }
@@ -235,7 +303,8 @@ pub async fn listener_gate(
         }
         ListenerMode::Lan => {
             request.extensions_mut().insert(ListenerMode::Lan);
-            lan_gate(hosts, remote, request, next).await
+            request.extensions_mut().insert(trust.clone());
+            lan_gate(hosts, remote, trust, request, next).await
         }
     }
 }
@@ -243,6 +312,7 @@ pub async fn listener_gate(
 async fn lan_gate(
     hosts: LanHosts,
     remote: Arc<RemoteState>,
+    trust: RequestTrust,
     mut request: Request,
     next: Next,
 ) -> Response {
@@ -294,7 +364,7 @@ async fn lan_gate(
         .get(header::COOKIE)
         .and_then(|value| value.to_str().ok())
         .and_then(|raw| cookie_value(raw, DEVICE_COOKIE))
-        .and_then(|cookie| remote.authenticate(cookie, ""));
+        .and_then(|cookie| remote.authenticate(cookie, &trust.client_ip));
     let pair_route = method == Method::POST && path == "/api/remote/pair";
     let Some(device) = paired else {
         if !pair_route {
@@ -305,6 +375,15 @@ async fn lan_gate(
         }
         return lan_response(next.run(request).await);
     };
+
+    // The public guest address serves guests only; owner devices use the
+    // private tailnet or home address.
+    if trust.from_internet && !device.is_guest() {
+        return lan_response(json_error(
+            StatusCode::FORBIDDEN,
+            "this address is for guests; use your private address",
+        ));
+    }
 
     if !required_scope(&method, &path).may(&device) {
         return lan_response(json_error(

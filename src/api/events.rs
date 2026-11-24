@@ -2,6 +2,7 @@
 
 use crate::api::event_hub::EventHub;
 use crate::api::jobs::JobStore;
+use crate::api::listener::RequestTrust;
 use crate::api::remote_domain::RemoteState;
 use axum::{
     body::{Body, Bytes},
@@ -54,10 +55,14 @@ pub async fn stream(
     Extension(remote): Extension<Arc<RemoteState>>,
     Extension(store): Extension<JobStore>,
     headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
 ) -> Response {
     // Resolve the caller once, at open: revocation only cuts off future ticks.
-    let caller =
-        cookie_value(&headers, DEVICE_COOKIE).and_then(|cookie| remote.authenticate(cookie, ""));
+    let client_ip = trust
+        .as_ref()
+        .map_or("", |Extension(trust)| trust.client_ip.as_str());
+    let caller = cookie_value(&headers, DEVICE_COOKIE)
+        .and_then(|cookie| remote.authenticate(cookie, client_ip));
     let learner = caller
         .as_ref()
         .filter(|device| device.is_guest())

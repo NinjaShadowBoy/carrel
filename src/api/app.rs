@@ -1,4 +1,5 @@
 use crate::api::jobs::JobStore;
+use crate::api::listener::RequestTrust;
 use crate::api::remote_domain::RemoteState;
 use crate::api::remote_routes::{DEVICE_COOKIE, guest_daily_ai};
 use crate::app::AppState;
@@ -22,13 +23,17 @@ pub async fn info(
     Extension(remote): Extension<Arc<RemoteState>>,
     Extension(store): Extension<JobStore>,
     headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
 ) -> Response {
     // shortcut: offline provider re-detection is unported, so ?refresh=1 is
     // accepted on the owner path but has no work to trigger.
+    let client_ip = trust
+        .as_ref()
+        .map_or("", |Extension(trust)| trust.client_ip.as_str());
     let Some(cookie) = cookie_value(&headers, DEVICE_COOKIE) else {
         return Json(state.info()).into_response();
     };
-    let Some(device) = remote.authenticate(cookie, "") else {
+    let Some(device) = remote.authenticate(cookie, client_ip) else {
         return Json(state.info()).into_response();
     };
 
@@ -96,8 +101,8 @@ fn without_provider_paths(providers: &Value) -> Value {
 }
 
 fn slide_cookie(response: &mut Response, cookie: &str) {
-    // No forwarded headers: this listener has no trustworthy TLS signal, so no
-    // Secure flag is added. Never log the cookie or the device secret.
+    // Kept in its existing shape: only the pairing route adds Secure from a
+    // trusted forwarded HTTPS request. Never log the cookie or device secret.
     let header = format!(
         "{DEVICE_COOKIE}={cookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age={COOKIE_MAX_AGE}"
     );
