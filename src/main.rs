@@ -89,6 +89,15 @@ enum Commands {
         range: String,
     },
     Doctor,
+    Version,
+}
+
+fn version_output() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+fn is_version_alias(arg: &std::ffi::OsStr) -> bool {
+    arg == std::ffi::OsStr::new("--version") || arg == std::ffi::OsStr::new("-v")
 }
 
 /// Go's `courseDirArg` plus `Validate`: prints findings and returns the exit flag.
@@ -284,7 +293,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::subscriber::set_global_default(subscriber)
         .expect("tracing subscriber is already installed");
 
-    let cli = Cli::parse();
+    let args: Vec<_> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|arg| is_version_alias(arg)) {
+        println!("{}", version_output());
+        return Ok(());
+    }
+    let cli = Cli::parse_from(args);
     match cli.command {
         Commands::Serve {
             library,
@@ -456,6 +470,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let flag = doctor::command();
             let _ = std::io::stdout().flush();
             std::process::exit(flag);
+        }
+        Commands::Version => {
+            println!("{}", version_output());
+            Ok(())
         }
     }
 }
@@ -687,6 +705,16 @@ mod tests {
 
         assert_eq!(recompute_course(&input).unwrap_err(), expected);
         assert_eq!(recompute_command(&input), 1);
+    }
+
+    #[test]
+    fn version_subcommand_parses() {
+        let cli = Cli::try_parse_from(["carrel-rs", "version"]).unwrap();
+        assert!(matches!(cli.command, Commands::Version));
+        assert_eq!(version_output(), env!("CARGO_PKG_VERSION"));
+        assert!(is_version_alias(std::ffi::OsStr::new("--version")));
+        assert!(is_version_alias(std::ffi::OsStr::new("-v")));
+        assert!(!is_version_alias(std::ffi::OsStr::new("serve")));
     }
 
     #[test]
