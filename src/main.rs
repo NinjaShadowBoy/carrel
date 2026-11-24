@@ -5,6 +5,8 @@ mod digest;
 mod fsutil;
 mod library;
 mod model;
+#[allow(dead_code)] // the nested copy in library.rs serves the shared store
+mod tutor;
 mod visual;
 
 use axum::{Router, middleware};

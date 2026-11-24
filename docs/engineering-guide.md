@@ -228,6 +228,11 @@ From the current Tokio docs:
   warnings). Imports surface the shared `Validation` shape and lesson details
   surface the error list. Syllabus, glossary, reference-sheet and exam-bank
   rules plus the `carrel validate` CLI remain unported.
+- Tutor sessions (`src/tutor.rs`) persist in `<config>/tutor-sessions.json`, use
+  Go's `lang:modTime:size` lesson stamp and eight-turn freshness rule, and are
+  shown on lesson detail when fresh. `DELETE .../tutor` removes one session and
+  emits `changed(what: "threads")`; guest `|learner` keys and provider-backed
+  creation/resume remain unported.
 - Tool installs enqueue jobs but download nothing; provider tests always report
   "not installed" and signin does no terminal handoff. There is no
   `POST /tools` or `GET /tools/status` in Go — only the three install routes.

@@ -403,8 +403,10 @@ interface LessonProgress { status: "new" | "reading" | "done"; opened?: ISO; com
 | DELETE | `/courses/:id/lessons/:lid/threads/:tid` | | `{ok: true}` |
 | DELETE | `/courses/:id/lessons/:lid/tutor` | | `{ok: true}` (forgets the tutor session; threads stay) |
 
-Rust port status: the reset route and its `{ok: true}` shape are exposed, but
-provider-backed tutor creation and resume are not ported yet.
+Rust port status: sessions persist in `<config>/tutor-sessions.json`, are shown
+on lesson detail when fresh, and the reset route forgets one session and emits
+`changed(what: "threads")`. Provider-backed tutor creation and resume are not
+ported yet, so no live session is created by the offline runtime.
 
 ## Exam
 

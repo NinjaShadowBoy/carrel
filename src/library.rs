@@ -3,6 +3,10 @@
 #[path = "library/validate.rs"]
 pub mod validate;
 
+// Nested so every integration test that includes this file also gets the store.
+#[path = "tutor.rs"]
+pub mod tutor;
+
 use crate::fsutil::{self, FsError};
 use crate::model::{Course, LessonDetail, Syllabus};
 use serde_json::{Map, Value, json};
@@ -214,6 +218,14 @@ impl Library {
             }
         }
         let (status, _) = self.lesson_status(&course.join("study"), lid);
+        let settings = crate::config::Config::load().settings;
+        let provider = settings
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let stamp = tutor::lesson_stamp(&dir);
+        let tutor = tutor::get(&tutor::key(&course, lid))?
+            .filter(|session| tutor::fresh(session, provider, &stamp));
         Ok(Some(LessonDetail {
             meta,
             status,
@@ -221,7 +233,7 @@ impl Library {
             threads: threads_in(&dir),
             progress: progress_in(&dir),
             concepts: Vec::new(),
-            tutor: None,
+            tutor,
             problems: None,
         }))
     }

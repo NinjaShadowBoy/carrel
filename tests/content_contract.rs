@@ -21,6 +21,38 @@ use support::*;
 
 const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
 
+// Only the tutor test swaps CARREL_CONFIG_DIR; guard it against parallel tests.
+static CONFIG_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct ConfigEnv {
+    _guard: std::sync::MutexGuard<'static, ()>,
+    previous: Option<std::ffi::OsString>,
+}
+
+impl ConfigEnv {
+    fn set(path: &std::path::Path) -> Self {
+        let guard = CONFIG_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let previous = std::env::var_os("CARREL_CONFIG_DIR");
+        // SAFETY: the lock above serialises every writer in this test binary.
+        unsafe { std::env::set_var("CARREL_CONFIG_DIR", path) };
+        Self {
+            _guard: guard,
+            previous,
+        }
+    }
+}
+
+impl Drop for ConfigEnv {
+    fn drop(&mut self) {
+        match &self.previous {
+            Some(value) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", value) },
+            None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
+        }
+    }
+}
+
 fn write(root: &std::path::Path, rel: &str, body: &str) {
     let path = root.join(rel);
     if let Some(parent) = path.parent() {
@@ -565,8 +597,41 @@ async fn skipped_lessons_persist_and_validate() {
 #[tokio::test]
 async fn threads_lifecycle_and_tutor_reset() {
     let (dir, root) = build_library();
-    let router = router(app_state(dir.path()));
+    let config = tempfile::tempdir().unwrap();
+    let _config_env = ConfigEnv::set(config.path());
+    let hub = std::sync::Arc::new(crate::api::event_hub::EventHub::default());
+    let mut events = hub.subscribe();
+    let web_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("_carrel/web/dist");
+    let state = app_state(dir.path());
+    let router = crate::api::app_with_events(state.clone(), web_dir, hub);
     let base = "/api/courses/C/lessons/0001-a";
+
+    let lesson_dir = root.join("C/study/lessons/0001-a");
+    let course_dir =
+        crate::fsutil::safe_join(std::path::Path::new(&state.library_root_display()), "C").unwrap();
+    let key = crate::library::tutor::key(&course_dir, "0001-a");
+    let saved = crate::model::TutorSession {
+        provider: String::new(),
+        id: "sess-1".into(),
+        stamp: crate::library::tutor::lesson_stamp(&lesson_dir),
+        turns: 2,
+        started: "2026-11-24T10:00:00Z".into(),
+        updated: "2026-11-24T10:05:00Z".into(),
+    };
+    crate::library::tutor::put(&key, &saved).unwrap();
+
+    let (status, body, _) = request(&router, "GET", base, &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let tutor = &json(&body)["tutor"];
+    assert_eq!(tutor["provider"], "");
+    assert_eq!(tutor["id"], "sess-1");
+    assert_eq!(tutor["stamp"], saved.stamp);
+    assert_eq!(tutor["turns"], 2);
+    assert_eq!(tutor["started"], "2026-11-24T10:00:00Z");
+    assert_eq!(tutor["updated"], "2026-11-24T10:05:00Z");
 
     let (status, body, _) = request(
         &router,
@@ -639,6 +704,23 @@ async fn threads_lifecycle_and_tutor_reset() {
     let (status, body, _) = request(&router, "DELETE", &format!("{base}/tutor"), &[], "").await;
     assert_eq!(status, axum::http::StatusCode::OK);
     assert_eq!(json(&body)["ok"], true);
+    let changed = loop {
+        let frame = events.try_recv().expect("missing changed event");
+        let event: serde_json::Value = serde_json::from_str(&frame).unwrap();
+        if event["type"] == "changed" && event["what"] == "threads" {
+            break event;
+        }
+    };
+    assert_eq!(
+        changed,
+        serde_json::json!({"type":"changed","course":"C","what":"threads","id":"0001-a"})
+    );
+    assert_eq!(crate::library::tutor::get(&key).unwrap(), None);
+
+    let (status, body, _) = request(&router, "GET", base, &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert!(json(&body).get("tutor").is_none());
+
     let (status, _, _) = request(
         &router,
         "DELETE",

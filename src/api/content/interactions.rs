@@ -4,6 +4,7 @@ use super::{store, support};
 use crate::{
     api::{
         ApiError,
+        event_hub::EventHub,
         jobs::{Job, JobExecutor},
         remote_domain::valid_learner,
     },
@@ -486,10 +487,17 @@ pub async fn delete_thread(
 
 pub async fn delete_tutor(
     State(state): State<AppState>,
+    Extension(events): Extension<Arc<EventHub>>,
     Path((id, lid)): Path<(String, String)>,
 ) -> Result<Json<Value>, ApiError> {
-    // Tutor sessions live in the machine-local config store; this port keeps
-    // none, so a reset only needs to validate the lesson.
     support::lesson_dir(&state, &id, &lid)?;
+    let course_dir = support::course_dir(&state, &id)?;
+    crate::library::tutor::delete(&crate::library::tutor::key(&course_dir, &lid))?;
+    events.publish(json!({
+        "type": "changed",
+        "course": id,
+        "what": "threads",
+        "id": lid,
+    }));
     Ok(Json(json!({ "ok": true })))
 }

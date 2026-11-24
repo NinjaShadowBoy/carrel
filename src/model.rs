@@ -306,9 +306,22 @@ pub struct LessonDetail {
     pub progress: Value,
     pub concepts: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tutor: Option<Value>,
+    pub tutor: Option<TutorSession>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problems: Option<Vec<String>>,
+}
+
+/// Machine-local agent conversation for a lesson (Go `model.TutorSession`).
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+pub struct TutorSession {
+    pub provider: String,
+    pub id: String,
+    /// Lesson files the session read; a rewrite starts a new session.
+    pub stamp: String,
+    pub turns: i64,
+    pub started: String,
+    pub updated: String,
 }
 
 /// GET /api/courses/{id}/offline: what a phone saves to read offline.
