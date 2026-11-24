@@ -246,6 +246,17 @@ async fn finished_jobs_reach_the_filtered_report() {
     assert_eq!(series[0]["category"], "exam");
     assert_eq!(series[0]["runs"], 1);
 
+    let (_, body, _) = request(&router, "GET", "/api/analytics?bucket=week", &[], "").await;
+    let week = value(&body);
+    let week_series = week["series"].as_array().unwrap();
+    assert_eq!(week_series.len(), 1);
+    let week_bucket = week_series[0]["bucket"].as_str().unwrap();
+    assert_eq!(week_bucket.len(), 10, "week buckets are Monday dates");
+    assert!(
+        week_bucket <= &timestamp[..10],
+        "week starts on or before the event day"
+    );
+
     let (status, body, _) =
         request(&router, "POST", "/api/tools/plantuml/install", JSON, "{}").await;
     assert_eq!(status, StatusCode::OK);

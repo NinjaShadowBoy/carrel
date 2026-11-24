@@ -192,6 +192,30 @@ fn number(text: &str, from: usize, to: usize) -> Option<i64> {
     text.get(from..to)?.parse().ok()
 }
 
+/// Days from 1970-01-01, after Howard Hinnant's civil calendar algorithms.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
 /// RFC3339 UTC milliseconds, without a date dependency. Accepts `Z` and
 /// numeric offsets; unparseable timestamps yield no duration.
 fn epoch_millis(text: &str) -> Option<i64> {
@@ -212,14 +236,7 @@ fn epoch_millis(text: &str) -> Option<i64> {
     let minute = number(text, 14, 16)?;
     let second = number(text, 17, 19)?;
 
-    // Days from the civil epoch (Howard Hinnant's algorithm).
-    let y = year - i64::from(month <= 2);
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = month + if month > 2 { -3 } else { 9 };
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
+    let days = days_from_civil(year, month, day);
     let mut millis = (days * 86_400 + hour * 3_600 + minute * 60 + second) * 1000;
 
     let mut rest = &text[19..];
@@ -383,13 +400,35 @@ fn event_facets(events: &[AnalyticsEvent]) -> AnalyticsFacet {
 
 /// Invalid buckets fall back to day; `run` keys by full timestamp and omits the
 /// category so chart overlays stay per-run.
-fn bucket_key<'a>(timestamp: &'a str, bucket: &str) -> &'a str {
+fn bucket_key(timestamp: &str, bucket: &str) -> String {
     if bucket == "run" {
-        return timestamp;
+        return timestamp.to_owned();
     }
-    // shortcut: Go's week bucket snaps to Monday; without a date dependency
-    // week shares the day bucket. Upgrade when a calendar helper is added.
-    timestamp.get(..10).unwrap_or(timestamp)
+    let day = timestamp.get(..10).unwrap_or(timestamp);
+    if bucket != "week" {
+        return day.to_owned();
+    }
+    week_start(timestamp, day).unwrap_or_else(|| day.to_owned())
+}
+
+/// Monday date for a full RFC3339 timestamp, keyed by its own calendar date as
+/// Go does (the parsed offset does not shift the wall-clock day).
+fn week_start(timestamp: &str, day: &str) -> Option<String> {
+    if epoch_millis(timestamp).is_none() {
+        return None;
+    }
+    let bytes = day.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    let (year, month, date) = (number(day, 0, 4)?, number(day, 5, 7)?, number(day, 8, 10)?);
+    let days = days_from_civil(year, month, date);
+    if civil_from_days(days) != (year, month, date) {
+        return None;
+    }
+    let weekday = (days + 4).rem_euclid(7); // 1970-01-01 was a Thursday
+    let (year, month, date) = civil_from_days(days - (weekday + 6) % 7);
+    Some(format!("{year:04}-{month:02}-{date:02}"))
 }
 
 fn build_series(events: &[AnalyticsEvent], bucket: &str) -> Vec<AnalyticsBucket> {
@@ -518,4 +557,36 @@ pub async fn report(Query(query): Query<AnalyticsQuery>) -> Json<AnalyticsReport
         events: recent,
         facets,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn week_buckets_snap_to_monday() {
+        for (timestamp, expected) in [
+            ("2026-11-22T12:34:56Z", "2026-11-16"),
+            ("2026-11-23T00:00:00Z", "2026-11-23"),
+            ("2026-01-01T10:00:00Z", "2025-12-29"),
+        ] {
+            assert_eq!(
+                bucket_key(timestamp, "week"),
+                expected,
+                "timestamp {timestamp}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_buckets_and_malformed_timestamps_fall_back_to_day() {
+        assert_eq!(bucket_key("not-a-timestamp", "week"), "not-a-time");
+        assert_eq!(bucket_key("2026-13-45T00:00:00Z", "week"), "2026-13-45");
+        assert_eq!(bucket_key("2026-11-22T12:34:56Z", "day"), "2026-11-22");
+        assert_eq!(bucket_key("2026-11-22T12:34:56Z", "bogus"), "2026-11-22");
+        assert_eq!(
+            bucket_key("2026-11-22T12:34:56Z", "run"),
+            "2026-11-22T12:34:56Z"
+        );
+    }
 }

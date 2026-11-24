@@ -74,7 +74,7 @@ agents parse. Use `tracing` events with structured fields everywhere.
    is shape-compatible but not byte-compatible with Go.
    Finished jobs append Go-shaped events to `<configDir>/jobs/analytics.jsonl`
    (`src/analytics.rs`), feeding `/api/analytics` with filters, buckets and facets.
-   `bucket=week` falls back to day; provider price estimation, backfill of
+   `bucket=week` snaps to Monday; provider price estimation, backfill of
    pre-init jobs and real provider usage are unported.
 4. **Privacy.** Log IDs, counts, durations, status codes and concise errors
    only. Never log tokens, cookies, pairing codes, raw student answers or PDF
