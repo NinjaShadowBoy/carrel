@@ -14,6 +14,8 @@ mod envelope;
 #[path = "exam_bank.rs"]
 mod exam_bank;
 
+pub(crate) use exam_bank::resolve_diagram_source;
+
 #[allow(dead_code)]
 #[derive(Debug)]
 enum VisualError {

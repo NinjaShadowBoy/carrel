@@ -172,6 +172,48 @@ impl AsRef<Attempt> for Attempt {
     }
 }
 
+/// Go's `exam.Auto`, with integral values emitted as integers like encoding/json.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PendingAuto {
+    pub pts: Value,
+    pub max: Value,
+}
+
+/// Go's `exam.PendingItem`: one raw question the grader still has to handle.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PendingItem {
+    pub n: i64,
+    pub concept: Value,
+    pub concept_id: String,
+    pub format: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagram: Option<Value>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub diagram_source: String,
+    pub prompt: Value,
+    pub options: Value,
+    pub key: Value,
+    pub rubric: Value,
+    pub model_answer: Value,
+    #[serde(default)]
+    pub sources: Vec<String>,
+    pub answer: Value,
+    pub auto: Option<PendingAuto>,
+    pub contest: Option<Contest>,
+}
+
+/// Go's `exam.PendingAttempt`: grading context of one submitted attempt.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PendingAttempt {
+    pub attempt: String,
+    pub mode: String,
+    pub lang: String,
+    pub needs_transcription: bool,
+    pub scans: String,
+    #[serde(default)]
+    pub items: Vec<PendingItem>,
+}
+
 /// The JSON package returned by GET exam/export and accepted by POST exam/import.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ExamExport {

@@ -248,7 +248,7 @@ pub(crate) fn item_done(item: &Item) -> bool {
     !has_rubric(item) || item.grading.as_ref().is_some_and(|g| g.status == "graded")
 }
 
-fn needs_grade(item: &Item) -> bool {
+pub(crate) fn needs_grade(item: &Item) -> bool {
     !item_done(item)
         || item
             .contest

@@ -1,5 +1,8 @@
 use super::summary::{ConceptState, HistoryEntry, Progress};
-use super::types::{Attempt, Contest, ExamExport, Item, NewOpts, SubmitBody, SubmitItem};
+use super::types::{
+    Attempt, Contest, ExamExport, Item, NewOpts, PendingAttempt, PendingAuto, PendingItem,
+    SubmitBody, SubmitItem,
+};
 use crate::fsutil::{self, FsError};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -7,6 +10,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// encoding/json prints integral float64 values without a `.0`.
+fn pending_number(value: f64) -> Value {
+    if value.is_finite()
+        && value.fract() == 0.0
+        && value >= i64::MIN as f64
+        && value <= i64::MAX as f64
+    {
+        json!(value as i64)
+    } else {
+        json!(value)
+    }
+}
 
 pub struct Store {
     pub dir: PathBuf,
@@ -33,6 +49,81 @@ impl Store {
 
     pub fn attempts_dir(&self) -> PathBuf {
         self.dir.join("attempts")
+    }
+
+    /// Go's `Store.ScansDir`, guarded by the same attempt-id rule as attempt paths.
+    pub fn scans_dir(&self, aid: &str) -> Result<String, FsError> {
+        if !valid_attempt_id(aid) {
+            return Err(FsError::Invalid("bad attempt id".into()));
+        }
+        Ok(self
+            .dir
+            .join("scans")
+            .join(aid)
+            .to_string_lossy()
+            .into_owned())
+    }
+
+    /// Go's `Store.Pending`: every submitted attempt with its raw pending items.
+    pub fn pending(&self) -> Result<Vec<PendingAttempt>, FsError> {
+        let course_root = self
+            .dir
+            .parent()
+            .and_then(Path::parent)
+            .unwrap_or(&self.dir);
+        let mut out = Vec::new();
+        for attempt in self.load_attempts()? {
+            if attempt.status != "submitted" {
+                continue;
+            }
+            let mut items = Vec::new();
+            for item in &attempt.items {
+                if !super::grading::needs_grade(item) {
+                    continue;
+                }
+                let q = &item.q;
+                let raw = |key: &str| q.get(key).cloned().unwrap_or(Value::Null);
+                let diagram = q.get("diagram").filter(|value| !value.is_null()).cloned();
+                let diagram_source = diagram
+                    .as_ref()
+                    .and_then(|value| value.get("src").and_then(Value::as_str))
+                    .map(|src| crate::library::validate::resolve_diagram_source(course_root, src))
+                    .unwrap_or_default();
+                items.push(PendingItem {
+                    n: item.n,
+                    concept: item.concept_title.clone(),
+                    concept_id: item.concept.clone(),
+                    format: q
+                        .get("format")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
+                    diagram,
+                    diagram_source,
+                    prompt: raw("prompt"),
+                    options: raw("options"),
+                    key: raw("key"),
+                    rubric: raw("rubric"),
+                    model_answer: raw("model_answer"),
+                    sources: item.sources.clone(),
+                    answer: item.answer.clone(),
+                    auto: item.auto.as_ref().map(|auto| PendingAuto {
+                        pts: pending_number(auto.pts),
+                        max: pending_number(auto.max),
+                    }),
+                    contest: item.contest.clone(),
+                });
+            }
+            out.push(PendingAttempt {
+                attempt: attempt.id.clone(),
+                mode: attempt.mode.clone(),
+                lang: attempt.lang.clone(),
+                needs_transcription: attempt.needs_transcription,
+                scans: self.scans_dir(&attempt.id)?,
+                items,
+            });
+        }
+        Ok(out)
     }
 
     /// Persist one scan under `study/exam/scans/<aid>`, matching Go's

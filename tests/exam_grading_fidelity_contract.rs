@@ -487,3 +487,140 @@ async fn grade_returns_200_result_on_pure_closed_success() {
     assert_eq!(attempt["score"]["max"], 2.0);
     assert_eq!(attempt["score"]["pending_items"], 0);
 }
+
+#[test]
+fn store_pending_lists_submitted_attempts_with_pending_items_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let course = dir.path().join("C");
+    let exam = course.join("study").join("exam");
+    std::fs::create_dir_all(exam.join("attempts")).unwrap();
+    std::fs::create_dir_all(exam.join("diagrams")).unwrap();
+    std::fs::write(exam.join("diagrams").join("arch.d2"), "a -> b\n").unwrap();
+
+    let write_attempt = |name: &str, body: &str| {
+        std::fs::write(exam.join("attempts").join(name), body).unwrap();
+    };
+    write_attempt(
+        "old.json",
+        r#"{
+            "id":"att-old","course":"C","mode":"screen","kind":"exam","status":"submitted",
+            "created":"2026-01-01T00:00:00Z","limit_min":0,"bank_version":{},
+            "items":[]
+        }"#,
+    );
+    write_attempt(
+        "main.json",
+        r#"{
+            "id":"att-main","course":"C","mode":"paper","kind":"exam","status":"submitted",
+            "created":"2026-01-02T00:00:00Z","limit_min":0,"bank_version":{},
+            "lang":"fr","needs_transcription":true,
+            "items":[
+                {"n":1,"concept":"c1","concept_title":{"en":"Architecture"},"topic":"m1",
+                 "variant":"v1","points":2,"sources":["Cours1.pdf"],
+                 "q":{"format":"short","prompt":{"en":"Describe"},
+                      "rubric":[{"id":"r1","pts":2,"point":"x"}],"model_answer":"SECRET",
+                      "diagram":{"src":"exam/diagrams/arch"}},
+                 "answer":{"text":"SECRET"}},
+                {"n":2,"concept":"c2","concept_title":"C2","topic":"m1","variant":"v2","points":1,"sources":[],
+                 "q":{"format":"mcq","prompt":"Pick","options":[1,2],"key":1,"choice_points":1},
+                 "answer":{"choice":1},"auto":{"pts":1.0,"max":1.0},"grading":{"status":"graded"}},
+                {"n":3,"concept":"c3","concept_title":"C3","topic":"m1","variant":"v3","points":1,"sources":[],
+                 "q":{"format":"open"},"answer":{"text":"no rubric"},"auto":{"pts":1,"max":1},
+                 "contest":{"note":"challenge","at":"2026-01-03T00:00:00Z","resolution":""}}
+            ]
+        }"#,
+    );
+    write_attempt(
+        "later.json",
+        r#"{"id":"att-live","course":"C","mode":"screen","kind":"exam","status":"in_progress",
+            "created":"2026-01-03T00:00:00Z","limit_min":0,"bank_version":{},"items":[]}"#,
+    );
+
+    let store = Store::new(exam.clone(), "C".to_owned(), "en".to_owned());
+    let pending = store.pending().unwrap();
+    assert_eq!(pending.len(), 2, "in_progress attempts are excluded");
+    assert_eq!(pending[0].attempt, "att-old");
+    assert!(
+        pending[0].items.is_empty(),
+        "zero-item attempts are still emitted"
+    );
+    assert_eq!(pending[0].lang, "");
+    assert!(!pending[0].needs_transcription);
+
+    assert_eq!(pending[1].attempt, "att-main");
+    assert_eq!(pending[1].mode, "paper");
+    assert_eq!(pending[1].lang, "fr");
+    assert!(pending[1].needs_transcription);
+    assert_eq!(pending[1].scans, store.scans_dir("att-main").unwrap());
+    assert_eq!(pending[1].items.len(), 2, "done item 2 is excluded");
+
+    let first = &pending[1].items[0];
+    assert_eq!(first.n, 1);
+    assert_eq!(first.concept_id, "c1");
+    assert_eq!(first.format, "short");
+    assert_eq!(first.concept, json!({"en": "Architecture"}));
+    assert_eq!(first.diagram, Some(json!({"src": "exam/diagrams/arch"})));
+    assert_eq!(first.diagram_source, "a -> b\n");
+    assert_eq!(first.prompt, json!({"en": "Describe"}));
+    assert!(first.options.is_null());
+    assert!(first.key.is_null());
+    assert_eq!(first.rubric, json!([{"id": "r1", "pts": 2, "point": "x"}]));
+    assert_eq!(first.model_answer, json!("SECRET"));
+    assert_eq!(first.sources, vec!["Cours1.pdf"]);
+    assert_eq!(first.answer, json!({"text": "SECRET"}));
+    assert!(first.auto.is_none());
+    assert!(first.contest.is_none());
+
+    let third = &pending[1].items[1];
+    assert_eq!(third.n, 3);
+    assert!(third.diagram.is_none());
+    assert_eq!(third.diagram_source, "");
+    assert_eq!(third.contest.as_ref().unwrap().resolution, "");
+    let shape = serde_json::to_value(&pending).unwrap();
+    let third_shape = &shape[1]["items"][1];
+    for field in ["prompt", "options", "key", "rubric", "model_answer"] {
+        assert!(
+            third_shape[field].is_null(),
+            "{field} must be present and null"
+        );
+    }
+    assert_eq!(third_shape["auto"]["pts"], json!(1));
+    assert_eq!(third_shape["auto"]["max"], json!(1));
+    assert!(third_shape["contest"].is_object());
+
+    let compact = serde_json::to_string(&pending).unwrap();
+    let expected_prefix = "[{\"attempt\":\"att-old\",\"mode\":\"screen\",\"lang\":\"\",\"needs_transcription\":false,\"scans\":";
+    assert!(compact.starts_with(expected_prefix), "{compact}");
+    let item_text = &compact[compact.find("{\"n\":1,\"concept\":").unwrap()..];
+    let mut last = 0;
+    for field in [
+        "\"n\":",
+        "\"concept\":",
+        "\"concept_id\":",
+        "\"format\":",
+        "\"diagram\":",
+        "\"diagram_source\":",
+        "\"prompt\":",
+        "\"options\":",
+        "\"key\":",
+        "\"rubric\":",
+        "\"model_answer\":",
+        "\"sources\":",
+        "\"answer\":",
+        "\"auto\":",
+        "\"contest\":",
+    ] {
+        let at = item_text
+            .find(field)
+            .unwrap_or_else(|| panic!("missing {field} in {item_text}"));
+        assert!(at > last, "field {field} out of order in {item_text}");
+        last = at;
+    }
+    let third_text = &compact[compact.find("{\"n\":3,").unwrap()..];
+    assert!(!third_text.contains("\"diagram\""));
+    assert!(!third_text.contains("\"diagram_source\""));
+    assert!(!compact.contains("\"grading\""));
+    assert!(!compact.contains("\"score\""));
+
+    assert!(store.scans_dir("bad/id").is_err());
+}

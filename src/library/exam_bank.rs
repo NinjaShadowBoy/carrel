@@ -214,6 +214,36 @@ fn parse_diagram_src(src: &str) -> Result<(&'static str, String, String), String
     Ok(("exam", String::new(), name))
 }
 
+const MAX_DIAGRAM_SOURCE_BYTES: usize = 8 * 1024;
+
+/// Go's `Store.ResolveDiagramSource`: read up to 8 KB of a diagram's declarative
+/// source from the course root, fail-soft to an empty string.
+pub(crate) fn resolve_diagram_source(course_dir: &Path, src: &str) -> String {
+    if src.trim().is_empty() {
+        return String::new();
+    }
+    let Ok((kind, lid, name)) = parse_diagram_src(src) else {
+        return String::new();
+    };
+    let diag_dir = if kind == "lesson" {
+        course_dir
+            .join("study")
+            .join("lessons")
+            .join(lid)
+            .join("diagrams")
+    } else {
+        course_dir.join("study").join("exam").join("diagrams")
+    };
+    let Ok(Some((path, _ext))) = envelope::find_source(&diag_dir, &name) else {
+        return String::new();
+    };
+    let Ok(bytes) = std::fs::read(path) else {
+        return String::new();
+    };
+    let end = bytes.len().min(MAX_DIAGRAM_SOURCE_BYTES);
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
+}
+
 #[derive(Deserialize)]
 struct FigSpecId {
     #[serde(default)]

@@ -72,6 +72,9 @@ enum Commands {
     Recompute {
         course: PathBuf,
     },
+    Pending {
+        course: PathBuf,
+    },
     Search {
         course: PathBuf,
         query: String,
@@ -155,6 +158,44 @@ fn recompute_command(course: &Path) -> i32 {
     match recompute_output(course) {
         Ok(line) => {
             println!("{line}");
+            0
+        }
+        Err(message) => {
+            println!("{message}");
+            1
+        }
+    }
+}
+
+/// Go's `pending`: build the exam store the same way `recompute` does and
+/// serialize its pending attempts as indented JSON with a trailing newline.
+fn pending_course(course: &Path) -> Result<String, String> {
+    let dir = library::search::course_dir(course)?;
+    let bytes =
+        std::fs::read(dir.join("study").join("course.json")).map_err(|error| error.to_string())?;
+    let meta: model::Course =
+        serde_json::from_str(String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}'))
+            .map_err(|error| error.to_string())?;
+    let store = api::exam_domain::Store::new(
+        dir.join("study").join("exam"),
+        meta.id,
+        meta.primary_language,
+    );
+    let pending = store.pending().map_err(|error| error.to_string())?;
+    let json = serde_json::to_string_pretty(&pending).map_err(|error| error.to_string())?;
+    Ok(format!("{json}\n"))
+}
+
+/// Test-facing name matching the other CLI output helpers.
+fn pending_output(course: &Path) -> Result<String, String> {
+    pending_course(course)
+}
+
+/// `carrel-rs pending`: print Go's JSON, or the error on stdout with exit 1.
+fn pending_command(course: &Path) -> i32 {
+    match pending_output(course) {
+        Ok(text) => {
+            print!("{text}");
             0
         }
         Err(message) => {
@@ -380,6 +421,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Commands::Recompute { course } => {
             use std::io::Write;
             let flag = recompute_command(&course);
+            let _ = std::io::stdout().flush();
+            std::process::exit(flag);
+        }
+        Commands::Pending { course } => {
+            use std::io::Write;
+            let flag = pending_command(&course);
             let _ = std::io::stdout().flush();
             std::process::exit(flag);
         }
@@ -640,5 +687,72 @@ mod tests {
 
         assert_eq!(recompute_course(&input).unwrap_err(), expected);
         assert_eq!(recompute_command(&input), 1);
+    }
+
+    #[test]
+    fn pending_subcommand_parses() {
+        let cli = Cli::try_parse_from(["carrel-rs", "pending", "C"]).unwrap();
+        match cli.command {
+            Commands::Pending { course } => assert_eq!(course, PathBuf::from("C")),
+            _ => panic!("expected pending"),
+        }
+        assert!(Cli::try_parse_from(["carrel-rs", "pending"]).is_err());
+    }
+
+    #[test]
+    fn pending_output_is_pretty_json_ending_in_newline() {
+        let dir = tempfile::tempdir().unwrap();
+        let course = dir.path().join("C");
+        let study = course.join("study");
+        let exam = study.join("exam");
+        std::fs::create_dir_all(exam.join("attempts")).unwrap();
+        std::fs::write(
+            study.join("course.json"),
+            r#"{"id":"C","primary_language":"en"}"#,
+        )
+        .unwrap();
+
+        assert_eq!(pending_output(&course).unwrap(), "[]\n");
+
+        std::fs::write(
+            exam.join("attempts").join("a1.json"),
+            r#"{
+                "id":"a1","course":"C","mode":"screen","kind":"exam","status":"submitted",
+                "created":"2026-01-02T03:04:05Z","limit_min":0,"bank_version":{},
+                "lang":"fr","needs_transcription":true,
+                "items":[{"n":1,"concept":"c1","concept_title":"C1","topic":"m1","variant":"v1","points":1,
+                    "q":{"format":"short","rubric":[{"id":"r1","pts":1,"point":"x"}]},"answer":{}}]
+            }"#,
+        )
+        .unwrap();
+
+        let text = pending_output(&course).unwrap();
+        assert!(text.ends_with("\n]\n"), "{text}");
+        assert!(
+            text.starts_with(
+                "[\n  {\n    \"attempt\": \"a1\",\n    \"mode\": \"screen\",\n    \"lang\": \"fr\",\n    \"needs_transcription\": true,\n    \"scans\": "
+            ),
+            "{text}"
+        );
+        let shape: serde_json::Value = serde_json::from_str(text.trim_end()).unwrap();
+        assert_eq!(shape[0]["attempt"], "a1");
+        assert_eq!(shape[0]["lang"], "fr");
+        assert_eq!(shape[0]["needs_transcription"], true);
+        assert_eq!(shape[0]["items"][0]["n"], 1);
+        assert_eq!(shape[0]["items"][0]["rubric"][0]["id"], "r1");
+        assert_eq!(pending_command(&course), 0);
+    }
+
+    #[test]
+    fn pending_rejects_non_course_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("nope");
+        let expected = format!(
+            "{} is not a course folder (no study/course.json)",
+            std::path::absolute(&input).unwrap().display()
+        );
+
+        assert_eq!(pending_course(&input).unwrap_err(), expected);
+        assert_eq!(pending_command(&input), 1);
     }
 }
