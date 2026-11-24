@@ -3,6 +3,7 @@ use crate::{
         ApiError, event_hub::EventHub, remote_domain::RemoteState, remote_routes::DEVICE_COOKIE,
     },
     app::AppState,
+    fsutil,
 };
 use axum::{
     Json,
@@ -49,6 +50,11 @@ pub async fn detail(
     let mut detail = state
         .lesson_detail(&id, &lid)?
         .ok_or(ApiError::NotFound("unknown lesson"))?;
+    let course_dir = fsutil::safe_join(std::path::Path::new(&state.library_root_display()), &id)?;
+    let concepts = super::lesson_detail::concepts(&course_dir, &lid, &detail.meta);
+    let problems = super::lesson_detail::problems(&course_dir, &lid);
+    detail.concepts = concepts;
+    detail.problems = problems;
     detail.progress = progress;
     detail.status = if detail
         .content

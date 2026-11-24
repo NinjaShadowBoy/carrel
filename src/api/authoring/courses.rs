@@ -2,7 +2,7 @@
 
 use super::store;
 use crate::{
-    api::{ApiError, jobs},
+    api::{ApiError, course_cards, jobs, jobs::JobStore},
     app::AppState,
     fsutil::{self, FsError},
     model::{Course, CourseDetail, Syllabus},
@@ -162,10 +162,12 @@ fn mission_markdown(mission: &Mission, level: &str, now: &str) -> String {
     stamp_markdown(&body, now)
 }
 
-fn detail(state: &AppState, id: &str) -> Result<Json<CourseDetail>, ApiError> {
-    let detail = state
-        .course_detail(id)?
-        .ok_or(ApiError::NotFound("unknown course"))?;
+fn detail(state: &AppState, store: &JobStore, id: &str) -> Result<Json<CourseDetail>, ApiError> {
+    let Some(mut detail) = state.course_detail(id)? else {
+        return Err(ApiError::NotFound("unknown course"));
+    };
+    course_cards::enrich_card(state, &mut detail.card, store);
+    detail.weak_concepts = course_cards::weak_concepts_for(state, id);
     Ok(Json(detail))
 }
 
@@ -207,6 +209,7 @@ pub async fn candidates(State(state): State<AppState>) -> Result<Json<Vec<Candid
 
 pub async fn post(
     State(state): State<AppState>,
+    Extension(store): Extension<JobStore>,
     Extension(executor): Extension<Arc<dyn jobs::JobExecutor>>,
     payload: Result<Json<NewCourse>, JsonRejection>,
 ) -> Result<Json<CourseDetail>, ApiError> {
@@ -323,11 +326,12 @@ pub async fn post(
         ));
         tracing::info!(job_id = %job.id, course = %folder, "course.plan queued");
     }
-    detail(&state, folder)
+    detail(&state, &store, folder)
 }
 
 pub async fn put(
     State(state): State<AppState>,
+    Extension(store): Extension<JobStore>,
     Path(id): Path<String>,
     payload: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<CourseDetail>, ApiError> {
@@ -391,5 +395,5 @@ pub async fn put(
             .map_err(|e| ApiError::BadRequest(format!("invalid course fields: {e}")))?;
         store::write_json(&path, &doc)
     })?;
-    detail(&state, &id)
+    detail(&state, &store, &id)
 }

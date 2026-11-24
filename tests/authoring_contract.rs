@@ -17,6 +17,7 @@ mod model;
 mod support;
 
 use axum::http::StatusCode;
+use serde_json::json;
 use support::*;
 
 const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
@@ -42,6 +43,62 @@ fn leftover_temps(dir: &std::path::Path) -> Vec<String> {
         }
     }
     out
+}
+
+/// Seed bank, progress, a graded attempt and one unplanned material offline.
+fn seed_enrichment(root: &std::path::Path, id: &str) {
+    let study = root.join(id).join("study");
+    let exam = study.join("exam");
+    std::fs::create_dir_all(&exam).unwrap();
+    std::fs::write(
+        exam.join("bank.json"),
+        json!({
+            "course": id, "version": 1,
+            "topics": [{"id": "m1", "title": "M1"}],
+            "concepts": [
+                {"id": "c1", "topic": "m1", "title": "C1", "variants": []},
+                {"id": "c2", "topic": "m1", "title": "C2", "variants": []}
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        exam.join("progress.json"),
+        json!({
+            "course": id, "updated": "2026-01-01T12:00:00Z",
+            "concepts": {
+                "c1": {"box": 1, "lapses": 2, "seen": 1, "confident_error": false,
+                       "history": [{"r": 0.4}], "due": "2020-01-01"}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let attempts = exam.join("attempts");
+    std::fs::create_dir_all(&attempts).unwrap();
+    std::fs::write(
+        attempts.join("graded.json"),
+        json!({
+            "id": "graded", "course": id, "mode": "exam", "kind": "exam", "status": "graded",
+            "created": "2026-01-01T10:00:00Z", "limit_min": 20, "bank_version": 1,
+            "items": [],
+            "score": {"pts": 14.5, "max": 20.0, "on20": 14.5, "pending_items": 0}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        study.join("materials.json"),
+        json!({
+            "version": 1,
+            "files": {"New.pdf": {"size": 10, "first_seen": "2026-01-01T08:00:00Z", "planned": false}},
+            "rules": [{"path": "New.pdf", "role": "course", "by": "ai", "why": "test"}],
+            "scanned": "2026-01-01T08:00:00Z"
+        })
+        .to_string(),
+    )
+    .unwrap();
 }
 
 #[tokio::test]
@@ -348,4 +405,72 @@ async fn icon_and_polish_enqueue_fast_jobs_without_running_a_provider() {
     let (status, body, _) = request(&router, "GET", "/api/jobs", &[], "").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(value(&body).as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn post_course_response_equals_enriched_get_detail() {
+    let (dir, root) = build_library();
+    seed_enrichment(&root, "c1");
+    let router = router(app_state(dir.path()));
+    let (status, posted, _) = request(
+        &router,
+        "POST",
+        "/api/courses",
+        JSON,
+        r#"{"folder":"c1","title":"Seeded"}"#,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&posted)
+    );
+    let (status, fetched, _) = request(&router, "GET", "/api/courses/c1", &[], "").await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&fetched)
+    );
+    assert_eq!(value(&posted), value(&fetched));
+    let detail = value(&fetched);
+    assert_eq!(detail["stats"]["concepts"], 2);
+    assert_eq!(detail["stats"]["due"], 1);
+    assert!(!detail["weak_concepts"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn put_course_response_equals_enriched_get_detail() {
+    let (dir, root) = build_library();
+    seed_enrichment(&root, "C");
+    let router = router(app_state(dir.path()));
+    let (status, updated, _) = request(
+        &router,
+        "PUT",
+        "/api/courses/C",
+        JSON,
+        r#"{"title":"Renamed"}"#,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&updated)
+    );
+    let (status, fetched, _) = request(&router, "GET", "/api/courses/C", &[], "").await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&fetched)
+    );
+    assert_eq!(value(&updated), value(&fetched));
+    let detail = value(&fetched);
+    assert_eq!(detail["title"], "Renamed");
+    assert_eq!(detail["stats"]["due"], 1);
+    assert_eq!(detail["stats"]["last_score"].as_f64(), Some(14.5));
+    assert!(!detail["weak_concepts"].as_array().unwrap().is_empty());
+    assert_eq!(detail["new_materials"], 1);
 }

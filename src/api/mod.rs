@@ -10,6 +10,7 @@ pub mod events;
 pub mod exam;
 pub mod exam_extra_routes;
 pub mod jobs;
+pub mod lesson_detail;
 pub mod lessons;
 pub mod listener;
 pub mod package_routes;

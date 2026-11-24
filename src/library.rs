@@ -210,15 +210,14 @@ impl Library {
                 content.insert(lang.into(), Value::String(read_text(&path)));
             }
         }
-        let study = course.join("study");
-        let (status, _) = self.lesson_status(&study, lid);
+        let (status, _) = self.lesson_status(&course.join("study"), lid);
         Ok(Some(LessonDetail {
             meta,
             status,
             content: Value::Object(content),
             threads: threads_in(&dir),
             progress: progress_in(&dir),
-            concepts: concepts(&study),
+            concepts: Vec::new(),
             tutor: None,
             problems: None,
         }))
@@ -267,23 +266,6 @@ impl Library {
             _ => ("ready".into(), langs),
         }
     }
-}
-
-fn concepts(study: &Path) -> Vec<Value> {
-    let Ok(Some(bank)) = read_json(&study.join("exam").join("bank.json")) else {
-        return Vec::new();
-    };
-    let Some(list) = bank.get("concepts").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    list.iter()
-        .map(|c| {
-            json!({
-                "id": c.get("id").cloned().unwrap_or(Value::Null),
-                "title": c.get("title").cloned().unwrap_or(Value::Null),
-            })
-        })
-        .collect()
 }
 
 #[cfg(test)]

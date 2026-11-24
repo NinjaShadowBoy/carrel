@@ -462,3 +462,91 @@ async fn lesson_detail_markdown() {
     let text = String::from_utf8_lossy(&body);
     assert!(text.contains("# A"));
 }
+
+#[tokio::test]
+async fn lesson_detail_concepts_match_go_shape() {
+    let (dir, root) = build_library();
+    std::fs::write(
+        root.join("C")
+            .join("study")
+            .join("lessons")
+            .join("0001-a")
+            .join("lesson.json"),
+        r#"{"id":"0001-a","module":"m1","title":"A","concepts":["c2","c1","ghost"]}"#,
+    )
+    .unwrap();
+    let router = router(app_state(dir.path()));
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/lessons/0001-a", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let detail = value(&body);
+    let concepts = detail["concepts"].as_array().unwrap();
+    let ids: Vec<&str> = concepts.iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["c2", "c1", "ghost"]);
+    assert_eq!(concepts[0]["title"], "C2");
+    assert_eq!(concepts[1]["title"], "C1");
+    assert_eq!(concepts[2]["title"], "ghost");
+    assert!(concepts[2].get("box").is_none());
+    assert!(concepts[2].get("due").is_none());
+    assert!(detail.get("problems").is_none());
+}
+
+#[tokio::test]
+async fn lesson_detail_concepts_include_box_and_due() {
+    let (dir, root) = build_library();
+    let today = today_str();
+    write_progress(
+        &root,
+        json!({"c1": {"box": 0, "due": "2026-12-01"}}),
+        &today,
+    );
+    std::fs::write(
+        root.join("C")
+            .join("study")
+            .join("lessons")
+            .join("0001-a")
+            .join("lesson.json"),
+        r#"{"id":"0001-a","module":"m1","title":"A","concepts":["c1","c2"]}"#,
+    )
+    .unwrap();
+    let router = router(app_state(dir.path()));
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/lessons/0001-a", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let concepts = value(&body)["concepts"].clone();
+    assert_eq!(concepts[0]["box"], 0);
+    assert_eq!(concepts[0]["due"], "2026-12-01");
+    assert!(concepts[1].get("box").is_none());
+    assert!(concepts[1].get("due").is_none());
+}
+
+#[tokio::test]
+async fn lesson_detail_problems_for_broken_quiz() {
+    let (dir, root) = build_library();
+    std::fs::write(
+        root.join("C")
+            .join("study")
+            .join("lessons")
+            .join("0001-a")
+            .join("lesson.en.md"),
+        "# A\n\n```quiz\n{\"format\":\"short\"}\n```\n",
+    )
+    .unwrap();
+    let router = router(app_state(dir.path()));
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/lessons/0001-a", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let problems = value(&body)["problems"].as_array().unwrap().clone();
+    assert!(
+        problems
+            .iter()
+            .any(|p| p == "lessons/0001-a/lesson.en.md:3: quiz : quiz without id")
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|p| p == "lessons/0001-a/lesson.en.md:3: quiz : no prompt")
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|p| p == "lessons/0001-a/lesson.en.md:3: quiz : short quiz needs model_answer")
+    );
+}
