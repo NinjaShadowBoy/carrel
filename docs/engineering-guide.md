@@ -182,9 +182,10 @@ From the current Tokio docs:
   packages are buffered twice in memory.
 - SSE (`GET /api/events`) emits `: connected`, a 20 s `: ping` heartbeat (started
   once in `main` via `EventHub::spawn_heartbeat`), then live `data: <json>` frames
-  from an in-process broadcast hub. `job` and `job.log` events come from the
-  queue-only handlers and the injected `JobRuntime`; `changed` events are
-  published by package import, exam scan, lesson-open and exam-submit handlers.
+  from an in-process broadcast hub. `job` frames are published by the executor
+  (enqueue and runtime status transitions) and by the cancel route, `job.log`
+  only by `JobRuntime`, and `changed` events by package import, exam scan,
+  lesson-open and exam-submit handlers.
   Guests see all `changed` events and only their own jobs; revoked devices lose
   their stream on the next tick. The first lesson open stamps progress and
   publishes `lesson`; exam submit publishes `exam` and, when `auto_grade` is on

@@ -35,6 +35,87 @@ fn text(body: &[u8]) -> String {
     String::from_utf8_lossy(body).into_owned()
 }
 
+/// Go `model.RoutingInfo`: tiers, job tiers, tier models, Codex effort and
+/// the derived cross-provider fallback chains (`internal/model/routing.go`).
+fn expected_routing() -> serde_json::Value {
+    serde_json::json!({
+        "tiers": ["fast", "balanced", "deep"],
+        "job_tiers": {
+            "course.plan": "deep",
+            "lesson.create": "deep",
+            "lesson.translate": "fast",
+            "thread.answer": "fast",
+            "bank.build": "balanced",
+            "bank.extend": "balanced",
+            "exam.grade": "fast",
+            "reference.create": "balanced",
+            "resources.find": "balanced",
+            "materials.digest": "fast",
+            "materials.classify": "fast",
+            "diagram.redraw": "balanced"
+        },
+        "tier_models": {
+            "claude": {"fast": "haiku", "balanced": "sonnet", "deep": "opus"},
+            "codex": {"fast": "", "balanced": "", "deep": ""},
+            "copilot": {"fast": "", "balanced": "", "deep": ""},
+            "antigravity": {
+                "fast": "gemini-3.8-flash-low",
+                "balanced": "gemini-3.8-flash-high",
+                "deep": "claude-opus-4-6-thinking"
+            },
+            "opencode": {
+                "fast": "opencode/deepseek-v4.1-flash-free",
+                "balanced": "opencode/glm-5.3-flash-free",
+                "deep": "opencode/minimax-m3.1-flash-free"
+            },
+            "kilo": {
+                "fast": "kilo/kilo-auto/free",
+                "balanced": "kilo/kilo-auto/free",
+                "deep": "kilo/kilo-auto/free"
+            },
+            "cursor": {"fast": "", "balanced": "", "deep": ""},
+            "cline": {"fast": "", "balanced": "", "deep": ""},
+            "kiro": {"fast": "", "balanced": "", "deep": ""}
+        },
+        "codex_effort": {"fast": "low", "balanced": "medium", "deep": "high"},
+        "default_fallbacks": {
+            "fast": [
+                {"provider": "claude", "model": "haiku"},
+                {"provider": "codex", "model": ""},
+                {"provider": "antigravity", "model": "gemini-3.8-flash-low"},
+                {"provider": "cursor", "model": ""},
+                {"provider": "copilot", "model": ""},
+                {"provider": "kiro", "model": ""},
+                {"provider": "cline", "model": ""},
+                {"provider": "kilo", "model": "kilo/kilo-auto/free"},
+                {"provider": "opencode", "model": "opencode/deepseek-v4.1-flash-free"}
+            ],
+            "balanced": [
+                {"provider": "claude", "model": "sonnet"},
+                {"provider": "codex", "model": ""},
+                {"provider": "antigravity", "model": "gemini-3.8-flash-high"},
+                {"provider": "cursor", "model": ""},
+                {"provider": "copilot", "model": ""},
+                {"provider": "kiro", "model": ""},
+                {"provider": "cline", "model": ""},
+                {"provider": "kilo", "model": "kilo/kilo-auto/free"},
+                {"provider": "opencode", "model": "opencode/glm-5.3-flash-free"}
+            ],
+            "deep": [
+                {"provider": "claude", "model": "opus"},
+                {"provider": "codex", "model": ""},
+                {"provider": "antigravity", "model": "claude-opus-4-6-thinking"},
+                {"provider": "cursor", "model": ""},
+                {"provider": "copilot", "model": ""},
+                {"provider": "kiro", "model": ""},
+                {"provider": "cline", "model": ""},
+                {"provider": "kilo", "model": "kilo/kilo-auto/free"},
+                {"provider": "opencode", "model": "opencode/minimax-m3.1-flash-free"}
+            ]
+        }
+    })
+}
+
 fn harness() -> (tempfile::TempDir, Router, Shared) {
     let config = CONFIG_DIR.get_or_init(|| tempfile::tempdir().unwrap());
     unsafe {
@@ -117,12 +198,21 @@ async fn owner_app_shape_without_cookie() {
 }
 
 #[tokio::test]
+async fn owner_app_routing_defaults_match_go_tables() {
+    let (_dir, router, _) = harness();
+    let (status, body, _) = request(&router, "GET", "/api/app", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(value(&body)["routing"], expected_routing());
+}
+
+#[tokio::test]
 async fn owner_app_accepts_refresh_query_without_device_shape() {
     let (_dir, router, _) = harness();
     let (status, body, headers) = request(&router, "GET", "/api/app?refresh=1", &[], "").await;
     assert_eq!(status, axum::http::StatusCode::OK);
     let got = value(&body);
     // Offline re-detection is a no-op in this port; the query stays owner-only.
+    assert_eq!(got["routing"], expected_routing());
     assert!(
         got["library"]["path"]
             .as_str()
@@ -150,6 +240,7 @@ async fn study_device_app_shape_and_refreshed_cookie() {
     assert_eq!(got["library"]["path"], "");
     assert!(!got["library"]["name"].as_str().unwrap().is_empty());
     assert_eq!(got["recent_libraries"], serde_json::json!([]));
+    assert_eq!(got["routing"], expected_routing());
     assert!(got.get("guest_ai_left").is_none());
     assert!(
         got["providers"]
@@ -183,6 +274,7 @@ async fn guest_device_app_shape_and_ai_left() {
     assert_eq!(got["device"]["scope"], "guest");
     assert_eq!(got["device"]["learner"], "alice");
     assert_eq!(got["guest_ai_left"], 20);
+    assert_eq!(got["routing"], expected_routing());
     assert_eq!(got["library"]["path"], "");
     assert_eq!(got["recent_libraries"], serde_json::json!([]));
     assert!(set_cookie(&headers).contains(&cookie));

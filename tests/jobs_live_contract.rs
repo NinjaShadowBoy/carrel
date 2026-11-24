@@ -136,6 +136,27 @@ fn events(rx: &mut tokio::sync::broadcast::Receiver<String>) -> Vec<Value> {
     out
 }
 
+fn event_types(emitted: &[Value]) -> Vec<&str> {
+    emitted
+        .iter()
+        .map(|event| event["type"].as_str().unwrap_or(""))
+        .collect()
+}
+
+fn job_statuses(emitted: &[Value]) -> Vec<&str> {
+    emitted
+        .iter()
+        .filter(|event| event["type"] == "job")
+        .map(|event| event["job"]["status"].as_str().unwrap_or(""))
+        .collect()
+}
+
+fn assert_log_free_frames(emitted: &[Value]) {
+    for event in emitted.iter().filter(|event| event["type"] == "job") {
+        assert!(event["job"].get("log").is_none(), "job frames omit the log");
+    }
+}
+
 #[tokio::test]
 async fn scripted_reply_finishes_job_with_result_usage_and_events() {
     let (dir, _) = build_library();
@@ -199,21 +220,12 @@ async fn scripted_reply_finishes_job_with_result_usage_and_events() {
     assert_eq!(stored.log.unwrap().len(), 2);
 
     let emitted = events(&mut rx);
-    assert!(
-        emitted
-            .iter()
-            .any(|e| e["type"] == "job" && e["job"]["status"] == "queued")
+    assert_eq!(
+        event_types(&emitted),
+        ["job", "job", "job.log", "job.log", "job"]
     );
-    assert!(
-        emitted
-            .iter()
-            .any(|e| e["type"] == "job" && e["job"]["status"] == "running")
-    );
-    assert!(
-        emitted
-            .iter()
-            .any(|e| e["type"] == "job" && e["job"]["status"] == "done")
-    );
+    assert_eq!(job_statuses(&emitted), ["queued", "running", "done"]);
+    assert_log_free_frames(&emitted);
     let logs: Vec<&Value> = emitted.iter().filter(|e| e["type"] == "job.log").collect();
     assert_eq!(logs.len(), 2);
     assert_eq!(logs[0]["id"], id);
@@ -263,11 +275,9 @@ async fn provider_error_fails_job_with_error_and_log() {
     assert_eq!(log[0].text, "provider exploded");
 
     let emitted = events(&mut rx);
-    assert!(
-        emitted
-            .iter()
-            .any(|e| e["type"] == "job" && e["job"]["status"] == "failed")
-    );
+    assert_eq!(event_types(&emitted), ["job", "job", "job.log", "job"]);
+    assert_eq!(job_statuses(&emitted), ["queued", "running", "failed"]);
+    assert_log_free_frames(&emitted);
     let error_log = emitted
         .iter()
         .find(|e| e["type"] == "job.log" && e["entry"]["kind"] == "error")

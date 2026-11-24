@@ -57,7 +57,10 @@ fn router_with_store(state: AppState, store: JobStore) -> Router {
         web_dir,
         Arc::new(EventHub::default()),
         store.clone(),
-        Arc::new(InProcessExecutor { store }),
+        Arc::new(InProcessExecutor {
+            store,
+            events: Arc::new(EventHub::default()),
+        }),
     )
 }
 
@@ -285,7 +288,7 @@ async fn resume_job_creates_successor() {
 async fn post_job_publishes_job_event() {
     let (dir, _) = build_library();
     let hub = Arc::new(EventHub::default());
-    let router = router_with_events(app_state(dir.path()), hub);
+    let router = router_with_events(app_state(dir.path()), hub.clone());
     let response = open_events(&router).await;
     assert_eq!(response.status(), StatusCode::OK);
     let mut stream = response.into_body().into_data_stream();
@@ -298,13 +301,19 @@ async fn post_job_publishes_job_event() {
 
     let event = event_from_frame(&next_frame(&mut stream).await);
     assert_eq!(event, serde_json::json!({ "type": "job", "job": job }));
+    hub.publish(serde_json::json!({ "type": "changed", "what": "sentinel" }));
+    assert_eq!(
+        event_from_frame(&next_frame(&mut stream).await),
+        serde_json::json!({ "type": "changed", "what": "sentinel" }),
+        "no extra job frame may hide behind the enqueue frame"
+    );
 }
 
 #[tokio::test]
 async fn cancel_publishes_job_event() {
     let (dir, _) = build_library();
     let hub = Arc::new(EventHub::default());
-    let router = router_with_events(app_state(dir.path()), hub);
+    let router = router_with_events(app_state(dir.path()), hub.clone());
     let response = open_events(&router).await;
     let mut stream = response.into_body().into_data_stream();
     assert_eq!(next_frame(&mut stream).await, ": connected\n\n");
@@ -327,13 +336,19 @@ async fn cancel_publishes_job_event() {
         serde_json::json!({ "type": "job", "job": cancelled })
     );
     assert_eq!(event["job"]["status"], "cancelled");
+    hub.publish(serde_json::json!({ "type": "changed", "what": "sentinel" }));
+    assert_eq!(
+        event_from_frame(&next_frame(&mut stream).await),
+        serde_json::json!({ "type": "changed", "what": "sentinel" }),
+        "no extra job frame may hide behind the cancel frame"
+    );
 }
 
 #[tokio::test]
 async fn resume_publishes_job_event() {
     let (dir, _) = build_library();
     let hub = Arc::new(EventHub::default());
-    let router = router_with_events(app_state(dir.path()), hub);
+    let router = router_with_events(app_state(dir.path()), hub.clone());
     let response = open_events(&router).await;
     let mut stream = response.into_body().into_data_stream();
     assert_eq!(next_frame(&mut stream).await, ": connected\n\n");
@@ -366,4 +381,10 @@ async fn resume_publishes_job_event() {
     let event = event_from_frame(&next_frame(&mut stream).await);
     assert_eq!(event, serde_json::json!({ "type": "job", "job": resumed }));
     assert_eq!(event["job"]["params"]["resume_of"], id);
+    hub.publish(serde_json::json!({ "type": "changed", "what": "sentinel" }));
+    assert_eq!(
+        event_from_frame(&next_frame(&mut stream).await),
+        serde_json::json!({ "type": "changed", "what": "sentinel" }),
+        "no extra job frame may hide behind the resume frame"
+    );
 }

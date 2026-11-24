@@ -107,7 +107,10 @@ impl JobRuntime {
     }
 
     fn publish_job(&self, job: &Job) {
-        self.events.publish(json!({ "type": "job", "job": job }));
+        let mut snapshot = job.clone();
+        snapshot.log = None;
+        self.events
+            .publish(json!({ "type": "job", "job": snapshot }));
     }
 
     fn save(&self, job: &Job) {
@@ -210,7 +213,6 @@ impl JobExecutor for JobRuntime {
         }
         job.finished = Some(now_iso());
         self.save(&job);
-        // shortcut: terminal job SSE frame is emitted twice (runtime + jobs::create), consolidate when the frame-count contract changes.
         self.publish_job(&job);
         job
     }

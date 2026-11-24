@@ -5,7 +5,7 @@ use crate::fsutil::{self, FsError};
 use crate::library::Library;
 use crate::model::{
     AppInfo, Course, CourseCard, CourseDetail, CourseStats, LessonDetail, LibraryRef, NextLesson,
-    Syllabus,
+    RoutingInfo, Syllabus,
 };
 use serde_json::json;
 use std::io;
@@ -109,13 +109,7 @@ impl AppState {
             settings: cfg.settings.clone(),
             providers: json!([]),
             plantuml: json!({"java": false, "jar": false}),
-            routing: json!({
-                "tiers": [],
-                "job_tiers": {},
-                "tier_models": {},
-                "codex_effort": {},
-                "default_fallbacks": {}
-            }),
+            routing: RoutingInfo::defaults(),
         }
     }
 

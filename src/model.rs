@@ -2,11 +2,135 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
+
+const TIER_FAST: &str = "fast";
+const TIER_BALANCED: &str = "balanced";
+const TIER_DEEP: &str = "deep";
+/// Tier order shown in the UI (Go `Tiers`); model triples follow this order.
+const TIERS: [&str; 3] = [TIER_FAST, TIER_BALANCED, TIER_DEEP];
+
+/// Provider and its three tier models, in Go's `FallbackOrder`: one table
+/// feeds both `tier_models` and `default_fallbacks` so they cannot drift.
+const PROVIDER_MODELS: [(&str, [&str; 3]); 9] = [
+    ("claude", ["haiku", "sonnet", "opus"]),
+    ("codex", ["", "", ""]),
+    (
+        "antigravity",
+        [
+            "gemini-3.8-flash-low",
+            "gemini-3.8-flash-high",
+            "claude-opus-4-6-thinking",
+        ],
+    ),
+    ("cursor", ["", "", ""]),
+    ("copilot", ["", "", ""]),
+    ("kiro", ["", "", ""]),
+    ("cline", ["", "", ""]),
+    (
+        "kilo",
+        [
+            "kilo/kilo-auto/free",
+            "kilo/kilo-auto/free",
+            "kilo/kilo-auto/free",
+        ],
+    ),
+    (
+        "opencode",
+        [
+            "opencode/deepseek-v4.1-flash-free",
+            "opencode/glm-5.3-flash-free",
+            "opencode/minimax-m3.1-flash-free",
+        ],
+    ),
+];
+
+/// Default tier of each agent job type (Go `DefaultTiers`).
+const JOB_TIERS: [(&str, &str); 12] = [
+    ("course.plan", TIER_DEEP),
+    ("lesson.create", TIER_DEEP),
+    ("lesson.translate", TIER_FAST),
+    ("thread.answer", TIER_FAST),
+    ("bank.build", TIER_BALANCED),
+    ("bank.extend", TIER_BALANCED),
+    ("exam.grade", TIER_FAST),
+    ("reference.create", TIER_BALANCED),
+    ("resources.find", TIER_BALANCED),
+    ("materials.digest", TIER_FAST),
+    ("materials.classify", TIER_FAST),
+    ("diagram.redraw", TIER_BALANCED),
+];
+
+/// Codex reasoning effort per tier (Go `CodexEffort`).
+const CODEX_EFFORT: [&str; 3] = ["low", "medium", "high"];
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct LibraryRef {
     pub path: String,
     pub name: String,
+}
+
+/// One entry in a tier's ordered provider/model fallback chain (Go `FallbackStep`).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct FallbackStep {
+    pub provider: String,
+    pub model: String,
+}
+
+/// Built-in routing defaults exposed to the UI (Go `RoutingInfo`).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct RoutingInfo {
+    pub tiers: Vec<String>,
+    pub job_tiers: BTreeMap<String, String>,
+    pub tier_models: BTreeMap<String, BTreeMap<String, String>>,
+    pub codex_effort: BTreeMap<String, String>,
+    pub default_fallbacks: BTreeMap<String, Vec<FallbackStep>>,
+}
+
+impl RoutingInfo {
+    pub fn defaults() -> Self {
+        let mut tier_models: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        for (provider, models) in PROVIDER_MODELS {
+            tier_models.insert(
+                (*provider).to_owned(),
+                TIERS
+                    .iter()
+                    .zip(models)
+                    .map(|(tier, model)| ((*tier).to_owned(), (*model).to_owned()))
+                    .collect(),
+            );
+        }
+        let default_fallbacks = TIERS
+            .iter()
+            .enumerate()
+            .map(|(index, tier)| {
+                (
+                    (*tier).to_owned(),
+                    PROVIDER_MODELS
+                        .iter()
+                        .map(|(provider, models)| FallbackStep {
+                            provider: (*provider).to_owned(),
+                            model: models[index].to_owned(),
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
+        Self {
+            tiers: TIERS.iter().map(|tier| (*tier).to_owned()).collect(),
+            job_tiers: JOB_TIERS
+                .iter()
+                .map(|(job, tier)| ((*job).to_owned(), (*tier).to_owned()))
+                .collect(),
+            tier_models,
+            codex_effort: TIERS
+                .iter()
+                .zip(CODEX_EFFORT)
+                .map(|(tier, effort)| ((*tier).to_owned(), (*effort).to_owned()))
+                .collect(),
+            default_fallbacks,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -17,7 +141,7 @@ pub struct AppInfo {
     pub settings: Value,
     pub providers: Value,
     pub plantuml: Value,
-    pub routing: Value,
+    pub routing: RoutingInfo,
 }
 
 /// Public paired-device view (Go `remote.Public`): no secret hash.

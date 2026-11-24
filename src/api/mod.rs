@@ -70,6 +70,7 @@ pub fn app_with_events(
     let store = jobs::JobStore::default();
     let executor: Arc<dyn jobs::JobExecutor> = Arc::new(jobs::InProcessExecutor {
         store: store.clone(),
+        events: events.clone(),
     });
     app_with_job_parts(state, web_dir, events, store, executor)
 }
@@ -86,6 +87,7 @@ pub fn app_with_shared(
     let store = jobs::JobStore::default();
     let executor: Arc<dyn jobs::JobExecutor> = Arc::new(jobs::InProcessExecutor {
         store: store.clone(),
+        events: events.clone(),
     });
     app_with_shared_parts(state, web_dir, events, store, executor, remote)
 }

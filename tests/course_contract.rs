@@ -41,7 +41,10 @@ fn router_with_store(state: crate::app::AppState, store: JobStore) -> Router {
         web_dir,
         Arc::new(EventHub::default()),
         store.clone(),
-        Arc::new(InProcessExecutor { store }),
+        Arc::new(InProcessExecutor {
+            store,
+            events: Arc::new(EventHub::default()),
+        }),
     )
 }
 

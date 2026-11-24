@@ -42,6 +42,7 @@ fn router_with(state: AppState, hub: Arc<EventHub>, store: JobStore) -> Router {
         .join("dist");
     let executor: Arc<dyn JobExecutor> = Arc::new(InProcessExecutor {
         store: store.clone(),
+        events: hub.clone(),
     });
     api::app_with_job_parts(state, web_dir, hub, store, executor)
 }

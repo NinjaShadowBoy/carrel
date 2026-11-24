@@ -104,15 +104,27 @@ fn events(rx: &mut Receiver<String>) -> Vec<Value> {
     out
 }
 
-/// Collapse repeated terminal frames: ordering is the contract, count is not.
-fn job_statuses(emitted: &[Value]) -> Vec<String> {
-    let mut statuses: Vec<String> = emitted
+fn event_types(emitted: &[Value]) -> Vec<&str> {
+    emitted
+        .iter()
+        .map(|event| event["type"].as_str().unwrap_or(""))
+        .collect()
+}
+
+fn job_statuses(emitted: &[Value]) -> Vec<&str> {
+    emitted
         .iter()
         .filter(|event| event["type"] == "job")
-        .map(|event| event["job"]["status"].as_str().unwrap_or("").to_owned())
-        .collect();
-    statuses.dedup();
-    statuses
+        .map(|event| event["job"]["status"].as_str().unwrap_or(""))
+        .collect()
+}
+
+fn assert_job_frames(emitted: &[Value], final_status: &str) {
+    assert_eq!(event_types(emitted), ["job", "job", "job.log", "job"]);
+    assert_eq!(job_statuses(emitted), ["queued", "running", final_status]);
+    for event in emitted.iter().filter(|event| event["type"] == "job") {
+        assert!(event["job"].get("log").is_none(), "job frames omit the log");
+    }
 }
 
 fn assert_rfc3339(label: &str, text: &str) {
@@ -191,7 +203,7 @@ async fn production_bank_build_completes_offline_without_library_writes() {
     assert_eq!(stored.usage.as_ref().unwrap().input_tokens, 0);
 
     let emitted = events(&mut rx);
-    assert_eq!(job_statuses(&emitted), vec!["queued", "running", "done"]);
+    assert_job_frames(&emitted, "done");
     let logs: Vec<&Value> = emitted.iter().filter(|e| e["type"] == "job.log").collect();
     assert_eq!(logs.len(), 1);
     assert_eq!(logs[0]["entry"]["kind"], "info");
@@ -227,7 +239,7 @@ async fn production_tool_install_fails_with_error_log_and_no_writes() {
     assert_eq!(store.get(id).unwrap().status, "failed");
 
     let emitted = events(&mut rx);
-    assert_eq!(job_statuses(&emitted), vec!["queued", "running", "failed"]);
+    assert_job_frames(&emitted, "failed");
     let error_log = emitted
         .iter()
         .find(|event| event["type"] == "job.log" && event["entry"]["kind"] == "error")
@@ -272,7 +284,7 @@ async fn panicking_provider_fails_job_instead_of_leaving_it_running() {
     assert_eq!(stored.error.as_deref(), Some("job panicked"));
 
     let emitted = events(&mut rx);
-    assert_eq!(job_statuses(&emitted), vec!["queued", "running", "failed"]);
+    assert_job_frames(&emitted, "failed");
     assert!(
         emitted.iter().any(|event| {
             event["type"] == "job.log" && event["entry"]["text"] == "job panicked"

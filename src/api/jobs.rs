@@ -275,6 +275,7 @@ impl JobStore {
 
 pub struct InProcessExecutor {
     pub store: JobStore,
+    pub events: Arc<EventHub>,
 }
 
 impl JobExecutor for InProcessExecutor {
@@ -283,6 +284,10 @@ impl JobExecutor for InProcessExecutor {
         job.status = "queued".to_owned();
         job.created = now_iso();
         self.store.insert(job.clone());
+        let mut snapshot = job.clone();
+        snapshot.log = None;
+        self.events
+            .publish(json!({ "type": "job", "job": snapshot }));
         job
     }
 }
@@ -402,7 +407,6 @@ pub async fn list(
 pub async fn create(
     State(state): State<AppState>,
     axum::extract::Extension(executor): axum::extract::Extension<Arc<dyn JobExecutor>>,
-    axum::extract::Extension(hub): axum::extract::Extension<Arc<EventHub>>,
     payload: Result<Json<JobRequest>, JsonRejection>,
 ) -> Result<Json<Job>, ApiError> {
     let Json(request) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
@@ -445,7 +449,6 @@ pub async fn create(
         course = %job.course,
         "job queued"
     );
-    hub.publish(json!({ "type": "job", "job": job }));
     Ok(Json(job))
 }
 
@@ -509,7 +512,6 @@ pub struct ResumeRequest {
 pub async fn resume(
     axum::extract::Extension(store): axum::extract::Extension<JobStore>,
     axum::extract::Extension(executor): axum::extract::Extension<Arc<dyn JobExecutor>>,
-    axum::extract::Extension(hub): axum::extract::Extension<Arc<EventHub>>,
     Path(id): Path<String>,
     payload: Result<Json<ResumeRequest>, JsonRejection>,
 ) -> Result<Json<Job>, ApiError> {
@@ -548,6 +550,5 @@ pub async fn resume(
         usage_by_model: None,
     };
     let queued = executor.enqueue(next);
-    hub.publish(json!({ "type": "job", "job": queued }));
     Ok(Json(queued))
 }

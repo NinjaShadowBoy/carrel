@@ -124,7 +124,6 @@ pub async fn submit_attempt(
                 attempt_id = %aid,
                 "exam.grade queued"
             );
-            hub.publish(json!({ "type": "job", "job": queued }));
         }
     }
     // after submit return full attempt (not public redacted)
