@@ -3,6 +3,7 @@
 use crate::api::event_hub::EventHub;
 use crate::api::listener::RequestTrust;
 use crate::api::remote_domain::{RemoteState, valid_learner};
+use crate::api::remote_routes::guest_daily_ai;
 use crate::app::AppState;
 use crate::fsutil::valid_name;
 use axum::{
@@ -22,6 +23,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::ApiError;
 use super::lessons::learner_from_request;
+
+pub(crate) const GUEST_AI_LIMIT_MESSAGE: &str =
+    "today's AI questions for guests are used up; they come back tomorrow";
 
 const JOB_TYPES: &[&str] = &[
     "course.plan",
@@ -274,6 +278,19 @@ impl JobStore {
     }
 }
 
+/// Go's `App.checkGuestAI`: only guests with no AI tasks left are refused.
+pub(crate) fn check_guest_ai(store: &JobStore, learner: &str) -> Result<(), ApiError> {
+    if learner.is_empty() {
+        return Ok(());
+    }
+    let used = store.count_today_for_learner(learner) as i64;
+    let left = (guest_daily_ai() - used).max(0);
+    if left == 0 {
+        return Err(ApiError::BadRequest(GUEST_AI_LIMIT_MESSAGE.to_owned()));
+    }
+    Ok(())
+}
+
 pub struct InProcessExecutor {
     pub store: JobStore,
     pub events: Arc<EventHub>,
@@ -449,11 +466,15 @@ pub async fn list(
 
 pub async fn create(
     State(state): State<AppState>,
+    axum::extract::Extension(store): axum::extract::Extension<JobStore>,
     axum::extract::Extension(executor): axum::extract::Extension<Arc<dyn JobExecutor>>,
     payload: Result<Json<JobRequest>, JsonRejection>,
 ) -> Result<Json<Job>, ApiError> {
     let Json(request) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
     validate(&request)?;
+    if matches!(request.kind.as_str(), "thread.answer" | "exam.grade") {
+        check_guest_ai(&store, param_str(&request.params, "learner"))?;
+    }
     if state
         .library()
         .course(&request.course)
@@ -596,6 +617,9 @@ pub async fn resume(
         usage_by_provider: None,
         usage_by_model: None,
     };
+    if matches!(next.kind.as_str(), "thread.answer" | "exam.grade") {
+        check_guest_ai(&store, param_str(&next.params, "learner"))?;
+    }
     let queued = executor.enqueue(next);
     Ok(Json(queued))
 }

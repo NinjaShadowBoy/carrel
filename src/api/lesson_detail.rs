@@ -710,6 +710,95 @@ mod tests {
     }
 
     #[test]
+    fn validate_course_checks_exam_bank_diagram_refs() {
+        let f = fixture();
+        course(
+            &f,
+            r#"{"title":"C","languages":["en"],"primary_language":"en","mode":"materials"}"#,
+        );
+        let diag = f.root.join("study").join("exam").join("diagrams");
+        std::fs::create_dir_all(&diag).unwrap();
+        std::fs::write(
+            diag.join("good.fig.json"),
+            r#"{"version":1,"engine":"structure","labels":{"l1":"One","l2":"Two"},"spec":{"layout":"stack","items":[{"id":"l1"},{"id":"l2"}]}}"#,
+        )
+        .unwrap();
+        std::fs::write(diag.join("good.svg"), "<svg/>").unwrap();
+        std::fs::write(diag.join("unrendered.d2"), "a -> b\n").unwrap();
+
+        bank(
+            &f,
+            r#"{"topics":[{"id":"a","title":"A"}],"concepts":[{"id":"c1","topic":"a","title":"C1","sources":["s p.1"],"variants":[
+                {"id":"c1.ld","format":"label_diagram","diagram":{"src":"exam/diagrams/good","mask":["l1","l2"]},"prompt":"Match","options":["One","Two","Three"],"key":[0,1],"choice_points":2,"model_answer":"M"},
+                {"id":"c1.short","format":"short","diagram":{"src":"exam/diagrams/unrendered"},"prompt":"Explain","rubric":[{"id":"r1","pts":2,"point":"x"}],"model_answer":"M"}
+            ]}]}"#,
+        );
+        let got = validate(&f);
+        assert!(got.errors.is_empty(), "{:?}", got.errors);
+        assert_eq!(
+            got.warnings,
+            vec![
+                "exam/bank.json: c1.short: diagram \"exam/diagrams/unrendered\": unrendered.svg not rendered yet"
+            ]
+        );
+
+        bank(
+            &f,
+            r#"{"topics":[{"id":"a","title":"A"}],"concepts":[{"id":"c1","topic":"a","title":"C1","sources":["s p.1"],"variants":[
+                {"id":"c1.ld_bad","format":"label_diagram","diagram":{"src":"exam/diagrams/good","mask":["l1","missing_lbl"]},"prompt":"Match","options":["One","Two"],"key":[0,5],"choice_points":2,"model_answer":"M"},
+                {"id":"c1.missing","format":"short","diagram":{"src":"exam/diagrams/nope"},"solution_diagram":{"src":"../escape"},"prompt":"Explain","rubric":[{"id":"r1","pts":2,"point":"x"}],"model_answer":"M"}
+            ]}]}"#,
+        );
+        let got = validate(&f);
+        for want in [
+            "exam/bank.json: c1.ld_bad: label_diagram key must have one option index per masked label",
+            "exam/bank.json: c1.ld_bad: label_diagram mask id \"missing_lbl\" not found in exam/diagrams/good labels",
+            "exam/bank.json: c1.missing: diagram \"exam/diagrams/nope\": source not found (.d2, .fig.json, or .puml)",
+            "exam/bank.json: c1.missing: solution_diagram: invalid diagram src \"../escape\"",
+        ] {
+            assert!(
+                got.errors.iter().any(|e| e == want),
+                "missing {want:?}: {:?}",
+                got.errors
+            );
+        }
+    }
+
+    #[test]
+    fn validate_course_checks_option_length_giveaway_by_runes() {
+        let f = fixture();
+        course(
+            &f,
+            r#"{"title":"C","languages":["en"],"primary_language":"en","mode":"materials"}"#,
+        );
+        let template = |long: &str| {
+            format!(
+                r#"{{"topics":[{{"id":"m1","title":"M1"}}],"concepts":[{{"id":"c1","topic":"m1","title":"C1","sources":["s"],"variants":[
+                    {{"id":"c1.mcq","format":"mcq","choice_points":1,"prompt":"P","model_answer":"A","options":["é","é","{long}"],"key":2}},
+                    {{"id":"c1.open","format":"open","prompt":"P","model_answer":"A","rubric":[{{"id":"r1","pts":1,"point":"x"}}]}}
+                ]}}]}}"#
+            )
+        };
+        let accented = |n| "é".repeat(n);
+
+        bank(&f, &template(&accented(20)));
+        let got = validate(&f);
+        assert!(
+            got.errors.is_empty(),
+            "rune lengths must not trip: {:?}",
+            got.errors
+        );
+
+        bank(&f, &template(&accented(30)));
+        assert_eq!(
+            validate(&f).errors,
+            vec![
+                "exam/bank.json: c1.mcq: one option is much longer than the others (gives the answer away)"
+            ]
+        );
+    }
+
+    #[test]
     fn validate_course_checks_closed_variant_keys() {
         let f = fixture();
         course(

@@ -39,6 +39,17 @@ type Shared = Arc<api::remote_domain::RemoteState>;
 // this binary so no reader sees a half-switched config directory.
 static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+struct RestoreConfig(Option<std::ffi::OsString>);
+
+impl Drop for RestoreConfig {
+    fn drop(&mut self) {
+        match &self.0 {
+            Some(previous) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", previous) },
+            None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
+        }
+    }
+}
+
 fn devices_path(root: &Path) -> PathBuf {
     root.join("config").join("devices.json")
 }
@@ -524,6 +535,62 @@ async fn settings_driven_daily_ai_and_guest_ai_left_use_todays_jobs() {
         Some(previous) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", previous) },
         None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
     }
+}
+
+#[tokio::test]
+async fn fourth_guest_question_is_refused_and_owner_still_enqueues() {
+    let _guard = ENV_LOCK.lock().await;
+    let _restore = RestoreConfig(std::env::var_os("CARREL_CONFIG_DIR"));
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config.path().join("config.json"),
+        r#"{"settings":{"guest_daily_ai":3}}"#,
+    )
+    .unwrap();
+    unsafe {
+        std::env::set_var("CARREL_CONFIG_DIR", config.path());
+    }
+
+    let (lib, _) = build_library();
+    let path = devices_path(lib.path());
+    let (router, shared, _) = harness(&lib, &path);
+    enable(&shared);
+    let (_, alice_cookie) =
+        pair_with_code(&router, &shared, "quotaalice", "guest", Some("alice")).await;
+    let headers = auth_headers(&alice_cookie);
+    let borrowed = borrow_headers(&headers);
+    let question = r#"{"type":"thread.answer","course":"C","params":{"lesson":"0001-a","thread":"t-quota","learner":"alice"}}"#;
+
+    for _ in 0..3 {
+        let (status, body, _) = post(&router, "/api/jobs", question, &borrowed).await;
+        assert_eq!(status, StatusCode::OK, "{}", text(&body));
+    }
+
+    let (status, body, _) = post(&router, "/api/jobs", question, &borrowed).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{}", text(&body));
+    assert_eq!(
+        value(&body)["error"],
+        "today's AI questions for guests are used up; they come back tomorrow"
+    );
+
+    let (status, body, _) = request(&router, "GET", "/api/jobs", &borrowed, "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        value(&body).as_array().unwrap().len(),
+        3,
+        "the refused question must not be queued"
+    );
+
+    let owner_question =
+        r#"{"type":"thread.answer","course":"C","params":{"lesson":"0001-a","thread":"t-owner"}}"#;
+    let (status, body, _) = post(&router, "/api/jobs", owner_question, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{}", text(&body));
+    let (_, body, _) = request(&router, "GET", "/api/jobs", &[], "").await;
+    assert_eq!(
+        value(&body).as_array().unwrap().len(),
+        4,
+        "the owner is not subject to the guest quota"
+    );
 }
 
 #[tokio::test]

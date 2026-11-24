@@ -27,6 +27,34 @@ const SCAN_CT: (&str, &str) = (
     "multipart/form-data; boundary=----carrel-scan-boundary",
 );
 
+static CONFIG_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+struct ConfigEnv {
+    _guard: tokio::sync::MutexGuard<'static, ()>,
+    previous: Option<std::ffi::OsString>,
+}
+
+impl ConfigEnv {
+    async fn set(path: &std::path::Path) -> Self {
+        let guard = CONFIG_ENV_LOCK.lock().await;
+        let previous = std::env::var_os("CARREL_CONFIG_DIR");
+        unsafe { std::env::set_var("CARREL_CONFIG_DIR", path) };
+        Self {
+            _guard: guard,
+            previous,
+        }
+    }
+}
+
+impl Drop for ConfigEnv {
+    fn drop(&mut self) {
+        match &self.previous {
+            Some(value) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", value) },
+            None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
+        }
+    }
+}
+
 async fn post_json(
     router: &axum::Router,
     uri: &str,
@@ -582,6 +610,118 @@ async fn exam_scans_response_exposes_no_exam_secrets() {
     ] {
         assert!(!text.contains(secret), "response leaked {secret}");
     }
+}
+
+#[tokio::test]
+async fn guest_grade_and_contest_respect_the_daily_ai_cap() {
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config.path().join("config.json"),
+        r#"{"settings":{"guest_daily_ai":1}}"#,
+    )
+    .unwrap();
+    let _config_env = ConfigEnv::set(config.path()).await;
+
+    let (dir, _) = build_library();
+    let remote = std::sync::Arc::new(crate::api::remote_domain::RemoteState::default());
+    remote
+        .set_runtime(crate::api::remote_domain::RuntimeUpdate {
+            enabled: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+    remote.set_codes(["gradequota"]);
+    remote.new_invite("guest", "alice").unwrap();
+    let (_device, cookie) = remote
+        .pair(
+            "gradequota",
+            "Phone",
+            "test-agent",
+            "127.0.0.1",
+            Some("guest"),
+        )
+        .unwrap();
+    let cookie_header = format!("{}={}", crate::api::remote_routes::DEVICE_COOKIE, cookie);
+    let headers = [JSON, ("Cookie", cookie_header.as_str())];
+    let web_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("_carrel/web/dist");
+    let router = crate::api::app_with_shared(
+        app_state(dir.path()),
+        web_dir,
+        std::sync::Arc::new(crate::api::event_hub::EventHub::default()),
+        remote,
+    );
+
+    // One job for alice today already spends the whole cap.
+    let (status, bytes, _) = request(
+        &router,
+        "POST",
+        "/api/jobs",
+        &headers,
+        r#"{"type":"lesson.create","course":"C","params":{"learner":"alice"}}"#,
+    )
+    .await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+
+    let aid = create_attempt(&router).await;
+    let answers =
+        r#"{"items":[{"n":1,"answer":{"choice":1,"text":"x"}},{"n":2,"answer":{"text":"M"}}]}"#;
+    let submit_uri = format!("/api/courses/C/exam/attempts/{aid}/submit");
+    let (status, bytes, _) = request(&router, "POST", &submit_uri, &headers, answers).await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    assert!(
+        grade_jobs_for(&router, &aid).await.is_empty(),
+        "auto-grade must be skipped for a capped guest"
+    );
+
+    let grade_uri = format!("/api/courses/C/exam/attempts/{aid}/grade");
+    let (status, bytes, _) = request(&router, "POST", &grade_uri, &headers, "").await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_error(&bytes).as_deref(),
+        Some("today's AI questions for guests are used up; they come back tomorrow")
+    );
+    assert!(grade_jobs_for(&router, &aid).await.is_empty());
+
+    let contest_uri = format!("/api/courses/C/exam/attempts/{aid}/contest");
+    let (status, bytes, _) = request(
+        &router,
+        "POST",
+        &contest_uri,
+        &headers,
+        r#"{"n":1,"note":"I was right"}"#,
+    )
+    .await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let attempt: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(attempt["status"], "submitted");
+    assert_eq!(attempt["items"][0]["contest"]["note"], "I was right");
+    assert!(
+        grade_jobs_for(&router, &aid).await.is_empty(),
+        "a capped guest's contest must not enqueue a grade job"
+    );
+}
+
+fn json_error(bytes: &[u8]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    value["error"].as_str().map(str::to_owned)
 }
 
 #[tokio::test]

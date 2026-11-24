@@ -2,12 +2,11 @@
 //! Findings are returned without the `exam/bank.json: ` prefix added by the caller.
 
 use super::{CourseInfo, envelope, valid_timestamp};
+use crate::fsutil;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-
-// shortcut: diagram source/label checks (Go validate.go:332-339, 441-465,
-// 467-521) and the option-length giveaway heuristic (:343-360) are not ported.
+use std::path::Path;
 
 const FORMATS: &[&str] = &[
     "mcq",
@@ -98,6 +97,7 @@ struct Variant {
     #[serde(deserialize_with = "null_default")]
     rubric: Vec<Rubric>,
     diagram: Option<DiagramRef>,
+    solution_diagram: Option<DiagramRef>,
     code: String,
     #[serde(rename = "match")]
     match_mode: String,
@@ -107,11 +107,10 @@ struct Variant {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct DiagramRef {
-    // Parsed only to preserve Go's type errors on malformed diagram references.
-    #[allow(dead_code)]
     src: String,
     #[serde(deserialize_with = "null_default")]
     mask: Vec<String>,
+    caption: envelope::Text,
 }
 
 #[derive(Default, Deserialize)]
@@ -184,12 +183,158 @@ fn valid_parsons_key(key: &Value, n: usize, indent: bool) -> bool {
     (flat > 0) != (objs > 0)
 }
 
+fn is_tier_b_engine(engine: &str) -> bool {
+    matches!(engine, "chem" | "chart" | "geo" | "wave")
+}
+
+/// Go's `parseDiagramSrc`: ("exam"|"lesson", lesson id, base name).
+fn parse_diagram_src(src: &str) -> Result<(&'static str, String, String), String> {
+    let s = src.trim().replace('\\', "/");
+    if s.is_empty() {
+        return Err("empty src".to_owned());
+    }
+    if let Some(rest) = s.strip_prefix("lesson:") {
+        let Some((lid, raw_name)) = rest.split_once('/') else {
+            return Err(format!("invalid lesson diagram reference {src:?}"));
+        };
+        if !fsutil::valid_name(lid) || lid.starts_with('.') {
+            return Err(format!("invalid lesson diagram reference {src:?}"));
+        }
+        let name = envelope::strip_ext(raw_name);
+        if name.is_empty() || fsutil::check_rel(&name).is_err() {
+            return Err(format!("invalid diagram name in {src:?}"));
+        }
+        return Ok(("lesson", lid.to_owned(), name));
+    }
+    let raw_name = s.strip_prefix("exam/diagrams/").unwrap_or(&s);
+    let name = envelope::strip_ext(raw_name);
+    if name.is_empty() || fsutil::check_rel(&name).is_err() {
+        return Err(format!("invalid diagram src {src:?}"));
+    }
+    Ok(("exam", String::new(), name))
+}
+
+#[derive(Deserialize)]
+struct FigSpecId {
+    #[serde(default)]
+    id: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct FigSpecIds {
+    #[serde(deserialize_with = "null_default")]
+    items: Vec<FigSpecId>,
+    #[serde(deserialize_with = "null_default")]
+    curves: Vec<FigSpecId>,
+    #[serde(deserialize_with = "null_default")]
+    callouts: Vec<FigSpecId>,
+}
+
+fn collect_fig_spec_ids(spec: &Value) -> HashSet<String> {
+    let Ok(spec) = serde_json::from_value::<FigSpecIds>(spec.clone()) else {
+        return HashSet::new();
+    };
+    [spec.items, spec.curves, spec.callouts]
+        .into_iter()
+        .flatten()
+        .map(|entry| entry.id)
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+fn validate_diagram_ref(
+    diagram: &DiagramRef,
+    field: &str,
+    vid: &str,
+    check_mask: bool,
+    course_dir: &Path,
+    errors: &mut Vec<String>,
+    warnings: &mut Vec<String>,
+) {
+    let (kind, lid, name) = match parse_diagram_src(&diagram.src) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            errors.push(format!("{vid}: {field}: {error}"));
+            return;
+        }
+    };
+    let diag_dir = if kind == "lesson" {
+        course_dir
+            .join("study")
+            .join("lessons")
+            .join(lid)
+            .join("diagrams")
+    } else {
+        course_dir.join("study").join("exam").join("diagrams")
+    };
+    let Some((path, ext)) = envelope::find_source(&diag_dir, &name).ok().flatten() else {
+        errors.push(format!(
+            "{vid}: {field} {:?}: source not found (.d2, .fig.json, or .puml)",
+            diagram.src
+        ));
+        return;
+    };
+    let fig = if ext == ".fig.json" {
+        std::fs::read(path)
+            .ok()
+            .and_then(|data| envelope::parse_fig(&data).ok())
+    } else {
+        None
+    };
+    if !diag_dir.join(format!("{name}.svg")).exists()
+        && fig
+            .as_ref()
+            .is_none_or(|fig| !is_tier_b_engine(&fig.engine))
+    {
+        warnings.push(format!(
+            "{vid}: {field} {:?}: {name}.svg not rendered yet",
+            diagram.src
+        ));
+    }
+    let Some(fig) = fig else { return };
+    if !check_mask || diagram.mask.is_empty() {
+        return;
+    }
+    if !fig.labels.is_empty() {
+        for mask in &diagram.mask {
+            if !fig.labels.contains_key(mask) {
+                errors.push(format!(
+                    "{vid}: label_diagram mask id {mask:?} not found in {} labels",
+                    diagram.src
+                ));
+            }
+        }
+        return;
+    }
+    let spec_ids = collect_fig_spec_ids(&fig.spec);
+    let missing: Vec<&str> = diagram
+        .mask
+        .iter()
+        .map(String::as_str)
+        .filter(|mask| !spec_ids.contains(*mask))
+        .collect();
+    if missing.is_empty() {
+        warnings.push(format!(
+            "{vid}: label_diagram {} has empty labels map",
+            diagram.src
+        ));
+    } else {
+        warnings.push(format!(
+            "{vid}: label_diagram {} has empty labels map and spec is missing mask ids: {}",
+            diagram.src,
+            missing.join(", ")
+        ));
+    }
+}
+
 /// Validate bank.json bytes with the course context. `modules` is empty when
 /// the course has no syllabus modules, which skips the topic parity check.
 pub(crate) fn validate(
     data: &[u8],
     info: &CourseInfo,
     modules: &[String],
+    course_dir: &Path,
 ) -> (Vec<String>, Vec<String>) {
     let data = data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(data);
     let bank: Bank = match serde_json::from_slice(data) {
@@ -342,6 +487,12 @@ pub(crate) fn validate(
             }
             for point in &variant.rubric {
                 check_text(&point.point);
+            }
+            for diagram in [&variant.diagram, &variant.solution_diagram]
+                .into_iter()
+                .flatten()
+            {
+                check_text(&diagram.caption);
             }
 
             if CLOSED.contains(&fmt) {
@@ -512,10 +663,57 @@ pub(crate) fn validate(
                 errors.push(format!("{vid}: open format without rubric"));
             }
 
+            if let Some(diagram) = &variant.diagram {
+                validate_diagram_ref(
+                    diagram,
+                    "diagram",
+                    &vid,
+                    fmt == "label_diagram",
+                    course_dir,
+                    &mut errors,
+                    &mut warnings,
+                );
+            }
+            if let Some(diagram) = &variant.solution_diagram {
+                validate_diagram_ref(
+                    diagram,
+                    "solution_diagram",
+                    &vid,
+                    false,
+                    course_dir,
+                    &mut errors,
+                    &mut warnings,
+                );
+            }
+
             if matches!(fmt, "pick_false" | "justify_options" | "spot_error")
                 && variant.rubric.is_empty()
             {
                 errors.push(format!("{vid}: {fmt} needs a justification rubric"));
+            }
+
+            if matches!(fmt, "mcq" | "pick_false") && !variant.options.is_empty() {
+                let langs: &[String] = if info.languages.is_empty() {
+                    std::slice::from_ref(&info.primary_language)
+                } else {
+                    &info.languages
+                };
+                for lang in langs {
+                    let mut total = 0usize;
+                    let mut longest = 0usize;
+                    for option in &variant.options {
+                        let n = option.resolve(lang, &info.primary_language).chars().count();
+                        total += n;
+                        longest = longest.max(n);
+                    }
+                    if (longest as f64) > 1.6 * (total as f64 / variant.options.len() as f64) + 10.0
+                    {
+                        errors.push(format!(
+                            "{vid}: one option is much longer than the others (gives the answer away)"
+                        ));
+                        break;
+                    }
+                }
             }
 
             let mut rubric_ids = HashSet::new();

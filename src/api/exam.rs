@@ -2,7 +2,7 @@ use super::exam_domain::store::Store;
 use super::exam_domain::types::{NewOpts, SubmitBody};
 use crate::api::ApiError;
 use crate::api::event_hub::EventHub;
-use crate::api::jobs::{Job, JobExecutor, JobStore};
+use crate::api::jobs::{Job, JobExecutor, JobStore, check_guest_ai};
 use crate::api::listener::RequestTrust;
 use crate::api::remote_domain::RemoteState;
 use crate::app::AppState;
@@ -94,7 +94,9 @@ pub async fn submit_attempt(
             .as_ref()
             .map_or("", |Extension(trust)| trust.client_ip.as_str());
         let learner = super::lessons::learner_from_request(&headers, &remote, client_ip);
-        if store_jobs.find_active_grade(&id, &aid, &learner).is_none() {
+        if check_guest_ai(&store_jobs, &learner).is_ok()
+            && store_jobs.find_active_grade(&id, &aid, &learner).is_none()
+        {
             let mut params = Map::new();
             params.insert("attempt".into(), Value::String(aid.clone()));
             if !learner.is_empty() {

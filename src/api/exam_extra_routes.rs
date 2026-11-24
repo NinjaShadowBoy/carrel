@@ -4,14 +4,17 @@
 use super::ApiError;
 use super::event_hub::EventHub;
 use super::exam_domain::{ExamExport, Store, sanitize_scan_name};
-use super::jobs::{Job, JobExecutor, JobResult, JobStore};
+use super::jobs::{Job, JobExecutor, JobResult, JobStore, check_guest_ai};
+use super::lessons::learner_from_request;
+use super::listener::RequestTrust;
+use super::remote_domain::RemoteState;
 use crate::app::AppState;
 use crate::fsutil::{self, FsError};
 use axum::{
     Json, Router,
     body::Body,
     extract::{DefaultBodyLimit, Extension, FromRequest, Multipart, Path, Query, Request, State},
-    http::{HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -73,9 +76,12 @@ fn as_value<T: serde::Serialize>(value: T) -> Result<Json<Value>, ApiError> {
         .map_err(|error| ApiError::BadRequest(error.to_string()))
 }
 
-fn grade_job(course: &str, aid: &str) -> Job {
+fn grade_job(course: &str, aid: &str, learner: &str) -> Job {
     let mut params = Map::new();
     params.insert("attempt".to_owned(), Value::String(aid.to_owned()));
+    if !learner.is_empty() {
+        params.insert("learner".to_owned(), Value::String(learner.to_owned()));
+    }
     Job {
         id: String::new(),
         kind: "exam.grade".to_owned(),
@@ -107,15 +113,22 @@ async fn enqueue_grade_job(
     executor: &Arc<dyn JobExecutor>,
     course: &str,
     aid: &str,
+    learner: &str,
 ) -> Job {
     let listed = jobs.list();
     let active = listed.into_iter().find(|job| {
         job.kind == "exam.grade"
             && job.course == course
             && job.params.get("attempt").and_then(Value::as_str) == Some(aid)
+            && job
+                .params
+                .get("learner")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                == learner
             && matches!(job.status.as_str(), "queued" | "running")
     });
-    active.unwrap_or_else(|| executor.enqueue(grade_job(course, aid)))
+    active.unwrap_or_else(|| executor.enqueue(grade_job(course, aid, learner)))
 }
 
 #[derive(Deserialize)]
@@ -186,6 +199,9 @@ pub async fn contest(
     State(state): State<AppState>,
     Extension(jobs): Extension<JobStore>,
     Extension(executor): Extension<Arc<dyn JobExecutor>>,
+    Extension(remote): Extension<Arc<RemoteState>>,
+    headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
     Path((id, aid)): Path<(String, String)>,
     body: String,
 ) -> Result<Json<Value>, ApiError> {
@@ -195,7 +211,14 @@ pub async fn contest(
     let attempt = exam_store
         .contest(&aid, payload.n, &payload.note)
         .map_err(domain_error)?;
-    enqueue_grade_job(&jobs, &executor, &id, &aid).await;
+    let client_ip = trust
+        .as_ref()
+        .map_or("", |Extension(trust)| trust.client_ip.as_str());
+    let learner = learner_from_request(&headers, &remote, client_ip);
+    // Go swallows the quota error here: the contest itself is already saved.
+    if check_guest_ai(&jobs, &learner).is_ok() {
+        enqueue_grade_job(&jobs, &executor, &id, &aid, &learner).await;
+    }
     as_value(attempt)
 }
 
@@ -203,12 +226,20 @@ pub async fn grade(
     State(state): State<AppState>,
     Extension(jobs): Extension<JobStore>,
     Extension(executor): Extension<Arc<dyn JobExecutor>>,
+    Extension(remote): Extension<Arc<RemoteState>>,
+    headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
     Path((id, aid)): Path<(String, String)>,
 ) -> Result<Json<Job>, ApiError> {
     let exam_store = store_for(&state, &id)?;
+    let client_ip = trust
+        .as_ref()
+        .map_or("", |Extension(trust)| trust.client_ip.as_str());
+    let learner = learner_from_request(&headers, &remote, client_ip);
+    check_guest_ai(&jobs, &learner)?;
     // Enqueue first: the job stays queued for retry when rubric items still
     // need a provider and this request returns 400.
-    let mut job = enqueue_grade_job(&jobs, &executor, &id, &aid).await;
+    let mut job = enqueue_grade_job(&jobs, &executor, &id, &aid, &learner).await;
     let (_attempt, graded) = exam_store.grade_locally(&aid).map_err(domain_error)?;
     job.result = Some(JobResult {
         summary: format!("graded {graded} item(s) locally"),

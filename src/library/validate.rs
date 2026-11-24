@@ -488,7 +488,8 @@ pub fn validate_course(course_dir: &Path) -> Validation {
     // exam/bank.json
     match fs::read(study.join("exam").join("bank.json")) {
         Ok(bytes) => {
-            let (errors, warnings) = exam_bank::validate(&bytes, &info, &info.module_order);
+            let (errors, warnings) =
+                exam_bank::validate(&bytes, &info, &info.module_order, course_dir);
             out.errors
                 .extend(errors.into_iter().map(|e| format!("exam/bank.json: {e}")));
             out.warnings

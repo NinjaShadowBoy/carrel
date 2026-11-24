@@ -178,6 +178,9 @@ From the current Tokio docs:
   `settings.guest_daily_ai` minus today's jobs for that learner, name-only
   library, no recent libraries or provider paths) and a slid device cookie.
   `?refresh=1` is accepted on the owner path but offline detection is a no-op.
+  The guest cap is enforced at all `thread.answer`/`exam.grade` enqueue sites
+  (threads, direct jobs, submit, contest, explicit grade and resume) with Go's
+  error text; only nonempty `params.learner` is gated.
   Course-file and shared asset responses share one MIME/CSP helper with Go's
   RFC 5987 `Content-Disposition`; no range or `Last-Modified` handling.
 - `docs/api.md` requires strict JSON `Content-Type` on POST/PUT, body limits,
@@ -230,8 +233,8 @@ From the current Tokio docs:
   surface the error list, and `carrel-rs validate <course-dir>` prints
   warnings, errors and `OK` with Go's exit flag. Exam-bank validation is ported
   in `src/library/exam_bank.rs` (topics/modules parity, timestamps, concepts,
-  variants, closed-format keys, rubrics, duplicate ids and bilingual warnings),
-  except diagram source/label checks and the option-length giveaway heuristic.
+  variants, closed-format keys, rubrics, duplicate ids, bilingual warnings,
+  diagram source/label checks and the rune-counted option-length heuristic).
 - Tutor sessions (`src/tutor.rs`) persist in `<config>/tutor-sessions.json`, use
   Go's `lang:modTime:size` lesson stamp and eight-turn freshness rule, and are
   shown on lesson detail when fresh. Offline `thread.answer` appends the reply

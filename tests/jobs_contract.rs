@@ -33,6 +33,34 @@ use tower::ServiceExt;
 
 const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
 
+static CONFIG_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+struct ConfigEnv {
+    _guard: tokio::sync::MutexGuard<'static, ()>,
+    previous: Option<std::ffi::OsString>,
+}
+
+impl ConfigEnv {
+    async fn set(path: &std::path::Path) -> Self {
+        let guard = CONFIG_ENV_LOCK.lock().await;
+        let previous = std::env::var_os("CARREL_CONFIG_DIR");
+        unsafe { std::env::set_var("CARREL_CONFIG_DIR", path) };
+        Self {
+            _guard: guard,
+            previous,
+        }
+    }
+}
+
+impl Drop for ConfigEnv {
+    fn drop(&mut self) {
+        match &self.previous {
+            Some(value) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", value) },
+            None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
+        }
+    }
+}
+
 fn value(body: &[u8]) -> serde_json::Value {
     serde_json::from_slice(body).unwrap()
 }
@@ -236,6 +264,67 @@ async fn post_job_invalid_input_400() {
         let (status, _, _) = request(&router, "POST", "/api/jobs", JSON, payload).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "case: {label}");
     }
+}
+
+#[tokio::test]
+async fn post_job_exam_grade_over_guest_cap_is_bad_request() {
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config.path().join("config.json"),
+        r#"{"settings":{"guest_daily_ai":1}}"#,
+    )
+    .unwrap();
+    let _config_env = ConfigEnv::set(config.path()).await;
+
+    let (dir, _) = build_library();
+    let store = JobStore::default();
+    let mut seed = seeded_job("j-seed", "C", &api::jobs::now_iso());
+    seed.params
+        .insert("learner".to_owned(), serde_json::json!("alice"));
+    store.insert(seed);
+    let router = router_with_store(app_state(dir.path()), store);
+
+    let payload =
+        r#"{"type":"exam.grade","course":"C","params":{"attempt":"att-1","learner":"alice"}}"#;
+    let (status, body, _) = request(&router, "POST", "/api/jobs", JSON, payload).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        value(&body)["error"],
+        "today's AI questions for guests are used up; they come back tomorrow"
+    );
+
+    let (status, body, _) = request(&router, "GET", "/api/jobs", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value(&body).as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn resume_job_over_guest_cap_is_bad_request() {
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config.path().join("config.json"),
+        r#"{"settings":{"guest_daily_ai":1}}"#,
+    )
+    .unwrap();
+    let _config_env = ConfigEnv::set(config.path()).await;
+
+    let (dir, _) = build_library();
+    let store = JobStore::default();
+    let mut failed = seeded_job("j-failed", "C", &api::jobs::now_iso());
+    failed.kind = "exam.grade".to_owned();
+    failed.status = "failed".to_owned();
+    failed
+        .params
+        .insert("learner".to_owned(), serde_json::json!("alice"));
+    store.insert(failed);
+    let router = router_with_store(app_state(dir.path()), store);
+
+    let (status, body, _) = request(&router, "POST", "/api/jobs/j-failed/resume", JSON, "{}").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        value(&body)["error"],
+        "today's AI questions for guests are used up; they come back tomorrow"
+    );
 }
 
 #[tokio::test]

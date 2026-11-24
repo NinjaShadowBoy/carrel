@@ -5,7 +5,7 @@ use crate::{
     api::{
         ApiError,
         event_hub::EventHub,
-        jobs::{Job, JobExecutor},
+        jobs::{GUEST_AI_LIMIT_MESSAGE, Job, JobExecutor, JobStore, check_guest_ai},
         lessons::learner_from_request,
         listener::RequestTrust,
         remote_domain::{RemoteState, valid_learner},
@@ -480,6 +480,7 @@ pub(crate) fn finish_thread(
 
 pub async fn post_thread(
     State(state): State<AppState>,
+    Extension(store): Extension<JobStore>,
     Extension(executor): Extension<Arc<dyn JobExecutor>>,
     Extension(remote): Extension<Arc<RemoteState>>,
     headers: HeaderMap,
@@ -534,12 +535,26 @@ pub async fn post_thread(
         error: None,
     };
     let path = threads_path(&state, &id, &lid, &learner)?;
-    let thread = store::with_lock(&path, || {
+    let mut thread = store::with_lock(&path, || {
         let mut file = load_threads(&path)?;
         file.threads.push(thread.clone());
         store::write_json(&path, &file)?;
         Ok(thread)
     })?;
+    if check_guest_ai(&store, &learner).is_err() {
+        finish_thread(
+            &state,
+            &id,
+            &lid,
+            &thread.id,
+            &learner,
+            "",
+            Err(GUEST_AI_LIMIT_MESSAGE),
+        )?;
+        thread.status = "error".into();
+        thread.error = Some(GUEST_AI_LIMIT_MESSAGE.to_owned());
+        return Ok(Json(thread));
+    }
     let queued = executor.enqueue(answer_job(&id, &lid, &thread.id, &learner));
     tracing::info!(
         job_id = %queued.id,
@@ -552,6 +567,7 @@ pub async fn post_thread(
 
 pub async fn post_message(
     State(state): State<AppState>,
+    Extension(store): Extension<JobStore>,
     Extension(executor): Extension<Arc<dyn JobExecutor>>,
     Extension(remote): Extension<Arc<RemoteState>>,
     headers: HeaderMap,
@@ -570,7 +586,7 @@ pub async fn post_message(
         return Err(ApiError::BadRequest("invalid thread id".into()));
     }
     let path = threads_path(&state, &id, &lid, &learner)?;
-    let thread = store::with_lock(&path, || {
+    let mut thread = store::with_lock(&path, || {
         let mut file = load_threads(&path)?;
         let Some(thread) = file.threads.iter_mut().find(|thread| thread.id == tid) else {
             return Err(ApiError::NotFound("unknown thread"));
@@ -587,6 +603,20 @@ pub async fn post_message(
         store::write_json(&path, &file)?;
         Ok(updated)
     })?;
+    if check_guest_ai(&store, &learner).is_err() {
+        finish_thread(
+            &state,
+            &id,
+            &lid,
+            &thread.id,
+            &learner,
+            "",
+            Err(GUEST_AI_LIMIT_MESSAGE),
+        )?;
+        thread.status = "error".into();
+        thread.error = Some(GUEST_AI_LIMIT_MESSAGE.to_owned());
+        return Ok(Json(thread));
+    }
     let queued = executor.enqueue(answer_job(&id, &lid, &thread.id, &learner));
     tracing::info!(
         job_id = %queued.id,

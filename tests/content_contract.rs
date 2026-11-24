@@ -879,6 +879,110 @@ async fn guest_lesson_readout_progress_threads_and_reset_use_personal_paths() {
     );
 }
 
+#[tokio::test]
+async fn capped_guest_thread_returns_error_without_enqueue() {
+    let (dir, _root) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    std::fs::write(
+        cfg.path().join("config.json"),
+        r#"{"settings":{"guest_daily_ai":1}}"#,
+    )
+    .unwrap();
+    let _config_env = ConfigEnv::set(cfg.path());
+    let remote = std::sync::Arc::new(crate::api::remote_domain::RemoteState::default());
+    remote
+        .set_runtime(crate::api::remote_domain::RuntimeUpdate {
+            enabled: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+    remote.set_codes(["quotaguest"]);
+    remote.new_invite("guest", "alice").unwrap();
+    let (_device, cookie) = remote
+        .pair(
+            "quotaguest",
+            "Phone",
+            "test-agent",
+            "127.0.0.1",
+            Some("guest"),
+        )
+        .unwrap();
+    let cookie_header = format!("{}={}", crate::api::remote_routes::DEVICE_COOKIE, cookie);
+    let guest_json = [
+        ("Content-Type", "application/json"),
+        ("Cookie", cookie_header.as_str()),
+    ];
+    let guest_headers = [("Cookie", cookie_header.as_str())];
+    let web_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("_carrel/web/dist");
+    let router = crate::api::app_with_shared(
+        app_state(dir.path()),
+        web_dir,
+        std::sync::Arc::new(crate::api::event_hub::EventHub::default()),
+        remote,
+    );
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        "/api/jobs",
+        JSON,
+        r#"{"type":"lesson.create","course":"C","params":{"learner":"alice"}}"#,
+    )
+    .await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let before = queued_jobs_with_headers(&router, &guest_headers).await;
+    assert_eq!(before.len(), 1);
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        "/api/courses/C/lessons/0001-a/threads",
+        &guest_json,
+        r#"{"kind":"ask","lang":"en","text":"Q"}"#,
+    )
+    .await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let thread = json(&body);
+    assert_eq!(thread["status"], "error");
+    assert_eq!(
+        thread["error"].as_str(),
+        Some("today's AI questions for guests are used up; they come back tomorrow")
+    );
+    assert_eq!(
+        queued_jobs_with_headers(&router, &guest_headers)
+            .await
+            .len(),
+        before.len(),
+        "a refused thread must not enqueue a job"
+    );
+
+    let stored = json(
+        &std::fs::read(
+            cfg.path()
+                .join("guests/alice/C/lessons/0001-a/threads.json"),
+        )
+        .unwrap(),
+    );
+    assert_eq!(stored["threads"][0]["status"], "error");
+    assert_eq!(
+        stored["threads"][0]["error"].as_str(),
+        Some("today's AI questions for guests are used up; they come back tomorrow")
+    );
+}
+
 async fn queued_jobs_with_headers(
     router: &axum::Router,
     headers: &[(&str, &str)],
