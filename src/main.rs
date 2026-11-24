@@ -2,6 +2,7 @@ mod api;
 mod app;
 mod config;
 mod digest;
+mod doctor;
 mod fsutil;
 mod library;
 mod model;
@@ -67,6 +68,7 @@ enum Commands {
     Validate {
         course: PathBuf,
     },
+    Doctor,
 }
 
 /// Go's `courseDirArg` plus `Validate`: prints findings and returns the exit flag.
@@ -252,6 +254,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = std::io::stdout().flush();
             std::process::exit(flag);
         }
+        Commands::Doctor => {
+            use std::io::Write;
+            let flag = doctor::command();
+            let _ = std::io::stdout().flush();
+            std::process::exit(flag);
+        }
     }
 }
 
@@ -354,6 +362,8 @@ mod tests {
             Commands::Validate { course } => assert_eq!(course, PathBuf::from("C")),
             _ => panic!("expected validate"),
         }
+        let cli = Cli::try_parse_from(["carrel-rs", "doctor"]).unwrap();
+        assert!(matches!(cli.command, Commands::Doctor));
 
         let cli = Cli::try_parse_from([
             "carrel-rs",

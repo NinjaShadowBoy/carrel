@@ -69,9 +69,12 @@ agents parse. Use `tracing` events with structured fields everywhere.
    `telemetry_domain::init_default()`, tests use `CARREL_CONFIG_DIR`).
    `GET /api/debug/logs` reports that path in `log_file` when logging is
    initialised (empty otherwise) and filters by `level`, `component` and
-   `request_id` beside `limit`. Capture of server `tracing` events into the
-   ring, the Vue error bridge and `carrel doctor` are **not ported yet**; JSONL
-   is shape-compatible but not byte-compatible with Go.
+   `request_id` beside `limit`. `carrel-rs doctor` prints the Go-shaped header,
+   config/log/tool/runtime dirs and the last five warn+ JSONL entries (scrubbed;
+   attrs and request IDs are never printed). Its D2/PDFium self-checks, provider
+   CLI probes and process-wide ring fallback are honest SKIPs, not failures.
+   Capture of server `tracing` events into the ring and the Vue error bridge are
+   **not ported yet**; JSONL is shape-compatible but not byte-compatible with Go.
    Finished jobs append Go-shaped events to `<configDir>/jobs/analytics.jsonl`
    (`src/analytics.rs`), feeding `/api/analytics` with filters, buckets and facets.
    `bucket=week` snaps to Monday; provider price estimation is ported; backfill of
@@ -240,11 +243,13 @@ From the current Tokio docs:
   shown on lesson detail when fresh. Offline `thread.answer` appends the reply
   to `threads.json`, sets the thread status and advances that local session;
   `DELETE .../tutor` removes one session and emits `changed(what: "threads")`.
-  Offline tutor replies also get one no-course-page retry for a whole-line
-  `NEED:` and strip `MISCONCEPTION <concept>: <text>` lines into the exam bank
-  (with an extra `changed(what: "exam")`); guest devices get `|learner` session
-  keys and personal progress/thread paths, while real provider creation/resume
-  and course-page search remain unported.
+  Offline tutor replies also get one bounded retry for a whole-line `NEED:`,
+  using page-only BM25 over `study/digest/**.md` with Go's cited blocks and
+  14 KB budget (lesson hits, glossary expansion and the search CLI stay
+  unported), and strip `MISCONCEPTION <concept>: <text>` lines into the exam
+  bank (with an extra `changed(what: "exam")`); guest devices get `|learner`
+  session keys and personal progress/thread paths, while real provider
+  creation/resume remains unported.
 - Tool installs enqueue jobs but download nothing; provider tests always report
   "not installed" and signin does no terminal handoff. There is no
   `POST /tools` or `GET /tools/status` in Go — only the three install routes.

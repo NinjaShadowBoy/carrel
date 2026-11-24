@@ -241,8 +241,12 @@ impl JobRuntime {
                     "info",
                     &format!("The tutor asked for course pages about: {topic}"),
                 );
-                // shortcut: no course-page search/BM25 yet; Go's no-pages prompt stands in for it.
-                let retry_prompt = no_pages_prompt(&topic);
+                let retry_prompt = match self.state.library().course_dir(&job.course) {
+                    Ok(Some(course_dir)) => {
+                        crate::library::search::need_prompt(&course_dir, &topic)
+                    }
+                    _ => crate::library::search::no_pages_prompt(&topic),
+                };
                 let retry = match self.provider.run(ProviderRequest {
                     kind: job.kind.clone(),
                     prompt: retry_prompt,
@@ -398,13 +402,6 @@ fn need_request(text: &str) -> Option<&str> {
 /// Go's second check has no single-line guard: any NEED marker fails the retry.
 fn need_again(text: &str) -> bool {
     text.trim().contains("NEED:")
-}
-
-/// Mirrors Go's `needPrompt` when no course page can be found.
-fn no_pages_prompt(topic: &str) -> String {
-    format!(
-        "No course page matches {topic:?}. Answer the learner now from what you have, and say what the course does not cover. NEED is no longer available."
-    )
 }
 
 /// Go's `takeMisconceptions`: strip whole marker lines and collect their fields.

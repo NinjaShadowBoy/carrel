@@ -805,6 +805,59 @@ async fn need_asks_once_with_no_pages_prompt_and_merges_usage_and_logs() {
 }
 
 #[tokio::test]
+async fn need_retry_carries_the_matching_course_page_block() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(cfg.path());
+    let (dir, _) = build_library();
+    seed_thread(dir.path());
+    let digest = dir.path().join("C/study/digest");
+    std::fs::create_dir_all(&digest).unwrap();
+    std::fs::write(
+        digest.join("Cours1.pdf.md"),
+        "## p. 1\n### Two phase commit\nA two phase commit blocks while the coordinator is down.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("C/study/materials.json"),
+        r#"{"rules":[{"path":"Cours1.pdf","role":"course","by":"ai"}]}"#,
+    )
+    .unwrap();
+
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let provider = ScriptedProviderCli::with_replies(vec![
+        Ok(reply("NEED: two phase commit pages")),
+        Ok(reply("Here is the answer.")),
+    ]);
+    let state = app_state(dir.path());
+    let router = api::app_with_job_parts(
+        state.clone(),
+        web_dir(),
+        hub.clone(),
+        store.clone(),
+        Arc::new(runtime(state, &store, &hub, provider.clone())),
+    );
+
+    let (status, body, _) = request(&router, "POST", "/api/jobs", JSON, THREAD_JOB).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let job = value(&body);
+    assert_eq!(job["status"], "done");
+    assert_eq!(job["result"]["summary"], "Here is the answer.");
+    let calls = provider.calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(
+        calls[1].prompt,
+        concat!(
+            "Course pages found for \"two phase commit pages\":\n\n",
+            "### Cours1.pdf p. 1 (cite as `source:Cours1.pdf#page=1`)\n\n",
+            "### Two phase commit\nA two phase commit blocks while the coordinator is down.\n\n",
+            "Answer the learner now, with the same rules. NEED is no longer available."
+        )
+    );
+}
+
+#[tokio::test]
 async fn second_need_fails_the_job_and_marks_the_thread() {
     let cfg = tempfile::tempdir().unwrap();
     let _env = ConfigEnv::set(cfg.path());

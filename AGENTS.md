@@ -101,9 +101,11 @@ the first failure.
 - `docs/visual-engine.md` — Tier A/B diagrams, semantic SVG, visual exams.
 
 These docs were transferred from the Go implementation. Paths such as
-`internal/api`, `internal/visual` or `carrel doctor` in them describe the
-reference app, not Rust modules or commands in this crate. When they disagree
-with this port's current state, the Go app is the behaviour to reproduce.
+`internal/api` or `internal/visual` describe the reference app, not Rust modules
+in this crate; the Go `carrel doctor` is ported as `carrel-rs doctor`, with
+honest SKIPs for unported engines, provider probes and the ring fallback. When
+they disagree with this port's current state, the Go app is the behaviour to
+reproduce.
 
 See [docs/engineering-guide.md](docs/engineering-guide.md) for conventions,
 patterns and explicit antipatterns.

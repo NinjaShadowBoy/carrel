@@ -7,6 +7,10 @@ pub mod validate;
 #[path = "tutor.rs"]
 pub mod tutor;
 
+// Nested for the same reason: search depends on fsutil only, never on digest.
+#[path = "search.rs"]
+pub mod search;
+
 use crate::fsutil::{self, FsError};
 use crate::model::{Course, LessonDetail, Syllabus};
 use serde_json::{Map, Value, json};
@@ -257,7 +261,7 @@ impl Library {
         }))
     }
 
-    fn course_dir(&self, id: &str) -> Result<Option<PathBuf>, FsError> {
+    pub fn course_dir(&self, id: &str) -> Result<Option<PathBuf>, FsError> {
         if !fsutil::valid_name(id) || id.starts_with('.') {
             return Ok(None);
         }

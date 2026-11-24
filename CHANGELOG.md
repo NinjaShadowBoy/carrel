@@ -29,6 +29,9 @@ page once after an update, and in Settings.
 - **Structured diagnostics & `carrel doctor`.** Rotating JSONL logs, request
   correlation IDs (`X-Request-Id`), automatic frontend error capture, scrubbed
   recent error tails in problem reports, and a `carrel doctor` health check.
+- **`carrel-rs doctor`.** Go-shaped diagnostics with config/log/tool/runtime dirs,
+  AI CLI status and a scrubbed tail of recent JSONL warnings/errors. D2/PDFium
+  self-checks, provider probing and the ring fallback are reported as SKIPs.
 - **A butler mascot.** A quiet butler in a tailcoat keeps you company. He
   sips tea or looks around when nothing runs, hops onto the highlight bar and
   sits there while you select text in a lesson, and acts out each running

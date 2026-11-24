@@ -301,9 +301,12 @@ prompt, which says the task has no tools.
 
 `internal/search` is a local BM25 index over one course's study material,
 built in memory and never written to disk (the B3 retrieval index in
-`docs/cost-and-context.md`). The agent jobs do not call it yet. It is
-offered as two CLI commands, so an agent can fetch the right pages instead
-of Grep and Read the folder:
+`docs/cost-and-context.md`). The Rust port now calls the page half of it from
+the `thread.answer` NEED retry: each call rebuilds a fresh index over digest
+sections, takes the best eight pages and adds Go's cited blocks up to 14 KB.
+Go also indexes lessons, expands glossary terms across languages and offers
+two CLI commands, so an agent can fetch the right pages instead of Grep and
+Read the folder:
 
 ```
 carrel search "<course>" "<query>" [--k N] [--lessons]

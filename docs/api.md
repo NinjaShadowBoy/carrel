@@ -411,10 +411,13 @@ provider error on failure) and writes a local tutor session keyed by the job id.
 Guest devices get their own `|learner` session key, and their progress, threads
 and reset live under `<config>/guests/<learner>/<course>/lessons/<lid>`; owner
 keys stay byte-identical. A whole-line `NEED: <words>` reply gets one bounded
-retry with Go's no-course-page prompt; `MISCONCEPTION <concept>: <text>` lines are
+retry: page-only BM25 over `study/digest/**.md` (course and exercise pages weigh
+1.0, notes 0.6) adds Go's cited page blocks up to 14 KB, or the no-course-page
+prompt when nothing matches. `MISCONCEPTION <concept>: <text>` lines are
 stripped from the answer and appended to the exam bank, publishing an extra
-`changed(what: "exam")`. Real provider sessions, resume, course-page search and
-`thread.followup` remain unported.
+`changed(what: "exam")`. Real provider sessions, resume, lesson hits, glossary
+expansion, the `carrel search`/`carrel pages` CLI commands and `thread.followup`
+remain unported.
 
 ## Exam
 

@@ -67,7 +67,7 @@ impl Entry {
     }
 }
 
-fn home_dir() -> String {
+pub(crate) fn home_dir() -> String {
     let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var_os(key)
         .map(|value| value.to_string_lossy().into_owned())
@@ -90,7 +90,7 @@ fn is_sensitive_key(key: &str) -> bool {
 }
 
 /// Masks well-known credential labels in free text before the path scrub.
-fn clean(text: &str, home: &str) -> String {
+pub(crate) fn clean(text: &str, home: &str) -> String {
     let mut value = text.to_owned();
     for label in [
         "bearer ",

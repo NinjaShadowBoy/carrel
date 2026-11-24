@@ -13,6 +13,8 @@ standalone.
   authoring, multipart scans, optional LAN listener and library switching.
 - Offline approximations where the Go app needs external binaries: grading,
   visual/digest helpers, tool installs, provider jobs and Tailscale stubs.
+- `carrel-rs doctor` prints Go-shaped config paths and a scrubbed tail of recent
+  JSONL warnings/errors; D2/PDFium checks and provider CLI probes are SKIPs.
 
 Real provider CLIs and AI execution, async job scheduling, PDF/D2/PlantUML
 rendering, persistent device state and full Tailscale integration are not
@@ -24,6 +26,7 @@ current gap list.
 
 ```sh
 cargo run -- serve --library <DIR> [--port 4517] [--web-dir DIR]
+cargo run -- doctor
 ```
 
 ## Toolchain
