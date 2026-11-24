@@ -408,7 +408,10 @@ on lesson detail when fresh, and the reset route forgets one session and emits
 `changed(what: "threads")`. An offline `thread.answer` job now appends the tutor
 reply to `threads.json`, sets the thread to `answered` (or `error` with the
 provider error on failure) and writes a local tutor session keyed by the job id.
-Real provider sessions, resume and `thread.followup` remain unported.
+Guest devices get their own `|learner` session key, and their progress, threads
+and reset live under `<config>/guests/<learner>/<course>/lessons/<lid>`; owner
+keys stay byte-identical. Real provider sessions, resume and `thread.followup`
+remain unported.
 
 ## Exam
 

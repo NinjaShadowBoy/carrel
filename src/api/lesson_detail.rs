@@ -592,4 +592,142 @@ mod tests {
             vec!["reference/bad.md: name must be <slug>.<fr|en>.md"]
         );
     }
+
+    #[test]
+    fn validate_course_accepts_a_clean_exam_bank() {
+        let f = fixture();
+        course(
+            &f,
+            r#"{"title":"C","languages":["en"],"primary_language":"en","mode":"materials"}"#,
+        );
+        bank(
+            &f,
+            r#"{"topics":[{"id":"m1","title":"M1"}],"concepts":[{"id":"c1","topic":"m1","title":"C1","sources":["x.pdf"],"variants":[
+                {"id":"c1.a","format":"mcq","choice_points":1,"prompt":"P","model_answer":"A","options":["A","B"],"key":0},
+                {"id":"c1.b","format":"open","prompt":"P","model_answer":"A","rubric":[{"id":"r1","pts":1,"point":"x"}]}
+            ]}]}"#,
+        );
+        let got = validate(&f);
+        assert!(got.errors.is_empty(), "{:?}", got.errors);
+        assert!(got.warnings.is_empty(), "{:?}", got.warnings);
+    }
+
+    #[test]
+    fn validate_course_reports_exact_exam_bank_errors_and_warning() {
+        let f = fixture();
+        course(
+            &f,
+            r#"{"title":"C","languages":["en"],"primary_language":"en","mode":"materials"}"#,
+        );
+        bank(
+            &f,
+            r#"{"created":"nope","topics":[{"title":"T"},{"id":"m1"}],"concepts":[
+                {"id":"c1","topic":"m2","created":"nope","title":"","sources":[],"lessons":["ghost"],"variants":[
+                    {"id":"v1","format":"essay","created":"nope","prompt":"","model_answer":""},
+                    {"format":"mcq","prompt":"P","model_answer":"M"}
+                ]},
+                {"topic":"m1","title":"x","sources":["s"],"variants":[]},
+                {"id":"c1","topic":"m1","title":"x","sources":["s"],"variants":[]}
+            ]}"#,
+        );
+        let got = validate(&f);
+        assert_eq!(
+            got.errors,
+            vec![
+                "exam/bank.json: bank.json: timestamps must be RFC 3339",
+                "exam/bank.json: topic without id",
+                "exam/bank.json: topic m1: no title",
+                "exam/bank.json: concept c1: timestamps must be RFC 3339",
+                "exam/bank.json: c1: unknown topic m2",
+                "exam/bank.json: c1: no title",
+                "exam/bank.json: c1: no sources",
+                "exam/bank.json: variant v1: timestamps must be RFC 3339",
+                "exam/bank.json: v1: bad format essay",
+                "exam/bank.json: c1: variant without id",
+                "exam/bank.json: c1.?: closed format without options",
+                "exam/bank.json: c1.?: closed format without choice_points",
+                "exam/bank.json: c1.?: key out of range",
+                "exam/bank.json: concept #2: no id",
+                "exam/bank.json: c1: fewer than 2 variants",
+                "exam/bank.json: c1: all variants share one format",
+                "exam/bank.json: duplicate id c1",
+            ]
+        );
+        assert_eq!(
+            got.warnings,
+            vec!["exam/bank.json: c1: lesson ghost is not in the syllabus"]
+        );
+    }
+
+    #[test]
+    fn validate_course_checks_exam_bank_topics_against_syllabus_modules() {
+        let f = fixture();
+        course(
+            &f,
+            r#"{"title":"C","languages":["en"],"primary_language":"en","mode":"materials"}"#,
+        );
+        study_file(
+            &f,
+            "syllabus.json",
+            r#"{"modules":[{"id":"m2","title":"M2"},{"id":"m4","title":"M4"}]}"#,
+        );
+        bank(
+            &f,
+            r#"{"topics":[{"id":"m1","title":"M1"},{"id":"m2","title":"M2"},{"id":"m3","title":"M3"}]}"#,
+        );
+        assert_eq!(
+            validate(&f).errors,
+            vec![
+                "exam/bank.json: bank topics not in syllabus modules: m1, m3 (topics must equal the module ids)",
+                "exam/bank.json: syllabus modules missing from bank topics: m4",
+            ]
+        );
+    }
+
+    #[test]
+    fn validate_course_warns_on_bilingual_bank_text_and_unknown_lesson() {
+        let f = fixture();
+        course(
+            &f,
+            r#"{"title":"C","languages":["fr","en"],"primary_language":"fr","mode":"materials"}"#,
+        );
+        bank(
+            &f,
+            r#"{"topics":[{"id":"m1","title":{"fr":"M1","en":"M1"}}],"concepts":[{"id":"c1","topic":"m1","title":"C1","sources":["s"],"lessons":["ghost"],"variants":[
+                {"id":"c1.a","format":"mcq","choice_points":1,"prompt":"P","model_answer":"A","options":["A","B"],"key":0},
+                {"id":"c1.b","format":"open","prompt":"P","model_answer":"A","rubric":[{"id":"r1","pts":1,"point":"x"}]}
+            ]}]}"#,
+        );
+        let got = validate(&f);
+        assert!(got.errors.is_empty(), "{:?}", got.errors);
+        assert_eq!(
+            got.warnings,
+            vec![
+                "exam/bank.json: c1: lesson ghost is not in the syllabus",
+                "exam/bank.json: c1: text fields missing a course language (8 without en)",
+            ]
+        );
+    }
+
+    #[test]
+    fn validate_course_checks_closed_variant_keys() {
+        let f = fixture();
+        course(
+            &f,
+            r#"{"title":"C","languages":["en"],"primary_language":"en","mode":"materials"}"#,
+        );
+        bank(
+            &f,
+            r#"{"topics":[{"id":"m1","title":"M1"}],"concepts":[{"id":"c1","topic":"m1","title":"C1","sources":["s"],"variants":[
+                {"id":"c1.o","format":"order","choice_points":1,"prompt":"P","model_answer":"M","options":["a","b","c"],"key":[0,0,1]},
+                {"id":"c1.x","format":"open","prompt":"P","model_answer":"M","rubric":[{"id":"r1","pts":1,"point":"x"}]}
+            ]}]}"#,
+        );
+        let got = validate(&f);
+        assert_eq!(
+            got.errors,
+            vec!["exam/bank.json: c1.o: order key must be a permutation"]
+        );
+        assert!(got.warnings.is_empty(), "{:?}", got.warnings);
+    }
 }

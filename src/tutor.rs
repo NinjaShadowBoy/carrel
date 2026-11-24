@@ -76,12 +76,14 @@ fn save(path: &Path, sessions: &BTreeMap<String, TutorSession>) -> Result<(), Fs
     Ok(())
 }
 
-/// Go's `tutorKey` for the PC owner.
-///
-/// shortcut: guest `|learner` keys are omitted in this wave, add them when
-/// `thread.followup` and guest tutor sessions are ported.
-pub fn key(course_dir: &Path, lid: &str) -> String {
-    format!("{}|{lid}", course_dir.to_string_lossy().to_lowercase())
+/// Go's `tutorKey`: the owner keeps the legacy key, guests append `|learner`.
+pub fn key(course_dir: &Path, lid: &str, learner: &str) -> String {
+    let base = format!("{}|{lid}", course_dir.to_string_lossy().to_lowercase());
+    if learner.is_empty() {
+        base
+    } else {
+        format!("{base}|{learner}")
+    }
 }
 
 /// `lang:modTimeUnixNanos:size` per lesson file, sorted like Go's `lessonStamp`.

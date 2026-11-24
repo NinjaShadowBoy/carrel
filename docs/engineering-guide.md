@@ -228,14 +228,17 @@ From the current Tokio docs:
   warnings, bilingual text checks, module/quiz-concept and unknown-lesson
   warnings). Imports surface the shared `Validation` shape, lesson details
   surface the error list, and `carrel-rs validate <course-dir>` prints
-  warnings, errors and `OK` with Go's exit flag. Exam-bank validation remains
-  unported.
+  warnings, errors and `OK` with Go's exit flag. Exam-bank validation is ported
+  in `src/library/exam_bank.rs` (topics/modules parity, timestamps, concepts,
+  variants, closed-format keys, rubrics, duplicate ids and bilingual warnings),
+  except diagram source/label checks and the option-length giveaway heuristic.
 - Tutor sessions (`src/tutor.rs`) persist in `<config>/tutor-sessions.json`, use
   Go's `lang:modTime:size` lesson stamp and eight-turn freshness rule, and are
   shown on lesson detail when fresh. Offline `thread.answer` appends the reply
   to `threads.json`, sets the thread status and advances that local session;
   `DELETE .../tutor` removes one session and emits `changed(what: "threads")`.
-  Guest `|learner` keys and real provider creation/resume remain unported.
+  Guest devices get `|learner` session keys and personal progress/thread paths;
+  real provider creation/resume remains unported.
 - Tool installs enqueue jobs but download nothing; provider tests always report
   "not installed" and signin does no terminal handoff. There is no
   `POST /tools` or `GET /tools/status` in Go — only the three install routes.

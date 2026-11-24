@@ -21,7 +21,7 @@ use support::*;
 
 const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
 
-// Only the tutor test swaps CARREL_CONFIG_DIR; guard it against parallel tests.
+// Tutor and guest tests swap CARREL_CONFIG_DIR; guard them against parallel tests.
 static CONFIG_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 struct ConfigEnv {
@@ -612,7 +612,7 @@ async fn threads_lifecycle_and_tutor_reset() {
     let lesson_dir = root.join("C/study/lessons/0001-a");
     let course_dir =
         crate::fsutil::safe_join(std::path::Path::new(&state.library_root_display()), "C").unwrap();
-    let key = crate::library::tutor::key(&course_dir, "0001-a");
+    let key = crate::library::tutor::key(&course_dir, "0001-a", "");
     let saved = crate::model::TutorSession {
         provider: String::new(),
         id: "sess-1".into(),
@@ -730,6 +730,162 @@ async fn threads_lifecycle_and_tutor_reset() {
     )
     .await;
     assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn guest_lesson_readout_progress_threads_and_reset_use_personal_paths() {
+    let (dir, root) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    let _config_env = ConfigEnv::set(cfg.path());
+    let remote = std::sync::Arc::new(crate::api::remote_domain::RemoteState::default());
+    remote
+        .set_runtime(crate::api::remote_domain::RuntimeUpdate {
+            enabled: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+    remote.set_codes(["guestcode"]);
+    remote.new_invite("guest", "alice").unwrap();
+    let (_device, cookie) = remote
+        .pair(
+            "guestcode",
+            "Phone",
+            "test-agent",
+            "127.0.0.1",
+            Some("guest"),
+        )
+        .unwrap();
+    let cookie_header = format!("{}={}", crate::api::remote_routes::DEVICE_COOKIE, cookie);
+    let guest_headers = [("Cookie", cookie_header.as_str())];
+    let guest_json = [
+        ("Content-Type", "application/json"),
+        ("Cookie", cookie_header.as_str()),
+    ];
+
+    let web_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("_carrel/web/dist");
+    let state = app_state(dir.path());
+    let router = crate::api::app_with_shared(
+        state.clone(),
+        web_dir,
+        std::sync::Arc::new(crate::api::event_hub::EventHub::default()),
+        remote,
+    );
+    let base = "/api/courses/C/lessons/0001-a";
+
+    let lesson_dir = root.join("C/study/lessons/0001-a");
+    let course_dir =
+        crate::fsutil::safe_join(std::path::Path::new(&state.library_root_display()), "C").unwrap();
+    let owner_key = crate::library::tutor::key(&course_dir, "0001-a", "");
+    let guest_key = crate::library::tutor::key(&course_dir, "0001-a", "alice");
+    let session = crate::model::TutorSession {
+        provider: String::new(),
+        id: String::new(),
+        stamp: crate::library::tutor::lesson_stamp(&lesson_dir),
+        turns: 1,
+        started: "2026-11-24T10:00:00Z".into(),
+        updated: "2026-11-24T10:05:00Z".into(),
+    };
+    let mut owner_session = session.clone();
+    owner_session.id = "owner-session".into();
+    let mut guest_session = session;
+    guest_session.id = "guest-session".into();
+    crate::library::tutor::put(&owner_key, &owner_session).unwrap();
+    crate::library::tutor::put(&guest_key, &guest_session).unwrap();
+
+    let (status, body, _) = request(&router, "GET", base, &guest_headers, "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["tutor"]["id"], "guest-session");
+    assert_eq!(json(&body)["progress"]["status"], "reading");
+    let (status, body, _) = request(&router, "GET", base, &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["tutor"]["id"], "owner-session");
+
+    let (status, body, _) = request(
+        &router,
+        "PUT",
+        &format!("{base}/progress"),
+        &guest_json,
+        r#"{"status":"done"}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["status"], "done");
+    let guest_lesson = cfg.path().join("guests/alice/C/lessons/0001-a");
+    assert_eq!(
+        json(&std::fs::read(guest_lesson.join("progress.json")).unwrap())["status"],
+        "done"
+    );
+    assert_eq!(
+        json(&std::fs::read(root.join("C/study/lessons/0001-a/progress.json")).unwrap())["status"],
+        "reading"
+    );
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        &format!("{base}/threads"),
+        &guest_json,
+        r#"{"kind":"ask","lang":"en","text":"Q"}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let tid = json(&body)["id"].as_str().unwrap().to_owned();
+    assert!(guest_lesson.join("threads.json").is_file());
+    assert!(!root.join("C/study/lessons/0001-a/threads.json").exists());
+    let jobs = queued_jobs_with_headers(&router, &guest_headers).await;
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0]["params"]["learner"], "alice");
+
+    let (status, body, _) = request(&router, "GET", base, &guest_headers, "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["threads"].as_array().unwrap().len(), 1);
+    let (status, body, _) = request(&router, "GET", base, &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["threads"].as_array().unwrap().len(), 0);
+
+    let (status, _, _) = request(
+        &router,
+        "DELETE",
+        &format!("{base}/threads/{tid}"),
+        &guest_headers,
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(
+        json(&std::fs::read(guest_lesson.join("threads.json")).unwrap())["threads"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+
+    let (status, _, _) = request(
+        &router,
+        "DELETE",
+        &format!("{base}/tutor"),
+        &guest_headers,
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert!(crate::library::tutor::get(&guest_key).unwrap().is_none());
+    assert_eq!(
+        crate::library::tutor::get(&owner_key).unwrap().unwrap().id,
+        "owner-session"
+    );
+}
+
+async fn queued_jobs_with_headers(
+    router: &axum::Router,
+    headers: &[(&str, &str)],
+) -> Vec<serde_json::Value> {
+    let (status, body, _) = request(router, "GET", "/api/jobs", headers, "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    json(&body).as_array().unwrap().clone()
 }
 
 async fn queued_jobs(router: &axum::Router) -> Vec<serde_json::Value> {

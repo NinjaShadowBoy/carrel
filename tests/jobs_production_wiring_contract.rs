@@ -377,7 +377,7 @@ async fn production_thread_answer_writes_thread_and_local_session_offline() {
     assert_eq!(messages[1]["job"], id);
 
     let sessions = value(&std::fs::read(cfg.path().join("tutor-sessions.json")).unwrap());
-    let key = library::tutor::key(&dir.path().canonicalize().unwrap().join("C"), "0001-a");
+    let key = library::tutor::key(&dir.path().canonicalize().unwrap().join("C"), "0001-a", "");
     let session = &sessions[key.as_str()];
     assert_eq!(session["provider"], "codex");
     assert_eq!(
@@ -391,5 +391,79 @@ async fn production_thread_answer_writes_thread_and_local_session_offline() {
     assert_eq!(
         changed,
         vec![&serde_json::json!({"type":"changed","course":"C","what":"threads","id":"0001-a"})]
+    );
+}
+
+#[tokio::test]
+async fn production_guest_thread_answer_stays_in_guest_files_and_session() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    let (dir, _) = build_library();
+    seed_thread_and_config(dir.path(), cfg.path());
+    let guest_dir = cfg.path().join("guests/alice/C/lessons/0001-a");
+    std::fs::create_dir_all(&guest_dir).unwrap();
+    std::fs::write(
+        guest_dir.join("threads.json"),
+        r#"{"threads":[{"id":"t-test","kind":"ask","lang":"en","anchor":null,"status":"pending",
+        "messages":[{"role":"learner","text":"Why?","at":"2026-11-24T10:00:00Z"}],
+        "created":"2026-11-24T10:00:00Z"}]}"#,
+    )
+    .unwrap();
+    let owner_session = model::TutorSession {
+        provider: "codex".into(),
+        id: "owner-session".into(),
+        stamp: "old".into(),
+        turns: 3,
+        started: "2026-11-24T10:00:00Z".into(),
+        updated: "2026-11-24T10:05:00Z".into(),
+    };
+    let course_dir = dir.path().canonicalize().unwrap().join("C");
+    let owner_key = library::tutor::key(&course_dir, "0001-a", "");
+    library::tutor::put(&owner_key, &owner_session).unwrap();
+
+    let state = app_state(dir.path());
+    let (router, _, store) = production_router(state, Arc::new(OfflineProvider));
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        "/api/jobs",
+        JSON,
+        r#"{"type":"thread.answer","course":"C","params":{"lesson":"0001-a","thread":"t-test","learner":"alice"}}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let job = value(&body);
+    assert_eq!(job["status"], "done");
+    assert_eq!(job["result"]["summary"], OFFLINE_SUMMARY);
+    assert_eq!(
+        store.get(job["id"].as_str().unwrap()).unwrap().status,
+        "done"
+    );
+
+    let guest_threads = value(&std::fs::read(guest_dir.join("threads.json")).unwrap());
+    assert_eq!(guest_threads["threads"][0]["status"], "answered");
+    assert_eq!(
+        guest_threads["threads"][0]["messages"][1]["text"],
+        OFFLINE_SUMMARY
+    );
+    let owner_threads =
+        value(&std::fs::read(dir.path().join("C/study/lessons/0001-a/threads.json")).unwrap());
+    assert_eq!(owner_threads["threads"][0]["status"], "pending");
+    assert_eq!(
+        owner_threads["threads"][0]["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let sessions = value(&std::fs::read(cfg.path().join("tutor-sessions.json")).unwrap());
+    let guest_key = format!("{owner_key}|alice");
+    assert_eq!(sessions[guest_key.as_str()]["provider"], "codex");
+    assert_eq!(sessions[guest_key.as_str()]["turns"], 1);
+    assert_eq!(
+        sessions[owner_key.as_str()],
+        serde_json::to_value(&owner_session).unwrap()
     );
 }

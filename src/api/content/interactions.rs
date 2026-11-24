@@ -6,10 +6,12 @@ use crate::{
         ApiError,
         event_hub::EventHub,
         jobs::{Job, JobExecutor},
-        remote_domain::valid_learner,
+        lessons::learner_from_request,
+        listener::RequestTrust,
+        remote_domain::{RemoteState, valid_learner},
     },
     app::AppState,
-    config::Config,
+    config::{Config, config_dir},
     fsutil::{self, FsError},
     library::tutor,
     model::TutorSession,
@@ -17,6 +19,7 @@ use crate::{
 use axum::{
     Json,
     extract::{Extension, Path, State},
+    http::HeaderMap,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -151,10 +154,13 @@ fn thread_id() -> String {
 }
 
 /// Go's startThreadJob: a persisted thread always gets a `thread.answer` job.
-fn answer_job(course: &str, lid: &str, tid: &str) -> Job {
+fn answer_job(course: &str, lid: &str, tid: &str, learner: &str) -> Job {
     let mut params = Map::new();
     params.insert("lesson".into(), Value::String(lid.into()));
     params.insert("thread".into(), Value::String(tid.into()));
+    if !learner.is_empty() {
+        params.insert("learner".into(), Value::String(learner.into()));
+    }
     Job {
         id: String::new(),
         kind: "thread.answer".into(),
@@ -179,6 +185,31 @@ fn answer_job(course: &str, lid: &str, tid: &str) -> Job {
     }
 }
 
+/// Go's `PersonalLessonDir`: guests keep progress and threads under the config
+/// dir, outside the library; the owner uses the lesson folder itself.
+fn personal_lesson_dir(
+    state: &AppState,
+    course: &str,
+    lid: &str,
+    learner: &str,
+) -> Result<std::path::PathBuf, ApiError> {
+    let dir = support::lesson_dir(state, course, lid)?;
+    if learner.is_empty() {
+        return Ok(dir);
+    }
+    if !valid_learner(learner) {
+        return Err(ApiError::BadRequest("invalid learner".into()));
+    }
+    let personal = config_dir()
+        .join("guests")
+        .join(learner)
+        .join(course)
+        .join("lessons")
+        .join(lid);
+    fs::create_dir_all(&personal).map_err(FsError::Io)?;
+    Ok(personal)
+}
+
 impl AppState {
     /// Go's `lessons.MarkOpened`: the first open stamps `opened` and moves
     /// `new` to `reading`. A guest's progress lives outside the library.
@@ -188,22 +219,7 @@ impl AppState {
         lid: &str,
         learner: &str,
     ) -> Result<(Value, bool), ApiError> {
-        let lesson_dir = support::lesson_dir(self, course, lid)?;
-        let dir = if learner.is_empty() {
-            lesson_dir
-        } else {
-            if !valid_learner(learner) {
-                return Err(ApiError::BadRequest("invalid learner".into()));
-            }
-            let personal = crate::config::config_dir()
-                .join("guests")
-                .join(learner)
-                .join(course)
-                .join("lessons")
-                .join(lid);
-            fs::create_dir_all(&personal).map_err(FsError::Io)?;
-            personal
-        };
+        let dir = personal_lesson_dir(self, course, lid, learner)?;
         let path = fsutil::safe_join(&dir, "progress.json")?;
         store::with_lock(&path, || {
             let mut progress: LessonProgress = support::read_json(&path)?.unwrap_or_default();
@@ -231,10 +247,17 @@ impl AppState {
 
 pub async fn put_progress(
     State(state): State<AppState>,
+    Extension(remote): Extension<Arc<RemoteState>>,
+    headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
     Path((id, lid)): Path<(String, String)>,
     Json(update): Json<ProgressUpdate>,
 ) -> Result<Json<LessonProgress>, ApiError> {
-    let dir = support::lesson_dir(&state, &id, &lid)?;
+    let client_ip = trust
+        .as_ref()
+        .map_or("", |Extension(trust)| trust.client_ip.as_str());
+    let learner = learner_from_request(&headers, &remote, client_ip);
+    let dir = personal_lesson_dir(&state, &id, &lid, &learner)?;
     let path = fsutil::safe_join(&dir, "progress.json")?;
     let progress = store::with_lock(&path, || {
         let mut progress: LessonProgress = support::read_json(&path)?.unwrap_or_default();
@@ -355,8 +378,13 @@ pub async fn put_skipped(
     Ok(Json(json!({ "skipped": skipped })))
 }
 
-fn threads_path(state: &AppState, id: &str, lid: &str) -> Result<std::path::PathBuf, ApiError> {
-    let dir = support::lesson_dir(state, id, lid)?;
+fn threads_path(
+    state: &AppState,
+    id: &str,
+    lid: &str,
+    learner: &str,
+) -> Result<std::path::PathBuf, ApiError> {
+    let dir = personal_lesson_dir(state, id, lid, learner)?;
     Ok(fsutil::safe_join(&dir, "threads.json")?)
 }
 
@@ -371,13 +399,14 @@ pub(crate) fn finish_thread(
     course: &str,
     lid: &str,
     tid: &str,
+    learner: &str,
     job_id: &str,
     result: Result<&str, &str>,
 ) -> Result<(), ApiError> {
     if !fsutil::valid_name(tid) {
         return Err(ApiError::BadRequest("invalid thread id".into()));
     }
-    let path = threads_path(state, course, lid)?;
+    let path = threads_path(state, course, lid, learner)?;
     let now = support::now_utc();
     let answer = store::with_lock(&path, || {
         let mut file = load_threads(&path)?;
@@ -426,7 +455,7 @@ pub(crate) fn finish_thread(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_owned();
-    let key = tutor::key(&course_dir, lid);
+    let key = tutor::key(&course_dir, lid, learner);
     let session = match tutor::get(&key)? {
         Some(existing) if tutor::fresh(&existing, &provider, &stamp) => TutorSession {
             turns: existing.turns + 1,
@@ -452,9 +481,16 @@ pub(crate) fn finish_thread(
 pub async fn post_thread(
     State(state): State<AppState>,
     Extension(executor): Extension<Arc<dyn JobExecutor>>,
+    Extension(remote): Extension<Arc<RemoteState>>,
+    headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
     Path((id, lid)): Path<(String, String)>,
     Json(body): Json<NewThreadBody>,
 ) -> Result<Json<Thread>, ApiError> {
+    let client_ip = trust
+        .as_ref()
+        .map_or("", |Extension(trust)| trust.client_ip.as_str());
+    let learner = learner_from_request(&headers, &remote, client_ip);
     if !matches!(
         body.kind.as_str(),
         "" | "ask" | "explain" | "diagram" | "example"
@@ -497,14 +533,14 @@ pub async fn post_thread(
         created: now,
         error: None,
     };
-    let path = threads_path(&state, &id, &lid)?;
+    let path = threads_path(&state, &id, &lid, &learner)?;
     let thread = store::with_lock(&path, || {
         let mut file = load_threads(&path)?;
         file.threads.push(thread.clone());
         store::write_json(&path, &file)?;
         Ok(thread)
     })?;
-    let queued = executor.enqueue(answer_job(&id, &lid, &thread.id));
+    let queued = executor.enqueue(answer_job(&id, &lid, &thread.id, &learner));
     tracing::info!(
         job_id = %queued.id,
         job_type = %queued.kind,
@@ -517,16 +553,23 @@ pub async fn post_thread(
 pub async fn post_message(
     State(state): State<AppState>,
     Extension(executor): Extension<Arc<dyn JobExecutor>>,
+    Extension(remote): Extension<Arc<RemoteState>>,
+    headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
     Path((id, lid, tid)): Path<(String, String, String)>,
     Json(body): Json<MessageBody>,
 ) -> Result<Json<Thread>, ApiError> {
+    let client_ip = trust
+        .as_ref()
+        .map_or("", |Extension(trust)| trust.client_ip.as_str());
+    let learner = learner_from_request(&headers, &remote, client_ip);
     if body.text.is_empty() {
         return Err(ApiError::BadRequest("text is required".into()));
     }
     if !fsutil::valid_name(&tid) {
         return Err(ApiError::BadRequest("invalid thread id".into()));
     }
-    let path = threads_path(&state, &id, &lid)?;
+    let path = threads_path(&state, &id, &lid, &learner)?;
     let thread = store::with_lock(&path, || {
         let mut file = load_threads(&path)?;
         let Some(thread) = file.threads.iter_mut().find(|thread| thread.id == tid) else {
@@ -544,7 +587,7 @@ pub async fn post_message(
         store::write_json(&path, &file)?;
         Ok(updated)
     })?;
-    let queued = executor.enqueue(answer_job(&id, &lid, &thread.id));
+    let queued = executor.enqueue(answer_job(&id, &lid, &thread.id, &learner));
     tracing::info!(
         job_id = %queued.id,
         job_type = %queued.kind,
@@ -556,12 +599,19 @@ pub async fn post_message(
 
 pub async fn delete_thread(
     State(state): State<AppState>,
+    Extension(remote): Extension<Arc<RemoteState>>,
+    headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
     Path((id, lid, tid)): Path<(String, String, String)>,
 ) -> Result<Json<Value>, ApiError> {
+    let client_ip = trust
+        .as_ref()
+        .map_or("", |Extension(trust)| trust.client_ip.as_str());
+    let learner = learner_from_request(&headers, &remote, client_ip);
     if !fsutil::valid_name(&tid) {
         return Err(ApiError::BadRequest("invalid thread id".into()));
     }
-    let path = threads_path(&state, &id, &lid)?;
+    let path = threads_path(&state, &id, &lid, &learner)?;
     store::with_lock(&path, || {
         let mut file = load_threads(&path)?;
         let Some(index) = file.threads.iter().position(|thread| thread.id == tid) else {
@@ -576,11 +626,18 @@ pub async fn delete_thread(
 pub async fn delete_tutor(
     State(state): State<AppState>,
     Extension(events): Extension<Arc<EventHub>>,
+    Extension(remote): Extension<Arc<RemoteState>>,
+    headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
     Path((id, lid)): Path<(String, String)>,
 ) -> Result<Json<Value>, ApiError> {
+    let client_ip = trust
+        .as_ref()
+        .map_or("", |Extension(trust)| trust.client_ip.as_str());
+    let learner = learner_from_request(&headers, &remote, client_ip);
     support::lesson_dir(&state, &id, &lid)?;
     let course_dir = support::course_dir(&state, &id)?;
-    crate::library::tutor::delete(&crate::library::tutor::key(&course_dir, &lid))?;
+    crate::library::tutor::delete(&crate::library::tutor::key(&course_dir, &lid, &learner))?;
     events.publish(json!({
         "type": "changed",
         "course": id,

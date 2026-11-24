@@ -11,6 +11,9 @@ use serde_json::Value;
 #[path = "../visual/envelope.rs"]
 mod envelope;
 
+#[path = "exam_bank.rs"]
+mod exam_bank;
+
 #[allow(dead_code)]
 #[derive(Debug)]
 enum VisualError {
@@ -246,7 +249,7 @@ pub fn course_json_errors(data: &[u8]) -> Vec<String> {
 }
 
 /// Validation of every study file of a course, mirroring Go's `ValidateCourse`.
-/// The exam bank belongs to a later porting wave.
+/// Exam-bank rules come from `exam_bank.rs`.
 pub fn validate_course(course_dir: &Path) -> Validation {
     let mut out = Validation::default();
     let study = course_dir.join("study");
@@ -260,6 +263,7 @@ pub fn validate_course(course_dir: &Path) -> Validation {
 
     // syllabus.json
     let mut module_set = HashSet::new();
+    let mut module_order = Vec::new();
     let mut lesson_ids = HashSet::new();
     match read_json_checked(&study.join("syllabus.json")) {
         Err(error) => out.errors.push(format!("syllabus.json: {error}")),
@@ -297,6 +301,7 @@ pub fn validate_course(course_dir: &Path) -> Validation {
                     out.errors
                         .push(format!("syllabus.json: duplicate module id {id}"));
                 }
+                module_order.push(id.to_owned());
                 if id == "other" {
                     out.warnings.push(format!(
                         "syllabus.json: module id {id:?} is reserved for lessons outside the syllabus"
@@ -369,6 +374,7 @@ pub fn validate_course(course_dir: &Path) -> Validation {
         Ok(None) => {}
     }
     info.modules = module_set;
+    info.module_order = module_order;
     info.lesson_ids = lesson_ids;
 
     // lessons on disk
@@ -477,6 +483,21 @@ pub fn validate_course(course_dir: &Path) -> Validation {
             out.warnings
                 .push(format!("reference/{name}: name must be <slug>.<fr|en>.md"));
         }
+    }
+
+    // exam/bank.json
+    match fs::read(study.join("exam").join("bank.json")) {
+        Ok(bytes) => {
+            let (errors, warnings) = exam_bank::validate(&bytes, &info, &info.module_order);
+            out.errors
+                .extend(errors.into_iter().map(|e| format!("exam/bank.json: {e}")));
+            out.warnings
+                .extend(warnings.into_iter().map(|w| format!("exam/bank.json: {w}")));
+        }
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            out.errors.push(format!("exam/bank.json: {error}"));
+        }
+        Err(_) => {}
     }
     out
 }
@@ -726,6 +747,7 @@ struct CourseInfo {
     languages: Vec<String>,
     primary_language: String,
     modules: HashSet<String>,
+    module_order: Vec<String>,
     lesson_ids: HashSet<String>,
     disk_lesson_ids: HashSet<String>,
 }

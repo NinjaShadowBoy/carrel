@@ -148,8 +148,13 @@ impl AppState {
         }))
     }
 
-    pub fn lesson_detail(&self, id: &str, lid: &str) -> Result<Option<LessonDetail>, FsError> {
-        self.library().lesson(id, lid)
+    pub fn lesson_detail(
+        &self,
+        id: &str,
+        lid: &str,
+        learner: &str,
+    ) -> Result<Option<LessonDetail>, FsError> {
+        self.library().lesson(id, lid, learner)
     }
 
     fn card(&self, course: Course, syllabus: &Syllabus) -> CourseCard {

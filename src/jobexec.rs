@@ -156,6 +156,7 @@ impl JobRuntime {
         }
         let lesson = param_str(&job.params, "lesson");
         let thread = param_str(&job.params, "thread");
+        let learner = param_str(&job.params, "learner");
         if lesson.is_empty() || thread.is_empty() {
             return;
         }
@@ -164,6 +165,7 @@ impl JobRuntime {
             &job.course,
             lesson,
             thread,
+            learner,
             &job.id,
             result,
         ) {

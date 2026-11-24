@@ -2,7 +2,7 @@
 
 use crate::api::event_hub::EventHub;
 use crate::api::listener::RequestTrust;
-use crate::api::remote_domain::RemoteState;
+use crate::api::remote_domain::{RemoteState, valid_learner};
 use crate::app::AppState;
 use crate::fsutil::valid_name;
 use axum::{
@@ -401,7 +401,13 @@ fn validate(request: &JobRequest) -> Result<(), ApiError> {
                 return Err(ApiError::BadRequest("to must be fr or en".to_owned()));
             }
         }
-        "thread.answer" => require_name(&request.params, "thread")?,
+        "thread.answer" => {
+            require_name(&request.params, "thread")?;
+            let learner = param_str(&request.params, "learner");
+            if !learner.is_empty() && !valid_learner(learner) {
+                return Err(ApiError::BadRequest("invalid learner".into()));
+            }
+        }
         "reference.create" if param_str(&request.params, "topic").is_empty() => {
             return Err(ApiError::BadRequest("topic is required".to_owned()));
         }
