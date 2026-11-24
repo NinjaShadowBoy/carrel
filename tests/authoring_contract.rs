@@ -18,7 +18,23 @@ mod support;
 
 use axum::http::StatusCode;
 use serde_json::json;
+use std::{path::PathBuf, sync::Arc};
 use support::*;
+
+fn router_with_events(state: app::AppState, events: Arc<api::event_hub::EventHub>) -> axum::Router {
+    let web_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("_carrel")
+        .join("web")
+        .join("dist");
+    api::app_with_shared(
+        state,
+        web_dir,
+        events,
+        Arc::new(api::remote_domain::RemoteState::default()),
+    )
+}
 
 const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
 
@@ -473,4 +489,64 @@ async fn put_course_response_equals_enriched_get_detail() {
     assert_eq!(detail["stats"]["last_score"].as_f64(), Some(14.5));
     assert!(!detail["weak_concepts"].as_array().unwrap().is_empty());
     assert_eq!(detail["new_materials"], 1);
+}
+
+#[tokio::test]
+async fn post_course_publishes_changed_course_event() {
+    let (dir, _) = build_library();
+    let events = Arc::new(api::event_hub::EventHub::default());
+    let router = router_with_events(app_state(dir.path()), events.clone());
+    let mut rx = events.subscribe();
+
+    let (status, _, _) = request(
+        &router,
+        "POST",
+        "/api/courses",
+        JSON,
+        r#"{"folder":"New One","title":"New"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let mut changed = Vec::new();
+    while let Ok(raw) = rx.try_recv() {
+        let event: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        if event["type"] == "changed" {
+            changed.push(event);
+        }
+    }
+    assert_eq!(
+        changed,
+        vec![json!({"type": "changed", "course": "New One", "what": "course"})]
+    );
+}
+
+#[tokio::test]
+async fn put_course_publishes_changed_course_event() {
+    let (dir, _) = build_library();
+    let events = Arc::new(api::event_hub::EventHub::default());
+    let router = router_with_events(app_state(dir.path()), events.clone());
+    let mut rx = events.subscribe();
+
+    let (status, _, _) = request(
+        &router,
+        "PUT",
+        "/api/courses/C",
+        JSON,
+        r#"{"title":"Renamed"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let mut changed = Vec::new();
+    while let Ok(raw) = rx.try_recv() {
+        let event: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        if event["type"] == "changed" {
+            changed.push(event);
+        }
+    }
+    assert_eq!(
+        changed,
+        vec![json!({"type": "changed", "course": "C", "what": "course"})]
+    );
 }

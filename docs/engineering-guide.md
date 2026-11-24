@@ -193,7 +193,7 @@ From the current Tokio docs:
   from an in-process broadcast hub. `job` frames are published by the executor
   (enqueue and runtime status transitions) and by the cancel route, `job.log`
   only by `JobRuntime`, and `changed` events by package import, exam scan,
-  lesson-open and exam-submit handlers.
+  lesson-open, exam-submit and course create/update handlers.
   Guests see all `changed` events and only their own jobs; revoked devices lose
   their stream on the next tick. The first lesson open stamps progress and
   publishes `lesson`; exam submit publishes `exam` and, when `auto_grade` is on

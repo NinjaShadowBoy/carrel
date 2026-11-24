@@ -2,7 +2,7 @@
 
 use super::store;
 use crate::{
-    api::{ApiError, course_cards, jobs, jobs::JobStore},
+    api::{ApiError, course_cards, event_hub::EventHub, jobs, jobs::JobStore},
     app::AppState,
     fsutil::{self, FsError},
     model::{Course, CourseDetail, Syllabus},
@@ -12,7 +12,7 @@ use axum::{
     extract::{Extension, Path, State, rejection::JsonRejection},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::{collections::HashSet, fs, path::Path as StdPath, sync::Arc};
 
 const SKIP_DIRS: &[&str] = &[
@@ -211,6 +211,7 @@ pub async fn post(
     State(state): State<AppState>,
     Extension(store): Extension<JobStore>,
     Extension(executor): Extension<Arc<dyn jobs::JobExecutor>>,
+    Extension(events): Extension<Arc<EventHub>>,
     payload: Result<Json<NewCourse>, JsonRejection>,
 ) -> Result<Json<CourseDetail>, ApiError> {
     let Json(body) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
@@ -326,12 +327,15 @@ pub async fn post(
         ));
         tracing::info!(job_id = %job.id, course = %folder, "course.plan queued");
     }
-    detail(&state, &store, folder)
+    let detail = detail(&state, &store, folder);
+    events.publish(json!({ "type": "changed", "course": folder, "what": "course" }));
+    detail
 }
 
 pub async fn put(
     State(state): State<AppState>,
     Extension(store): Extension<JobStore>,
+    Extension(events): Extension<Arc<EventHub>>,
     Path(id): Path<String>,
     payload: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<CourseDetail>, ApiError> {
@@ -395,5 +399,7 @@ pub async fn put(
             .map_err(|e| ApiError::BadRequest(format!("invalid course fields: {e}")))?;
         store::write_json(&path, &doc)
     })?;
-    detail(&state, &store, &id)
+    let detail = detail(&state, &store, &id);
+    events.publish(json!({ "type": "changed", "course": id, "what": "course" }));
+    detail
 }
