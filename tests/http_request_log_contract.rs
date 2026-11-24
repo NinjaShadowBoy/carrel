@@ -85,6 +85,16 @@ async fn api_headers_emit_go_shaped_http_request_entries() {
         )
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, _, _) = request(
+            &router,
+            "GET",
+            "/api/courses/C/file?path=figure.fig.json",
+            &[("x-request-id", "req-httpfigmissing")],
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
     .with_subscriber(subscriber)
     .await;
@@ -121,4 +131,11 @@ async fn api_headers_emit_go_shaped_http_request_entries() {
     assert_eq!(missing["attrs"]["path"], "/api/http-missing-marker");
     assert_eq!(missing["attrs"]["status"], "404");
     assert!(!missing["attrs"].to_string().contains("token=never"));
+
+    assert!(
+        !entries
+            .iter()
+            .any(|entry| entry["request_id"] == "req-httpfigmissing"),
+        "optional sidecar 404 must stay at DEBUG: {entries:?}"
+    );
 }

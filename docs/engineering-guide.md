@@ -82,9 +82,9 @@ agents parse. Use `tracing` events with structured fields everywhere.
    paths are collected only for `component = "http"`. A per-request
    `http request` event is emitted by `api_headers` per `/api` call with
    Go's level rules and `method`, `path`, `status` and `duration_ms` fields,
-   except successful SSE stream opens; DEBUG stays below the default serve
-   level. Go's optional-sidecar 404 downgrade to DEBUG is not ported, so those
-   404s log as WARN. JSONL is shape-compatible but not byte-compatible with Go.
+   except successful SSE stream opens; optional sidecar (`.fig.json` /
+   `.labels.json`) 404s and fast GETs stay at DEBUG, below the default serve
+   level. JSONL is shape-compatible but not byte-compatible with Go.
    Finished jobs append Go-shaped events to `<configDir>/jobs/analytics.jsonl`
    (`src/analytics.rs`), feeding `/api/analytics` with filters, buckets and facets.
    `bucket=week` snaps to Monday; provider price estimation is ported; backfill of

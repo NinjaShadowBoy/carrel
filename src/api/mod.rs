@@ -278,6 +278,20 @@ fn emit_http_request(
     };
 }
 
+fn optional_sidecar(path: &str, query: Option<&str>) -> bool {
+    let is_sidecar = |value: &str| {
+        let lower = value.to_ascii_lowercase();
+        lower.ends_with(".fig.json") || lower.ends_with(".labels.json")
+    };
+    is_sidecar(path)
+        || query.is_some_and(|query| {
+            query.split('&').any(|pair| {
+                pair.split_once('=')
+                    .is_some_and(|(key, value)| key == "path" && is_sidecar(value))
+            })
+        })
+}
+
 pub async fn api_headers(request: Request, next: Next) -> Response {
     // The LAN gate already checked the Host allowlist and Origin/Host equality.
     let lan = request.extensions().get::<ListenerMode>() == Some(&ListenerMode::Lan);
@@ -329,6 +343,7 @@ pub async fn api_headers(request: Request, next: Next) -> Response {
     // Every write needs JSON, even with an empty body; raw package uploads stay exempt.
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
+    let query = request.uri().query().map(str::to_owned);
     let start = std::time::Instant::now();
     let log_path = if path == "/" {
         "/api".to_owned()
@@ -412,6 +427,8 @@ pub async fn api_headers(request: Request, next: Next) -> Response {
         let duration_ms = start.elapsed().as_millis();
         let level = if status.as_u16() >= 500 {
             tracing::Level::ERROR
+        } else if status == StatusCode::NOT_FOUND && optional_sidecar(&log_path, query.as_deref()) {
+            tracing::Level::DEBUG
         } else if status.is_client_error() {
             tracing::Level::WARN
         } else if (method != axum::http::Method::GET && method != axum::http::Method::HEAD)
