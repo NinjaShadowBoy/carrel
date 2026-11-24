@@ -16,12 +16,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// A paired guest studies with their own progress; the PC owner is `""`.
-pub(crate) fn learner_from_request(headers: &HeaderMap, remote: &RemoteState) -> String {
-    learner_from_request_with_ip(headers, remote, "")
-}
-
-/// Other callers keep the fail-closed default; lesson opens know the peer.
-pub(crate) fn learner_from_request_with_ip(
+/// Callers without a trusted peer pass an empty IP and keep the last one.
+pub(crate) fn learner_from_request(
     headers: &HeaderMap,
     remote: &RemoteState,
     client_ip: &str,
@@ -51,7 +47,7 @@ pub async fn detail(
     let client_ip = trust
         .as_ref()
         .map_or("", |Extension(trust)| trust.client_ip.as_str());
-    let learner = learner_from_request_with_ip(&headers, &remote, client_ip);
+    let learner = learner_from_request(&headers, &remote, client_ip);
     let (progress, changed) = state.mark_lesson_opened(&id, &lid, &learner)?;
     if changed {
         hub.publish(json!({

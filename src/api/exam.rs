@@ -3,6 +3,7 @@ use super::exam_domain::types::{NewOpts, SubmitBody};
 use crate::api::ApiError;
 use crate::api::event_hub::EventHub;
 use crate::api::jobs::{Job, JobExecutor, JobStore};
+use crate::api::listener::RequestTrust;
 use crate::api::remote_domain::RemoteState;
 use crate::app::AppState;
 use crate::fsutil::{self, FsError};
@@ -75,6 +76,7 @@ pub async fn submit_attempt(
     Extension(store_jobs): Extension<JobStore>,
     Path((id, aid)): Path<(String, String)>,
     headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
     body: String,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
     let parsed: SubmitBody =
@@ -88,7 +90,10 @@ pub async fn submit_attempt(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     if auto_grade && super::exam_domain::grading::has_pending(&attempt) {
-        let learner = super::lessons::learner_from_request(&headers, &remote);
+        let client_ip = trust
+            .as_ref()
+            .map_or("", |Extension(trust)| trust.client_ip.as_str());
+        let learner = super::lessons::learner_from_request(&headers, &remote, client_ip);
         if store_jobs.find_active_grade(&id, &aid, &learner).is_none() {
             let mut params = Map::new();
             params.insert("attempt".into(), Value::String(aid.clone()));

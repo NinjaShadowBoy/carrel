@@ -23,8 +23,10 @@ use axum::{
     Router,
     body::{Body, BodyDataStream},
     http::{Request, StatusCode, header},
+    middleware::{self, Next},
+    response::Response,
 };
-use std::{path::PathBuf, sync::Arc};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 use support::*;
 use tokio_stream::StreamExt;
 use tower::ServiceExt;
@@ -43,6 +45,29 @@ fn router_with_events(state: AppState, hub: Arc<EventHub>) -> Router {
         .join("web")
         .join("dist");
     api::app_with_events(state, web_dir, hub)
+}
+
+fn peer(ip: &str) -> SocketAddr {
+    format!("{ip}:51000").parse().unwrap()
+}
+
+/// The listener gate inserts this in production; the direct test router must
+/// do the same so ConnectInfo and forwarded headers drive the trust decision.
+async fn inject_trust(mut request: axum::extract::Request, next: Next) -> Response {
+    let trust = api::listener::RequestTrust::from_request(&request);
+    request.extensions_mut().insert(trust);
+    next.run(request).await
+}
+
+fn router_with_trust(state: AppState, remote: Arc<api::remote_domain::RemoteState>) -> Router {
+    let web_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("_carrel")
+        .join("web")
+        .join("dist");
+    api::app_with_shared(state, web_dir, Arc::new(EventHub::default()), remote)
+        .layer(middleware::from_fn(inject_trust))
 }
 
 fn router_with_store(state: AppState, store: JobStore) -> Router {
@@ -387,4 +412,87 @@ async fn resume_publishes_job_event() {
         serde_json::json!({ "type": "changed", "what": "sentinel" }),
         "no extra job frame may hide behind the resume frame"
     );
+}
+
+#[tokio::test]
+async fn trusted_forwarded_ip_refreshes_guest_last_ip_after_job_post() {
+    let (dir, _) = build_library();
+    let remote = Arc::new(api::remote_domain::RemoteState::default());
+    let router = router_with_trust(app_state(dir.path()), remote.clone());
+
+    remote
+        .set_runtime(api::remote_domain::RuntimeUpdate {
+            enabled: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+    remote.set_codes(["guestcode"]);
+    remote.new_invite("guest", "alice").unwrap();
+    let (device, cookie) = remote
+        .pair(
+            "guestcode",
+            "Phone",
+            "test-agent",
+            "100.64.0.1",
+            Some("guest"),
+        )
+        .unwrap();
+    let cookie_header = format!("{}={}", api::remote_routes::DEVICE_COOKIE, cookie);
+    let last_ip = || {
+        remote
+            .status()
+            .devices
+            .iter()
+            .find(|item| item.id == device.id)
+            .and_then(|item| item.last_ip.clone())
+    };
+
+    let payload =
+        r#"{"type":"lesson.create","course":"C","params":{"lesson":"0001-a","learner":"alice"}}"#;
+    let (status, _, _) = request_from(
+        peer("127.0.0.1"),
+        &router,
+        "POST",
+        "/api/jobs",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", cookie_header.as_str()),
+            ("x-forwarded-for", "198.51.100.2"),
+        ],
+        payload,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body, _) = request_from(
+        peer("127.0.0.1"),
+        &router,
+        "GET",
+        "/api/jobs",
+        &[
+            ("Cookie", cookie_header.as_str()),
+            ("x-forwarded-for", "198.51.100.2"),
+        ],
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value(&body).as_array().map(Vec::len), Some(1));
+    assert_eq!(last_ip().as_deref(), Some("198.51.100.2"));
+
+    // A LAN peer cannot borrow the forwarded address; its own IP is recorded.
+    let (status, _, _) = request_from(
+        peer("192.168.1.20"),
+        &router,
+        "GET",
+        "/api/jobs",
+        &[
+            ("Cookie", cookie_header.as_str()),
+            ("x-forwarded-for", "203.0.113.9"),
+        ],
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(last_ip().as_deref(), Some("192.168.1.20"));
 }

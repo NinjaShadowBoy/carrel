@@ -126,7 +126,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ));
             let router: Router =
                 api::app_with_shared_parts(state, web, events, store, executor, remote.clone());
-            let hosts = api::listener::LanHosts::new(remote.runtime().hosts);
+            let hosts = api::listener::LanHosts::new();
             let owner_hosts = hosts.clone();
             let owner_remote = remote.clone();
             let owner = router

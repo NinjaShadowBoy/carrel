@@ -1,13 +1,14 @@
 //! Job queue routes. This slice queues jobs in-process; no provider CLI runs.
 
 use crate::api::event_hub::EventHub;
+use crate::api::listener::RequestTrust;
 use crate::api::remote_domain::RemoteState;
 use crate::app::AppState;
 use crate::fsutil::valid_name;
 use axum::{
     Json,
     extract::rejection::JsonRejection,
-    extract::{Path, Query, State},
+    extract::{Extension, Path, Query, State},
     http::HeaderMap,
 };
 use serde::{Deserialize, Serialize};
@@ -388,13 +389,17 @@ pub async fn list(
     axum::extract::Extension(store): axum::extract::Extension<JobStore>,
     axum::extract::Extension(remote): axum::extract::Extension<Arc<RemoteState>>,
     headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
     Query(query): Query<JobsQuery>,
 ) -> Json<Vec<Job>> {
     let mut jobs = store.list();
     if !query.course.is_empty() {
         jobs.retain(|job| job.course == query.course);
     }
-    let learner = learner_from_request(&headers, &remote);
+    let client_ip = trust
+        .as_ref()
+        .map_or("", |Extension(trust)| trust.client_ip.as_str());
+    let learner = learner_from_request(&headers, &remote, client_ip);
     if !learner.is_empty() {
         // Guests (Go's `callerOf(r).learner()`) see only their own tasks.
         jobs.retain(|job| {
@@ -456,13 +461,17 @@ pub async fn get(
     axum::extract::Extension(store): axum::extract::Extension<JobStore>,
     axum::extract::Extension(remote): axum::extract::Extension<Arc<RemoteState>>,
     headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
     Path(id): Path<String>,
 ) -> Result<Json<Job>, ApiError> {
     if !valid_name(&id) {
         return Err(ApiError::NotFound("unknown job"));
     }
     let mut job = store.get(&id).ok_or(ApiError::NotFound("unknown job"))?;
-    let learner = learner_from_request(&headers, &remote);
+    let client_ip = trust
+        .as_ref()
+        .map_or("", |Extension(trust)| trust.client_ip.as_str());
+    let learner = learner_from_request(&headers, &remote, client_ip);
     if !learner.is_empty()
         && job.params.get("learner").and_then(Value::as_str) != Some(learner.as_str())
     {

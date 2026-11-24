@@ -27,9 +27,9 @@ pub async fn info(
 ) -> Response {
     // shortcut: offline provider re-detection is unported, so ?refresh=1 is
     // accepted on the owner path but has no work to trigger.
-    let client_ip = trust
-        .as_ref()
-        .map_or("", |Extension(trust)| trust.client_ip.as_str());
+    let (client_ip, secure) = trust.as_ref().map_or(("", false), |Extension(trust)| {
+        (trust.client_ip.as_str(), trust.secure)
+    });
     let Some(cookie) = cookie_value(&headers, DEVICE_COOKIE) else {
         return Json(state.info()).into_response();
     };
@@ -67,7 +67,7 @@ pub async fn info(
         guest_ai_left,
     })
     .into_response();
-    slide_cookie(&mut response, cookie);
+    slide_cookie(&mut response, cookie, secure);
     response
 }
 
@@ -100,12 +100,14 @@ fn without_provider_paths(providers: &Value) -> Value {
     }
 }
 
-fn slide_cookie(response: &mut Response, cookie: &str) {
-    // Kept in its existing shape: only the pairing route adds Secure from a
-    // trusted forwarded HTTPS request. Never log the cookie or device secret.
-    let header = format!(
+fn slide_cookie(response: &mut Response, cookie: &str, secure: bool) {
+    // Secure only from a trusted forwarded HTTPS request; never log the cookie.
+    let mut header = format!(
         "{DEVICE_COOKIE}={cookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age={COOKIE_MAX_AGE}"
     );
+    if secure {
+        header.push_str("; Secure");
+    }
     if let Ok(value) = HeaderValue::from_str(&header) {
         response.headers_mut().append(header::SET_COOKIE, value);
     }

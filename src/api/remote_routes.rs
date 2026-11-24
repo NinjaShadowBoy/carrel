@@ -95,9 +95,17 @@ fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         .find_map(|(key, value)| (key == name).then_some(value.trim()))
 }
 
-fn set_cookie(response: &mut Response, value: &str, max_age: u64) -> Result<(), StatusCode> {
-    let cookie =
+fn set_cookie(
+    response: &mut Response,
+    value: &str,
+    max_age: u64,
+    secure: bool,
+) -> Result<(), StatusCode> {
+    let mut cookie =
         format!("{DEVICE_COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}");
+    if secure {
+        cookie.push_str("; Secure");
+    }
     match HeaderValue::from_str(&cookie) {
         Ok(header) => {
             response.headers_mut().append(header::SET_COOKIE, header);
@@ -216,12 +224,7 @@ async fn post_pair(
         Ok((device, cookie)) => {
             let device_id = device.id.clone();
             let mut response = Json(device).into_response();
-            let value = if secure {
-                format!("{cookie}; Secure")
-            } else {
-                cookie
-            };
-            match set_cookie(&mut response, &value, COOKIE_MAX_AGE) {
+            match set_cookie(&mut response, &cookie, COOKIE_MAX_AGE, secure) {
                 Ok(()) => {
                     events.publish(json!({"type": "changed", "what": "devices", "id": device_id}));
                     response
@@ -239,9 +242,9 @@ async fn delete_session(
     headers: HeaderMap,
     trust: Option<Extension<RequestTrust>>,
 ) -> Response {
-    let client_ip = trust
-        .as_ref()
-        .map_or("", |Extension(trust)| trust.client_ip.as_str());
+    let (client_ip, secure) = trust.as_ref().map_or(("", false), |Extension(trust)| {
+        (trust.client_ip.as_str(), trust.secure)
+    });
     let Some(cookie) = cookie_value(&headers, DEVICE_COOKIE) else {
         return error_response(StatusCode::BAD_REQUEST, "not a paired device");
     };
@@ -253,7 +256,7 @@ async fn delete_session(
     }
     events.publish(json!({"type": "changed", "what": "devices", "id": device.id}));
     let mut response = StatusCode::NO_CONTENT.into_response();
-    match set_cookie(&mut response, "", 0) {
+    match set_cookie(&mut response, "", 0, secure) {
         Ok(()) => response,
         Err(status) => error_response(status, "cannot build device cookie"),
     }

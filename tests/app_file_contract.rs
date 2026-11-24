@@ -259,6 +259,7 @@ async fn study_device_app_shape_and_refreshed_cookie() {
     assert!(refreshed.contains("HttpOnly"));
     assert!(refreshed.contains("SameSite=Strict"));
     assert!(refreshed.contains("Max-Age=2592000"));
+    assert!(!refreshed.contains("Secure"), "no trusted peer, no Secure");
 }
 
 #[tokio::test]

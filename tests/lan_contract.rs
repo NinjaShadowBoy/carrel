@@ -60,11 +60,12 @@ fn harness() -> Harness {
     remote
         .set_runtime(RuntimeUpdate {
             enabled: Some(true),
+            hosts: Some(vec!["pc.local".to_owned()]),
             ..Default::default()
         })
         .unwrap();
     let base = api::app_with_shared(state, web.path().to_path_buf(), events, remote.clone());
-    let hosts = LanHosts::with_primary_ip(vec!["pc.local".to_owned()], "192.168.1.10");
+    let hosts = LanHosts::with_primary_ip("192.168.1.10");
 
     Harness {
         _lib: lib,
@@ -281,7 +282,7 @@ async fn paired_study_device_can_study_but_not_own() {
 }
 
 #[tokio::test]
-async fn host_origin_and_tailnet_name_are_checked() {
+async fn host_origin_and_configured_names_are_checked() {
     let h = harness();
     let device_cookie = pair(&h, "study", "lan-host-code").await;
 
@@ -294,14 +295,14 @@ async fn host_origin_and_tailnet_name_are_checked() {
     let (status, _, _) = request(&h.lan, "GET", "/api/app", &headers, "").await;
     assert_eq!(status, StatusCode::OK);
 
-    // The stub tailnet name stands in for Tailscale detection.
-    let stub_host = format!("{}:4580", api::listener::STUB_TAILNET_NAME);
+    // The removed stub tailnet name is no longer implicitly allowed.
     let headers = [
-        ("Host", stub_host.as_str()),
+        ("Host", "pc.tail1234.ts.net:4580"),
         ("Origin", "http://pc.tail1234.ts.net:4580"),
     ];
-    let (status, _, _) = request(&h.lan, "GET", "/", &headers, "").await;
-    assert_eq!(status, StatusCode::OK);
+    let (status, body, _) = request(&h.lan, "GET", "/", &headers, "").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(&body[..], b"forbidden host");
 
     let cases: [(&str, &str); 3] = [
         ("evil.example:4580", "http://evil.example:4580"),
@@ -314,6 +315,49 @@ async fn host_origin_and_tailnet_name_are_checked() {
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(body == b"forbidden host" || body == b"forbidden origin");
     }
+}
+
+#[test]
+fn host_allowlist_normalizes_bare_ipv6() {
+    let hosts = LanHosts::with_primary_ip("192.168.1.10");
+    let configured = vec!["2001:db8::1".to_owned(), "pc.local".to_owned()];
+    for host in [
+        "::1",
+        "2001:db8::1",
+        "[::1]:4580",
+        "PC.LOCAL",
+        "192.168.1.10:4580",
+    ] {
+        assert!(hosts.allowed(host, &configured), "{host}");
+    }
+    for host in ["", "evil.example"] {
+        assert!(!hosts.allowed(host, &configured), "{host}");
+    }
+}
+
+#[tokio::test]
+async fn lan_hosts_follow_runtime_updates_without_restart() {
+    let h = harness();
+    let headers = [
+        ("Host", "new-name.local:4580"),
+        ("Origin", "http://new-name.local:4580"),
+    ];
+    let (status, body, _) = request(&h.lan, "GET", "/", &headers, "").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(&body[..], b"forbidden host");
+
+    let (status, body, _) = request(
+        &h.owner,
+        "PUT",
+        "/api/remote",
+        &[JSON],
+        r#"{"hosts":["new-name.local"]}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+
+    let (status, body, _) = request(&h.lan, "GET", "/", &headers, "").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
 }
 
 #[tokio::test]
@@ -555,6 +599,31 @@ async fn secure_cookie_only_with_trusted_forwarded_https() {
 }
 
 #[tokio::test]
+async fn sliding_app_cookie_is_secure_only_for_trusted_forwarded_https() {
+    let h = harness();
+    let device_cookie = pair(&h, "study", "app-slide-code").await;
+    for (peer_ip, expect_secure) in [("127.0.0.1", true), (LAN_PEER_IP, false)] {
+        let extra = [
+            ("Cookie", device_cookie.as_str()),
+            ("x-forwarded-for", "100.64.0.9"),
+            ("x-forwarded-proto", "https"),
+        ];
+        let (status, _, headers) = request_from(
+            peer(peer_ip),
+            &h.lan,
+            "GET",
+            "/api/app",
+            &lan_headers(&extra),
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let set_cookie = headers[axum::http::header::SET_COOKIE].to_str().unwrap();
+        assert_eq!(set_cookie.contains("; Secure"), expect_secure, "{peer_ip}");
+    }
+}
+
+#[tokio::test]
 async fn read_scope_device_cannot_write() {
     let h = harness();
     let device_cookie = pair(&h, "read", "lan-read-code").await;
@@ -604,13 +673,13 @@ fn effective_bind_and_saved_runtime_resolve() {
     let fallback = parse_saved_runtime(br#"{"remote":{"port":80}}"#);
     assert_eq!(fallback.port, 4580);
 
-    let hosts = LanHosts::with_primary_ip(vec![" pc.local:4580 ".to_owned()], "192.168.1.10");
-    assert!(hosts.allowed("PC.LOCAL"));
-    assert!(hosts.allowed("192.168.1.10:4580"));
-    assert!(hosts.allowed("[::1]:4580"));
-    assert!(hosts.allowed(&format!("{}:4580", api::listener::STUB_TAILNET_NAME)));
-    assert!(!hosts.allowed("evil.example"));
-    assert!(!hosts.allowed(""));
+    let hosts = LanHosts::with_primary_ip("192.168.1.10");
+    let configured = vec![" pc.local:4580 ".to_owned()];
+    assert!(hosts.allowed("PC.LOCAL", &configured));
+    assert!(hosts.allowed("192.168.1.10:4580", &configured));
+    assert!(hosts.allowed("[::1]:4580", &configured));
+    assert!(!hosts.allowed("evil.example", &configured));
+    assert!(!hosts.allowed("", &configured));
 }
 
 #[tokio::test]

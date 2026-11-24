@@ -167,9 +167,11 @@ From the current Tokio docs:
   cookies); real Tailscale CLI detection and funnel URLs stay unported. Pairing
   and invite codes use time+sequence hashes, not randomness; tests inject
   deterministic codes.
-  The LAN Host allowlist covers loopback, `remote.hosts`, one primary local IP and
-  a stub tailnet name, not every interface or OS hostname. Tailscale setup/funnel
-  return stubs, and `PUT /api/remote` cannot open/close the listener at runtime.
+  The LAN Host allowlist covers loopback, the live `remote.hosts` values re-read
+  on every request, and one startup primary local IP, not every interface, OS
+  hostname or Tailscale name; the stub tailnet name was removed. Tailscale
+  setup/funnel return stubs, and `PUT /api/remote` cannot open/close the listener
+  at runtime.
 - `GET /api/app` is unchanged for the PC owner; an authenticated device gets
   Go's `appInfo` view (public `device`, `guest_ai_left` derived from
   `settings.guest_daily_ai` minus today's jobs for that learner, name-only

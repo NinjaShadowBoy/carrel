@@ -18,12 +18,9 @@ use axum::{
 };
 use serde_json::json;
 use std::{
-    net::{SocketAddr, UdpSocket},
+    net::{Ipv6Addr, SocketAddr, UdpSocket},
     sync::Arc,
 };
-
-/// Stand-in for the Tailscale MagicDNS name while CLI detection is unported.
-pub const STUB_TAILNET_NAME: &str = "pc.tail1234.ts.net";
 
 /// Which listener served a request. Inserted into request extensions so the
 /// shared `api_headers` middleware can relax loopback checks only on LAN.
@@ -99,26 +96,24 @@ fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
 /// Hosts accepted by the LAN listener's Host header.
 #[derive(Clone, Debug)]
 pub struct LanHosts {
-    configured: Vec<String>,
     primary_ip: String,
 }
 
 impl LanHosts {
     /// Production constructor. The UDP connect only asks the OS for the route;
     /// no packet is sent. Failures leave the local-IP slot empty.
-    pub fn new(configured: Vec<String>) -> Self {
-        Self::with_primary_ip(configured, primary_local_ip())
+    pub fn new() -> Self {
+        Self::with_primary_ip(primary_local_ip())
     }
 
     /// Pure constructor used by offline tests.
-    pub fn with_primary_ip(configured: Vec<String>, primary_ip: impl Into<String>) -> Self {
+    pub fn with_primary_ip(primary_ip: impl Into<String>) -> Self {
         Self {
-            configured,
             primary_ip: primary_ip.into(),
         }
     }
 
-    pub fn allowed(&self, raw: &str) -> bool {
+    pub fn allowed(&self, raw: &str, configured: &[String]) -> bool {
         let name = host_name(raw);
         if name.is_empty() {
             return false;
@@ -127,8 +122,7 @@ impl LanHosts {
             || name == "127.0.0.1"
             || name == "::1"
             || (!self.primary_ip.is_empty() && name == self.primary_ip.to_ascii_lowercase())
-            || name == STUB_TAILNET_NAME
-            || self.configured.iter().any(|host| host_name(host) == name)
+            || configured.iter().any(|host| host_name(host) == name)
     }
 }
 
@@ -147,6 +141,9 @@ fn primary_local_ip() -> String {
 
 fn host_name(raw: &str) -> String {
     let raw = raw.trim();
+    if raw.parse::<Ipv6Addr>().is_ok() {
+        return raw.to_ascii_lowercase();
+    }
     let host = if let Some(rest) = raw.strip_prefix('[') {
         rest.split(']').next().unwrap_or("")
     } else {
@@ -321,7 +318,8 @@ async fn lan_gate(
         .get(header::HOST)
         .and_then(|value| value.to_str().ok())
         .unwrap_or("");
-    if !hosts.allowed(host) {
+    let configured = remote.runtime().hosts;
+    if !hosts.allowed(host, &configured) {
         return lan_response((StatusCode::FORBIDDEN, "forbidden host").into_response());
     }
     if let Some(origin) = request

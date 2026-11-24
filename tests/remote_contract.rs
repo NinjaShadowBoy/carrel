@@ -654,6 +654,74 @@ async fn status_never_returns_a_created_code() {
     assert!(!snapshot.contains(secret));
 }
 
+#[tokio::test]
+async fn session_clear_cookie_uses_trusted_forwarded_secure() {
+    let (_dir, router, shared) = harness();
+    enable(&router).await;
+
+    new_pairing(&router, &shared, "clearcodesecure", "study").await;
+    let forward = [
+        ("x-forwarded-for", "100.64.0.9"),
+        ("x-forwarded-proto", "https"),
+    ];
+    let (status, body, headers) = post_from(
+        &router,
+        trusted_peer(),
+        "/api/remote/pair",
+        r#"{"code":"clearcodesecure","name":"Phone"}"#,
+        &forward,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", text(&body));
+    let paired = cookie(&headers);
+    let extra = [
+        ("Cookie", paired.as_str()),
+        ("x-forwarded-for", "100.64.0.9"),
+        ("x-forwarded-proto", "https"),
+    ];
+    let (status, _, headers) = request_from(
+        trusted_peer(),
+        &router,
+        "DELETE",
+        "/api/remote/session",
+        &extra,
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let cleared = headers.get(header::SET_COOKIE).unwrap().to_str().unwrap();
+    assert!(cleared.contains("Max-Age=0"));
+    assert!(cleared.contains("; Secure"));
+
+    new_pairing(&router, &shared, "clearcodeplain", "study").await;
+    let (status, body, headers) = post(
+        &router,
+        "/api/remote/pair",
+        r#"{"code":"clearcodeplain","name":"Laptop"}"#,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", text(&body));
+    let paired = cookie(&headers);
+    let extra = [
+        ("Cookie", paired.as_str()),
+        ("x-forwarded-for", "100.64.0.9"),
+        ("x-forwarded-proto", "https"),
+    ];
+    let (status, _, headers) = request_from(
+        "192.168.1.20:51001".parse().unwrap(),
+        &router,
+        "DELETE",
+        "/api/remote/session",
+        &extra,
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let cleared = headers.get(header::SET_COOKIE).unwrap().to_str().unwrap();
+    assert!(!cleared.contains("Secure"));
+}
+
 #[test]
 fn domain_hashes_secrets_and_validates_learners() {
     let state = remote::RemoteState::default();
