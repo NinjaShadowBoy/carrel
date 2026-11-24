@@ -426,11 +426,12 @@ is unchanged.
 |---|---|
 | `carrel-rs search <course> <query> [--k N] [--lessons]` | `k` defaults to 5; page hits print `{file} p. {page} ({score:.2})`, lesson hits print `lesson {id} ({lang}) {heading:?} ({score:.2})`, each followed by `  {snippet}` (whitespace collapsed, first 300 runes, `...` when cut); no hits prints `no match`, exit 0. |
 | `carrel-rs pages <course> <file.pdf> <from>[-<to>]` | `study/digest/<file>.md` sections for the inclusive range, plus one newline, exit 0; a bad range prints `bad page range ...`, exit 2; missing digest or pages prints `no digest pages for ...`, exit 1. |
+| `carrel-rs recompute <course>` | Rebuilds `study/exam/progress.json` from every non-`in_progress` attempt and prints `<n> concepts with history`, exit 0; path/read/write errors print to stdout and exit 1. |
 
-Both accept a course folder or its `study/` folder. A course marked
-`restricted` in `study/course.json` or in the parent library's
-`carrel.json` `restricted_folders` (case-insensitive) is refused before any
-digest, lesson or glossary file is read: `{base} is a restricted course: search
+All three commands accept a course folder or its `study/` folder. For the two
+retrieval commands, a course marked `restricted` in `study/course.json` or in
+the parent library's `carrel.json` `restricted_folders` (case-insensitive) is
+refused before any digest, lesson or glossary file is read: `{base} is a restricted course: search
 and pages do not read it`, exit 1. Clap replaces Go's interleaved flag parser
 and usage/error text for bad arguments; that exact text is a gap.
 

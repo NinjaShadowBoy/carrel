@@ -69,6 +69,9 @@ enum Commands {
     Validate {
         course: PathBuf,
     },
+    Recompute {
+        course: PathBuf,
+    },
     Search {
         course: PathBuf,
         query: String,
@@ -117,6 +120,47 @@ fn validate_command(input: &Path) -> i32 {
         0
     } else {
         1
+    }
+}
+
+/// Go's `recompute`: rebuild progress.json from every non-in-progress attempt.
+fn recompute_course(course: &Path) -> Result<usize, String> {
+    let dir = library::search::course_dir(course)?;
+    let bytes =
+        std::fs::read(dir.join("study").join("course.json")).map_err(|error| error.to_string())?;
+    let meta: model::Course =
+        serde_json::from_str(String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}'))
+            .map_err(|error| error.to_string())?;
+    let store = api::exam_domain::Store::new(
+        dir.join("study").join("exam"),
+        meta.id,
+        meta.primary_language,
+    );
+    let progress = store.recompute().map_err(|error| error.to_string())?;
+    Ok(progress["concepts"]
+        .as_object()
+        .map_or(0, |concepts| concepts.len()))
+}
+
+/// Go's exact success line, kept separate so the CLI test can assert it.
+fn recompute_output(course: &Path) -> Result<String, String> {
+    Ok(format!(
+        "{} concepts with history",
+        recompute_course(course)?
+    ))
+}
+
+/// `carrel-rs recompute`: count rebuilt concepts or print the error, with Go's exit flag.
+fn recompute_command(course: &Path) -> i32 {
+    match recompute_output(course) {
+        Ok(line) => {
+            println!("{line}");
+            0
+        }
+        Err(message) => {
+            println!("{message}");
+            1
+        }
     }
 }
 
@@ -333,6 +377,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = std::io::stdout().flush();
             std::process::exit(flag);
         }
+        Commands::Recompute { course } => {
+            use std::io::Write;
+            let flag = recompute_command(&course);
+            let _ = std::io::stdout().flush();
+            std::process::exit(flag);
+        }
         Commands::Search {
             course,
             query,
@@ -530,5 +580,65 @@ mod tests {
             }
             _ => panic!("expected serve"),
         }
+    }
+
+    #[test]
+    fn recompute_subcommand_parses() {
+        let cli = Cli::try_parse_from(["carrel-rs", "recompute", "C"]).unwrap();
+        match cli.command {
+            Commands::Recompute { course } => assert_eq!(course, PathBuf::from("C")),
+            _ => panic!("expected recompute"),
+        }
+    }
+
+    #[test]
+    fn recompute_rebuilds_progress_with_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let course = dir.path().join("C");
+        let study = course.join("study");
+        let exam = study.join("exam");
+        std::fs::create_dir_all(exam.join("attempts")).unwrap();
+        std::fs::write(
+            study.join("course.json"),
+            r#"{"id":"C","primary_language":"en"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            exam.join("attempts").join("a1.json"),
+            r#"{
+                "id":"a1","course":"C","mode":"","kind":"","status":"submitted",
+                "created":"2026-01-02T03:04:05Z","finished":"2026-01-02T03:14:05Z",
+                "limit_min":0,"bank_version":{},
+                "items":[{"n":1,"concept":"c1","concept_title":"C1","topic":"m1",
+                    "variant":"c1.a","points":1.0,"sources":[],
+                    "q":{"format":"mcq"},"answer":{},"auto":{"pts":1.0,"max":1.0}}]
+            }"#,
+        )
+        .unwrap();
+
+        assert_eq!(recompute_command(&course), 0);
+        assert_eq!(
+            recompute_output(&course).unwrap(),
+            "1 concepts with history"
+        );
+
+        let bytes = std::fs::read(exam.join("progress.json")).unwrap();
+        let progress: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(progress["course"], "C");
+        assert_eq!(progress["concepts"]["c1"]["history"][0]["attempt"], "a1");
+        assert_eq!(recompute_course(&study).unwrap(), 1);
+    }
+
+    #[test]
+    fn recompute_rejects_non_course_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("nope");
+        let expected = format!(
+            "{} is not a course folder (no study/course.json)",
+            std::path::absolute(&input).unwrap().display()
+        );
+
+        assert_eq!(recompute_course(&input).unwrap_err(), expected);
+        assert_eq!(recompute_command(&input), 1);
     }
 }

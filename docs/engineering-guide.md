@@ -229,16 +229,17 @@ From the current Tokio docs:
   `api::app_with_shared_parts`; `app_with_events` and `app_with_job_parts` remain
   queue-only/injected test constructors.
 - Content gaps: `/files` now rescans and refreshes `materials.json` for
-  course/exercise files only — no PDF extraction, classification or digest
-  generation — and `/skipped` validates against the merged syllabus (base plus
-  on-disk lesson folders), not Go's full derived-module reader. Diagram drill
-  uses Go's exact seeded PCG-DXSM shuffle and insertion-ordered entries. Closed formats
+  course/exercise files only: no PDF extraction, classification or digest
+  generation. Diagram drill uses Go's exact seeded PCG-DXSM shuffle and
+  insertion-ordered entries. Closed formats
   (including `code_trace` and `parsons`) grade offline with Go's rules; rubric
   points stay provider-only and `/grade` returns 400 with a retry job when they
   are pending. Icon generation and text polish enqueue jobs rather than
   returning synchronous AI results. `POST /courses/:id/digests` reuses an
   active (`queued`/`running`) per-file `materials.digest` job instead of
-  enqueueing a duplicate; failed jobs are retried as Go does.
+  enqueueing a duplicate; failed jobs are retried as Go does. Course reads now
+  add Go's derived trailing `other` module for on-disk lesson folders, and
+  `/skipped` validates against that merged set and publishes `changed(syllabus)`.
 - Validation (`src/library/validate.rs`) mirrors Go's course, syllabus,
   glossary, reference-sheet and lesson rules (RFC 3339 timestamps, `source:`
   link jail and existence, diagram source lookup and unrendered `.svg`
@@ -287,7 +288,9 @@ From the current Tokio docs:
    the self-contained `src/search.rs`) print Go's hit/range line shapes and
    refuse restricted courses before reading study files. `search` adds lesson
    sections and glossary expansion; the NEED retry still uses the page-only
-   wrapper. Clap's argument diagnostics replace Go's interleaved flag parser.
+   wrapper. `carrel-rs recompute` accepts the same course/study path shapes and
+   rebuilds `study/exam/progress.json` through the shared exam store. Clap's
+   argument diagnostics replace Go's interleaved flag parser.
 - Static files: `ServeDir` + `ServeFile` SPA fallback (`api/static_files.rs`),
   GET/HEAD only, `/assets/` immutable, others `no-cache`. Do not embed the SPA
   until the API contract is stable.

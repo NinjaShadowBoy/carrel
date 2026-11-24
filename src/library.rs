@@ -12,7 +12,7 @@ pub mod tutor;
 pub mod search;
 
 use crate::fsutil::{self, FsError};
-use crate::model::{Course, LessonDetail, Syllabus};
+use crate::model::{Course, LessonDetail, Module, Syllabus, SyllabusLesson};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::fs;
@@ -152,7 +152,7 @@ impl Library {
             Some(v) => serde_json::from_value(v)?,
             None => Syllabus::default(),
         };
-        let skipped: HashSet<String> = match read_json(&study.join("skipped.json"))? {
+        let skipped: HashSet<String> = match read_json(&study.join("skipped.json")).ok().flatten() {
             Some(v) => v
                 .get("lessons")
                 .and_then(Value::as_array)
@@ -165,8 +165,10 @@ impl Library {
                 .unwrap_or_default(),
             None => HashSet::new(),
         };
+        let mut known = HashSet::new();
         for module in &mut syllabus.modules {
             for lesson in &mut module.lessons {
+                known.insert(lesson.id.clone());
                 let (status, langs) = self.lesson_status(&study, &lesson.id);
                 lesson.status = status;
                 lesson.langs = langs;
@@ -174,6 +176,61 @@ impl Library {
                     lesson.skipped = Some(true);
                 }
             }
+        }
+        // Go's MergedSyllabus appends on-disk lesson folders absent from
+        // syllabus.json as a trailing "other" module.
+        let lessons_dir = study.join("lessons");
+        let mut ids: Vec<String> = fs::read_dir(&lessons_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| fsutil::valid_name(name) && !name.starts_with('.'))
+            .collect();
+        ids.sort();
+        let mut other = Vec::new();
+        for lid in ids {
+            if known.contains(&lid) {
+                continue;
+            }
+            let meta = read_json(&lessons_dir.join(&lid).join("lesson.json"))
+                .ok()
+                .flatten();
+            let title = meta
+                .as_ref()
+                .and_then(|m| m.get("title"))
+                .filter(|t| !validate::text_empty(Some(t)) && (t.is_string() || t.is_object()))
+                .cloned()
+                .unwrap_or_else(|| json!(lid));
+            let concepts = meta
+                .as_ref()
+                .and_then(|m| m.get("concepts"))
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let (status, langs) = self.lesson_status(&study, &lid);
+            other.push(SyllabusLesson {
+                id: lid,
+                title,
+                concepts,
+                status,
+                langs,
+                ..Default::default()
+            });
+        }
+        if !other.is_empty() {
+            syllabus.modules.push(Module {
+                id: "other".into(),
+                title: json!({"en": "Other", "fr": "Autres"}),
+                lessons: other,
+            });
         }
         Ok(syllabus)
     }

@@ -1460,14 +1460,45 @@ async fn skipped_accepts_lesson_from_merged_syllabus() {
     write(
         &root,
         "C/study/lessons/0009-extra/lesson.json",
-        r#"{"id":"0009-extra","title":{"en":"Extra"},"concepts":[]}"#,
+        r#"{"id":"0009-extra","title":{"en":"Extra","fr":"Supplément"},"concepts":["c9"]}"#,
     );
     write(
         &root,
         "C/study/lessons/0009-extra/lesson.en.md",
         "# Extra\n",
     );
-    let router = router(app_state(dir.path()));
+    let hub = std::sync::Arc::new(crate::api::event_hub::EventHub::default());
+    let mut events = hub.subscribe();
+    let web_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("_carrel/web/dist");
+    let router = crate::api::app_with_events(app_state(dir.path()), web_dir, hub);
+
+    let (status, body, _) = request(&router, "GET", "/api/courses/C", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let modules = json(&body)["syllabus"]["modules"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(modules.len(), 3);
+    let other = &modules[2];
+    assert_eq!(other["id"], "other");
+    assert_eq!(
+        other["title"],
+        serde_json::json!({"en":"Other","fr":"Autres"})
+    );
+    let derived = other["lessons"].as_array().unwrap();
+    assert_eq!(derived.len(), 1);
+    assert_eq!(derived[0]["id"], "0009-extra");
+    assert_eq!(
+        derived[0]["title"],
+        serde_json::json!({"en":"Extra","fr":"Supplément"})
+    );
+    assert_eq!(derived[0]["concepts"], serde_json::json!(["c9"]));
+    assert_eq!(derived[0]["status"], "ready");
+    assert_eq!(derived[0]["langs"], serde_json::json!(["en"]));
+    assert!(derived[0].get("skipped").is_none());
 
     let (status, body, _) = request(
         &router,
@@ -1486,6 +1517,52 @@ async fn skipped_accepts_lesson_from_merged_syllabus() {
     assert_eq!(json(&body)["skipped"][0], "0009-extra");
     let stored = json(&std::fs::read(root.join("C/study/skipped.json")).unwrap());
     assert_eq!(stored["lessons"][0], "0009-extra");
+    let published: Vec<serde_json::Value> = std::iter::from_fn(|| events.try_recv().ok())
+        .map(|frame| serde_json::from_str(&frame).unwrap())
+        .collect();
+    assert_eq!(
+        published,
+        vec![serde_json::json!({"type":"changed","course":"C","what":"syllabus"})]
+    );
+}
+
+#[tokio::test]
+async fn skipped_corrupt_file_does_not_break_course_detail() {
+    let (dir, root) = build_library();
+    write(&root, "C/study/skipped.json", "{not json");
+    let router = router(app_state(dir.path()));
+
+    let (status, body, _) = request(&router, "GET", "/api/courses/C", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let detail = json(&body);
+    assert!(
+        detail["syllabus"]["modules"][0]["lessons"][0]
+            .get("skipped")
+            .is_none()
+    );
+    assert_eq!(detail["next_lesson"]["id"], "0001-a");
+}
+
+#[tokio::test]
+async fn skipped_corrupt_file_is_replaced_on_write() {
+    let (dir, root) = build_library();
+    write(&root, "C/study/skipped.json", "{not json");
+    let router = router(app_state(dir.path()));
+
+    let (status, body, _) = request(
+        &router,
+        "PUT",
+        "/api/courses/C/skipped",
+        JSON,
+        r#"{"lessons":["0001-a"],"skip":true}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["skipped"], serde_json::json!(["0001-a"]));
+    assert_eq!(
+        json(&std::fs::read(root.join("C/study/skipped.json")).unwrap())["lessons"],
+        serde_json::json!(["0001-a"])
+    );
 }
 
 #[tokio::test]
