@@ -3,17 +3,13 @@
 //! `study/digest/index.json` is app-owned: this module only reads it. Restricted
 //! courses never expose digest lists or PDF paths.
 
-// Most of this domain surface is exercised through the integration contract
-// test's `#[path]` shim, not by the binary target.
-#![allow(dead_code)]
-
 use crate::fsutil::{self, FsError};
+use crate::pdf;
+pub use crate::timeutil::now_iso;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::Digest as _;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::io::Read;
 use std::path::Path;
 
 const MAX_PDFS: usize = 200;
@@ -47,7 +43,7 @@ impl From<std::io::Error> for DigestError {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Entry {
     #[serde(default)]
     pub sha256: String,
@@ -87,16 +83,10 @@ pub struct File {
     pub digest: String,
 }
 
-fn read_json(path: &Path) -> Result<Value, DigestError> {
-    let bytes = std::fs::read(path)?;
-    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
-    Ok(serde_json::from_slice(bytes).unwrap_or(Value::Null))
-}
-
 fn json_in(root: &Path, rel: &str) -> Value {
     fsutil::safe_join(root, rel)
         .ok()
-        .and_then(|p| read_json(&p).ok())
+        .and_then(|p| fsutil::read_json_value(&p))
         .unwrap_or(Value::Null)
 }
 
@@ -121,91 +111,13 @@ pub fn markdown_path(rel: &str) -> String {
     format!("digest/{}.md", rel.replace('\\', "/"))
 }
 
-fn sha256_file(path: &Path) -> Result<(String, i64), DigestError> {
-    let mut file = std::fs::File::open(path)?;
-    let mut hash = sha2::Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
-    let mut size = 0i64;
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        size += n as i64;
-        hash.update(&buf[..n]);
-    }
-    let hex: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    Ok((hex, size))
-}
-
 fn skip_dir(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "study"
-            | "node_modules"
-            | "target"
-            | "build"
-            | "dist"
-            | ".git"
-            | "__pycache__"
-            | ".venv"
-            | "venv"
-            | "_build"
-            | "deps"
-    )
-}
-
-fn wildcard_match(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.chars().collect();
-    let t: Vec<char> = text.chars().collect();
-    let mut prev = vec![false; t.len() + 1];
-    prev[0] = true;
-    for pc in &p {
-        let mut next = vec![false; t.len() + 1];
-        if *pc == '*' {
-            next[0] = prev[0];
-            for i in 1..=t.len() {
-                next[i] = prev[i] || next[i - 1];
-            }
-        } else {
-            for i in 1..=t.len() {
-                next[i] = prev[i - 1] && (*pc == '?' || *pc == t[i - 1]);
-            }
-        }
-        prev = next;
-    }
-    prev[t.len()]
+    crate::materials::skip_dir(name)
+        || matches!(name.to_ascii_lowercase().as_str(), "build" | "dist")
 }
 
 fn matches_glob(rel: &str, globs: &[String]) -> Result<bool, DigestError> {
-    if globs.is_empty() {
-        return Ok(true);
-    }
-    for glob in globs {
-        fsutil::check_rel(glob)?;
-        let g = glob.trim().replace('\\', "/");
-        if g.is_empty() {
-            continue;
-        }
-        if let Some(prefix) = g.strip_suffix("**")
-            && rel.starts_with(prefix)
-        {
-            return Ok(true);
-        }
-        if wildcard_match(&g, rel) {
-            return Ok(true);
-        }
-        if !g.contains('/')
-            && rel
-                .rsplit('/')
-                .next()
-                .is_some_and(|base| wildcard_match(&g, base))
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(crate::materials::matches_globs(rel, globs)?)
 }
 
 fn walk(
@@ -288,7 +200,7 @@ pub fn status_for(course_dir: &Path, paths: &[String]) -> Result<Vec<File>, Dige
             let markdown_ok = fsutil::safe_join(&study, &digest).is_ok_and(|p| p.is_file());
             if entry.size == row.size
                 && markdown_ok
-                && let Ok((hash, _)) = sha256_file(&path)
+                && let Ok((hash, _)) = fsutil::sha256_file(&path)
                 && hash == entry.sha256
             {
                 row.state = "ready".to_owned();
@@ -303,29 +215,12 @@ pub fn status(course_dir: &Path, globs: &[String]) -> Result<Vec<File>, DigestEr
     status_for(course_dir, &pdfs(course_dir, globs)?)
 }
 
-fn restricted_folders(library_root: &Path) -> Vec<String> {
-    json_in(library_root, "carrel.json")
-        .get("restricted_folders")
-        .and_then(Value::as_array)
-        .map(|names| {
-            names
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_ascii_lowercase)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 pub fn course_is_restricted(library_root: &Path, course_id: &str) -> Result<bool, DigestError> {
     if !fsutil::valid_name(course_id) {
         return Err(DigestError::Invalid("invalid course id".to_owned()));
     }
     let root = fsutil::safe_join(library_root, ".")?;
-    if restricted_folders(&root)
-        .iter()
-        .any(|name| name == &course_id.to_ascii_lowercase())
-    {
+    if fsutil::restricted_folders(&root).contains(&course_id.to_ascii_lowercase()) {
         return Ok(true);
     }
     let course = fsutil::safe_join(&root, course_id)?;
@@ -467,20 +362,214 @@ pub fn parse_page_range(input: &str) -> Result<(i32, i32), DigestError> {
         Some(parts) => parts,
         None => (s, ""),
     };
-    let from = a.trim().parse::<i32>().map_err(|_| bad())?;
+    let from = a.parse::<i32>().map_err(|_| bad())?;
     if from < 1 {
         return Err(bad());
     }
     if b.is_empty() && !s.contains('-') {
         return Ok((from, from));
     }
-    let to = b.trim().parse::<i32>().map_err(|_| bad())?;
+    let to = b.parse::<i32>().map_err(|_| bad())?;
     if to < from {
         return Err(bad());
     }
     Ok((from, to))
 }
 
+/// Default marker inserted on pages whose PDF text layer is empty.
+pub const NO_TEXT_MARK: &str = "(no text layer)";
+
+/// Vision additions merged into one digested PDF page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Addition {
+    pub figures: Vec<String>,
+    pub text: String,
+}
+
+fn strip_figure_lines(body: &str) -> String {
+    let mut kept = Vec::new();
+    for line in body.split('\n') {
+        if line.starts_with("> Figure: ") {
+            continue;
+        }
+        kept.push(line);
+    }
+    kept.join("\n")
+}
+
+fn strip_markdown_timestamp(body: &str) -> String {
+    let trimmed = body.trim_end();
+    if let Some(idx) = trimmed.rfind("<!-- carrel:")
+        && trimmed[idx..].ends_with("-->")
+    {
+        return trimmed[..idx].trim_end().to_owned();
+    }
+    body.to_owned()
+}
+
+fn add_to_section(sec: &str, addition: &Addition) -> String {
+    let (head, raw_body) = match sec.split_once('\n') {
+        Some((h, b)) => (h, b),
+        None => (sec, ""),
+    };
+    let without_ts = strip_markdown_timestamp(raw_body);
+    let mut body = strip_figure_lines(&without_ts).trim().to_owned();
+    let new_text = addition.text.trim();
+    if !new_text.is_empty() && (body == NO_TEXT_MARK || body.is_empty()) {
+        body = new_text.to_owned();
+    }
+    let mut out = format!("{head}\n\n{body}\n");
+    for fig in &addition.figures {
+        let single_line = fig.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !single_line.is_empty() {
+            out.push_str(&format!("\n> Figure: {single_line}\n"));
+        }
+    }
+    out.push('\n');
+    out
+}
+
+/// Insert vision additions (`text` replacing `(no text layer)` and `> Figure:`
+/// lines) into an existing digest markdown file without duplicating prior figures.
+pub fn add_to_pages(
+    course_dir: &Path,
+    rel: &str,
+    adds: &BTreeMap<i32, Addition>,
+) -> Result<(), DigestError> {
+    fsutil::check_rel(rel)?;
+    let study = fsutil::safe_join(course_dir, "study")?;
+    let file = fsutil::safe_join(&study, &markdown_path(rel))?;
+    let md = std::fs::read_to_string(&file)?;
+    let locs = page_numbers(&md);
+    let first = locs.first().map_or(md.len(), |(pos, _)| *pos);
+    let mut out = String::with_capacity(md.len() + 256);
+    out.push_str(&md[..first]);
+    for (i, (start, n)) in locs.iter().enumerate() {
+        let end = locs.get(i + 1).map_or(md.len(), |(next, _)| *next);
+        let sec = &md[*start..end];
+        if let Some(addition) = adds.get(n) {
+            out.push_str(&add_to_section(sec, addition));
+        } else {
+            out.push_str(sec);
+        }
+    }
+    let stamped = format!(
+        "{}\n\n<!-- carrel:created={} -->\n",
+        out.trim_end(),
+        now_iso()
+    );
+    fsutil::write_atomic(&file, stamped.as_bytes())?;
+    Ok(())
+}
+
+/// Write extracted page text to the app-owned digest markdown.
+pub fn write_local(course_dir: &Path, rel: &str, pages: &[pdf::Page]) -> Result<(), DigestError> {
+    fsutil::check_rel(rel)?;
+    let study = fsutil::safe_join(course_dir, "study")?;
+    let out = fsutil::safe_join(&study, &markdown_path(rel))?;
+    let mut sorted = pages.to_vec();
+    sorted.sort_by_key(|page| page.n);
+    let last = sorted.iter().map(|page| page.n).max().unwrap_or(0);
+    let mut markdown = format!("# {rel}\n\n");
+    for n in 1..=last.max(0) {
+        let text = sorted
+            .iter()
+            .find(|page| page.n == n)
+            .map(|page| page.text.replace("\r\n", "\n").replace('\r', "\n"))
+            .unwrap_or_default();
+        let text = if text.trim().is_empty() {
+            "(no text layer)".to_owned()
+        } else {
+            text.trim_end_matches(['\n', '\r']).to_owned()
+        };
+        markdown.push_str(&format!("## p. {n}\n\n{text}\n\n"));
+    }
+    markdown.push_str(&format!("<!-- carrel:created={} -->\n", now_iso()));
+    fsutil::write_atomic(&out, markdown.as_bytes())?;
+    Ok(())
+}
+
+/// Record a written digest in the app-owned index, with pending figure pages.
+pub fn record_pending(
+    course_dir: &Path,
+    rel: &str,
+    model: &str,
+    pending_pages: &[i32],
+) -> Result<Entry, DigestError> {
+    fsutil::check_rel(rel)?;
+    let pdf_path = fsutil::safe_join(course_dir, rel)?;
+    if !pdf_path.is_file() {
+        return Err(DigestError::Invalid(format!("PDF not found: {rel}")));
+    }
+    let study = fsutil::safe_join(course_dir, "study")?;
+    let digest_file = fsutil::safe_join(&study, &markdown_path(rel))?;
+    let markdown = std::fs::read_to_string(digest_file)?;
+    let count = page_numbers(&markdown).len() as i32;
+    if count < 1 {
+        return Err(DigestError::Invalid(
+            "the digest has no page headings".to_owned(),
+        ));
+    }
+    let missing_pages = missing(&markdown, count);
+    if !missing_pages.is_empty() {
+        return Err(DigestError::Invalid(format!(
+            "the digest lacks pages {} of {count}",
+            missing_pages
+                .iter()
+                .map(i32::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
+    }
+    let (sha256, size) = fsutil::sha256_file(&pdf_path)?;
+    let entry = Entry {
+        sha256,
+        size,
+        pages: count,
+        digested: now_iso(),
+        model: Some(model.to_owned()),
+        figures_pending: pending_pages.to_vec(),
+    };
+    let index_path = fsutil::safe_join(&study, "digest/index.json")?;
+    let mut index = load(&study);
+    index.files.insert(rel.to_owned(), entry.clone());
+    fsutil::write_json_atomic(&index_path, &index)?;
+    Ok(entry)
+}
+
+/// End-to-end local preparation: extract, write markdown, then index it.
+pub fn prepare_local(
+    course_dir: &Path,
+    rel: &str,
+    engine: &dyn pdf::PdfEngine,
+) -> Result<Entry, DigestError> {
+    let pages = engine
+        .pages(rel)
+        .map_err(|error| DigestError::Invalid(error.to_string()))?;
+    write_local(course_dir, rel, &pages)?;
+    let pending: Vec<i32> = pages
+        .iter()
+        .filter(|page| page.text.trim().is_empty())
+        .map(|page| page.n)
+        .collect();
+    record_pending(course_dir, rel, "pdf", &pending)
+}
+
+/// Restricted courses never open a PDF, even through the injected engine.
+pub fn prepare_local_in_library(
+    library_root: &Path,
+    course_id: &str,
+    rel: &str,
+    engine: &dyn pdf::PdfEngine,
+) -> Result<Entry, DigestError> {
+    if course_is_restricted(library_root, course_id)? {
+        return Err(DigestError::Invalid(
+            "restricted course: digest and PDF reads are disabled".to_owned(),
+        ));
+    }
+    let course_dir = fsutil::safe_join(library_root, course_id)?;
+    prepare_local(&course_dir, rel, engine)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -491,5 +580,53 @@ mod tests {
         assert_eq!(markdown_path("a/b.pdf"), "digest/a/b.pdf.md");
         assert_eq!(parse_page_range("2-4").unwrap(), (2, 4));
         assert!(parse_page_range("0").is_err());
+    }
+
+    #[test]
+    fn add_to_pages_replaces_no_text_and_dedupes_figures() {
+        let tmp = tempfile::tempdir().unwrap();
+        let course = tmp.path().join("C");
+        std::fs::create_dir_all(course.join("study")).unwrap();
+        let pages = vec![
+            pdf::Page {
+                n: 1,
+                text: "Slide one text".to_owned(),
+                ..pdf::Page::default()
+            },
+            pdf::Page {
+                n: 2,
+                text: String::new(),
+                ..pdf::Page::default()
+            },
+        ];
+        write_local(&course, "slides.pdf", &pages).unwrap();
+
+        let mut adds = BTreeMap::new();
+        adds.insert(
+            1,
+            Addition {
+                figures: vec!["State diagram\nwith two nodes".to_owned()],
+                text: String::new(),
+            },
+        );
+        adds.insert(
+            2,
+            Addition {
+                figures: vec!["Scanned block".to_owned()],
+                text: "OCR restored heading".to_owned(),
+            },
+        );
+        add_to_pages(&course, "slides.pdf", &adds).unwrap();
+        // Run a second time to verify figure lines are replaced, not duplicated.
+        add_to_pages(&course, "slides.pdf", &adds).unwrap();
+
+        let md = std::fs::read_to_string(course.join("study/digest/slides.pdf.md")).unwrap();
+        assert!(
+            md.contains("> Figure: State diagram with two nodes"),
+            "{md}"
+        );
+        assert_eq!(md.matches("> Figure: State diagram").count(), 1);
+        assert!(!md.contains(NO_TEXT_MARK));
+        assert!(md.contains("OCR restored heading"), "{md}");
     }
 }

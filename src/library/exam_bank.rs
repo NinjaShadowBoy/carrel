@@ -1,8 +1,9 @@
 //! Pure exam-bank validation, ported from Go `internal/exam/validate.go`.
 //! Findings are returned without the `exam/bank.json: ` prefix added by the caller.
 
-use super::{CourseInfo, envelope, valid_timestamp};
+use super::validate::{CourseInfo, valid_timestamp};
 use crate::fsutil;
+use crate::visual::envelope;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -131,7 +132,7 @@ fn has_lang_text(text: &envelope::Text, lang: &str, primary: &str) -> bool {
     let Ok(value) = serde_json::to_value(text) else {
         return false;
     };
-    super::has_lang(Some(&value), lang, primary)
+    super::validate::has_lang(Some(&value), lang, primary)
 }
 
 fn index_in_range(key: &Value, len: usize) -> bool {
@@ -360,13 +361,13 @@ fn validate_diagram_ref(
 
 /// Validate bank.json bytes with the course context. `modules` is empty when
 /// the course has no syllabus modules, which skips the topic parity check.
-pub(crate) fn validate(
+pub(super) fn validate(
     data: &[u8],
     info: &CourseInfo,
     modules: &[String],
     course_dir: &Path,
 ) -> (Vec<String>, Vec<String>) {
-    let data = data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(data);
+    let data = crate::fsutil::strip_bom(data);
     let bank: Bank = match serde_json::from_slice(data) {
         Ok(bank) => bank,
         Err(error) => return (vec![format!("bank.json: {error}")], Vec::new()),

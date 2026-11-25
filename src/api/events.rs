@@ -1,9 +1,10 @@
 //! `GET /api/events` — live SSE stream over the injected EventHub.
 
 use crate::api::event_hub::EventHub;
+use crate::api::http_util::{DEVICE_COOKIE, cookie_value};
 use crate::api::jobs::JobStore;
 use crate::api::listener::RequestTrust;
-use crate::api::remote_domain::RemoteState;
+use crate::remote::RemoteState;
 use axum::{
     body::{Body, Bytes},
     extract::Extension,
@@ -16,18 +17,6 @@ use tokio_stream::{
     StreamExt,
     wrappers::{BroadcastStream, errors::BroadcastStreamRecvError},
 };
-
-const DEVICE_COOKIE: &str = "carrel_device";
-
-fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers
-        .get(header::COOKIE)?
-        .to_str()
-        .ok()?
-        .split(';')
-        .filter_map(|part| part.trim().split_once('='))
-        .find_map(|(key, value)| (key == name).then_some(value.trim()))
-}
 
 /// Go's `guestSees`: course changes, plus only that guest's own tasks.
 fn guest_sees(event: &Value, learner: &str, store: &JobStore) -> bool {
@@ -62,7 +51,7 @@ pub async fn stream(
         .as_ref()
         .map_or("", |Extension(trust)| trust.client_ip.as_str());
     let caller = cookie_value(&headers, DEVICE_COOKIE)
-        .and_then(|cookie| remote.authenticate(cookie, client_ip));
+        .and_then(|cookie| remote.authenticate(&cookie, client_ip));
     let learner = caller
         .as_ref()
         .filter(|device| device.is_guest())

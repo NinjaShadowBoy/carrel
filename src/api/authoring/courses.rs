@@ -1,10 +1,11 @@
 //! Course authoring: candidate folders, creation and metadata updates.
 
-use super::store;
 use crate::{
     api::{ApiError, course_cards, event_hub::EventHub, jobs, jobs::JobStore},
     app::AppState,
     fsutil::{self, FsError},
+    library::validate::valid_color,
+    materials,
     model::{Course, CourseDetail, Syllabus},
 };
 use axum::{
@@ -15,19 +16,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, fs, path::Path as StdPath, sync::Arc};
 
-const SKIP_DIRS: &[&str] = &[
-    "study",
-    ".git",
-    "node_modules",
-    "target",
-    "_build",
-    "deps",
-    ".venv",
-    ".pvenv",
-    "__pycache__",
-    ".idea",
-    ".vscode",
-];
 const PALETTE: &[&str] = &[
     "#2e6bd6", "#1f7a8c", "#2f7d4f", "#6b7a1f", "#b7791f", "#c0562b", "#b3365b", "#8a3f9e",
     "#5b4fc4", "#7a5a3a", "#3f5f7f", "#5c6670",
@@ -68,7 +56,7 @@ pub struct NewCourse {
 
 fn restricted_names(root: &StdPath) -> Result<HashSet<String>, ApiError> {
     let path = fsutil::safe_join(root, "carrel.json")?;
-    let doc: Value = store::read_json(&path)?.unwrap_or(Value::Null);
+    let doc: Value = fsutil::read_json(&path)?.unwrap_or(Value::Null);
     Ok(doc
         .get("restricted_folders")
         .and_then(Value::as_array)
@@ -115,10 +103,6 @@ fn valid_icon(name: &str) -> bool {
         return simple.len() <= 60 && slug(simple);
     }
     name.len() <= 60 && slug(name)
-}
-
-fn valid_color(color: &str) -> bool {
-    color.len() == 7 && color.starts_with('#') && color[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn free_color(state: &AppState) -> Result<String, ApiError> {
@@ -183,12 +167,12 @@ pub async fn candidates(State(state): State<AppState>) -> Result<Json<Vec<Candid
             || folder.starts_with('.')
             || folder.starts_with('_')
             || !fsutil::valid_name(&folder)
-            || SKIP_DIRS.contains(&folder.as_str())
+            || materials::skip_dir(&folder)
         {
             continue;
         }
         let dir = fsutil::safe_join(root, &folder)?;
-        if store::safe_rel(&dir, "study/course.json")?.is_file() {
+        if fsutil::safe_join(&dir, "study/course.json")?.is_file() {
             continue;
         }
         let is_restricted = restricted.contains(&folder.to_ascii_lowercase());
@@ -221,10 +205,10 @@ pub async fn post(
     }
     let root_display = state.library_root_display();
     let root = StdPath::new(&root_display);
-    let course_path = store::safe_rel(root, &format!("{folder}/study/course.json"))?;
+    let course_path = fsutil::safe_join(root, &format!("{folder}/study/course.json"))?;
     let now = jobs::now_iso();
 
-    store::with_lock(&course_path, || {
+    fsutil::with_path_lock(&course_path, || -> Result<(), ApiError> {
         if course_path.is_file() {
             return Err(ApiError::BadRequest(format!(
                 "{folder} is already a course"
@@ -284,7 +268,7 @@ pub async fn post(
         if let Value::Object(map) = &mut doc {
             map.remove("id");
         }
-        let study = store::safe_rel(root, &format!("{folder}/study"))?;
+        let study = fsutil::safe_join(root, &format!("{folder}/study"))?;
         fs::create_dir_all(&study).map_err(FsError::from)?;
         // Seed documents are written only when absent; course.json goes last.
         let markdown = [
@@ -296,25 +280,25 @@ pub async fn post(
             ("resources.md", stamp_markdown("", &now)),
         ];
         for (name, text) in markdown {
-            let path = store::safe_rel(root, &format!("{folder}/study/{name}"))?;
+            let path = fsutil::safe_join(root, &format!("{folder}/study/{name}"))?;
             if !path.exists() {
-                store::write_bytes(&path, text.as_bytes())?;
+                fsutil::write_atomic(&path, text.as_bytes())?;
             }
         }
-        let syllabus_path = store::safe_rel(root, &format!("{folder}/study/syllabus.json"))?;
+        let syllabus_path = fsutil::safe_join(root, &format!("{folder}/study/syllabus.json"))?;
         if !syllabus_path.exists() {
             let syllabus = Syllabus {
                 created: Some(now.clone()),
                 updated: Some(now.clone()),
                 modules: Vec::new(),
             };
-            store::write_json(&syllabus_path, &syllabus)?;
+            fsutil::write_json_atomic(&syllabus_path, &syllabus)?;
         }
-        let glossary_path = store::safe_rel(root, &format!("{folder}/study/glossary.json"))?;
+        let glossary_path = fsutil::safe_join(root, &format!("{folder}/study/glossary.json"))?;
         if !glossary_path.exists() {
-            store::write_json(&glossary_path, &empty_study_json("terms", &now))?;
+            fsutil::write_json_atomic(&glossary_path, &empty_study_json("terms", &now))?;
         }
-        store::write_json(&course_path, &doc)?;
+        fsutil::write_json_atomic(&course_path, &doc)?;
         Ok(())
     })?;
 
@@ -363,15 +347,15 @@ pub async fn put(
         let root_display = state.library_root_display();
         let root = StdPath::new(&root_display);
         let dir = fsutil::safe_join(root, &id)?;
-        let path = store::safe_rel(&dir, "study/mission.md")?;
+        let path = fsutil::safe_join(&dir, "study/mission.md")?;
         let stamped = stamp_markdown(mission, &jobs::now_iso());
-        store::with_lock(&path, || store::write_bytes(&path, stamped.as_bytes()))?;
+        fsutil::with_path_lock(&path, || fsutil::write_atomic(&path, stamped.as_bytes()))?;
     }
 
     let root_display = state.library_root_display();
     let root = StdPath::new(&root_display);
     let dir = fsutil::safe_join(root, &id)?;
-    let path = store::safe_rel(&dir, "study/course.json")?;
+    let path = fsutil::safe_join(&dir, "study/course.json")?;
     let now = jobs::now_iso();
     let allowed = [
         "title",
@@ -386,8 +370,8 @@ pub async fn put(
         "level",
         "exam_date",
     ];
-    store::with_lock(&path, || {
-        let mut doc: Map<String, Value> = store::read_json(&path)?.unwrap_or_default();
+    fsutil::with_path_lock(&path, || -> Result<(), ApiError> {
+        let mut doc: Map<String, Value> = fsutil::read_json(&path)?.unwrap_or_default();
         for (key, value) in fields {
             if allowed.contains(&key.as_str()) {
                 doc.insert(key.clone(), value.clone());
@@ -397,7 +381,7 @@ pub async fn put(
         // Go validates the merged document before writing it.
         let _: Course = serde_json::from_value(Value::Object(doc.clone()))
             .map_err(|e| ApiError::BadRequest(format!("invalid course fields: {e}")))?;
-        store::write_json(&path, &doc)
+        Ok(fsutil::write_json_atomic(&path, &doc)?)
     })?;
     let detail = detail(&state, &store, &id);
     events.publish(json!({ "type": "changed", "course": id, "what": "course" }));

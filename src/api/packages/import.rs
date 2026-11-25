@@ -10,6 +10,13 @@ use std::path::{Path, PathBuf};
 
 use super::Input;
 
+/// Package conflicts are mapped to HTTP 409 by the transport layer.
+pub(crate) const CONFLICT_PREFIX: &str = "conflict: ";
+
+fn conflict(message: String) -> PackageError {
+    PackageError::BadRequest(format!("{CONFLICT_PREFIX}{message}"))
+}
+
 pub(crate) fn import(state: &AppState, input: &Input, bytes: &[u8]) -> PResult<ImportResult> {
     let package = inspect::open_package(bytes)?;
     let target = input.target.as_deref().unwrap_or("");
@@ -26,7 +33,7 @@ pub(crate) fn import(state: &AppState, input: &Input, bytes: &[u8]) -> PResult<I
             .map(util::sanitize_name)
             .unwrap_or_else(|| util::sanitize_name(&package.manifest.course.title));
         let name = util::unique_folder(root(state), &name)?;
-        return import_course(state, &name, &package);
+        return import_course(state, &name, &package, true);
     }
     if !util::valid_course_id(target) {
         return Err(PackageError::BadRequest(format!(
@@ -34,21 +41,40 @@ pub(crate) fn import(state: &AppState, input: &Input, bytes: &[u8]) -> PResult<I
         )));
     }
     let course_dir = util::jailed(root(state), target)?;
-    if !util::is_course_dir(&course_dir) {
-        return Err(PackageError::BadRequest(format!(
-            "{target} is not a course"
-        )));
-    }
-    let restricted = util::restricted_folders(root(state));
-    if restricted.contains(&target.to_ascii_lowercase()) {
-        return Err(PackageError::BadRequest(
-            "restricted courses cannot be imported into".to_owned(),
-        ));
-    }
     match package.manifest.kind.as_str() {
-        "course" => import_course(state, target, &package),
-        "lesson" => import_lesson(&course_dir, &package, input.overwrite),
-        "exam" => import_exam(&course_dir, &package),
+        // A course package makes a plain library folder a course; it must never
+        // overwrite the study files of a course that already exists.
+        "course" => {
+            if !course_dir.is_dir() {
+                return Err(PackageError::BadRequest(format!(
+                    "no folder {target:?} in the library"
+                )));
+            }
+            if util::is_course_dir(&course_dir) {
+                return Err(conflict(format!(
+                    "{target} is already a course; import a lesson or an exam package into it"
+                )));
+            }
+            import_course(state, target, &package, false)
+        }
+        "lesson" | "exam" => {
+            if !util::is_course_dir(&course_dir) {
+                return Err(PackageError::BadRequest(format!(
+                    "{target} is not a course"
+                )));
+            }
+            let restricted = util::restricted_folders(root(state));
+            if restricted.contains(&target.to_ascii_lowercase()) {
+                return Err(PackageError::BadRequest(
+                    "restricted courses cannot be imported into".to_owned(),
+                ));
+            }
+            if package.manifest.kind == "lesson" {
+                import_lesson(&course_dir, &package, input.overwrite)
+            } else {
+                import_exam(&course_dir, &package)
+            }
+        }
         _ => Err(PackageError::BadPackage(format!(
             "unknown kind {:?}",
             package.manifest.kind
@@ -66,13 +92,20 @@ fn base_result(package: &Package, course: &str, created: bool) -> ImportResult {
     }
 }
 
-fn import_course(state: &AppState, name: &str, package: &Package) -> PResult<ImportResult> {
+fn import_course(
+    state: &AppState,
+    name: &str,
+    package: &Package,
+    created: bool,
+) -> PResult<ImportResult> {
     let root = root(state);
     let dir = util::jailed(root, name)?;
     fs::create_dir_all(&dir)?;
     let study = util::jailed(&dir, "study")?;
     fs::create_dir_all(&study)?;
-    let mut result = base_result(package, name, true);
+    let restricted = util::restricted_folders(root).contains(&name.to_ascii_lowercase());
+    let mut result = base_result(package, name, created);
+    let mut course_json = None;
     for (zip_name, data) in &package.entries {
         let Some(rel) = zip_name.strip_prefix("study/") else {
             continue;
@@ -81,13 +114,38 @@ fn import_course(state: &AppState, name: &str, package: &Package) -> PResult<Imp
         if app_owned(rel) {
             continue;
         }
+        if rel == "course.json" {
+            course_json = Some(restricted_course(data, restricted)?);
+            continue;
+        }
         let path = jailed_rel(&study, rel)?;
         util::write_atomic(&path, data)?;
     }
+    // course.json last: its presence is what makes the folder a course.
+    let data = course_json
+        .ok_or_else(|| PackageError::BadPackage("study/course.json is missing".to_owned()))?;
+    util::write_atomic(&jailed_rel(&study, "course.json")?, &data)?;
     result.validation = validate(&dir);
     result.missing_pdfs = missing_pdfs(&package.manifest.pdfs, &dir, &mut result.found_pdfs);
     tracing::info!(course = name, kind = "course", "package imported");
     Ok(result)
+}
+
+/// Restricted folders stay restricted: the folder name decides it, not the package.
+fn restricted_course(data: &[u8], restricted: bool) -> PResult<Vec<u8>> {
+    if !restricted {
+        return Ok(data.to_vec());
+    }
+    let value: Value = serde_json::from_slice(data)?;
+    let mut obj = value
+        .as_object()
+        .cloned()
+        .ok_or_else(|| PackageError::BadPackage("course.json is not an object".to_owned()))?;
+    if obj.get("restricted").and_then(Value::as_bool) == Some(true) {
+        return Ok(data.to_vec());
+    }
+    obj.insert("restricted".to_owned(), Value::Bool(true));
+    Ok(serde_json::to_vec(&obj)?)
 }
 
 fn import_lesson(course_dir: &Path, package: &Package, overwrite: bool) -> PResult<ImportResult> {
@@ -153,7 +211,8 @@ fn import_lesson(course_dir: &Path, package: &Package, overwrite: bool) -> PResu
     }
     let module = merge_syllabus(&study, lid, &destination, package)?;
     result.module = module.0;
-    result.module_added = module.1;
+    // Go's module_added has omitempty: a false value is absent from the JSON.
+    result.module_added = module.1.filter(|added| *added);
     merge_glossary(&study, &destination, package, &mut result.added)?;
     merge_bank(&study, &destination, package, &mut result.added)?;
     result.validation = validate(course_dir);

@@ -1,22 +1,6 @@
-// Source modules are included wholesale by #[path]; unused helpers are expected here.
-#![allow(dead_code)]
-
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
 mod support;
 
-use support::*;
+use support::{AsyncConfigEnv as ConfigEnv, *};
 
 fn assert_no_exam_secrets(body: &[u8]) {
     let text = String::from_utf8_lossy(body);
@@ -31,34 +15,6 @@ fn assert_no_exam_secrets(body: &[u8]) {
             !text.contains(&format!("\"{}\"", secret)),
             "body leaked {secret}: {text}"
         );
-    }
-}
-
-static CONFIG_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-struct ConfigEnv {
-    _guard: tokio::sync::MutexGuard<'static, ()>,
-    previous: Option<std::ffi::OsString>,
-}
-
-impl ConfigEnv {
-    async fn set(path: &std::path::Path) -> Self {
-        let guard = CONFIG_ENV_LOCK.lock().await;
-        let previous = std::env::var_os("CARREL_CONFIG_DIR");
-        unsafe { std::env::set_var("CARREL_CONFIG_DIR", path) };
-        Self {
-            _guard: guard,
-            previous,
-        }
-    }
-}
-
-impl Drop for ConfigEnv {
-    fn drop(&mut self) {
-        match &self.previous {
-            Some(value) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", value) },
-            None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
-        }
     }
 }
 
@@ -360,9 +316,9 @@ async fn guest_submit_skips_auto_grade_when_daily_ai_is_used_up() {
     let _config_env = ConfigEnv::set(config.path()).await;
 
     let (dir, _) = build_library();
-    let remote = std::sync::Arc::new(crate::api::remote_domain::RemoteState::default());
+    let remote = std::sync::Arc::new(carrel_rs::remote::RemoteState::default());
     remote
-        .set_runtime(crate::api::remote_domain::RuntimeUpdate {
+        .set_runtime(carrel_rs::remote::RuntimeUpdate {
             enabled: Some(true),
             ..Default::default()
         })
@@ -378,7 +334,11 @@ async fn guest_submit_skips_auto_grade_when_daily_ai_is_used_up() {
             Some("guest"),
         )
         .unwrap();
-    let cookie_header = format!("{}={}", crate::api::remote_routes::DEVICE_COOKIE, cookie);
+    let cookie_header = format!(
+        "{}={}",
+        carrel_rs::api::remote_routes::DEVICE_COOKIE,
+        cookie
+    );
     let headers = [
         ("Content-Type", "application/json"),
         ("Cookie", cookie_header.as_str()),
@@ -387,10 +347,10 @@ async fn guest_submit_skips_auto_grade_when_daily_ai_is_used_up() {
         .parent()
         .unwrap()
         .join("_carrel/web/dist");
-    let router = crate::api::app_with_shared(
+    let router = carrel_rs::api::app_with_shared(
         app_state(dir.path()),
         web_dir,
-        std::sync::Arc::new(crate::api::event_hub::EventHub::default()),
+        std::sync::Arc::new(carrel_rs::api::event_hub::EventHub::default()),
         remote,
     );
 

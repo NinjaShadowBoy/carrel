@@ -4,15 +4,15 @@
 use crate::api::event_hub::EventHub;
 use crate::api::jobs::JobStore;
 use crate::api::listener::RequestTrust;
-use crate::api::remote_domain::{
+use crate::app::AppState;
+use crate::config::Config;
+use crate::remote::{
     FunnelBody, GuestsResponse, PairBody, PutRemoteBody, RemoteError, RemoteState, RuntimeUpdate,
     ScopeBody,
 };
-use crate::app::AppState;
-use crate::config::Config;
 use axum::{
     Json, Router,
-    extract::{Extension, Path, Request},
+    extract::{Extension, Path, RawQuery, Request},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -20,9 +20,9 @@ use axum::{
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
+use tracing::warn;
 
-pub const DEVICE_COOKIE: &str = "carrel_device";
-const COOKIE_MAX_AGE: u64 = 30 * 24 * 60 * 60;
+pub use super::http_util::DEVICE_COOKIE;
 const DEFAULT_DAILY_AI: i64 = 20;
 
 pub fn router() -> Router<AppState> {
@@ -49,7 +49,7 @@ fn owner_router() -> Router<AppState> {
 }
 
 async fn deny_paired_device(headers: HeaderMap, request: Request, next: Next) -> Response {
-    if cookie_value(&headers, DEVICE_COOKIE).is_some() {
+    if super::http_util::cookie_value(&headers, DEVICE_COOKIE).is_some() {
         return error_response(StatusCode::FORBIDDEN, RemoteError::Forbidden.message());
     }
     next.run(request).await
@@ -70,7 +70,7 @@ fn mapped(error: RemoteError) -> Response {
         RemoteError::BadCode | RemoteError::Forbidden => StatusCode::FORBIDDEN,
         RemoteError::Locked => StatusCode::TOO_MANY_REQUESTS,
         RemoteError::InvalidLearner | RemoteError::InvalidPort => StatusCode::BAD_REQUEST,
-        RemoteError::Store => StatusCode::INTERNAL_SERVER_ERROR,
+        RemoteError::Store | RemoteError::Entropy => StatusCode::INTERNAL_SERVER_ERROR,
     };
     error_response(status, error.message())
 }
@@ -85,61 +85,57 @@ pub(crate) fn guest_daily_ai() -> i64 {
         .max(0)
 }
 
-fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers
-        .get(header::COOKIE)?
-        .to_str()
-        .ok()?
-        .split(';')
-        .filter_map(|part| part.trim().split_once('='))
-        .find_map(|(key, value)| (key == name).then_some(value.trim()))
-}
-
-fn set_cookie(
-    response: &mut Response,
-    value: &str,
-    max_age: u64,
-    secure: bool,
-) -> Result<(), StatusCode> {
-    let mut cookie =
-        format!("{DEVICE_COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}");
-    if secure {
-        cookie.push_str("; Secure");
-    }
-    match HeaderValue::from_str(&cookie) {
-        Ok(header) => {
-            response.headers_mut().append(header::SET_COOKIE, header);
-            Ok(())
-        }
-        Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
-    }
-}
-
-async fn get_remote(Extension(remote): Extension<Arc<RemoteState>>) -> Response {
-    Json(remote.status()).into_response()
+async fn get_remote(
+    Extension(remote): Extension<Arc<RemoteState>>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let refresh = query.as_deref().is_some_and(|query| {
+        query
+            .split('&')
+            .find_map(|pair| {
+                let (key, value) = pair.split_once('=')?;
+                (key == "refresh").then_some(value)
+            })
+            .is_some_and(|value| !value.is_empty())
+    });
+    Json(remote.status_refreshed(refresh)).into_response()
 }
 
 async fn put_remote(
     Extension(remote): Extension<Arc<RemoteState>>,
     Json(body): Json<PutRemoteBody>,
 ) -> Response {
+    // Keep the old runtime so a failed config write leaves both in sync.
+    let before = remote.runtime();
     let update = RuntimeUpdate {
         enabled: body.enabled,
         port: body.port,
         hosts: body.hosts,
         local_only: body.local_only,
     };
-    match remote.set_runtime(update) {
-        Ok(()) => Json(remote.status()).into_response(),
-        Err(error) => mapped(error),
+    if let Err(error) = remote.set_runtime(update) {
+        return mapped(error);
     }
+    if let Err(error) = remote.persist_config() {
+        if let Err(rollback) = remote.set_runtime(RuntimeUpdate {
+            enabled: Some(before.enabled),
+            port: Some(before.port),
+            hosts: Some(before.hosts.clone()),
+            local_only: Some(before.local_only),
+        }) {
+            warn!(?rollback, "cannot roll back remote runtime");
+        }
+        return mapped(error);
+    }
+    remote.sync_controller(body.enabled);
+    Json(remote.status()).into_response()
 }
 
 fn check_scope_body(remote: &RemoteState, body: &ScopeBody) -> Result<(), RemoteError> {
     if !remote.runtime().enabled {
         return Err(RemoteError::Off);
     }
-    if !body.learner.is_empty() && !crate::api::remote_domain::valid_learner(&body.learner) {
+    if !body.learner.is_empty() && !crate::remote::valid_learner(&body.learner) {
         return Err(RemoteError::InvalidLearner);
     }
     Ok(())
@@ -224,13 +220,14 @@ async fn post_pair(
         Ok((device, cookie)) => {
             let device_id = device.id.clone();
             let mut response = Json(device).into_response();
-            match set_cookie(&mut response, &cookie, COOKIE_MAX_AGE, secure) {
-                Ok(()) => {
-                    events.publish(json!({"type": "changed", "what": "devices", "id": device_id}));
-                    response
-                }
-                Err(status) => error_response(status, "cannot build device cookie"),
-            }
+            super::http_util::set_device_cookie(
+                response.headers_mut(),
+                &cookie,
+                super::http_util::DEVICE_COOKIE_MAX_AGE,
+                secure,
+            );
+            events.publish(json!({"type": "changed", "what": "devices", "id": device_id}));
+            response
         }
         Err(error) => mapped(error),
     }
@@ -245,10 +242,10 @@ async fn delete_session(
     let (client_ip, secure) = trust.as_ref().map_or(("", false), |Extension(trust)| {
         (trust.client_ip.as_str(), trust.secure)
     });
-    let Some(cookie) = cookie_value(&headers, DEVICE_COOKIE) else {
+    let Some(cookie) = super::http_util::cookie_value(&headers, DEVICE_COOKIE) else {
         return error_response(StatusCode::BAD_REQUEST, "not a paired device");
     };
-    let Some(device) = remote.authenticate(cookie, client_ip) else {
+    let Some(device) = remote.authenticate(&cookie, client_ip) else {
         return error_response(StatusCode::BAD_REQUEST, "not a paired device");
     };
     if let Err(error) = remote.revoke_device(&device.id) {
@@ -256,10 +253,8 @@ async fn delete_session(
     }
     events.publish(json!({"type": "changed", "what": "devices", "id": device.id}));
     let mut response = StatusCode::NO_CONTENT.into_response();
-    match set_cookie(&mut response, "", 0, secure) {
-        Ok(()) => response,
-        Err(status) => error_response(status, "cannot build device cookie"),
-    }
+    super::http_util::set_device_cookie(response.headers_mut(), "", 0, secure);
+    response
 }
 
 async fn get_guests(
@@ -284,7 +279,7 @@ async fn delete_guest(
     Extension(remote): Extension<Arc<RemoteState>>,
     Extension(events): Extension<Arc<EventHub>>,
 ) -> Response {
-    if !crate::api::remote_domain::valid_learner(&learner) {
+    if !crate::remote::valid_learner(&learner) {
         return mapped(RemoteError::InvalidLearner);
     }
     let revoked_ids: Vec<String> = remote
@@ -300,14 +295,14 @@ async fn delete_guest(
             }
             Json(json!({ "ok": true })).into_response()
         }
-        Ok(false) => error_response(StatusCode::NOT_FOUND, "unknown guest"),
+        Ok(false) => Json(json!({ "ok": true })).into_response(),
         Err(error) => mapped(error),
     }
 }
 
-fn stub_job(kind: &str, title: &str) -> Response {
+fn tailscale_job(kind: &str, title: &str, id: &str, summary: String) -> Response {
     Json(json!({
-        "id": "tailscale-stub",
+        "id": id,
         "type": kind,
         "course": "",
         "params": {},
@@ -316,13 +311,76 @@ fn stub_job(kind: &str, title: &str) -> Response {
         "created": "1970-01-01T00:00:00Z",
         "provider": "",
         "model": "",
-        "result": { "summary": "Tailscale is stubbed in the Rust port; no CLI runs", "changed": [] }
+        "result": { "summary": summary, "changed": [] }
     }))
     .into_response()
 }
 
-async fn post_tailscale_setup() -> Response {
-    stub_job("tools.tailscale", "Tailscale setup (stub)")
+/// Go's `startTailscaleJob` first turns phone access on; the offline stub has
+/// no listener to enable, and the live listener arrives with the Wave E controller.
+#[allow(clippy::result_large_err)] // axum responses are returned ready to send.
+fn ensure_tailscale_ready(remote: &RemoteState, stub: bool) -> Result<u16, Response> {
+    if !stub && !remote.runtime().enabled {
+        let before = remote.runtime();
+        if let Err(error) = remote.set_runtime(RuntimeUpdate {
+            enabled: Some(true),
+            ..Default::default()
+        }) {
+            return Err(mapped(error));
+        }
+        if let Err(error) = remote.persist_config() {
+            let _ = remote.set_runtime(RuntimeUpdate {
+                enabled: Some(before.enabled),
+                ..Default::default()
+            });
+            return Err(mapped(error));
+        }
+    }
+    remote.sync_controller(Some(true));
+    Ok(remote.runtime().port)
+}
+
+async fn run_setup(
+    remote: &Arc<RemoteState>,
+    kind: &'static str,
+    title: &'static str,
+    on: bool,
+    funnel: bool,
+) -> Response {
+    let setup = remote.tailscale_setup();
+    let stub = setup.is_stub();
+    let port = match ensure_tailscale_ready(remote, stub) {
+        Ok(port) => port,
+        Err(response) => return response,
+    };
+    // Setup may wait for a browser consent click: never block the HTTP worker.
+    let result = tokio::task::spawn_blocking(move || {
+        if funnel {
+            setup.funnel(port, on)
+        } else {
+            setup.setup(port)
+        }
+    })
+    .await;
+    match result {
+        Ok(Ok(outcome)) => {
+            let (id, job_title) = if stub {
+                ("tailscale-stub", format!("{title} (stub)"))
+            } else {
+                ("tailscale-local", title.to_owned())
+            };
+            tailscale_job(kind, &job_title, id, outcome.summary)
+        }
+        Ok(Err(error)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &error),
+        Err(error) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("Tailscale job failed: {error}"),
+        ),
+    }
+}
+
+async fn post_tailscale_setup(Extension(remote): Extension<Arc<RemoteState>>) -> Response {
+    run_setup(&remote, "tools.tailscale", "Tailscale setup", true, false).await
 }
 
 async fn post_tailscale_funnel(
@@ -330,9 +388,30 @@ async fn post_tailscale_funnel(
     Json(body): Json<FunnelBody>,
 ) -> Response {
     if body.on {
-        stub_job("tools.funnel", "Opening the guest address (stub)")
+        run_setup(
+            &remote,
+            "tools.funnel",
+            "Opening the guest address",
+            true,
+            true,
+        )
+        .await
     } else {
-        // The funnel never opened, so status is unchanged.
-        Json(remote.status()).into_response()
+        let port = remote.runtime().port;
+        let setup = remote.tailscale_setup();
+        let result = match tokio::task::spawn_blocking(move || setup.funnel(port, false)).await {
+            Ok(result) => result,
+            Err(error) => {
+                return error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &format!("Tailscale job failed: {error}"),
+                );
+            }
+        };
+        if let Err(error) = result {
+            return error_response(StatusCode::INTERNAL_SERVER_ERROR, &error);
+        }
+        // Go re-detects after closing the funnel; refresh the cache the same way.
+        Json(remote.status_refreshed(true)).into_response()
     }
 }

@@ -1,28 +1,15 @@
 // Offline contract for the `/api/events` SSE transport: framing, manual
 // heartbeat, guest filtering and revoked-device cutoff. No timers or network.
-#![allow(dead_code)]
 
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
+use carrel_rs::api;
 mod support;
 
-use api::event_hub::EventHub;
 use axum::{
     Router,
     body::{Body, BodyDataStream},
     http::{Request, StatusCode, header},
 };
+use carrel_rs::api::event_hub::EventHub;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 use support::{app_state, build_library, request};

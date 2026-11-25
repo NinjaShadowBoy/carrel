@@ -1,25 +1,10 @@
-// Source modules are included wholesale by #[path]; unused helpers are expected here.
-#![allow(dead_code)]
-
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
+use carrel_rs::api;
 mod support;
 
-use api::event_hub::EventHub;
-use api::exam_domain::store::now_iso;
-use api::jobs::{InProcessExecutor, Job, JobStore};
 use axum::Router;
+use carrel_rs::api::event_hub::EventHub;
+use carrel_rs::api::jobs::{InProcessExecutor, Job, JobStore};
+use carrel_rs::exam::store::now_iso;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
@@ -29,7 +14,7 @@ fn value(body: &[u8]) -> Value {
     serde_json::from_slice(body).unwrap()
 }
 
-fn router_with_store(state: crate::app::AppState, store: JobStore) -> Router {
+fn router_with_store(state: carrel_rs::app::AppState, store: JobStore) -> Router {
     let web_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -131,7 +116,7 @@ fn write_materials(root: &Path, today: &str) {
 
 #[test]
 fn course_card_mastery_rounds_like_go() {
-    use api::course_cards::mastery;
+    use carrel_rs::api::course_cards::mastery;
     assert!((mastery(1, 3) - 0.067).abs() < 1e-9);
     assert!((mastery(4, 2) - 0.4).abs() < 1e-9);
     assert_eq!(mastery(0, 0), 0.0);
@@ -140,7 +125,7 @@ fn course_card_mastery_rounds_like_go() {
 #[test]
 #[allow(clippy::type_complexity)] // one tuple per Go pacing_test.go vector
 fn course_card_daily_target_matches_go_cases() {
-    use api::course_cards::daily_target;
+    use carrel_rs::api::course_cards::daily_target;
     let today = "2026-11-20";
     for date in ["", "2026-11-31", "20/11/2026", "2026-1-2"] {
         assert!(daily_target(date, today, 5, 2, 3).is_none(), "date {date}");
@@ -551,5 +536,89 @@ async fn lesson_detail_problems_for_broken_quiz() {
         problems
             .iter()
             .any(|p| p == "lessons/0001-a/lesson.en.md:3: quiz : short quiz needs model_answer")
+    );
+}
+
+#[tokio::test]
+async fn courses_file_serves_last_modified_and_accept_ranges() {
+    let (dir, _) = build_library();
+    std::fs::write(dir.path().join("C/slides.pdf"), "x%PDF-1.7test").unwrap();
+    let app = router(app_state(dir.path()));
+
+    let (status, _, headers) =
+        request(&app, "GET", "/api/courses/C/file?path=slides.pdf", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(
+        headers.get("accept-ranges").map(|v| v.as_bytes()),
+        Some(&b"bytes"[..])
+    );
+    assert!(headers.get("last-modified").is_some());
+}
+
+#[tokio::test]
+async fn courses_file_if_modified_since_returns_304() {
+    let (dir, _) = build_library();
+    std::fs::write(dir.path().join("C/slides.pdf"), "x%PDF-1.7test").unwrap();
+    let app = router(app_state(dir.path()));
+
+    let (_, _, headers) =
+        request(&app, "GET", "/api/courses/C/file?path=slides.pdf", &[], "").await;
+    let lm = headers.get("last-modified").unwrap().to_str().unwrap();
+    let (status, body, _) = request(
+        &app,
+        "GET",
+        "/api/courses/C/file?path=slides.pdf",
+        &[("If-Modified-Since", lm)],
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::NOT_MODIFIED);
+    assert!(body.is_empty());
+}
+
+#[tokio::test]
+async fn courses_file_range_returns_206_and_content_range() {
+    let (dir, _) = build_library();
+    std::fs::write(dir.path().join("C/slides.pdf"), "x%PDF-1.7test").unwrap();
+    let app = router(app_state(dir.path()));
+
+    let (status, body, headers) = request(
+        &app,
+        "GET",
+        "/api/courses/C/file?path=slides.pdf",
+        &[("Range", "bytes=1-4")],
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::PARTIAL_CONTENT);
+    assert_eq!(body, b"%PDF");
+    assert_eq!(
+        headers.get("content-range").map(|v| v.as_bytes()),
+        Some(&b"bytes 1-4/13"[..])
+    );
+    assert_eq!(
+        headers.get("accept-ranges").map(|v| v.as_bytes()),
+        Some(&b"bytes"[..])
+    );
+}
+
+#[tokio::test]
+async fn courses_file_unsatisfiable_range_returns_416() {
+    let (dir, _) = build_library();
+    std::fs::write(dir.path().join("C/slides.pdf"), "x%PDF-1.7test").unwrap();
+    let app = router(app_state(dir.path()));
+
+    let (status, _, headers) = request(
+        &app,
+        "GET",
+        "/api/courses/C/file?path=slides.pdf",
+        &[("Range", "bytes=999-1000")],
+        "",
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(
+        headers.get("content-range").map(|v| v.as_bytes()),
+        Some(&b"bytes */13"[..])
     );
 }

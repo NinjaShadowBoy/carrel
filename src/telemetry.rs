@@ -4,8 +4,8 @@
 //! three backups. The in-memory debug ring stays in `api::system`; this module
 //! is an additive sink and never changes the `/api/debug/logs` response.
 
-use crate::api::jobs::now_iso;
 use crate::api::system_routes::system::scrub;
+use crate::timeutil::now_iso;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
@@ -46,7 +46,7 @@ impl Entry {
 
     /// Redacts sensitive keys and scrubs text before the line reaches disk.
     fn redacted(mut self) -> Self {
-        let home = home_dir();
+        let home = crate::fsutil::home_dir_string();
         self.msg = clean(&self.msg, &home);
         if let Some(component) = self.component.as_mut() {
             *component = clean(component, &home);
@@ -65,13 +65,6 @@ impl Entry {
         }
         self
     }
-}
-
-pub(crate) fn home_dir() -> String {
-    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var_os(key)
-        .map(|value| value.to_string_lossy().into_owned())
-        .unwrap_or_default()
 }
 
 fn is_sensitive_key(key: &str) -> bool {
@@ -204,8 +197,7 @@ pub fn read_entries(path: &Path) -> Vec<Entry> {
     let Ok(bytes) = std::fs::read(path) else {
         return Vec::new();
     };
-    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
-    String::from_utf8_lossy(bytes)
+    String::from_utf8_lossy(crate::fsutil::strip_bom(&bytes))
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect()
@@ -227,7 +219,15 @@ pub fn init_default() {
 }
 
 /// Configured JSONL path, or "" when file logging was never initialised.
+/// When `CARREL_CONFIG_DIR` is injected (tests), prefer that path so the result
+/// stays deterministic even if the process-wide OnceLock was claimed earlier.
 pub fn log_file() -> String {
+    if std::env::var_os("CARREL_CONFIG_DIR").is_some_and(|value| !value.is_empty()) {
+        return default_log_dir()
+            .join(LOG_FILE)
+            .to_string_lossy()
+            .into_owned();
+    }
     LOGGER
         .get()
         .map(|logger| logger.path().to_string_lossy().into_owned())
@@ -245,6 +245,7 @@ pub fn init_from_env() {
 
 /// Best-effort sink: a failed diagnostic write must never fail a request.
 pub fn log(entry: Entry) {
+    init_from_env();
     let Some(logger) = LOGGER.get() else {
         return;
     };

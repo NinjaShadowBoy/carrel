@@ -1,29 +1,14 @@
-// Source modules are included wholesale by #[path]; unused helpers are expected here.
-#![allow(dead_code)]
-
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
+use carrel_rs::api;
 mod support;
 
-use crate::app::AppState;
-use api::event_hub::EventHub;
 use axum::{
     Router,
     body::{Body, BodyDataStream},
     http::{Request, StatusCode, header},
     response::Response,
 };
+use carrel_rs::api::event_hub::EventHub;
+use carrel_rs::app::AppState;
 use std::{path::PathBuf, sync::Arc};
 use support::*;
 use tokio_stream::StreamExt;

@@ -1,19 +1,4 @@
-// Source modules are included wholesale by #[path]; unused helpers are expected here.
-#![allow(dead_code)]
-
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
+use carrel_rs::config;
 mod support;
 
 use axum::http::StatusCode;
@@ -21,6 +6,8 @@ use serde_json::json;
 use support::*;
 
 const JSON: &[(&str, &str)] = &[("content-type", "application/json")];
+
+static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn value(body: &[u8]) -> serde_json::Value {
     serde_json::from_slice(body).unwrap()
@@ -48,6 +35,7 @@ async fn course_ids(router: &axum::Router) -> Vec<String> {
 
 #[tokio::test]
 async fn library_switch_contract() {
+    let _guard = ENV_LOCK.lock().await;
     let cfg_dir = tempfile::TempDir::new().unwrap();
     unsafe {
         std::env::set_var("CARREL_CONFIG_DIR", cfg_dir.path());
@@ -141,4 +129,42 @@ async fn library_switch_contract() {
 
     drop(second_dir);
     drop(first_dir);
+}
+
+#[tokio::test]
+async fn recent_library_dedupe_cleans_paths_and_preserves_spelling() {
+    let _guard = ENV_LOCK.lock().await;
+    let cfg_dir = tempfile::TempDir::new().unwrap();
+    unsafe {
+        std::env::set_var("CARREL_CONFIG_DIR", cfg_dir.path());
+    }
+
+    let (lib, root) = build_library();
+    let (other_lib, other_root) = build_library();
+    let stored = canonical(root.as_path());
+    let other = canonical(other_root.as_path());
+    // Windows compares paths case-insensitively; elsewhere a redundant `.` is
+    // the spelling variant that must compare equal after cleaning.
+    let variant = if cfg!(windows) {
+        stored.to_uppercase()
+    } else {
+        format!("{stored}/./")
+    };
+    std::fs::write(
+        cfg_dir.path().join("config.json"),
+        json!({"recent_libraries": [variant, other.clone()]}).to_string(),
+    )
+    .unwrap();
+
+    config::Config::add_recent_library(&stored).unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(cfg_dir.path().join("config.json")).unwrap())
+            .unwrap();
+    let list = saved["recent_libraries"].as_array().unwrap();
+    assert_eq!(list.len(), 2, "{list:?}");
+    assert_eq!(list[0], json!(stored));
+    assert_eq!(list[1], json!(other));
+
+    drop(other_lib);
+    drop(lib);
 }

@@ -1,24 +1,11 @@
 // Offline contract for GET /api/usage: Go's jobs.Summarize over the in-process store.
-#![allow(dead_code)]
 
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
+use carrel_rs::{api, app};
 mod support;
 
-use api::event_hub::EventHub;
-use api::jobs::{InProcessExecutor, Job, JobStore, JobUsage};
 use axum::{Router, http::StatusCode};
+use carrel_rs::api::event_hub::EventHub;
+use carrel_rs::api::jobs::{InProcessExecutor, Job, JobStore, JobUsage};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -230,6 +217,44 @@ async fn usage_sums_usage_bearing_jobs_by_course_provider_and_type() {
 }
 
 #[tokio::test]
+async fn usage_counts_jobs_past_the_list_cap() {
+    let (dir, _) = build_library();
+    let store = JobStore::default();
+    store.insert(job(
+        "old",
+        "thread.answer",
+        "SD",
+        "codex",
+        "done",
+        Some(JobUsage {
+            input_tokens: 5,
+            output_tokens: 2,
+            ..JobUsage::default()
+        }),
+        None,
+    ));
+    for i in 0..100 {
+        store.insert(job(
+            &format!("fill-{i}"),
+            "course.plan",
+            "SD",
+            "opencode",
+            "done",
+            None,
+            None,
+        ));
+    }
+    let router = router_with_store(app_state(dir.path()), store);
+
+    let (status, body, _) = request(&router, "GET", "/api/usage", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let doc = value(&body);
+    assert_eq!(doc["total"]["input_tokens"], 5);
+    assert_eq!(doc["by_provider"]["codex"]["jobs"], 1);
+    assert!(doc["by_provider"].get("opencode").is_none());
+}
+
+#[tokio::test]
 async fn usage_course_filter_limits_totals_and_all_groups() {
     let (_dir, router) = seeded();
     let (status, body, _) = request(&router, "GET", "/api/usage?course=SD", &[], "").await;
@@ -323,4 +348,47 @@ async fn usage_empty_provider_key_becomes_unknown() {
     assert_eq!(doc["by_provider"]["unknown"]["input_tokens"], 12);
     assert_eq!(doc["by_provider"]["unknown"]["output_tokens"], 3);
     assert_eq!(doc["by_provider"]["unknown"]["jobs"], 2);
+}
+
+#[tokio::test]
+async fn usage_by_model_split_does_not_double_count_provider_groups() {
+    let (dir, _) = build_library();
+    let store = JobStore::default();
+    let mut seeded = job(
+        "split",
+        "bank.build",
+        "SD",
+        "codex",
+        "done",
+        Some(JobUsage {
+            input_tokens: 100,
+            output_tokens: 10,
+            ..JobUsage::default()
+        }),
+        Some(BTreeMap::from([(
+            "codex".to_owned(),
+            JobUsage {
+                input_tokens: 60,
+                output_tokens: 6,
+                ..JobUsage::default()
+            },
+        )])),
+    );
+    seeded.usage_by_model = Some(BTreeMap::from([(
+        "gpt-5".to_owned(),
+        JobUsage {
+            input_tokens: 60,
+            output_tokens: 6,
+            ..JobUsage::default()
+        },
+    )]));
+    store.insert(seeded);
+
+    let router = router_with_store(app_state(dir.path()), store);
+    let (status, body, _) = request(&router, "GET", "/api/usage", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let doc = value(&body);
+    assert_eq!(doc["total"]["input_tokens"], 100);
+    assert_eq!(doc["by_provider"]["codex"]["input_tokens"], 60);
+    assert_eq!(doc["by_provider"].as_object().unwrap().len(), 1);
 }

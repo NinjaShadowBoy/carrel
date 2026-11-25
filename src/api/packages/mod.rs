@@ -79,6 +79,9 @@ impl From<fsutil::FsError> for PackageError {
 impl From<PackageError> for ApiError {
     fn from(err: PackageError) -> Self {
         match err {
+            PackageError::BadRequest(msg) if msg.starts_with(import::CONFLICT_PREFIX) => {
+                ApiError::Conflict(msg)
+            }
             PackageError::BadRequest(msg) => ApiError::BadRequest(msg),
             PackageError::BadPackage(msg) => ApiError::BadRequest(format!("bad package: {msg}")),
             PackageError::NotFound(msg) => ApiError::NotFound(msg),
@@ -111,13 +114,13 @@ pub(crate) fn root(state: &crate::app::AppState) -> &Path {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct ExportQuery {
+pub struct ExportQuery {
     pub(crate) kind: Option<String>,
     pub(crate) lesson: Option<String>,
 }
 
 #[derive(Deserialize)]
-pub(crate) struct ImportQuery {
+pub struct ImportQuery {
     pub(crate) target: Option<String>,
     pub(crate) name: Option<String>,
     pub(crate) overwrite: Option<String>,

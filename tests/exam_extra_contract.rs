@@ -1,24 +1,11 @@
-// Source modules are included wholesale by #[path]; unused helpers are expected here.
-#![allow(dead_code)]
-
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
 mod support;
 
-use support::*;
+use support::{AsyncConfigEnv as ConfigEnv, *};
 
+use axum::extract::Extension;
+use carrel_rs::api::upload::{PartData, ScriptedSpill, TempUploadSpill, UploadSpill};
 use serde_json::json;
+use std::sync::Arc;
 
 const JSON: (&str, &str) = ("Content-Type", "application/json");
 const SCAN_BOUNDARY: &str = "----carrel-scan-boundary";
@@ -26,34 +13,6 @@ const SCAN_CT: (&str, &str) = (
     "Content-Type",
     "multipart/form-data; boundary=----carrel-scan-boundary",
 );
-
-static CONFIG_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-struct ConfigEnv {
-    _guard: tokio::sync::MutexGuard<'static, ()>,
-    previous: Option<std::ffi::OsString>,
-}
-
-impl ConfigEnv {
-    async fn set(path: &std::path::Path) -> Self {
-        let guard = CONFIG_ENV_LOCK.lock().await;
-        let previous = std::env::var_os("CARREL_CONFIG_DIR");
-        unsafe { std::env::set_var("CARREL_CONFIG_DIR", path) };
-        Self {
-            _guard: guard,
-            previous,
-        }
-    }
-}
-
-impl Drop for ConfigEnv {
-    fn drop(&mut self) {
-        match &self.previous {
-            Some(value) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", value) },
-            None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
-        }
-    }
-}
 
 async fn post_json(
     router: &axum::Router,
@@ -623,9 +582,9 @@ async fn guest_grade_and_contest_respect_the_daily_ai_cap() {
     let _config_env = ConfigEnv::set(config.path()).await;
 
     let (dir, _) = build_library();
-    let remote = std::sync::Arc::new(crate::api::remote_domain::RemoteState::default());
+    let remote = std::sync::Arc::new(carrel_rs::remote::RemoteState::default());
     remote
-        .set_runtime(crate::api::remote_domain::RuntimeUpdate {
+        .set_runtime(carrel_rs::remote::RuntimeUpdate {
             enabled: Some(true),
             ..Default::default()
         })
@@ -641,16 +600,20 @@ async fn guest_grade_and_contest_respect_the_daily_ai_cap() {
             Some("guest"),
         )
         .unwrap();
-    let cookie_header = format!("{}={}", crate::api::remote_routes::DEVICE_COOKIE, cookie);
+    let cookie_header = format!(
+        "{}={}",
+        carrel_rs::api::remote_routes::DEVICE_COOKIE,
+        cookie
+    );
     let headers = [JSON, ("Cookie", cookie_header.as_str())];
     let web_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
         .join("_carrel/web/dist");
-    let router = crate::api::app_with_shared(
+    let router = carrel_rs::api::app_with_shared(
         app_state(dir.path()),
         web_dir,
-        std::sync::Arc::new(crate::api::event_hub::EventHub::default()),
+        std::sync::Arc::new(carrel_rs::api::event_hub::EventHub::default()),
         remote,
     );
 
@@ -753,4 +716,184 @@ async fn exam_scan_over_32mib_is_accepted() {
         std::fs::metadata(path).unwrap().len(),
         (33 * 1024 * 1024) as u64
     );
+}
+
+#[tokio::test]
+async fn exam_scans_duplicate_names_get_go_number_suffixes() {
+    let (dir, root) = build_library();
+    let router = router(app_state(dir.path()));
+    let aid = create_attempt(&router).await;
+    let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
+    let body = multipart(&[
+        ("files[]", Some("dup.png"), "ONE"),
+        ("files", Some("dup.png"), "TWO"),
+        ("files[]", Some("dup.png"), "THREE"),
+    ]);
+
+    let (status, bytes, _) = request(&router, "POST", &uri, &[SCAN_CT], &body).await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+        json!({"files": ["dup.png", "dup-2.png", "dup-3.png"]})
+    );
+
+    let scans = root
+        .join("C")
+        .join("study")
+        .join("exam")
+        .join("scans")
+        .join(&aid);
+    // Go groups `files[]` first: ONE, THREE, then the plain `files` part TWO.
+    assert_eq!(std::fs::read(scans.join("dup.png")).unwrap(), b"ONE");
+    assert_eq!(std::fs::read(scans.join("dup-2.png")).unwrap(), b"THREE");
+    assert_eq!(std::fs::read(scans.join("dup-3.png")).unwrap(), b"TWO");
+}
+
+#[tokio::test]
+async fn exam_scans_group_bracketed_fields_before_plain_fields() {
+    let (dir, root) = build_library();
+    let router = router(app_state(dir.path()));
+    let aid = create_attempt(&router).await;
+    let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
+    // Plain parts arrive first on the wire; Go still saves files[] first and
+    // numbers the scan-N fallback over that grouped order.
+    let body = multipart(&[
+        ("files", Some("plain.png"), "PLAIN"),
+        ("files[]", Some("bracket.png"), "BRACKET"),
+        ("files", Some(""), "NO-NAME"),
+    ]);
+
+    let (status, bytes, _) = request(&router, "POST", &uri, &[SCAN_CT], &body).await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+        json!({"files": ["bracket.png", "plain.png", "scan-3"]})
+    );
+
+    let scans = root.join("C/study/exam/scans").join(&aid);
+    assert_eq!(
+        std::fs::read(scans.join("bracket.png")).unwrap(),
+        b"BRACKET"
+    );
+    assert_eq!(std::fs::read(scans.join("plain.png")).unwrap(), b"PLAIN");
+    assert_eq!(std::fs::read(scans.join("scan-3")).unwrap(), b"NO-NAME");
+}
+
+#[tokio::test]
+async fn exam_scans_accept_files_field_without_brackets() {
+    let (dir, root) = build_library();
+    let router = router(app_state(dir.path()));
+    let aid = create_attempt(&router).await;
+    let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
+    let body = multipart(&[("files", Some("plain.txt"), "PLAIN")]);
+
+    let (status, bytes, _) = request(&router, "POST", &uri, &[SCAN_CT], &body).await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+        json!({"files": ["plain.txt"]})
+    );
+    let path = root
+        .join("C")
+        .join("study")
+        .join("exam")
+        .join("scans")
+        .join(&aid)
+        .join("plain.txt");
+    assert_eq!(std::fs::read(path).unwrap(), b"PLAIN");
+}
+
+#[tokio::test]
+async fn exam_scans_use_the_32mib_spill_threshold() {
+    let (dir, _) = build_library();
+    let scripted = Arc::new(ScriptedSpill::default());
+    let spill: Arc<dyn UploadSpill> = scripted.clone();
+    let router = router(app_state(dir.path())).layer(Extension(spill));
+    let aid = create_attempt(&router).await;
+    let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
+
+    // 1 MiB would spill on the package route but must stay in memory here.
+    let mid = "x".repeat((1 << 20) + 1);
+    let body = multipart(&[
+        ("files[]", Some("mid.png"), &mid),
+        ("files", Some("small.png"), "TINY"),
+    ]);
+    let (status, bytes, _) = request(&router, "POST", &uri, &[SCAN_CT], &body).await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+
+    let parts = scripted.recorded();
+    let fields: Vec<&str> = parts.iter().map(|part| part.field.as_str()).collect();
+    assert_eq!(fields, ["files[]", "files"]);
+    for part in &parts {
+        assert!(!part.spilled, "{} spilled below 32 MiB", part.field);
+    }
+    assert_eq!(parts[0].bytes.len(), mid.len());
+}
+
+#[tokio::test]
+async fn exam_scan_parts_share_one_spill_budget() {
+    let (dir, _) = build_library();
+    let scripted = Arc::new(ScriptedSpill::default());
+    let spill: Arc<dyn UploadSpill> = scripted.clone();
+    let router = router(app_state(dir.path())).layer(Extension(spill));
+    let aid = create_attempt(&router).await;
+    let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
+    // Each part is below Go's 32 MiB file budget, but together they exceed it.
+    let first = "x".repeat(17 << 20);
+    let second = "y".repeat(17 << 20);
+    let body = multipart(&[
+        ("files[]", Some("a.png"), &first),
+        ("files[]", Some("b.png"), &second),
+    ]);
+
+    let (status, bytes, _) = request(&router, "POST", &uri, &[SCAN_CT], &body).await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let parts = scripted.recorded();
+    assert_eq!(parts.len(), 2);
+    assert!(!parts[0].spilled, "the first part fits the budget");
+    assert!(
+        parts[1].spilled,
+        "the second part must spill after the budget is used"
+    );
+}
+
+#[test]
+fn exam_scan_spill_files_are_cleaned_up_with_their_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let spill = TempUploadSpill::new(dir.path());
+    let mut part = spill.begin("scan", 0);
+    part.push(b"x").unwrap();
+    let spilled = match part.finish().unwrap() {
+        PartData::Disk(part) => part,
+        PartData::Memory(_) => panic!("a zero threshold must spill"),
+    };
+    assert!(spilled.path.exists());
+    drop(part);
+    drop(spill);
+    assert!(!spilled.path.exists(), "spill file leaked after drop");
 }

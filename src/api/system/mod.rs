@@ -3,8 +3,9 @@
 use crate::api::ApiError;
 use crate::api::jobs::Job;
 use crate::app::AppState;
+use crate::fsutil;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -87,36 +88,7 @@ pub struct DirList {
     pub files: usize,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct LogEntry {
-    pub time: String,
-    pub level: String,
-    pub msg: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub component: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub request_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub attrs: Option<HashMap<String, String>>,
-}
-
-impl From<&LogEntry> for crate::api::telemetry_domain::Entry {
-    fn from(entry: &LogEntry) -> Self {
-        Self {
-            time: entry.time.clone(),
-            level: entry.level.clone(),
-            msg: entry.msg.clone(),
-            component: entry.component.clone(),
-            request_id: entry.request_id.clone(),
-            attrs: entry.attrs.as_ref().map(|attrs| {
-                attrs
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect()
-            }),
-        }
-    }
-}
+pub type LogEntry = crate::telemetry::Entry;
 
 #[derive(Debug, Serialize)]
 pub struct LogResponse {
@@ -201,7 +173,7 @@ struct EventCollector {
     message: Option<String>,
     sink: Option<String>,
     path: Option<String>,
-    attrs: HashMap<String, String>,
+    attrs: BTreeMap<String, String>,
 }
 
 impl EventCollector {
@@ -258,7 +230,7 @@ where
         let mut collector = RequestIdCollector(None);
         attrs.record(&mut collector);
         if let Some(request_id) = collector.0
-            && let Some(span) = ctx.span(&id)
+            && let Some(span) = ctx.span(id)
         {
             span.extensions_mut().insert(RequestId(request_id));
         }
@@ -312,15 +284,12 @@ where
             attrs: (!attrs.is_empty()).then_some(attrs),
         };
         self.ring.push(entry.clone());
-        crate::api::telemetry_domain::log((&entry).into());
+        crate::telemetry::log(entry);
     }
 }
 
 fn home_dir() -> Option<String> {
-    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var_os(key)
-        .filter(|value| !value.is_empty())
-        .map(|value| value.to_string_lossy().into_owned())
+    fsutil::home_dir().map(|path| path.to_string_lossy().into_owned())
 }
 
 /// Windows canonicalize returns an extended-length path; the picker wants normal paths.
@@ -402,14 +371,7 @@ pub fn list_dirs(raw: &str) -> Result<DirList, ApiError> {
 }
 
 fn clip(text: &str, max: usize) -> String {
-    let trimmed = text.trim();
-    let chars: Vec<char> = trimmed.chars().collect();
-    if chars.len() <= max {
-        return trimmed.to_owned();
-    }
-    let mut out: String = chars[..max].iter().collect();
-    out.push('…');
-    out
+    fsutil::clip_text(text.trim(), max)
 }
 
 fn replace_fold(text: &str, old: &str, new: &str) -> String {
@@ -579,7 +541,7 @@ pub fn record_client_error(ring: &DebugLogRing, body: ClientError, library: &str
     let route = scrub(&clip(&body.route, 500), &home, library);
     let stack = scrub(&clip(&body.stack, 2000), &home, library);
     let request_id: String = body.request_id.trim().chars().take(40).collect();
-    let mut attrs = HashMap::new();
+    let mut attrs = BTreeMap::new();
     attrs.insert("kind".to_owned(), kind.clone());
     if !route.is_empty() {
         attrs.insert("route".to_owned(), route);
@@ -604,10 +566,7 @@ pub fn record_client_error(ring: &DebugLogRing, body: ClientError, library: &str
 }
 
 fn os_name() -> &'static str {
-    match std::env::consts::OS {
-        "macos" => "darwin",
-        other => other,
-    }
+    fsutil::os_name()
 }
 
 pub fn build_report(state: &AppState, job: &str, jobs: &[Job], ring: &DebugLogRing) -> Report {

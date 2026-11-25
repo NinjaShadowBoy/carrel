@@ -1,21 +1,5 @@
-// Source modules are included wholesale by #[path]; unused helpers are expected here.
-#![allow(dead_code)]
-
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/doctor.rs"]
-mod doctor;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
+use carrel_rs::agent::detect::DetectProbe;
+use carrel_rs::doctor;
 use serde_json::json;
 use std::path::Path;
 
@@ -41,7 +25,7 @@ fn header_dirs_and_honest_skips_match_go_line_shape() {
          tools dir:   {}\n  \
          runtime dir: {}\n  \
          D2 engine:   SKIP (unported in Rust port)\n  \
-         PDFium:      SKIP (unported in Rust port)\n  \
+         PDFium:      SKIP (offline; native PDFium used at runtime)\n  \
          AI CLIs:     none detected\n  \
          Recent logs: no warnings or errors\n",
         root.display(),
@@ -152,5 +136,42 @@ fn secret_bearing_log_lines_are_scrubbed_before_rendering() {
             .count(),
         1,
         "message newlines must be collapsed"
+    );
+}
+
+#[test]
+fn injected_provider_probe_lists_detected_clis() {
+    struct FakeProbe;
+
+    impl DetectProbe for FakeProbe {
+        fn find(&self, id: &str) -> Option<std::path::PathBuf> {
+            match id {
+                "codex" | "opencode" => Some(std::path::PathBuf::from("C:/fake/bin")),
+                _ => None,
+            }
+        }
+
+        fn version(&self, _bin: &std::path::Path) -> String {
+            "1.2.3".to_owned()
+        }
+
+        fn models(&self, _id: &str) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let rendered = doctor::render_with_probe(
+        dir.path(),
+        "",
+        "1.0",
+        "windows",
+        "amd64",
+        doctor::SeamStatus::default(),
+        &FakeProbe,
+    );
+    assert!(
+        rendered.contains("  AI CLIs:     Codex 1.2.3, OpenCode 1.2.3\n"),
+        "{rendered}"
     );
 }

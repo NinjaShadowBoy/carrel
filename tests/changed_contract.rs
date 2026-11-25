@@ -1,28 +1,17 @@
 // Offline contract for `changed` events published by package imports and
 // exam scan uploads. No timers, no network, no user-library writes.
-#![allow(dead_code)]
 
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
+use carrel_rs::{api, model};
 mod support;
 
-use api::event_hub::EventHub;
 use axum::{
     Router,
     body::{Body, BodyDataStream},
+    extract::Extension,
     http::{Request, StatusCode, header},
 };
+use carrel_rs::api::event_hub::EventHub;
+use carrel_rs::api::upload::{ScriptedSpill, UploadSpill};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 use support::{app_state, build_library, request};
@@ -89,6 +78,22 @@ fn multipart_scan(name: &str) -> String {
         "--{b}\r\nContent-Disposition: form-data; name=\"files[]\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\nPNG-BYTES\r\n--{b}--\r\n",
         b = "----carrel-scan-boundary"
     )
+}
+
+const IMPORT_CT: &str = "multipart/form-data; boundary=----carrel-import-boundary";
+
+fn multipart_import(zip: &[u8]) -> Vec<u8> {
+    let boundary = "----carrel-import-boundary";
+    let mut body = Vec::new();
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"pack.carrel\"\r\nContent-Type: application/zip\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(zip);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
 }
 
 #[tokio::test]
@@ -380,5 +385,69 @@ async fn devices_changed_event_passes_guest_filter_and_reaches_wire() {
     assert_eq!(
         next_data_frame(&mut frames).await,
         json!({"type": "changed", "what": "devices", "id": "dev-1"})
+    );
+}
+
+#[tokio::test]
+async fn spilled_uploads_still_publish_changed_events() {
+    let (dir, _) = build_library();
+    let hub = Arc::new(EventHub::default());
+    let scripted = Arc::new(ScriptedSpill::forcing(true));
+    let spill: Arc<dyn UploadSpill> = scripted.clone();
+    let router =
+        api::app_with_events(app_state(dir.path()), web_dir(), hub.clone()).layer(Extension(spill));
+
+    let (status, bytes, _) = request(
+        &router,
+        "POST",
+        "/api/courses/C/exam/attempts",
+        &[JSON],
+        r#"{"count":2,"lang":"both"}"#,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let attempt: Value = serde_json::from_slice(&bytes).unwrap();
+    let aid = attempt["id"].as_str().unwrap();
+    let mut rx = hub.subscribe();
+
+    let (status, bytes, _) = request(
+        &router,
+        "POST",
+        &format!("/api/courses/C/exam/attempts/{aid}/scans"),
+        &[SCAN_CT],
+        &multipart_scan("page-2.png"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    assert_eq!(
+        drain(&mut rx),
+        vec![json!({"type": "changed", "course": "C", "what": "exam"})]
+    );
+
+    let package = export(&router, "/api/courses/C/export?kind=course").await;
+    import(
+        &router,
+        "/api/import?target=new&name=SpilledImport",
+        Some(IMPORT_CT),
+        &multipart_import(&package),
+    )
+    .await;
+    assert_eq!(
+        drain(&mut rx),
+        vec![json!({"type": "changed", "course": "SpilledImport", "what": "course"})]
+    );
+    assert!(
+        scripted.recorded().len() >= 2,
+        "both routes must use the seam"
     );
 }

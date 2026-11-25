@@ -4,7 +4,8 @@
 //!
 //! This module is nested in `library.rs` so test crates that include that file
 //! get it too: it depends only on `std`, `serde_json` and `fsutil`. The index is
-//! built fresh per call and never written to disk.
+//! cached in memory per course and rebuilt when a source changes; nothing is
+//! written to disk.
 
 use crate::fsutil;
 use serde_json::Value;
@@ -12,6 +13,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub const KIND_PAGE: &str = "page";
 pub const KIND_LESSON: &str = "lesson";
@@ -65,9 +67,22 @@ struct GlossTerm {
     full: Vec<(String, Vec<String>)>,
 }
 
+struct Index {
+    docs: Vec<Doc>,
+    gloss: Vec<GlossTerm>,
+}
+
+struct CacheEntry {
+    fingerprint: String,
+    index: Arc<Index>,
+}
+
+static CACHE: OnceLock<Mutex<HashMap<PathBuf, CacheEntry>>> = OnceLock::new();
+static BUILDS: OnceLock<Mutex<HashMap<PathBuf, usize>>> = OnceLock::new();
+
 /// Best page hits for `query`, ranked with the same BM25 parameters as Go.
-/// Lessons and glossary expansion are deliberately absent: the NEED retry
-/// stays byte-identical to the page-only port.
+/// The NEED retry reads the same index as `search` (lessons included) but
+/// filters the ranked results to page hits and skips glossary expansion.
 pub fn pages(course_dir: &Path, query: &str) -> Vec<Hit> {
     let opt = Options {
         k: NEED_K,
@@ -87,14 +102,13 @@ fn search_with(course_dir: &Path, query: &str, opt: &Options, glossary: bool) ->
     if query_tokens.is_empty() {
         return Vec::new();
     }
-    let lessons = opt.kinds.is_empty() || opt.kinds.iter().any(|kind| *kind == KIND_LESSON);
-    let docs = collect_docs(course_dir, lessons);
-    let terms = if glossary {
-        load_glossary(course_dir)
-    } else {
-        Vec::new()
+    let Ok(dir) = std::path::absolute(course_dir) else {
+        return Vec::new();
     };
-    rank(&docs, &query_tokens, &terms, opt)
+    let index = load_index(&dir);
+    let empty = Vec::new();
+    let terms = if glossary { &index.gloss } else { &empty };
+    rank(&index.docs, &query_tokens, terms, opt)
 }
 
 /// Go's `needPrompt`: page blocks first, the no-pages fallback otherwise.
@@ -146,6 +160,79 @@ pub fn course_dir(input: &Path) -> Result<PathBuf, String> {
         ));
     }
     Ok(abs)
+}
+
+/// Go's `relFile`: a slash path relative to the course, jailed with `fsutil`.
+/// Absolute inputs inside the course and a stale leading course-folder name
+/// are both accepted; anything outside the course is an error.
+pub fn rel_file(course_dir: &Path, f: &str) -> Result<PathBuf, String> {
+    let f = f.trim();
+    if f.is_empty() {
+        return Err("empty file path".to_owned());
+    }
+    let native = PathBuf::from(if cfg!(windows) {
+        f.replace('/', "\\")
+    } else {
+        f.to_owned()
+    });
+    let rel = if native.is_absolute() {
+        relative_from_absolute(course_dir, &native)?
+    } else {
+        clean_rel(&f.replace('\\', "/"))?
+    };
+    let joined = fsutil::safe_join(course_dir, &rel).map_err(|e| e.to_string())?;
+    if !joined.exists()
+        && let Some(base) = course_dir.file_name().and_then(|name| name.to_str())
+        && let Some(stripped) = rel.strip_prefix(&format!("{base}/"))
+    {
+        let stripped = clean_rel(stripped)?;
+        fsutil::safe_join(course_dir, &stripped).map_err(|e| e.to_string())?;
+        return Ok(PathBuf::from(stripped));
+    }
+    Ok(PathBuf::from(rel))
+}
+
+fn relative_from_absolute(course_dir: &Path, abs: &Path) -> Result<String, String> {
+    let root = fsutil::safe_join(course_dir, ".").map_err(|e| e.to_string())?;
+    if let Ok(target) = abs.canonicalize() {
+        let rel = target
+            .strip_prefix(&root)
+            .map_err(|_| "path outside the course".to_owned())?;
+        return clean_rel(&slash(rel));
+    }
+    // A missing file still has a jailable lexical path under the course root.
+    let root = std::path::absolute(course_dir).map_err(|e| e.to_string())?;
+    let rel = abs
+        .strip_prefix(&root)
+        .map_err(|_| "path outside the course".to_owned())?;
+    clean_rel(&slash(rel))
+}
+
+/// Go's `path.Clean` on a relative path, then the same jail check: safe
+/// internal `..` segments collapse, an escape above the course is refused.
+fn clean_rel(raw: &str) -> Result<String, String> {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in raw.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if parts.pop().is_none() {
+                    return Err("path outside the course".to_owned());
+                }
+            }
+            part => parts.push(part),
+        }
+    }
+    if parts.is_empty() {
+        return Err("empty file path".to_owned());
+    }
+    let cleaned = parts.join("/");
+    fsutil::check_rel(&cleaned).map_err(|e| e.to_string())?;
+    Ok(cleaned)
+}
+
+fn slash(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
 }
 
 /// Go's `searchableCourse` refusal, checked before any study file is read.
@@ -208,8 +295,7 @@ pub fn no_digest_message(file: &str, from: i32, to: i32) -> String {
 }
 
 fn json_value(path: &Path) -> Option<Value> {
-    let bytes = fs::read(path).ok()?;
-    serde_json::from_slice(&bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes)).ok()
+    crate::fsutil::read_json_value(path)
 }
 
 fn json_bool(path: &Path, key: &str) -> bool {
@@ -218,21 +304,133 @@ fn json_bool(path: &Path, key: &str) -> bool {
         .unwrap_or(false)
 }
 
+// ------------------------------------------------------------ cache
+
+/// Rebuild count for one absolute course dir, exposed for contract tests.
+pub fn builds(course_dir: &Path) -> usize {
+    let Ok(dir) = std::path::absolute(course_dir) else {
+        return 0;
+    };
+    let builds = BUILDS.get_or_init(|| Mutex::new(HashMap::new()));
+    builds
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&dir)
+        .copied()
+        .unwrap_or(0)
+}
+
+fn load_index(course_dir: &Path) -> Arc<Index> {
+    let sources = scan_sources(course_dir);
+    let fingerprint = fingerprint(&sources);
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut cache = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(entry) = cache.get(course_dir)
+        && entry.fingerprint == fingerprint
+    {
+        return Arc::clone(&entry.index);
+    }
+    let index = Arc::new(build_index(course_dir));
+    {
+        let builds = BUILDS.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut builds = builds
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *builds.entry(course_dir.to_path_buf()).or_insert(0) += 1;
+    }
+    cache.insert(
+        course_dir.to_path_buf(),
+        CacheEntry {
+            fingerprint,
+            index: Arc::clone(&index),
+        },
+    );
+    index
+}
+
+fn build_index(course_dir: &Path) -> Index {
+    Index {
+        docs: collect_docs(course_dir),
+        gloss: load_glossary(course_dir),
+    }
+}
+
 // ------------------------------------------------------------ sources
 
-fn collect_docs(course_dir: &Path, lessons: bool) -> Vec<Doc> {
+/// A source stamp: slash path relative to the course, size and mtime.
+struct Source {
+    rel: String,
+    size: u64,
+    mtime: u128,
+}
+
+fn source(abs: &Path, rel: String) -> Option<Source> {
+    let meta = fs::metadata(abs).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |age| age.as_nanos());
+    Some(Source {
+        rel,
+        size: meta.len(),
+        mtime,
+    })
+}
+
+fn scan_sources(course_dir: &Path) -> Vec<Source> {
+    let study = course_dir.join("study");
+    let mut out = Vec::new();
+
+    let digest_dir = study.join("digest");
+    let mut files = Vec::new();
+    walk(&digest_dir, &digest_dir, "", &mut files);
+    files.sort();
+    for (abs, rel) in files {
+        if let Some(src) = source(&abs, format!("study/digest/{rel}")) {
+            out.push(src);
+        }
+    }
+
+    for (abs, lesson, lang) in lesson_paths(course_dir) {
+        let rel = format!("study/lessons/{lesson}/lesson.{lang}.md");
+        if let Some(src) = source(&abs, rel) {
+            out.push(src);
+        }
+    }
+
+    for name in ["glossary.json", "materials.json"] {
+        let rel = format!("study/{name}");
+        if let Some(src) = source(&study.join(name), rel) {
+            out.push(src);
+        }
+    }
+    out
+}
+
+fn fingerprint(sources: &[Source]) -> String {
+    let mut out = String::new();
+    for src in sources {
+        out.push_str(&format!("{}\0{}\0{}\n", src.rel, src.size, src.mtime));
+    }
+    out
+}
+
+fn collect_docs(course_dir: &Path) -> Vec<Doc> {
     let digest_dir = course_dir.join("study").join("digest");
     let mut files = Vec::new();
     walk(&digest_dir, &digest_dir, "", &mut files);
     files.sort();
 
-    let rules = load_rules(course_dir);
+    let rules = crate::materials::load(course_dir).unwrap_or_default().rules;
     let mut docs = Vec::new();
     for (abs, rel) in files {
         let Some(pdf) = rel.strip_suffix(".md") else {
             continue;
         };
-        let Some(weight) = role_weight(&rules, pdf) else {
+        let Some(weight) = role_weight(crate::materials::resolve(&rules, pdf).0) else {
             continue;
         };
         let Ok(md) = fs::read_to_string(&abs) else {
@@ -265,14 +463,12 @@ fn collect_docs(course_dir: &Path, lessons: bool) -> Vec<Doc> {
             });
         }
     }
-    if lessons {
-        docs.extend(collect_lesson_docs(course_dir));
-    }
+    docs.extend(collect_lesson_docs(course_dir));
     docs
 }
 
 /// Direct subfolders of `study/lessons/<id>/`, only `lesson.<lang>.md` files.
-fn collect_lesson_docs(course_dir: &Path) -> Vec<Doc> {
+fn lesson_paths(course_dir: &Path) -> Vec<(PathBuf, String, String)> {
     let lessons_dir = course_dir.join("study").join("lessons");
     let Ok(dirs) = fs::read_dir(&lessons_dir) else {
         return Vec::new();
@@ -284,7 +480,7 @@ fn collect_lesson_docs(course_dir: &Path) -> Vec<Doc> {
         .collect();
     dirs.sort();
 
-    let mut docs = Vec::new();
+    let mut paths = Vec::new();
     for dir in dirs {
         let Some(lesson) = dir.file_name().and_then(|name| name.to_str()) else {
             continue;
@@ -308,30 +504,38 @@ fn collect_lesson_docs(course_dir: &Path) -> Vec<Doc> {
         }
         entries.sort_by(|left, right| left.1.cmp(&right.1));
         for (lang, _, path) in entries {
-            let Ok(md) = fs::read_to_string(path) else {
-                continue;
-            };
-            let (pre, sections) = split_sections(&md);
-            let heading = first_title(&pre);
-            let body = drop_title(&pre);
-            let body = body.trim();
-            if !body.is_empty() {
-                push_lesson_doc(&mut docs, lesson, &lang, &heading, body, body);
-            }
-            for section in sections {
-                let indexed = format!(
-                    "{}\n{}\n{}\n{}",
-                    section.heading, section.heading, section.heading, section.body
-                );
-                push_lesson_doc(
-                    &mut docs,
-                    lesson,
-                    &lang,
-                    &section.heading,
-                    &section.body,
-                    &indexed,
-                );
-            }
+            paths.push((path, lesson.to_owned(), lang));
+        }
+    }
+    paths
+}
+
+fn collect_lesson_docs(course_dir: &Path) -> Vec<Doc> {
+    let mut docs = Vec::new();
+    for (path, lesson, lang) in lesson_paths(course_dir) {
+        let Ok(md) = fs::read_to_string(path) else {
+            continue;
+        };
+        let (pre, sections) = split_sections(&md);
+        let heading = first_title(&pre);
+        let body = drop_title(&pre);
+        let body = body.trim();
+        if !body.is_empty() {
+            push_lesson_doc(&mut docs, &lesson, &lang, &heading, body, body);
+        }
+        for section in sections {
+            let indexed = format!(
+                "{}\n{}\n{}\n{}",
+                section.heading, section.heading, section.heading, section.body
+            );
+            push_lesson_doc(
+                &mut docs,
+                &lesson,
+                &lang,
+                &section.heading,
+                &section.body,
+                &indexed,
+            );
         }
     }
     docs
@@ -407,254 +611,20 @@ fn walk(root: &Path, dir: &Path, prefix: &str, out: &mut Vec<(PathBuf, String)>)
     }
 }
 
-fn load_rules(course_dir: &Path) -> Vec<(String, String, String)> {
-    let Ok(bytes) = fs::read(course_dir.join("study").join("materials.json")) else {
-        return Vec::new();
-    };
-    let Ok(doc) = serde_json::from_slice::<Value>(&bytes) else {
-        return Vec::new();
-    };
-    doc.get("rules")
-        .and_then(Value::as_array)
-        .map(|rules| {
-            rules
-                .iter()
-                .filter_map(|rule| {
-                    Some((
-                        rule.get("path")?.as_str()?.to_owned(),
-                        rule.get("role")?.as_str()?.to_owned(),
-                        rule.get("by")?.as_str()?.to_owned(),
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Go's `materials.Resolve` rule precedence, then a local guess from the
-/// file name for digests without a rule.
-fn role_weight(rules: &[(String, String, String)], rel: &str) -> Option<f64> {
-    let role = resolve_role(rules, rel);
-    match role.as_str() {
+/// Go's `roleWeight`: only course, exercise and notes pages are readable.
+pub fn role_weight(role: &str) -> Option<f64> {
+    match role {
         "course" | "exercise" => Some(1.0),
         "notes" => Some(0.6),
         _ => None,
     }
 }
 
-fn resolve_role(rules: &[(String, String, String)], rel: &str) -> String {
-    let mut best: Option<(i32, &str)> = None;
-    for (path, role, by) in rules {
-        let score = if path == rel {
-            100_000
-        } else if path.ends_with('/') && rel.starts_with(path.as_str()) {
-            (path.len() * 10) as i32
-        } else {
-            continue;
-        } + match by.as_str() {
-            "learner" => 3,
-            "ai" => 2,
-            _ => 1,
-        };
-        if best.is_none_or(|(current, _)| score > current) {
-            best = Some((score, role));
-        }
-    }
-    if let Some((_, role)) = best {
-        return role.to_owned();
-    }
-    guess_role(rel)
-}
-
-fn guess_role(rel: &str) -> String {
-    let lower = rel.to_ascii_lowercase();
-    let base = lower.rsplit('/').next().unwrap_or(&lower);
-    let ext = base.rsplit_once('.').map_or("", |(_, ext)| ext);
-    let stem = base.strip_suffix(&format!(".{ext}")).unwrap_or(base);
-    let dir = lower.rsplit_once('/').map_or("", |(dir, _)| dir);
-
-    if matches!(
-        ext,
-        "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "bmp" | "heic"
-    ) {
-        return "ignore".into();
-    }
-    for folder in [
-        "test-output",
-        "reports",
-        "results",
-        "result",
-        "coverage",
-        "jacoco",
-        "logs",
-        "log",
-        "bin",
-        "obj",
-        "out",
-        "build",
-        "dist",
-        "$out",
-    ] {
-        if has_word(dir, folder) {
-            return "ignore".into();
-        }
-    }
-    for word in [
-        "draft",
-        "drafts",
-        "brouillon",
-        "brouillons",
-        "scratch",
-        "tmp",
-        "temp",
-        "old",
-        "copy",
-        "copie",
-        "backup",
-        "bak",
-    ] {
-        if has_word(dir, word) || has_word(stem, word) {
-            return "ignore".into();
-        }
-    }
-    if has_word(stem, "notes")
-        || has_word(stem, "note")
-        || has_word(stem, "perso")
-        || has_word(stem, "personal")
-        || has_word(stem, "resume")
-        || has_word(stem, "résumé")
-        || has_word(stem, "summary")
-        || has_word(stem, "fiche")
-        || has_word(stem, "revision")
-        || has_word(stem, "révision")
-        || has_word(dir, "notes")
-    {
-        return "notes".into();
-    }
-    for word in [
-        "report",
-        "rapport",
-        "rendu",
-        "figures",
-        "figure",
-        "my",
-        "mon",
-        "ma",
-        "answers",
-        "answer",
-        "reponses",
-        "reponse",
-        "réponses",
-        "réponse",
-    ] {
-        if has_word(stem, word) || has_word(dir, word) {
-            return "work".into();
-        }
-    }
-    for word in [
-        "td",
-        "tp",
-        "lab",
-        "labs",
-        "exo",
-        "exos",
-        "exercice",
-        "exercices",
-        "exercise",
-        "exercises",
-        "sujet",
-        "sujets",
-        "subject",
-        "enonce",
-        "énoncé",
-        "annales",
-        "annale",
-        "exam",
-        "examen",
-        "partiel",
-        "ds",
-        "devoir",
-        "homework",
-        "hw",
-        "assignment",
-        "assignments",
-        "projet",
-        "project",
-        "correction",
-        "corrections",
-        "corrige",
-        "corrigé",
-        "solution",
-        "solutions",
-        "quiz",
-    ] {
-        if has_word(stem, word) {
-            return "exercise".into();
-        }
-    }
-    for word in [
-        "cours",
-        "course",
-        "courses",
-        "lecture",
-        "lectures",
-        "slide",
-        "slides",
-        "transparent",
-        "transparents",
-        "chap",
-        "chapitre",
-        "chapter",
-        "poly",
-        "polycopie",
-        "polycopié",
-        "handout",
-        "handouts",
-        "amphi",
-        "cm",
-        "lesson",
-        "module",
-    ] {
-        if has_word(stem, word) {
-            return "course".into();
-        }
-    }
-    if has_word(dir, "td")
-        || has_word(dir, "tp")
-        || has_word(dir, "lab")
-        || has_word(dir, "exo")
-        || has_word(dir, "exam")
-    {
-        return "exercise".into();
-    }
-    match ext {
-        "pdf" | "doc" | "docx" | "ppt" | "pptx" | "odt" | "odp" => "course".into(),
-        "md" | "txt" | "text" => "notes".into(),
-        _ => "ignore".into(),
-    }
-}
-
-/// Go's `(^|[/_. -])(word)([/_. -]|\d|$)` name test, without a regex.
-fn has_word(text: &str, word: &str) -> bool {
-    let bytes = text.as_bytes();
-    let needle = word.as_bytes();
-    if needle.is_empty() || needle.len() > bytes.len() {
-        return false;
-    }
-    let boundary = |b: u8| matches!(b, b'/' | b'_' | b'.' | b' ' | b'-');
-    for start in 0..=bytes.len() - needle.len() {
-        if &bytes[start..start + needle.len()] != needle {
-            continue;
-        }
-        if start != 0 && !boundary(bytes[start - 1]) {
-            continue;
-        }
-        let after = start + needle.len();
-        if after == bytes.len() || boundary(bytes[after]) || bytes[after].is_ascii_digit() {
-            return true;
-        }
-    }
-    false
+/// Resolve a course-relative file's role with Go's `materials.Resolve`
+/// precedence, including the file-name guess for files without a rule.
+pub fn role(course_dir: &Path, rel: &Path) -> String {
+    let rules = crate::materials::load(course_dir).unwrap_or_default().rules;
+    crate::materials::resolve(&rules, &slash(rel)).0.to_owned()
 }
 
 // ------------------------------------------------------------ glossary
@@ -849,10 +819,7 @@ fn split_sections(md: &str) -> (String, Vec<Section>) {
     let mut body: Vec<&str> = Vec::new();
     let mut fenced = false;
     for line in md.split('\n') {
-        if line
-            .trim_start_matches(|c| c == ' ' || c == '\t')
-            .starts_with("```")
-        {
+        if line.trim_start_matches([' ', '\t']).starts_with("```") {
             fenced = !fenced;
         }
         if !fenced && line.starts_with("## ") {
@@ -1324,7 +1291,7 @@ mod tests {
         assert_eq!(hits[0].kind, KIND_PAGE);
         assert_eq!(hits[0].page, 1);
         let plain = rank(
-            &collect_docs(dir.path(), false),
+            &collect_docs(dir.path()),
             &tokens("alpha"),
             &[],
             &Options {

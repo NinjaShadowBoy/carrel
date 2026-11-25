@@ -1,23 +1,7 @@
 // Persisted remote devices/invites and real guest AI readouts, offline and
 // deterministic: temp dirs, injected paths and in-process router calls only.
-// Source modules are included wholesale by #[path]; unused helpers are expected.
-#![allow(dead_code, clippy::duplicate_mod)]
 
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-#[path = "../src/remote.rs"]
-mod remote;
-
+use carrel_rs::{api, remote};
 mod support;
 
 use axum::{
@@ -33,22 +17,7 @@ use support::*;
 use tokio_stream::StreamExt;
 use tower::ServiceExt;
 
-type Shared = Arc<api::remote_domain::RemoteState>;
-
-// Only the settings test touches CARREL_CONFIG_DIR; serialise every test in
-// this binary so no reader sees a half-switched config directory.
-static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-struct RestoreConfig(Option<std::ffi::OsString>);
-
-impl Drop for RestoreConfig {
-    fn drop(&mut self) {
-        match &self.0 {
-            Some(previous) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", previous) },
-            None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
-        }
-    }
-}
+type Shared = Arc<remote::RemoteState>;
 
 fn devices_path(root: &Path) -> PathBuf {
     root.join("config").join("devices.json")
@@ -63,7 +32,7 @@ fn harness(
         .parent()
         .unwrap()
         .join("_carrel/web/dist");
-    let remote = Arc::new(api::remote_domain::RemoteState::open(devices));
+    let remote = Arc::new(remote::RemoteState::open(devices));
     let events = Arc::new(api::event_hub::EventHub::default());
     let router = api::app_with_shared(state, web_dir, events.clone(), remote.clone());
     (router, remote, events)
@@ -71,7 +40,7 @@ fn harness(
 
 fn enable(shared: &Shared) {
     shared
-        .set_runtime(api::remote_domain::RuntimeUpdate {
+        .set_runtime(remote::RuntimeUpdate {
             enabled: Some(true),
             ..Default::default()
         })
@@ -196,7 +165,7 @@ async fn new_invite_code(router: &Router, shared: &Shared, code: &str, learner: 
 
 #[tokio::test]
 async fn missing_file_starts_empty_and_pair_writes_hash_only_json() {
-    let _guard = ENV_LOCK.lock().await;
+    let _guard = lock_config_env().await;
     let (lib, _) = build_library();
     let path = devices_path(lib.path());
     assert!(!path.exists());
@@ -232,7 +201,8 @@ async fn missing_file_starts_empty_and_pair_writes_hash_only_json() {
 
 #[tokio::test]
 async fn restart_keeps_devices_invites_guest_and_codes() {
-    let _guard = ENV_LOCK.lock().await;
+    let config = tempfile::tempdir().unwrap();
+    let _config_env = AsyncConfigEnv::set(config.path()).await;
     let (lib, _) = build_library();
     let path = devices_path(lib.path());
     let (router, shared, _) = harness(&lib, &path);
@@ -285,7 +255,7 @@ async fn restart_keeps_devices_invites_guest_and_codes() {
 
 #[tokio::test]
 async fn corrupt_store_fails_closed_and_bom_invalid_records_load() {
-    let _guard = ENV_LOCK.lock().await;
+    let _guard = lock_config_env().await;
     let (lib, _) = build_library();
     let path = devices_path(lib.path());
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -301,11 +271,11 @@ async fn corrupt_store_fails_closed_and_bom_invalid_records_load() {
     assert!(broken.devices.is_empty());
     assert!(matches!(
         shared.new_invite("study", ""),
-        Err(api::remote_domain::RemoteError::Store)
+        Err(remote::RemoteError::Store)
     ));
     assert!(matches!(
         shared.delete_guest("alice"),
-        Err(api::remote_domain::RemoteError::Store)
+        Err(remote::RemoteError::Store)
     ));
     let (status, body, _) = post(&router, "/api/remote/pair", r#"{"code":"any"}"#, &[]).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{}", text(&body));
@@ -313,12 +283,12 @@ async fn corrupt_store_fails_closed_and_bom_invalid_records_load() {
 
     for bad in [b"[]".as_slice(), br#"{"devices":{}}"#.as_slice()] {
         std::fs::write(&path, bad).unwrap();
-        let opened = api::remote_domain::RemoteState::open(&path);
+        let opened = remote::RemoteState::open(&path);
         assert!(opened.status().error.is_some());
     }
 
     std::fs::write(&path, br#"{"invites":[]}"#).unwrap();
-    let opened = api::remote_domain::RemoteState::open(&path);
+    let opened = remote::RemoteState::open(&path);
     assert!(opened.status().error.is_none());
     assert!(opened.status().devices.is_empty());
 
@@ -355,7 +325,7 @@ async fn corrupt_store_fails_closed_and_bom_invalid_records_load() {
 
 #[tokio::test]
 async fn revoked_device_stays_revoked_after_restart_and_sse_ends() {
-    let _guard = ENV_LOCK.lock().await;
+    let _guard = lock_config_env().await;
     let (lib, _) = build_library();
     let path = devices_path(lib.path());
     let (router, shared, events) = harness(&lib, &path);
@@ -396,7 +366,8 @@ async fn revoked_device_stays_revoked_after_restart_and_sse_ends() {
 
 #[tokio::test]
 async fn guest_delete_revokes_devices_and_invites_across_restart() {
-    let _guard = ENV_LOCK.lock().await;
+    let config = tempfile::tempdir().unwrap();
+    let _config_env = AsyncConfigEnv::set(config.path()).await;
     let (lib, _) = build_library();
     let path = devices_path(lib.path());
     let (router, shared, _) = harness(&lib, &path);
@@ -444,6 +415,94 @@ async fn guest_delete_revokes_devices_and_invites_across_restart() {
     assert_eq!(value(&body)["learner"], "bob");
 }
 
+#[tokio::test]
+async fn auto_generated_guest_id_passes_the_full_guest_path() {
+    let config = tempfile::tempdir().unwrap();
+    let _config_env = AsyncConfigEnv::set(config.path()).await;
+
+    let (lib, _) = build_library();
+    let path = devices_path(lib.path());
+    let (router, shared, _) = harness(&lib, &path);
+    enable(&shared);
+
+    let (device, cookie) = pair_with_code(&router, &shared, "autoguestcode", "guest", None).await;
+    let learner = device["learner"].as_str().unwrap().to_owned();
+    assert!(remote::valid_learner(&learner), "{learner}");
+    assert!(learner.starts_with("g-"));
+    assert_eq!(learner.len(), 14);
+
+    let headers = auth_headers(&cookie);
+    let borrowed = borrow_headers(&headers);
+    let (status, body, _) = request(&router, "GET", "/api/app", &borrowed, "").await;
+    assert_eq!(status, StatusCode::OK, "{}", text(&body));
+    let app = value(&body);
+    assert_eq!(app["device"]["scope"], "guest");
+    assert_eq!(app["device"]["learner"], learner);
+
+    // The generated id must also survive as a real guest profile path.
+    let write_headers = vec![
+        ("Cookie", cookie_header(&cookie)),
+        ("Content-Type", "application/json".to_owned()),
+    ];
+    let borrowed = borrow_headers(&write_headers);
+    let (status, body, _) = request(
+        &router,
+        "PUT",
+        "/api/courses/C/lessons/0001-a/progress",
+        &borrowed,
+        r#"{"status":"reading"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", text(&body));
+    assert_eq!(value(&body)["status"], "reading");
+
+    let (_, body, _) = request(&router, "GET", "/api/remote/guests", &[], "").await;
+    let guests = value(&body);
+    let list = guests["guests"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["learner"], learner);
+    assert_eq!(list[0]["has_data"], true);
+
+    let uri = format!("/api/remote/guests/{learner}");
+    let (status, body, _) = request(&router, "DELETE", &uri, &[], "").await;
+    assert_eq!(status, StatusCode::OK, "{}", text(&body));
+    assert_eq!(value(&body)["ok"], true);
+}
+
+#[tokio::test]
+async fn failed_guest_delete_save_still_removes_profile_data() {
+    let config = tempfile::tempdir().unwrap();
+    let _config_env = AsyncConfigEnv::set(config.path()).await;
+
+    let (lib, _) = build_library();
+    let path = devices_path(lib.path());
+    let (router, shared, _) = harness(&lib, &path);
+    enable(&shared);
+    let (device, _) = pair_with_code(&router, &shared, "deletefail", "guest", Some("alice")).await;
+
+    let data_dir = config.path().join("guests").join("alice");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::write(data_dir.join("progress.json"), "{}").unwrap();
+
+    // Make the next save fail: devices.json is now a directory, so the
+    // atomic rename cannot replace it.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+
+    assert!(matches!(
+        shared.delete_guest("alice"),
+        Err(remote::RemoteError::Store)
+    ));
+    assert!(
+        !data_dir.exists(),
+        "guest data was orphaned by a failed save"
+    );
+    let (_, body, _) = request(&router, "GET", "/api/remote", &[], "").await;
+    let devices = value(&body)["devices"].as_array().unwrap().clone();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0]["id"], device["id"]);
+}
+
 fn job(learner: &str, created: &str) -> api::jobs::Job {
     let mut params = serde_json::Map::new();
     params.insert("learner".to_owned(), Value::String(learner.to_owned()));
@@ -473,14 +532,10 @@ fn job(learner: &str, created: &str) -> api::jobs::Job {
 
 #[tokio::test]
 async fn settings_driven_daily_ai_and_guest_ai_left_use_todays_jobs() {
-    let _guard = ENV_LOCK.lock().await;
-    let previous = std::env::var_os("CARREL_CONFIG_DIR");
     let config = tempfile::tempdir().unwrap();
+    let _config_env = AsyncConfigEnv::set(config.path()).await;
     let config_file = config.path().join("config.json");
     std::fs::write(&config_file, r#"{"settings":{"guest_daily_ai":3}}"#).unwrap();
-    unsafe {
-        std::env::set_var("CARREL_CONFIG_DIR", config.path());
-    }
 
     let (lib, _) = build_library();
     let path = devices_path(lib.path());
@@ -530,26 +585,17 @@ async fn settings_driven_daily_ai_and_guest_ai_left_use_todays_jobs() {
     store.insert(job("alice", &today));
     assert_eq!(store.count_today_for_learner("alice"), 1);
     assert_eq!(store.count_today_for_learner("bob"), 0);
-
-    match previous {
-        Some(previous) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", previous) },
-        None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
-    }
 }
 
 #[tokio::test]
 async fn fourth_guest_question_is_refused_and_owner_still_enqueues() {
-    let _guard = ENV_LOCK.lock().await;
-    let _restore = RestoreConfig(std::env::var_os("CARREL_CONFIG_DIR"));
     let config = tempfile::tempdir().unwrap();
+    let _config_env = AsyncConfigEnv::set(config.path()).await;
     std::fs::write(
         config.path().join("config.json"),
         r#"{"settings":{"guest_daily_ai":3}}"#,
     )
     .unwrap();
-    unsafe {
-        std::env::set_var("CARREL_CONFIG_DIR", config.path());
-    }
 
     let (lib, _) = build_library();
     let path = devices_path(lib.path());
@@ -595,7 +641,7 @@ async fn fourth_guest_question_is_refused_and_owner_still_enqueues() {
 
 #[tokio::test]
 async fn pair_publishes_changed_devices_with_paired_device_id() {
-    let _guard = ENV_LOCK.lock().await;
+    let _guard = lock_config_env().await;
     let (lib, _) = build_library();
     let path = devices_path(lib.path());
     let (router, shared, events) = harness(&lib, &path);
@@ -617,7 +663,7 @@ async fn pair_publishes_changed_devices_with_paired_device_id() {
 
 #[tokio::test]
 async fn session_delete_publishes_changed_devices_with_caller_device_id() {
-    let _guard = ENV_LOCK.lock().await;
+    let _guard = lock_config_env().await;
     let (lib, _) = build_library();
     let path = devices_path(lib.path());
     let (router, shared, events) = harness(&lib, &path);
@@ -657,7 +703,7 @@ async fn session_delete_publishes_changed_devices_with_caller_device_id() {
 
 #[tokio::test]
 async fn guest_delete_publishes_changed_devices_for_each_revoked_device() {
-    let _guard = ENV_LOCK.lock().await;
+    let _guard = lock_config_env().await;
     let (lib, _) = build_library();
     let path = devices_path(lib.path());
     let (router, shared, events) = harness(&lib, &path);
@@ -689,8 +735,9 @@ async fn guest_delete_publishes_changed_devices_for_each_revoked_device() {
     }
     assert!(!ids.contains(&bob_id.as_str()), "bob's id must not publish");
 
-    let (status, _, _) = request(&router, "DELETE", "/api/remote/guests/nobody", &[], "").await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body, _) = request(&router, "DELETE", "/api/remote/guests/nobody", &[], "").await;
+    assert_eq!(status, StatusCode::OK, "{}", text(&body));
+    assert_eq!(value(&body)["ok"], true);
     assert!(
         drain(&mut rx).is_empty(),
         "unknown guest should not publish"
@@ -699,7 +746,7 @@ async fn guest_delete_publishes_changed_devices_for_each_revoked_device() {
 
 #[tokio::test]
 async fn invite_and_owner_device_revoke_publish_no_devices_event() {
-    let _guard = ENV_LOCK.lock().await;
+    let _guard = lock_config_env().await;
     let (lib, _) = build_library();
     let path = devices_path(lib.path());
     let (router, shared, events) = harness(&lib, &path);
@@ -732,4 +779,124 @@ async fn invite_and_owner_device_revoke_publish_no_devices_event() {
         drain(&mut rx).is_empty(),
         "invite revoke and owner device revoke must not publish"
     );
+}
+
+#[tokio::test]
+async fn put_remote_persists_through_later_settings_and_library_writes() {
+    let (lib, _) = build_library();
+    let config_dir = lib.path().join("config");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    let _config_env = AsyncConfigEnv::set(&config_dir).await;
+
+    // The devices store lives in the same temp config dir, so PUT /api/remote
+    // has a real config.json to persist into.
+    let (router, shared, _) = harness(&lib, &devices_path(lib.path()));
+    let update =
+        json!({"enabled": true, "port": 5123, "hosts": [" pc.local "], "local_only": false});
+    let (status, body, _) = request(
+        &router,
+        "PUT",
+        "/api/remote",
+        &[("content-type", "application/json")],
+        &update.to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", text(&body));
+    assert_eq!(value(&body)["port"], 5123);
+    assert!(shared.runtime().enabled);
+
+    let config_file = config_dir.join("config.json");
+    let saved = value(&std::fs::read(&config_file).unwrap());
+    assert_eq!(saved["remote"]["enabled"], true);
+    assert_eq!(saved["remote"]["port"], 5123);
+    assert_eq!(saved["remote"]["hosts"], json!(["pc.local"]));
+    assert_eq!(saved["remote"]["local_only"], false);
+
+    let (status, _, _) = request(
+        &router,
+        "PUT",
+        "/api/app/settings",
+        &[("content-type", "application/json")],
+        r#"{"ui_lang":"fr","custom_key":"kept"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let saved = value(&std::fs::read(&config_file).unwrap());
+    assert_eq!(saved["settings"]["custom_key"], "kept");
+    assert_eq!(saved["remote"]["port"], 5123);
+    assert_eq!(saved["remote"]["hosts"], json!(["pc.local"]));
+
+    let other = tempfile::tempdir().unwrap();
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        "/api/app/library",
+        &[("content-type", "application/json")],
+        &json!({"path": other.path().to_string_lossy()}).to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", text(&body));
+    let saved = value(&std::fs::read(&config_file).unwrap());
+    assert_eq!(
+        saved["recent_libraries"][0],
+        json!(other.path().canonicalize().unwrap().to_string_lossy())
+    );
+    assert_eq!(saved["remote"]["enabled"], true);
+    assert_eq!(saved["remote"]["port"], 5123);
+    assert_eq!(saved["remote"]["hosts"], json!(["pc.local"]));
+    assert_eq!(saved["remote"]["local_only"], false);
+    assert_eq!(saved["settings"]["custom_key"], "kept");
+}
+
+#[tokio::test]
+async fn put_remote_rolls_back_runtime_when_config_write_fails() {
+    let (lib, _) = build_library();
+    let config_dir = lib.path().join("config");
+    // A directory at config.json makes the atomic rename fail deterministically.
+    std::fs::create_dir_all(config_dir.join("config.json")).unwrap();
+    let _config_env = AsyncConfigEnv::set(&config_dir).await;
+
+    let (router, shared, _) = harness(&lib, &devices_path(lib.path()));
+    let before = shared.runtime();
+    let (status, body, _) = request(
+        &router,
+        "PUT",
+        "/api/remote",
+        &[("content-type", "application/json")],
+        r#"{"enabled":true,"port":5199}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{}", text(&body));
+    let after = shared.runtime();
+    assert_eq!(after.enabled, before.enabled);
+    assert_eq!(after.port, before.port);
+    assert_eq!(after.hosts, before.hosts);
+    assert_eq!(after.local_only, before.local_only);
+}
+
+#[tokio::test]
+async fn guest_directory_is_listed_with_data_and_deleted() {
+    let config = tempfile::tempdir().unwrap();
+    let _config_env = AsyncConfigEnv::set(config.path()).await;
+    let guests_dir = config.path().join("guests");
+    std::fs::create_dir_all(guests_dir.join("alice")).unwrap();
+    std::fs::create_dir_all(guests_dir.join("Bad_Name")).unwrap();
+    std::fs::write(guests_dir.join("bob"), "not a directory").unwrap();
+
+    let state = remote::RemoteState::default();
+    let listed = state.guests();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0].learner, "alice");
+    assert!(listed[0].has_data);
+    assert!(listed[0].devices.is_empty());
+
+    let (lib, _) = build_library();
+    let (router, _, _) = harness(&lib, &devices_path(lib.path()));
+    let (status, body, _) = request(&router, "DELETE", "/api/remote/guests/alice", &[], "").await;
+    assert_eq!(status, StatusCode::OK, "{}", text(&body));
+    assert_eq!(value(&body)["ok"], true);
+    assert!(!guests_dir.join("alice").exists());
+    assert!(state.guests().is_empty());
+    assert!(guests_dir.join("Bad_Name").is_dir());
+    assert!(guests_dir.join("bob").is_file());
 }

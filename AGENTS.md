@@ -23,10 +23,11 @@ exams target the slides and TPs.
   live SSE job events, library switching with persisted recent libraries, an
   offline provider-backed job runtime seam, visual/digest domain helpers,
   live SSE heartbeat/changed/guest filtering, JSONL activity logging, counted
-  lesson imports, and an optional LAN listener with a device-scope gate.
-  Real provider CLIs, async scheduling, Tailscale/funnel integration,
-  persistent device state, PDF/D2/PlantUML rendering and real AI execution are
-  still unported.
+  lesson imports, PDF reads/crops via in-process native PDFium (with the
+  external `CARREL_PDFIUM`/Poppler/mutool engine as fallback), and an optional
+  LAN listener with a device-scope gate. Real provider CLIs, async scheduling,
+  Tailscale/funnel integration, persistent device state, D2/PlantUML rendering
+  and real AI execution are still unported.
 - **Reference:** sibling `_carrel/` (Go app) defines behaviour; match it and
   `docs/api.md` on any unclear status or shape. Never edit `_carrel/`.
 - **Frontend:** the Vue 3 + TypeScript client is reused unchanged; use Bun.
@@ -48,6 +49,8 @@ sets the GNU linker. This host has no MSVC linker — do not switch targets or
 ./scripts/check.ps1
 cargo run -- serve --library <DIR> [--port N] [--web-dir DIR]
 ```
+
+All Cargo builds embed sibling assets from `../_carrel/{web/dist,agent,docs,internal/visual/atlases}`; ensure that checkout exists and run `bun run build` in `../_carrel/web` to create `web/dist/index.html`. `build.rs` checks these directories before compiling and panics with the missing path if one is absent.
 
 The script checks that the sibling SPA build exists, then runs the format check,
 `cargo check`, tests, strict clippy and `bun run typecheck` in order, stopping at
@@ -103,7 +106,8 @@ the first failure.
 These docs were transferred from the Go implementation. Paths such as
 `internal/api` or `internal/visual` describe the reference app, not Rust modules
 in this crate; the Go `carrel doctor` is ported as `carrel-rs doctor`, with
-honest SKIPs for unported engines, provider probes and the ring fallback. When
+honest SKIPs for the unported D2 engine, the offline PDFium probe, provider
+probes and the ring fallback. When
 they disagree with this port's current state, the Go app is the behaviour to
 reproduce.
 

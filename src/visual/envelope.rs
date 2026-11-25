@@ -69,7 +69,7 @@ pub struct Fig {
 }
 
 pub fn parse_fig(data: &[u8]) -> Result<Fig, VisualError> {
-    let data = data.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(data);
+    let data = crate::fsutil::strip_bom(data);
     let mut fig: Fig = serde_json::from_slice(data)
         .map_err(|e| VisualError::Invalid(format!("invalid JSON: {e}")))?;
     if fig.version != 1 {

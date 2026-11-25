@@ -1,27 +1,9 @@
-//! Tiny local text/encoding helpers (no new dependencies).
+//! Tiny local text/encoding helpers.
 
-const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+use base64::Engine as _;
 
 pub fn base64_encode(input: &[u8]) -> String {
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let a = chunk[0];
-        let b = chunk.get(1).copied().unwrap_or(0);
-        let c = chunk.get(2).copied().unwrap_or(0);
-        out.push(B64[(a >> 2) as usize] as char);
-        out.push(B64[(((a & 0x03) << 4) | (b >> 4)) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(B64[(((b & 0x0f) << 2) | (c >> 6)) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(B64[(c & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
+    base64::engine::general_purpose::STANDARD.encode(input)
 }
 
 /// Matches Go's `html.EscapeString`, including `&#34;` and `&#39;`.

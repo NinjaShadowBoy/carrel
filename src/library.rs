@@ -1,23 +1,62 @@
 //! Read-only access to a Carrel library folder.
 
-#[path = "library/validate.rs"]
+pub mod exam_bank;
+pub mod merge;
 pub mod validate;
 
-// Nested so every integration test that includes this file also gets the store.
-#[path = "tutor.rs"]
-pub mod tutor;
-
-// Nested for the same reason: search depends on fsutil only, never on digest.
-#[path = "search.rs"]
-pub mod search;
-
 use crate::fsutil::{self, FsError};
-use crate::model::{Course, LessonDetail, Module, Syllabus, SyllabusLesson};
+use crate::model::{Course, LessonDetail, Module, RefSheet, Syllabus, SyllabusLesson};
+use crate::tutor;
 use serde_json::{Map, Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
+
+pub fn first_heading(text: &str) -> String {
+    text.lines()
+        .find_map(|line| line.trim().strip_prefix("# "))
+        .unwrap_or("")
+        .trim()
+        .to_owned()
+}
+
+pub fn reference_sheets(study: &Path, primary: &str) -> Result<Vec<RefSheet>, FsError> {
+    let dir = fsutil::safe_join(study, "reference")?;
+    let mut by_slug: BTreeMap<String, RefSheet> = BTreeMap::new();
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Ok(Vec::new());
+    };
+    for entry in entries.filter_map(Result::ok) {
+        if !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some((slug, lang)) = name.strip_suffix(".md").and_then(|stem| {
+            let (slug, lang) = stem.rsplit_once('.')?;
+            (lang == "fr" || lang == "en").then_some((slug, lang))
+        }) else {
+            continue;
+        };
+        let sheet = by_slug.entry(slug.to_owned()).or_insert_with(|| RefSheet {
+            slug: slug.to_owned(),
+            title: String::new(),
+            langs: Vec::new(),
+        });
+        sheet.langs.push(lang.to_owned());
+        let title = first_heading(&read_text(&entry.path()));
+        if !title.is_empty() && (sheet.title.is_empty() || lang == primary) {
+            sheet.title = title;
+        }
+    }
+    let mut out: Vec<RefSheet> = by_slug.into_values().collect();
+    for sheet in &mut out {
+        sheet.langs.sort();
+        if sheet.title.is_empty() {
+            sheet.title = sheet.slug.clone();
+        }
+    }
+    Ok(out)
+}
 
 pub struct Library {
     root: PathBuf,
@@ -25,20 +64,11 @@ pub struct Library {
 }
 
 fn read_json(path: &Path) -> Result<Option<Value>, FsError> {
-    match fs::read(path) {
-        Ok(bytes) => {
-            let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
-            Ok(Some(serde_json::from_slice(bytes)?))
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.into()),
-    }
+    fsutil::read_json(path)
 }
 
 fn read_text(path: &Path) -> String {
-    fs::read_to_string(path)
-        .map(|s| s.trim_start_matches('\u{feff}').to_owned())
-        .unwrap_or_default()
+    fsutil::read_text_or_empty(path)
 }
 
 fn progress_in(dir: &Path) -> Value {

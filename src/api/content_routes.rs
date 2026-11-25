@@ -9,13 +9,11 @@ use axum::{
 };
 
 #[path = "content/course.rs"]
-pub(crate) mod course;
+pub mod course;
 #[path = "content/diagrams.rs"]
 mod diagrams;
 #[path = "content/interactions.rs"]
-pub(crate) mod interactions;
-#[path = "content/store.rs"]
-mod store;
+pub mod interactions;
 #[path = "content/support.rs"]
 mod support;
 

@@ -191,8 +191,8 @@ fn duration_min(attempt: &Attempt) -> Option<f64> {
     let (Some(started), Some(finished)) = (&attempt.started, &attempt.finished) else {
         return None;
     };
-    let start = super::store::parse_iso_seconds(started)?;
-    let end = super::store::parse_iso_seconds(finished)?;
+    let start = crate::timeutil::parse_rfc3339_secs(started)?;
+    let end = crate::timeutil::parse_rfc3339_secs(finished)?;
     Some(round((end - start) as f64 / 60.0, 1))
 }
 

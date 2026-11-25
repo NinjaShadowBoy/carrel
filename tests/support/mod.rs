@@ -1,14 +1,88 @@
-use crate::app::AppState;
 use axum::{
     Router,
     body::Body,
     extract::ConnectInfo,
     http::{Request, StatusCode, header},
 };
-use std::{net::SocketAddr, path::PathBuf};
+use carrel_rs::app::AppState;
+use std::{
+    ffi::OsString,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard},
+};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
+static CONFIG_ENV_LOCK: Mutex<()> = Mutex::new(());
+static ASYNC_CONFIG_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[allow(dead_code)]
+pub struct ConfigEnv {
+    _guard: MutexGuard<'static, ()>,
+    previous: Option<OsString>,
+}
+
+#[allow(dead_code)]
+impl ConfigEnv {
+    pub fn set(path: &Path) -> Self {
+        let guard = CONFIG_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let previous = std::env::var_os("CARREL_CONFIG_DIR");
+        // SAFETY: the lock above serialises every writer in this test binary.
+        unsafe { std::env::set_var("CARREL_CONFIG_DIR", path) };
+        Self {
+            _guard: guard,
+            previous,
+        }
+    }
+}
+
+impl Drop for ConfigEnv {
+    fn drop(&mut self) {
+        match &self.previous {
+            Some(value) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", value) },
+            None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub struct AsyncConfigEnv {
+    _guard: tokio::sync::MutexGuard<'static, ()>,
+    previous: Option<OsString>,
+}
+
+#[allow(dead_code)]
+pub async fn lock_config_env() -> tokio::sync::MutexGuard<'static, ()> {
+    ASYNC_CONFIG_ENV_LOCK.lock().await
+}
+
+#[allow(dead_code)]
+impl AsyncConfigEnv {
+    pub async fn set(path: &Path) -> Self {
+        let guard = ASYNC_CONFIG_ENV_LOCK.lock().await;
+        let previous = std::env::var_os("CARREL_CONFIG_DIR");
+        // SAFETY: the lock above serialises every writer in this test binary.
+        unsafe { std::env::set_var("CARREL_CONFIG_DIR", path) };
+        Self {
+            _guard: guard,
+            previous,
+        }
+    }
+}
+
+impl Drop for AsyncConfigEnv {
+    fn drop(&mut self) {
+        match &self.previous {
+            Some(value) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", value) },
+            None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
+        }
+    }
+}
+
+#[allow(dead_code)]
 pub const BANK_JSON: &str = r#"{"course": "C", "version": 1, "topics": [{"id": "m1", "title": "M1"}, {"id": "m2", "title": "M2"}],
  "concepts": [
   {"id": "c1", "topic": "m1", "title": "C1", "sources": ["s"], "variants": [
@@ -18,6 +92,7 @@ pub const BANK_JSON: &str = r#"{"course": "C", "version": 1, "topics": [{"id": "
     {"id": "c2.a", "format": "open", "level": 1, "prompt": "P", "rubric": [{"id": "r1", "pts": 2, "point": "x"}], "model_answer": "M"},
     {"id": "c2.b", "format": "exercise", "level": 3, "prompt": "P", "rubric": [{"id": "r1", "pts": 2, "point": "x"}], "model_answer": "M"}]}]}"#;
 
+#[allow(dead_code)]
 pub fn build_library() -> (TempDir, PathBuf) {
     let dir = TempDir::new().unwrap();
     let root = dir.path().to_path_buf();
@@ -56,10 +131,12 @@ pub fn build_library() -> (TempDir, PathBuf) {
     (dir, root)
 }
 
+#[allow(dead_code)]
 pub fn app_state(dir: &std::path::Path) -> AppState {
     AppState::new(dir, "test").unwrap()
 }
 
+#[allow(dead_code)]
 pub fn router(state: AppState) -> Router {
     let web_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -67,9 +144,10 @@ pub fn router(state: AppState) -> Router {
         .join("_carrel")
         .join("web")
         .join("dist");
-    crate::api::app(state, web_dir)
+    carrel_rs::api::app(state, web_dir)
 }
 
+#[allow(dead_code)]
 pub async fn request(
     router: &Router,
     method: &str,

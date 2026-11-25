@@ -44,9 +44,9 @@ Layer 0 (Foundation): src/config.rs                       OS config dir reads
   the contract with `docs/api.md`; components never call raw `fetch('/api/...')`
   except for static asset text. `src/model.rs` mirrors those types — when the
   two disagree, `docs/api.md` wins.
-- **Shared state is passed, not found.** `AppState` (`Arc<Config>`,
-  `Arc<Library>`) is cloned into `State` extractors; clone the `Arc`, never the
-  underlying library, on a request path.
+- **Shared state is passed, not found.** `AppState` holds a library snapshot,
+  a `loaded` flag and the `/app` detector seams. It is cloned into `State`
+  extractors; clone the `Arc`s, never the underlying library, on a request path.
 
 ---
 
@@ -63,17 +63,23 @@ agents parse. Use `tracing` events with structured fields everywhere.
 2. **Request correlation.** `api_headers` wraps request handling in an
    `api_request` span carrying the `request_id` field, so default formatter
    events show the ID.
-3. **Partial:** `POST /api/debug/client-error` writes scrubbed entries to a
-   process-local 500-entry ring and `GET /api/debug/logs` reads it. The same
-   redacted entry is appended to `<configDir>/logs/carrel.jsonl` by
-   `src/telemetry.rs` (5 MB rotation, 3 backups; startup calls
+3. **Ported:** `POST /api/debug/client-error` writes scrubbed entries to a
+   process-local 500-entry ring and `GET /api/debug/logs` reads it. The reused
+   Vue client installs the bridge (`app.config.errorHandler`, `window.error`,
+   `unhandledrejection`), so Vue, window, API and diagram errors reach this
+   route. The same redacted entry is appended to `<configDir>/logs/carrel.jsonl`
+   by `src/telemetry.rs` (5 MB rotation, 3 backups; startup calls
    `telemetry_domain::init_default()`, tests use `CARREL_CONFIG_DIR`).
    `GET /api/debug/logs` reports that path in `log_file` when logging is
    initialised (empty otherwise) and filters by `level`, `component` and
    `request_id` beside `limit`. `carrel-rs doctor` prints the Go-shaped header,
    config/log/tool/runtime dirs and the last five warn+ JSONL entries (scrubbed;
-   attrs and request IDs are never printed). Its D2/PDFium self-checks, provider
-   CLI probes and process-wide ring fallback are honest SKIPs, not failures.
+   attrs and request IDs are never printed). It runs offline, so its D2 check,
+   PDFium probe, provider CLI probes and process-wide ring fallback remain
+   honest SKIPs (the PDFium SKIP means "not probed offline", not "unported");
+   injected scripted seams in contract tests report
+   `INJECTED (scripted test double only)` instead. Production `serve` uses the
+   real detectors and engines described in sections 3.5 and 5.
    In `serve`, `TraceRingLayer` captures WARN/ERROR events and INFO
    `http request` events into the shared process ring and the JSONL sink with
    Go-shaped `level`, `component` and `request_id` fields (from the
@@ -87,8 +93,12 @@ agents parse. Use `tracing` events with structured fields everywhere.
    level. JSONL is shape-compatible but not byte-compatible with Go.
    Finished jobs append Go-shaped events to `<configDir>/jobs/analytics.jsonl`
    (`src/analytics.rs`), feeding `/api/analytics` with filters, buckets and facets.
-   `bucket=week` snaps to Monday; provider price estimation is ported; backfill of
-   pre-init jobs and real provider usage are still unported.
+   `bucket=week` snaps to Monday; provider price estimation is ported.
+   `AnalyticsStore::backfill` records finished or usage-bearing jobs from a
+   supplied snapshot, deduped by event id, and `serve` calls
+   `startup_backfill` on startup (warnings on failure). Production
+   `CliProvider` records the token/cost fields reported by the provider CLIs;
+   CLIs without counts contribute a run only.
 4. **Privacy.** Log IDs, counts, durations, status codes and concise errors
    only. Never log tokens, cookies, pairing codes, raw student answers or PDF
    dumps — redact before emitting, not after storing.
@@ -106,7 +116,9 @@ agents parse. Use `tracing` events with structured fields everywhere.
   request path; only tests and provably constant conversions may unwrap.
 - `ApiError::into_response` is the single mapping point from errors to HTTP
   status plus `{"error": "message"}` with `application/json; charset=utf-8`.
-  Today: `UnsafePath` → 400, missing files → 404, everything else → 500; the
+  `BadRequest` → 400, `Conflict` → 409 (`no library open` included),
+  `TooLarge` → 413, `NotFound` → 404, `Fs::UnsafePath` → 400, missing files →
+  404, other filesystem errors → 500. The remaining `FsError::Invalid`
   string-sniffing fallback is a shortcut to replace with typed variants.
 - Never discard a write, close-after-write or parse error. Ignoring temp-file
   cleanup or a non-critical cache write is the only acceptable `_ = ...`.
@@ -128,9 +140,13 @@ From the current Tokio docs:
   resource is often better.
 - **Current shortcut:** tiny synchronous `std::fs` reads in `library.rs`/
   `config.rs` run inline in handlers. Package export/import builds and parses
-  zip bytes in memory; move larger archives, PDF digests and renders to
-  `spawn_blocking` before enabling 300 MB uploads. Never hold a lock across a
-  network call or subprocess spawn.
+  zip bytes in memory. Multipart file parts spill to temp files
+  (`src/api/upload.rs`: 1 MiB for packages, 32 MiB for scans; the temp file is
+  removed on drop). Production job execution already offloads each provider
+  run to `spawn_blocking`, bounded by `max_parallel_jobs`; provider probes and
+  Tailscale/engine subprocesses are short-lived. Larger archives, PDF digests
+  and renders still run inline, so move them to `spawn_blocking` under load.
+  Never hold a lock across a network call or subprocess spawn.
 
 ### 3.3 Filesystem
 
@@ -178,19 +194,27 @@ From the current Tokio docs:
   a missing file and BOM, fails closed on malformed data, and saves atomically on
   pair/invite/revoke/prune and throttled `last_seen`. Forwarded-IP trust is
   ported (loopback peer, exact funnel marker, feeding `last_ip` and Secure
-  cookies); real Tailscale CLI detection and funnel URLs stay unported. Pairing
-  and invite codes use time+sequence hashes, not randomness; tests inject
-  deterministic codes.
-  The LAN Host allowlist covers loopback, the live `remote.hosts` values re-read
-  on every request, and one startup primary local IP, not every interface, OS
-  hostname or Tailscale name; the stub tailnet name was removed. Tailscale
-  setup/funnel return stubs, and `PUT /api/remote` cannot open/close the listener
-  at runtime.
+  cookies); codes and device secrets use OS randomness (`RemoteError::Entropy`
+  on failure) and tests inject deterministic codes through `set_codes`.
+  Production `serve` installs `CliTailscaleProbe`, `CliTailscaleSetup` and
+  `LiveListenerController`: `status --json`/`serve status --json` are parsed
+  with a 30 s cache, `GET /remote?refresh=1` bypasses the cache, setup/funnel
+  run real CLI commands with browser consent hooks, and `PUT /api/remote`
+  starts/stops the live phone listener. Saved `enabled` or `--lan` starts it at
+  boot. The production LAN Host allowlist covers loopback, live `remote.hosts`
+  re-read on every request and one startup primary local IP. `OsSnapshot`
+  covers every interface address, host name (`.local` too) and MagicDNS name
+  for address ranking and the host gate, but that seam is not installed in
+  `serve`, so production `RemoteStatus.addresses` lists configured hosts and
+  Tailscale URLs rather than all interfaces. Tailscale installation still opens
+  the vendor download page and waits instead of downloading and checking the
+  Authenticode signature.
 - `GET /api/app` is unchanged for the PC owner; an authenticated device gets
   Go's `appInfo` view (public `device`, `guest_ai_left` derived from
   `settings.guest_daily_ai` minus today's jobs for that learner, name-only
   library, no recent libraries or provider paths) and a slid device cookie.
-  `?refresh=1` is accepted on the owner path but offline detection is a no-op.
+  Production detectors are real: `?refresh=1` re-probes provider CLIs, Java and
+  `plantuml.jar`; device requests always call them with `false`.
   The guest cap is enforced at all `thread.answer`/`exam.grade` enqueue sites
   (threads, direct jobs, submit, contest, explicit grade and resume) with Go's
   error text; only nonempty `params.learner` is gated.
@@ -201,15 +225,18 @@ From the current Tokio docs:
   content check exist; `/import`, `/import/inspect` and paths ending in `/scans`
   are exempted for raw zip and multipart uploads. Package imports accept raw
   zip/octet-stream bodies or the multipart `file` field plus form options, and
-  enforce Go's 300 MB cap with a 413. Exam scan uploads use Axum's `Multipart`
-  extractor with a 200 MiB route limit and course-content routes keep a 4 MiB
-  cap. The API router applies Go's `maxBody = 32 << 20` (32 MiB) as the default
-  via `DefaultBodyLimit::max(32 * 1024 * 1024)` on `/api`; inner route layers
-  override it, so the multipart caps above stay intact. Go's disk spill for
-  large multipart fields is **not ported yet**; near-cap packages are buffered
-  twice in memory. An over-limit JSON body differs from Go: Axum rejects it
-  before the handler with a plain-text 413, while Go returns a truncated-JSON
-  400. That status and body-shape gap is accepted for this port.
+  enforce Go's 300 MB cap with a 413. Multipart file parts over 1 MiB spill to
+  temp files removed on drop (`src/api/upload.rs`); scan parts use a 32 MiB
+  in-memory budget and `files[]` parts are grouped before `files`. Repeated form
+  options use their first value, a course package into an existing course
+  returns 409, and `module_added: false` is omitted. Exam scan uploads use
+  Axum's `Multipart` extractor with a 200 MiB route limit and course-content
+  routes keep a 4 MiB cap. The API router applies Go's `maxBody = 32 << 20`
+  (32 MiB) as the default via `DefaultBodyLimit::max(32 * 1024 * 1024)` on
+  `/api`; inner route layers override it, so the caps above stay intact. An
+  over-limit JSON body differs from Go: Axum rejects it before the handler with
+  a plain-text 413, while Go returns a truncated-JSON 400. That status and
+  body-shape gap is accepted for this port.
 - SSE (`GET /api/events`) emits `: connected`, a 20 s `: ping` heartbeat (started
   once in `main` via `EventHub::spawn_heartbeat`), then live `data: <json>` frames
   from an in-process broadcast hub. `job` frames are published by the executor
@@ -228,10 +255,13 @@ From the current Tokio docs:
   timer). Production shares one hub, store, runtime and remote state through
   `api::app_with_shared_parts`; `app_with_events` and `app_with_job_parts` remain
   queue-only/injected test constructors.
-- Content gaps: `/files` now rescans and refreshes `materials.json` for
-  course/exercise files only: no PDF extraction, classification or digest
-  generation. Diagram drill uses Go's exact seeded PCG-DXSM shuffle and
-  insertion-ordered entries. Closed formats
+- Content gaps: `/files` rescans and refreshes `materials.json`, then uses
+  `AppState::material_preparer` to queue `materials.classify` while roles are
+  guessed, or `materials.digest` for PDFs with a course/exercise/notes role;
+  restricted, `sources` and manual-material courses skip preparation. No
+  engine reads a PDF here. Automatic digest enqueueing suppresses a recent
+  failure until the PDF changes. Diagram drill uses Go's exact seeded
+  PCG-DXSM shuffle and insertion-ordered entries. Closed formats
   (including `code_trace` and `parsons`) grade offline with Go's rules; rubric
   points stay provider-only and `/grade` returns 400 with a retry job when they
   are pending. Icon generation and text polish enqueue jobs rather than
@@ -255,53 +285,88 @@ From the current Tokio docs:
   shown on lesson detail when fresh. Offline `thread.answer` appends the reply
   to `threads.json`, sets the thread status and advances that local session;
   `DELETE .../tutor` removes one session and emits `changed(what: "threads")`.
-  Offline tutor replies also get one bounded retry for a whole-line `NEED:`,
-  using page-only BM25 over `study/digest/**.md` with Go's cited blocks and
-  14 KB budget (lessons and glossary expansion are excluded from that retry
-  so it stays byte-identical), and strip `MISCONCEPTION <concept>: <text>` lines into the exam
-  bank (with an extra `changed(what: "exam")`); guest devices get `|learner`
-  session keys and personal progress/thread paths, while real provider
-  creation/resume remains unported.
-- Tool installs enqueue jobs but download nothing; provider tests always report
-  "not installed" and signin does no terminal handoff. There is no
-  `POST /tools` or `GET /tools/status` in Go — only the three install routes.
-  `JobRuntime` (`src/jobexec.rs`) now runs in production `serve`: `main` builds
-  one `JobStore`, `EventHub`, `RemoteState` and an `OfflineProvider`-backed
-  runtime, shared through `app_with_shared_parts`. The provider returns a fixed
-  summary, one info log and zero usage without spawning a process, and a
-  panicking provider leaves the job `failed` with `job panicked`. Five
-  placeholder-free prompts, inline execution, restricted-course refusal, 2000
-  log entries and 64 KiB output caps remain. The default `app()` and test
-  constructors stay queue-only. Real provider CLIs, async scheduling and other
-  study writes remain unported except tutor misconceptions in `bank.json`;
-  offline `thread.answer` persists its thread and local tutor session, and jobs
-  publish `changed` frames from provider-reported paths plus Go's thread/exam/
-  diagram overlay and any exam-bank write.
-- Visual/digest domain (`src/visual.rs`, `src/visual/`, `src/digest.rs`) ports
-  `.fig.json` envelopes, semantic SVG helpers, crop SVG from an existing PNG,
-  Tier B validation, engine guides, `AnalyzeSVG` heuristics and read-only
-  digest status/pages. `render` and `crop` CLI commands exit with an explicit
-  "unported in Rust port" error and create no files; PNG rasterisation, D2,
-  PlantUML, PNG crop creation and atlas bundles are unported. Digest writes go
-  only through the app, never this crate.
+  Offline tutor replies also get one bounded retry for a whole-line `NEED:`:
+  the cached search index is ranked with lessons loaded, ranked results are
+  filtered to page hits (course/exercise 1.0, notes 0.6) and glossary expansion
+  is skipped, with Go's cited blocks and 14 KB budget. Inline `NEED:` text is
+  no longer a fresh request. `MISCONCEPTION <concept>: <text>` lines are
+  stripped into the exam bank (with an extra `changed(what: "exam")`); guest
+  devices get `|learner` session keys and personal progress/thread paths.
+  Production `CliProvider` creation/resume uses the detected provider CLI;
+  offline tests keep the deterministic session stub.
+- Agent prompts & job execution (`Wave 7`): `src/agent/prompt.rs` embeds `../_carrel/agent`
+  and `../_carrel/docs` via `rust-embed`, assembling prompts for all 14 job
+  kinds, extracting relevant `docs/formats.md` sections, collecting bounded
+  startup docs (`collect_job_docs`), and building `icon.generate`/`text.polish`
+  prompts. `JobRuntime` (`src/jobexec.rs`) wires those assembled prompts, JSON
+  schemas (including Codex's `CODEX_GRADE_SCHEMA`), `model::fallback_chain` +
+  `agent::fallback` failover, `materials.digest` stage-2 figure vision batches,
+  structured post-handlers (`materials.classify`, `course.plan`, `exam.grade`,
+  `icon.generate`, `text.polish`), and `AsyncJobExecutor` bounded workers
+  (`settings.max_parallel_jobs`, default 2, clamped 1..=8), while `OfflineProvider`
+  keeps deterministic offline tests intact. Provider spawns all use
+   `procutil::hide_window()` (`CREATE_NO_WINDOW`), and jobs set
+   `CLINE_NO_AUTO_UPDATE=1` / `DISABLE_AUTOUPDATER=1` so a provider's own
+   updater cannot spawn a detached console window.
+- Visual/digest & assets domain (`Wave 7`): `src/visual.rs` and `src/visual/`
+  now render all Tier A engines in pure Rust (`atlas`, `crop`, `plot`,
+  `scene`, `structure`) plus label placement (`layout`, `labelplace`), D2/PlantUML
+  external engines, Tier B (`chart`, `chem`, `geo`, `wave`) validators, engine
+  guides, `AnalyzeSVG` quality checks, and `ProductionDiagramEngine::resolve_asset`
+  / `atlas` / `scene` wiring into `src/assets.rs` and `src/icons.rs`. `carrel
+  asset` (`search`, `fetch`, `resolve`) and `carrel icon` manage multi-pack and
+  icon downloads into `study/` folders. `serve` defaults when no subcommand is
+  passed (with `--no-browser` and a 60s library rescan watcher).
 - CLI retrieval: `carrel-rs search` and `carrel-rs pages` (`src/main.rs` plus
    the self-contained `src/search.rs`) print Go's hit/range line shapes and
    refuse restricted courses before reading study files. `search` adds lesson
-   sections and glossary expansion; the NEED retry still uses the page-only
-   wrapper. `carrel-rs recompute` accepts the same course/study path shapes and
+   sections and glossary expansion; the NEED retry ranks the same cached index
+   (lessons loaded), keeps page hits and skips glossary expansion.
+   `carrel-rs recompute` accepts the same course/study path shapes and
    rebuilds `study/exam/progress.json` through the shared exam store.
    `carrel-rs pending` uses the same store to emit Go's submitted-attempt
    grading context: typed field order, 2-space JSON with a trailing newline,
    `item_done`/unresolved-contest filtering, and fail-soft diagram sources from
-   `.d2`/`.fig.json`/`.puml` capped at 8 KiB. `carrel-rs version` and its
-   `--version`/`-v` aliases print the crate version. `serve --library` is now
-   optional: an explicit path wins, otherwise the first recent library that
-   opens is used. A true no-library state (HTTP 409 with `library: null`) is
-   still skipped; startup fails clearly when neither source exists. Clap's
-   argument diagnostics replace Go's interleaved flag parser.
-- Static files: `ServeDir` + `ServeFile` SPA fallback (`api/static_files.rs`),
-  GET/HEAD only, `/assets/` immutable, others `no-cache`. Do not embed the SPA
-  until the API contract is stable.
+   `.d2`/`.fig.json`/`.puml` capped at 8 KiB. `sources` is always `[]` here;
+   Go can emit `null` for older attempts with absent sources. The search index is
+   cached per course by source fingerprint, and `pages` resolves Go's `relFile` forms and
+   role gate before slicing a digest. `carrel-rs grade` applies validated manual
+   grades and misconceptions through the shared exam store and prints Go's
+   report line with space-separated skipped ids after `not graded: `;
+   `glossary add` and `bank add` merge ordered study files with rollback on
+   validation failure. `carrel-rs version` and its `--version`/`-v` aliases
+   print the crate version. `serve --library` is optional: an explicit path
+   wins, otherwise the first recent library that opens; when neither exists,
+   `serve` boots with no library. `GET /api/app` returns `library: null` and
+   library-dependent routes answer `409 {"error":"no library open"}` until
+   `POST /api/app/library` opens a root. Clap's argument diagnostics replace
+   Go's interleaved flag parser and bad-argument text; that exact text is a gap.
+- Static files & release bundle (`Wave 6`): `rust-embed` embeds `../_carrel/web/dist`
+  directly in the binary (`api::static_files::EmbeddedWeb`); `--web-dir` remains
+  an explicit disk override, GET/HEAD only, `/assets/` immutable, others
+  `no-cache`. `_carrel-rs/scripts/build.ps1` builds `dist/carrel-windows-amd64.exe`.
+- Tool installers, auth handoff & live OS discovery (`Wave 6`): `JobRuntime`
+  runs `tools.plantuml`, `tools.opencode`, `tools.kilo`, and local
+  `materials.digest` via `ToolInstaller` / `PdfFactory` seams wired in `serve`,
+  while reading jobs wait on implicit `materials.classify`/`materials.digest`
+  `after` dependencies. `POST /providers/:id/signin` supports `SignInLauncher`
+  terminal handoff, `CliTailscaleSetup` downloads + Authenticode-verifies the
+  Windows installer, `OsSnapshot::collect()` (`if-addrs` + `hostname`, 30s TTL)
+  populates live LAN addresses and Host checks, and `visual::atlas` embeds
+  `../_carrel/internal/visual/atlases` with `carrel render --validate` support.
+- Shared utilities & workspace crates (`Waves 1–5`): `src/lib.rs` exposes the
+  domain and route modules to integration tests directly (no `#[path]` shims in
+  `tests/`). Shared helpers live in `timeutil` (`now_iso`, `now_unix_secs`,
+  `parse_rfc3339_unix` via `time`), `procutil` (subprocess PATH resolution and
+  stdio capture), `fsutil` (`safe_join`, atomic temp-file writes via
+  `tempfile`, path locks), `materials` (`ROLES`, rule matching, role guessing,
+  globbing), `model` (shared `TIERS`, `PROVIDER_MODELS`, `JOB_TYPES`,
+  routing defaults), and `api::http_util` (cookie parsing/formatting via
+  `cookie`, `Origin` authority extraction via `url`, shared with `api::ApiError::message`).
+  Lockfile crates replace hand-rolled code across modules (`indexmap`,
+  `tempfile`, `time`, `getrandom`, `subtle`, `base64`, `percent-encoding`,
+  `httpdate`, `http-range-header`, `cookie`, `url`, `rust-embed`, `flate2`,
+  `tar`, `if-addrs`, `hostname`, zero `unsafe` in `src/`).
 
 ---
 
@@ -342,8 +407,13 @@ reference).
 
 ## 5. Visual Engine & Agent Prompts
 
-All of this is currently Go behaviour to preserve, not Rust code in this crate.
-Port it as runtime assets and validators, not as prose in prompts.
+Runtime D2/PlantUML rendering uses the real `Production*` engines; PDF uses
+`pdf::production_engine(root)`, which prefers in-process PDFium and falls back
+to `ProductionPdfEngine` (`CARREL_PDFIUM`/Poppler/mutool). Offline helpers and
+scripted seams keep contract tests deterministic. D2/PlantUML and the PDF
+fallback delegate to external tools, so those tools are deployment prerequisites
+only when the native PDFium library is absent. Keep validators and prompt
+contracts independent of whichever engine runs.
 
 1. **Two-tier contract** (`docs/visual-engine.md`): Tier A (`d2`, `plot`,
    `structure`, `crop`, `atlas`, `scene`, legacy `puml`) compiles to self-contained
@@ -364,7 +434,25 @@ Port it as runtime assets and validators, not as prose in prompts.
    narrow tool list and `{{restricted_rules}}` apply to every agent path.
    Exam secrets (`key`, `rubric`, `model_answer`, `explanation`,
    `solution_diagram`) are stripped while an attempt is `in_progress`; add any
-   new secret field to that registry with a test.
+   new secret field to that registry with a test. `Store::export` excludes
+   `in_progress` attempts entirely so their answers never leave the library
+   mid-exam.
+5. **Visual assets & PDF figure batches (`Wave 7`):** `plot`, `structure`,
+   `scene`, `atlas` and `crop` render pure-Rust semantic SVGs via
+   `src/visual/`, calling `src/assets.rs` and `src/icons.rs` (`carrel asset` /
+   `carrel icon`) for remote/pack SVGs and attribution credits. `materials.digest`
+   transcribes text locally (`pdf::strip_repeated` + `pdf::analyze`) and hands
+   figure/no-text pages to a vision model in bounded 12-page @ 100 DPI batches.
+   `thread.answer` extracts fenced diagram blocks (`d2`, `fig`, `fig.json`,
+   `plantuml`), compiles them to `study/lessons/<lesson>/diagrams/`, runs at
+   most one provider repair call on render failure, and replaces valid blocks
+   with ```` ```diagram ``` ```` references.
+6. **Automatic & 1-click tool management (`d2`, `plantuml`, `pdf`):** Missing
+   `d2`, `plantuml.jar` (when Java is present), and Windows Poppler binaries
+   auto-install on first production use into `<configDir>/tools/` (unless
+   `CARREL_NO_AUTO_INSTALL=1`), or explicitly via `carrel tools install`,
+   `POST /api/tools/{d2,plantuml,pdf}/install`, and Settings (`tools` in
+   `GET /api/app`).
 
 ---
 

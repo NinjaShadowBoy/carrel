@@ -1,19 +1,18 @@
-use super::exam_domain::store::Store;
-use super::exam_domain::types::{NewOpts, SubmitBody};
 use crate::api::ApiError;
 use crate::api::event_hub::EventHub;
 use crate::api::jobs::{Job, JobExecutor, JobStore, check_guest_ai};
 use crate::api::listener::RequestTrust;
-use crate::api::remote_domain::RemoteState;
 use crate::app::AppState;
+use crate::exam::store::Store;
+use crate::exam::types::{NewOpts, SubmitBody};
 use crate::fsutil::{self, FsError};
+use crate::remote::RemoteState;
 use axum::{
     Json,
     extract::{Extension, Path, State},
     http::{HeaderMap, StatusCode},
 };
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 pub(crate) fn store_for(state: &AppState, id: &str) -> Result<Store, ApiError> {
@@ -43,10 +42,7 @@ pub async fn new_attempt(
         return Err(ApiError::Fs(FsError::UnsafePath));
     }
     let attempt = store.new_attempt(opts).map_err(ApiError::from)?;
-    Ok((
-        StatusCode::OK,
-        Json(super::exam_domain::public_attempt(&attempt)),
-    ))
+    Ok((StatusCode::OK, Json(crate::exam::public_attempt(&attempt))))
 }
 
 pub async fn get_attempt(
@@ -55,7 +51,7 @@ pub async fn get_attempt(
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
     let store = store_for(&state, &id)?;
     let attempt = store.load_attempt(&aid).map_err(ApiError::from)?;
-    Ok(Json(super::exam_domain::public_attempt(&attempt)))
+    Ok(Json(crate::exam::public_attempt(&attempt)))
 }
 
 pub async fn start_attempt(
@@ -64,7 +60,7 @@ pub async fn start_attempt(
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
     let store = store_for(&state, &id)?;
     let attempt = store.start(&aid).map_err(ApiError::from)?;
-    Ok(Json(super::exam_domain::public_attempt(&attempt)))
+    Ok(Json(crate::exam::public_attempt(&attempt)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -89,7 +85,7 @@ pub async fn submit_attempt(
         .get("auto_grade")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    if auto_grade && super::exam_domain::grading::has_pending(&attempt) {
+    if auto_grade && crate::exam::grading::has_pending(&attempt) {
         let client_ip = trust
             .as_ref()
             .map_or("", |Extension(trust)| trust.client_ip.as_str());
@@ -102,28 +98,7 @@ pub async fn submit_attempt(
             if !learner.is_empty() {
                 params.insert("learner".into(), Value::String(learner));
             }
-            let queued = executor.enqueue(Job {
-                id: String::new(),
-                kind: "exam.grade".into(),
-                course: id.clone(),
-                params,
-                title: "Grading exam".into(),
-                status: String::new(),
-                created: String::new(),
-                started: None,
-                finished: None,
-                provider: String::new(),
-                model: String::new(),
-                tier: None,
-                effort: None,
-                after: None,
-                result: None,
-                error: None,
-                log: None,
-                usage: None,
-                usage_by_provider: None,
-                usage_by_model: None,
-            });
+            let queued = executor.enqueue(Job::new("exam.grade", &id, "Grading exam", params));
             tracing::info!(
                 job_id = %queued.id,
                 job_type = %queued.kind,
@@ -151,28 +126,15 @@ pub async fn summary(
     Path(id): Path<String>,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
     let store = store_for(&state, &id)?;
-    let today: String = super::exam_domain::store::now_iso()
-        .chars()
-        .take(10)
-        .collect();
+    let today: String = crate::exam::store::now_iso().chars().take(10).collect();
     if !store.has_bank() {
-        let empty = super::exam_domain::summary::empty_summary(&id, &today);
+        let empty = crate::exam::summary::empty_summary(&id, &today);
         return Ok(Json(
             serde_json::to_value(empty).map_err(|error| ApiError::Fs(FsError::Json(error)))?,
         ));
     }
     let syllabus = state.library().syllabus(&id).map_err(ApiError::from)?;
-    let mut lessons: HashMap<String, Vec<String>> = HashMap::new();
-    for module in &syllabus.modules {
-        for lesson in &module.lessons {
-            for concept in &lesson.concepts {
-                lessons
-                    .entry(concept.clone())
-                    .or_default()
-                    .push(lesson.id.clone());
-            }
-        }
-    }
+    let lessons = syllabus.concept_lessons_map();
     let v = store.summary_value(&lessons).map_err(ApiError::from)?;
     Ok(Json(v))
 }

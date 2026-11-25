@@ -1,5 +1,6 @@
 //! Deterministic, zero-token layout diagnostics for rendered SVGs.
 
+use super::util::html_unescape as unescape;
 use serde::Serialize;
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -90,36 +91,6 @@ fn strip_tags(inner: &str) -> String {
             return out;
         };
         rest = &rest[start + end + 1..];
-    }
-    out.push_str(rest);
-    out
-}
-
-fn unescape(s: &str) -> String {
-    let mut out = String::new();
-    let mut rest = s;
-    while let Some(pos) = rest.find('&') {
-        out.push_str(&rest[..pos]);
-        rest = &rest[pos..];
-        let Some(end) = rest.find(';') else {
-            out.push_str(rest);
-            return out;
-        };
-        let entity = &rest[1..end];
-        let decoded = match entity {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" | "#34" => Some('"'),
-            "#39" => Some('\''),
-            _ => None,
-        };
-        if let Some(c) = decoded {
-            out.push(c);
-        } else {
-            out.push_str(&rest[..=end]);
-        }
-        rest = &rest[end + 1..];
     }
     out.push_str(rest);
     out

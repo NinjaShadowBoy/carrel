@@ -1,27 +1,14 @@
 // Offline contract for the persistent analytics log and GET /api/analytics.
-#![allow(dead_code)]
 
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
+use carrel_rs::{analytics, api, remote};
 mod support;
 
-use api::analytics::{AnalyticsEvent, event_from_job};
-use api::analytics_domain::AnalyticsStore;
-use api::event_hub::EventHub;
-use api::jobexec_domain::{JobRuntime, OfflineProvider};
-use api::jobs::{Job, JobExecutor, JobStore, JobUsage};
 use axum::http::StatusCode;
+use carrel_rs::analytics::AnalyticsStore;
+use carrel_rs::api::analytics::{AnalyticsEvent, event_from_job};
+use carrel_rs::api::event_hub::EventHub;
+use carrel_rs::api::jobs::{Job, JobExecutor, JobStore, JobUsage};
+use carrel_rs::jobexec::{JobRuntime, OfflineProvider};
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -204,7 +191,7 @@ fn event_from_job_maps_go_categories_and_derives_tokens_and_duration() {
 #[tokio::test]
 async fn finished_jobs_reach_the_filtered_report() {
     let cfg = tempfile::tempdir().unwrap();
-    api::analytics_domain::init(cfg.path().join("jobs"));
+    analytics::init(cfg.path().join("jobs"));
 
     let (dir, _) = build_library();
     let state = app_state(dir.path());
@@ -226,7 +213,7 @@ async fn finished_jobs_reach_the_filtered_report() {
         events,
         store,
         executor,
-        Arc::new(api::remote_domain::RemoteState::default()),
+        Arc::new(remote::RemoteState::default()),
     );
 
     let (status, body, _) = request(
@@ -330,4 +317,59 @@ async fn finished_jobs_reach_the_filtered_report() {
     assert_eq!(series[0]["task"], "bank.build");
     assert!(series[0].get("category").is_none());
     assert_eq!(series[0]["runs"], 1);
+}
+
+#[test]
+fn backfill_dedupes_seeded_jobs_by_event_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = AnalyticsStore::new(dir.path().join("jobs"));
+    store
+        .append(&event(
+            "an-existing",
+            "bank.build",
+            "exam",
+            "C",
+            "2026-01-01T00:00:00Z",
+        ))
+        .unwrap();
+
+    let usage = JobUsage {
+        input_tokens: 12,
+        output_tokens: 3,
+        ..JobUsage::default()
+    };
+    let seed = |id: &str, finished: bool, usage: Option<JobUsage>| Job {
+        id: id.to_owned(),
+        kind: "bank.build".to_owned(),
+        course: "C".to_owned(),
+        params: Map::new(),
+        title: String::new(),
+        status: "done".to_owned(),
+        created: String::new(),
+        started: None,
+        finished: finished.then(|| "2026-01-02T00:00:00Z".to_owned()),
+        provider: "codex".to_owned(),
+        model: String::new(),
+        tier: None,
+        effort: None,
+        after: None,
+        result: None,
+        error: None,
+        log: None,
+        usage,
+        usage_by_provider: None,
+        usage_by_model: None,
+    };
+    let jobs = vec![
+        seed("j-existing", true, Some(usage.clone())),
+        seed("j-new", true, Some(usage.clone())),
+        seed("j-open", false, None),
+    ];
+    analytics::startup_backfill(&store, &jobs).unwrap();
+
+    let events = store.read();
+    let ids: Vec<&str> = events.iter().map(|ev| ev.id.as_str()).collect();
+    assert_eq!(ids, ["an-existing", "an-new"]);
+    assert_eq!(events[1].job_id, "j-new");
+    assert_eq!(events[1].input, 12);
 }

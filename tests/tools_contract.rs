@@ -1,22 +1,8 @@
-// Source modules are included wholesale by #[path]; unused helpers are expected here.
-#![allow(dead_code)]
-
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
 mod support;
 
-use axum::http::StatusCode;
+use axum::{Extension, http::StatusCode};
+use carrel_rs::agent::detect::{DetectProbe, TestOutcome};
+use std::sync::Arc;
 use support::*;
 
 const JSON: &[(&str, &str)] = &[("content-type", "application/json")];
@@ -209,4 +195,111 @@ async fn provider_signin_returns_204_for_known_and_400_for_unknown() {
 
     assert_eq!(job_count(&router).await, 0);
     assert_eq!(tree(dir.path()), before);
+}
+
+#[tokio::test]
+async fn provider_test_uses_an_injected_probe_without_spawning_a_cli() {
+    struct FakeProbe;
+
+    impl DetectProbe for FakeProbe {
+        fn find(&self, id: &str) -> Option<std::path::PathBuf> {
+            (id == "codex").then(|| std::path::PathBuf::from("C:/fake/codex.exe"))
+        }
+
+        fn version(&self, _bin: &std::path::Path) -> String {
+            "1.2.3".to_owned()
+        }
+
+        fn models(&self, _id: &str) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn test(&self, id: &str) -> TestOutcome {
+            assert_eq!(id, "codex");
+            TestOutcome::answered("ready".to_owned(), "gpt-5".to_owned(), 0.25)
+        }
+    }
+
+    let (dir, _) = build_library();
+    let router =
+        router(app_state(dir.path())).layer(Extension(Arc::new(FakeProbe) as Arc<dyn DetectProbe>));
+    let (status, body) = post(&router, "/api/providers/codex/test").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let result = value(&body);
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["message"], "ready");
+    assert_eq!(result["model"], "gpt-5");
+    assert_eq!(result["seconds"], 0.25);
+    assert_eq!(job_count(&router).await, 0);
+}
+
+#[tokio::test]
+async fn provider_signin_uses_injected_launcher_and_maps_errors() {
+    use carrel_rs::agent::detect::SignInLauncher;
+    use std::sync::Mutex;
+
+    struct FakeLauncher(Mutex<Vec<String>>);
+
+    impl SignInLauncher for FakeLauncher {
+        fn sign_in(&self, id: &str) -> Result<(), String> {
+            self.0.lock().unwrap().push(id.to_owned());
+            if id == "opencode" {
+                Err("OpenCode needs no sign-in".to_owned())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    let launcher = Arc::new(FakeLauncher(Mutex::new(Vec::new())));
+    let (dir, _) = build_library();
+    let router =
+        router(app_state(dir.path())).layer(Extension(launcher.clone() as Arc<dyn SignInLauncher>));
+
+    let (status, _) = post(&router, "/api/providers/codex/signin").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, body) = post(&router, "/api/providers/opencode/signin").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(value(&body)["error"], "OpenCode needs no sign-in");
+    assert_eq!(
+        *launcher.0.lock().unwrap(),
+        vec!["codex".to_owned(), "opencode".to_owned()]
+    );
+}
+
+#[tokio::test]
+async fn d2_and_pdf_install_queue_go_shaped_jobs() {
+    let cases = [
+        (
+            "/api/tools/d2/install",
+            "tools.d2",
+            "Installing D2 diagram engine",
+        ),
+        (
+            "/api/tools/pdf/install",
+            "tools.pdf",
+            "Installing PDF tools (Poppler)",
+        ),
+    ];
+    for (path, kind, title) in cases {
+        let (dir, _) = build_library();
+        let router = router(app_state(dir.path()));
+        let before = tree(dir.path());
+
+        let (status, body) = post(&router, path).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{path}: {}",
+            String::from_utf8_lossy(&body)
+        );
+        let job = value(&body);
+        assert_eq!(job["type"], kind);
+        assert_eq!(job["title"], title);
+        assert_eq!(job["status"], "queued");
+        assert_eq!(job["course"], "");
+        assert!(job["id"].as_str().is_some_and(|id| id.starts_with("j-")));
+        assert_eq!(tree(dir.path()), before);
+    }
 }

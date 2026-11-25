@@ -2,8 +2,8 @@
 
 use super::{PResult, PackageError, root, util};
 use crate::app::AppState;
-use crate::model::{OfflineLesson, OfflineManifest, RefSheet};
-use std::collections::BTreeMap;
+use crate::library;
+use crate::model::{OfflineLesson, OfflineManifest};
 use std::fs;
 use std::path::Path;
 
@@ -52,7 +52,7 @@ pub(crate) fn offline(state: &AppState, id: &str) -> PResult<OfflineManifest> {
     Ok(OfflineManifest {
         langs: course.languages,
         lessons,
-        references: references(&study, &course.primary_language)?,
+        references: library::reference_sheets(&study, &course.primary_language)?,
     })
 }
 
@@ -82,46 +82,4 @@ fn collect_images(dir: &Path, lesson_dir: &Path, out: &mut Vec<String>) -> PResu
         }
     }
     Ok(())
-}
-
-fn references(study: &Path, primary: &str) -> PResult<Vec<RefSheet>> {
-    let dir = util::jailed(study, "reference")?;
-    let mut by_slug: BTreeMap<String, RefSheet> = BTreeMap::new();
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return Ok(Vec::new());
-    };
-    for entry in entries.filter_map(Result::ok) {
-        if !entry.file_type().is_ok_and(|t| t.is_file()) {
-            continue;
-        }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(stem) = name.strip_suffix(".md") else {
-            continue;
-        };
-        let Some((slug, lang)) = stem
-            .strip_suffix(".fr")
-            .map(|slug| (slug, "fr"))
-            .or_else(|| stem.strip_suffix(".en").map(|slug| (slug, "en")))
-        else {
-            continue;
-        };
-        let sheet = by_slug.entry(slug.to_owned()).or_insert_with(|| RefSheet {
-            slug: slug.to_owned(),
-            title: String::new(),
-            langs: Vec::new(),
-        });
-        sheet.langs.push(lang.to_owned());
-        let heading = util::first_heading(&util::read_text(&entry.path()));
-        if !heading.is_empty() && (sheet.title.is_empty() || lang == primary) {
-            sheet.title = heading;
-        }
-    }
-    let mut out: Vec<RefSheet> = by_slug.into_values().collect();
-    for sheet in &mut out {
-        sheet.langs.sort();
-        if sheet.title.is_empty() {
-            sheet.title = sheet.slug.clone();
-        }
-    }
-    Ok(out)
 }

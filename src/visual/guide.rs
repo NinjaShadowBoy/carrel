@@ -101,9 +101,13 @@ pub fn guide(engine: &str) -> Result<String, VisualError> {
             ORDER.join(", ")
         )));
     }
-    Ok(static_doc(&name)
+    let mut doc = static_doc(&name)
         .map(str::to_owned)
-        .unwrap_or_else(|| format!("{name}: syntax and schema guide for the {name} engine. Keep specs self-contained and semantic.")))
+        .unwrap_or_else(|| format!("{name}: syntax and schema guide for the {name} engine. Keep specs self-contained and semantic."));
+    if name == "atlas" {
+        doc.push_str(&super::atlas::atlas_guide_catalog());
+    }
+    Ok(doc)
 }
 
 #[cfg(test)]

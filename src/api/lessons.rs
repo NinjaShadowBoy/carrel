@@ -1,15 +1,18 @@
 use crate::{
     api::{
-        ApiError, event_hub::EventHub, listener::RequestTrust, remote_domain::RemoteState,
-        remote_routes::DEVICE_COOKIE,
+        ApiError,
+        event_hub::EventHub,
+        http_util::{self, DEVICE_COOKIE},
+        listener::RequestTrust,
     },
     app::AppState,
     fsutil,
+    remote::RemoteState,
 };
 use axum::{
     Json,
     extract::{Extension, Path, State},
-    http::{HeaderMap, header},
+    http::HeaderMap,
     response::IntoResponse,
 };
 use serde_json::{Value, json};
@@ -22,15 +25,8 @@ pub(crate) fn learner_from_request(
     remote: &RemoteState,
     client_ip: &str,
 ) -> String {
-    headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|raw| {
-            raw.split(';')
-                .filter_map(|part| part.trim().split_once('='))
-                .find_map(|(key, value)| (key == DEVICE_COOKIE).then_some(value.trim()))
-        })
-        .and_then(|cookie| remote.authenticate(cookie, client_ip))
+    http_util::cookie_value(headers, DEVICE_COOKIE)
+        .and_then(|cookie| remote.authenticate(&cookie, client_ip))
         .filter(|device| device.is_guest())
         .and_then(|device| device.learner)
         .unwrap_or_default()

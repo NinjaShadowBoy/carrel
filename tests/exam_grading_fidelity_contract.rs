@@ -1,26 +1,15 @@
-// Source modules are included wholesale by #[path]; unused helpers are expected here.
-#![allow(dead_code)]
-
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
 mod support;
 
-use api::exam_domain::grading;
-use api::exam_domain::store::Store;
-use api::exam_domain::{Attempt, Auto, Item};
 use axum::http::StatusCode;
+use carrel_rs::exam::grade::{
+    GradeOutput, GradePoint as InputGradePoint, ItemGrade, Misconception, apply_grades,
+    validate_grades,
+};
+use carrel_rs::exam::grading;
+use carrel_rs::exam::store::Store;
+use carrel_rs::exam::{Attempt, Auto, Contest, Item};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::Path;
 use support::*;
 
@@ -623,4 +612,399 @@ fn store_pending_lists_submitted_attempts_with_pending_items_only() {
     assert!(!compact.contains("\"score\""));
 
     assert!(store.scans_dir("bad/id").is_err());
+}
+
+fn grade_store(temp: &tempfile::TempDir) -> Store {
+    let exam = temp.path().join("C").join("study").join("exam");
+    std::fs::create_dir_all(exam.join("attempts")).unwrap();
+    std::fs::write(
+        exam.join("bank.json"),
+        json!({
+            "course": "C",
+            "version": 1,
+            "concepts": [
+                {"id": "c1", "title": "C1", "misconceptions": ["Known"]},
+                {"id": "c2", "title": "C2"}
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    Store::new(exam, "C".to_owned(), "en".to_owned())
+}
+
+fn answer_map(fields: &[(&str, Value)]) -> BTreeMap<String, BTreeMap<String, Value>> {
+    [(
+        "1".to_owned(),
+        fields
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), value.clone()))
+            .collect(),
+    )]
+    .into_iter()
+    .collect()
+}
+
+fn valid_grades() -> GradeOutput {
+    GradeOutput {
+        answers: answer_map(&[("choice", json!(1))]),
+        items: [(
+            "1".to_owned(),
+            ItemGrade {
+                points: vec![
+                    InputGradePoint {
+                        id: "r1".to_owned(),
+                        award: 0.5,
+                        ..InputGradePoint::default()
+                    },
+                    InputGradePoint {
+                        id: "r2".to_owned(),
+                        award: 1.0,
+                        ..InputGradePoint::default()
+                    },
+                ],
+                ..ItemGrade::default()
+            },
+        )]
+        .into_iter()
+        .collect(),
+        misconceptions: Vec::new(),
+        summary: String::new(),
+    }
+}
+
+#[test]
+fn grade_output_validation_rejects_bad_output_before_any_write() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = grade_store(&temp);
+    let attempt = Attempt {
+        id: "att-validate".to_owned(),
+        course: "C".to_owned(),
+        status: "submitted".to_owned(),
+        created: "2026-01-01T00:00:00Z".to_owned(),
+        items: vec![Item {
+            n: 1,
+            points: 3.0,
+            q: json!({"format": "short", "rubric": [
+                {"id": "r1", "pts": 2}, {"id": "r2", "pts": 1}
+            ]}),
+            answer: json!({"text": "draft"}),
+            ..Item::default()
+        }],
+        ..Attempt::default()
+    };
+    store.save_attempt(&attempt).unwrap();
+    let path = store.attempts_dir().join("att-validate.json");
+    let before = std::fs::read(&path).unwrap();
+    let bank_before = std::fs::read(store.bank_path()).unwrap();
+
+    let valid = valid_grades();
+    assert!(validate_grades(&attempt, &valid).is_ok());
+
+    let mut bad_award = valid.clone();
+    bad_award.items.get_mut("1").unwrap().points[0].award = 0.3;
+    let mut bad_rubric_id = valid.clone();
+    bad_rubric_id.items.get_mut("1").unwrap().points[0].id = "zz".to_owned();
+    let mut missing_point = valid.clone();
+    missing_point.items.get_mut("1").unwrap().points.pop();
+    let mut answers_item = valid.clone();
+    answers_item.answers.insert(
+        "99".to_owned(),
+        [("choice".to_owned(), json!(1))].into_iter().collect(),
+    );
+    let mut items_item = valid.clone();
+    items_item
+        .items
+        .insert("99".to_owned(), ItemGrade::default());
+    let mut sorted_items = valid.clone();
+    sorted_items
+        .items
+        .insert("99".to_owned(), ItemGrade::default());
+    sorted_items
+        .items
+        .insert("88".to_owned(), ItemGrade::default());
+
+    for (output, want) in [
+        (bad_award, "item 1: award must be 0, 0.5 or 1"),
+        (bad_rubric_id, "item 1: unknown rubric point \"zz\""),
+        (missing_point, "item 1: rubric points not graded: [r2]"),
+        (answers_item, "answers: no item 99"),
+        (items_item, "no item 99"),
+        (sorted_items, "no item 88"),
+    ] {
+        let error = apply_grades(&store, "att-validate", &output)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, want);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "rejected output wrote"
+        );
+        assert_eq!(
+            std::fs::read(store.bank_path()).unwrap(),
+            bank_before,
+            "rejected output changed bank.json"
+        );
+    }
+    assert!(
+        !store.progress_path().exists(),
+        "rejected output recomputed"
+    );
+}
+
+#[test]
+fn grade_output_shape_deserializes_with_optional_fields_absent() {
+    let value = json!({
+        "answers": {"1": {"choice": 2}},
+        "items": {"2": {"points": [{"id": "r1", "award": 1}], "feedback": "ok",
+                           "contest_resolution": "accepted"}},
+        "misconceptions": [{"concept": "c1", "text": "wrong"}],
+        "summary": "done"
+    });
+    let output: GradeOutput = serde_json::from_value(value).unwrap();
+    assert_eq!(output.items["2"].points[0].evidence, "");
+    assert_eq!(output.items["2"].feedback.as_deref(), Some("ok"));
+    assert_eq!(
+        output.items["2"].contest_resolution.as_deref(),
+        Some("accepted")
+    );
+    assert_eq!(
+        output.misconceptions,
+        vec![Misconception {
+            concept: "c1".to_owned(),
+            text: "wrong".to_owned(),
+        }]
+    );
+}
+
+#[test]
+fn grade_output_rejects_non_object_answers_at_decode_time() {
+    for value in [
+        json!({"answers": {"1": [1]}}),
+        json!({"answers": {"1": "choice"}}),
+        json!({"answers": []}),
+    ] {
+        assert!(
+            serde_json::from_value::<GradeOutput>(value.clone()).is_err(),
+            "invalid answers decoded: {value}"
+        );
+    }
+}
+
+#[test]
+fn grade_apply_merges_answers_regrades_finalizes_and_records_misconceptions() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = grade_store(&temp);
+    let attempt = Attempt {
+        id: "att-manual".to_owned(),
+        course: "C".to_owned(),
+        mode: "paper".to_owned(),
+        status: "submitted".to_owned(),
+        created: "2026-01-01T00:00:00Z".to_owned(),
+        finished: Some("2026-01-01T00:10:00Z".to_owned()),
+        needs_transcription: true,
+        items: vec![
+            Item {
+                n: 1,
+                concept: "c1".to_owned(),
+                points: 2.0,
+                q: json!({"format": "mcq", "key": 2, "choice_points": 2}),
+                answer: json!({"choice": 1}),
+                ..Item::default()
+            },
+            Item {
+                n: 2,
+                concept: "c2".to_owned(),
+                points: 3.25,
+                q: json!({"format": "short", "rubric": [
+                    {"id": "r1", "pts": 2}, {"id": "r2", "pts": 1.25}
+                ]}),
+                answer: json!({"text": "draft"}),
+                contest: Some(Contest {
+                    note: "challenge".to_owned(),
+                    at: "2026-01-02T00:00:00Z".to_owned(),
+                    resolution: String::new(),
+                }),
+                ..Item::default()
+            },
+        ],
+        ..Attempt::default()
+    };
+    store.save_attempt(&attempt).unwrap();
+
+    let output: GradeOutput = serde_json::from_value(json!({
+        "answers": {"1": {"choice": 2, "confidence": "sure"}},
+        "items": {"2": {"points": [
+            {"id": "r1", "award": 0.5, "evidence": "e"}, {"id": "r2", "award": 0.5}
+        ], "feedback": "good", "contest_resolution": "accepted"}},
+        "misconceptions": [
+            {"concept": "c1", "text": "  Wrong idea  "},
+            {"concept": "c1", "text": "wrong idea"},
+            {"concept": "missing", "text": "ignored"}
+        ],
+        "summary": "done"
+    }))
+    .unwrap();
+
+    let result = apply_grades(&store, "att-manual", &output).unwrap();
+    assert!(result.missing.is_empty());
+    let a = result.attempt;
+    let score = a.score.as_ref().expect("finalized score");
+    let line = format!(
+        "{}: {}, {:.2}/20, pending {}",
+        a.id, a.status, score.on20, score.pending_items
+    );
+    assert_eq!(line, "att-manual: graded, 13.83/20, pending 0");
+
+    let saved = store.load_attempt("att-manual").unwrap();
+    assert_eq!(
+        saved.items[0].answer,
+        json!({"choice": 2, "confidence": "sure"})
+    );
+    assert_eq!(saved.items[0].auto.as_ref().map(|auto| auto.pts), Some(2.0));
+    assert!(saved.items[0].grading.is_none());
+    let grading = saved.items[1].grading.as_ref().expect("rubric grade");
+    assert_eq!(grading.status, "graded");
+    assert_eq!(grading.pts, Some(1.63));
+    assert_eq!(grading.max, Some(3.25));
+    assert_eq!(grading.points.as_ref().map(Vec::len), Some(2));
+    assert_eq!(grading.feedback.as_deref(), Some("good"));
+    assert_eq!(grading.grader.as_deref(), Some("manual"));
+    assert!(
+        grading
+            .graded_at
+            .as_deref()
+            .is_some_and(|stamp| stamp.len() == 20 && stamp.ends_with('Z'))
+    );
+    assert_eq!(
+        saved.items[1]
+            .contest
+            .as_ref()
+            .map(|contest| contest.resolution.as_str()),
+        Some("accepted")
+    );
+    assert!(!saved.needs_transcription);
+    assert_eq!(score.pts, 3.63);
+    assert_eq!(score.max, 5.25);
+
+    let progress: Value =
+        serde_json::from_slice(&std::fs::read(store.progress_path()).unwrap()).unwrap();
+    assert_eq!(progress["concepts"]["c1"]["seen"], json!(1));
+    assert_eq!(progress["concepts"]["c2"]["seen"], json!(1));
+
+    let bank: Value = serde_json::from_slice(&std::fs::read(store.bank_path()).unwrap()).unwrap();
+    assert_eq!(
+        bank["concepts"][0]["misconceptions"],
+        json!(["Known", "Wrong idea"])
+    );
+    assert_eq!(bank["concepts"][0]["updated"].as_str().unwrap().len(), 20);
+    assert!(bank["concepts"][1].get("misconceptions").is_none());
+}
+
+#[test]
+fn grade_apply_marks_items_without_a_grade_as_errors_and_lists_them() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = grade_store(&temp);
+    let attempt = Attempt {
+        id: "att-partial".to_owned(),
+        status: "submitted".to_owned(),
+        created: "2026-01-01T00:00:00Z".to_owned(),
+        items: (1..=2)
+            .map(|n| Item {
+                n,
+                concept: "c1".to_owned(),
+                points: 1.0,
+                q: json!({"format": "short", "rubric": [{"id": "r1", "pts": 1}]}),
+                answer: json!({"text": "draft"}),
+                ..Item::default()
+            })
+            .collect(),
+        ..Attempt::default()
+    };
+    store.save_attempt(&attempt).unwrap();
+
+    let output: GradeOutput = serde_json::from_value(json!({
+        "items": {"1": {"points": [{"id": "r1", "award": 1}]}}
+    }))
+    .unwrap();
+    let result = apply_grades(&store, "att-partial", &output).unwrap();
+    assert_eq!(result.missing, vec![2]);
+    let skipped = if result.missing.is_empty() {
+        String::new()
+    } else {
+        format!("not graded: {:?}", result.missing)
+    };
+    assert_eq!(skipped, "not graded: [2]");
+
+    let saved = store.load_attempt("att-partial").unwrap();
+    let error = saved.items[1].grading.as_ref().expect("error grading");
+    assert_eq!(error.status, "error");
+    assert_eq!(
+        error.error.as_deref(),
+        Some("the grader returned no grade for this item")
+    );
+    assert!(error.pts.is_none());
+    assert_eq!(saved.status, "submitted");
+    assert_eq!(saved.score.as_ref().map(|score| score.pts), Some(1.0));
+    assert_eq!(
+        saved.score.as_ref().map(|score| score.pending_items),
+        Some(1)
+    );
+}
+
+#[test]
+fn grade_apply_rejects_bad_attempt_id_without_writes() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = grade_store(&temp);
+    let bank_before = std::fs::read(store.bank_path()).unwrap();
+    let output = GradeOutput {
+        items: [("1".to_owned(), ItemGrade::default())]
+            .into_iter()
+            .collect(),
+        ..GradeOutput::default()
+    };
+    let error = apply_grades(&store, "../att", &output).unwrap_err();
+    assert_eq!(error.to_string(), "bad attempt id");
+    assert_eq!(std::fs::read(store.bank_path()).unwrap(), bank_before);
+    assert_eq!(std::fs::read_dir(store.attempts_dir()).unwrap().count(), 0);
+    assert!(!store.progress_path().exists());
+}
+
+#[test]
+fn finalize_keeps_the_score_max_unrounded() {
+    let mut attempt = attempt_for(1, json!({"format": "short"}), json!({"text": "ok"}));
+    attempt.items[0].points = 0.125;
+    attempt.items[0].auto = Some(Auto {
+        pts: 0.125,
+        max: 0.125,
+    });
+    grading::finalize(&mut attempt);
+
+    let score = attempt.score.as_ref().expect("score");
+    assert_eq!(score.max, 0.125, "Go stores the raw maximum");
+    assert_eq!(score.pts, 0.13);
+}
+
+#[test]
+fn misconception_deduplication_folds_unicode_case() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = grade_store(&temp);
+    assert_eq!(
+        store
+            .add_misconceptions(&[("c1".to_owned(), " ÉCHEC ".to_owned())])
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        store
+            .add_misconceptions(&[("c1".to_owned(), "échec".to_owned())])
+            .unwrap(),
+        0
+    );
+    let bank: Value = serde_json::from_slice(&std::fs::read(store.bank_path()).unwrap()).unwrap();
+    assert_eq!(
+        bank["concepts"][0]["misconceptions"],
+        json!(["Known", "ÉCHEC"])
+    );
 }

@@ -7,19 +7,77 @@ use crate::model::{
     AppInfo, Course, CourseCard, CourseDetail, CourseStats, LessonDetail, LibraryRef, NextLesson,
     RoutingInfo, Syllabus,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::io;
 use std::path::Path;
-use std::sync::{Arc, RwLock};
+use std::sync::{
+    Arc, RwLock,
+    atomic::{AtomicBool, Ordering},
+};
+
+/// Injectable `GET /api/app` detector; the bool is Go's `force` (`?refresh=1`).
+pub type InfoDetector = Arc<dyn Fn(bool) -> Value + Send + Sync>;
+
+fn offline_providers() -> InfoDetector {
+    Arc::new(|_| json!([]))
+}
+
+fn offline_plantuml() -> InfoDetector {
+    Arc::new(|_| json!({"java": false, "jar": false}))
+}
 
 struct LibrarySnapshot {
     library: Arc<Library>,
     root_display: String,
 }
 
+/// What the file watcher knows after a rescan, handed to the preparation seam.
+#[derive(Clone, Debug)]
+pub struct MaterialStatus {
+    #[allow(dead_code)] // Wave E reports the prepared course in the UI.
+    pub course: String,
+    pub restricted: bool,
+    pub sources: bool,
+    pub manual: bool,
+    pub pending: usize,
+    pub digest_files: Vec<(String, i64)>,
+}
+
+/// Go's `prepareMaterials`: classify guessed roles first, else digest PDFs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MaterialPlan {
+    Skip,
+    Classify,
+    Digests(Vec<(String, i64)>),
+}
+
+pub trait MaterialPreparer: Send + Sync {
+    fn plan(&self, status: &MaterialStatus) -> MaterialPlan;
+}
+
+#[derive(Default)]
+pub struct DefaultMaterialPreparer;
+
+impl MaterialPreparer for DefaultMaterialPreparer {
+    fn plan(&self, status: &MaterialStatus) -> MaterialPlan {
+        if status.restricted || status.sources || status.manual {
+            MaterialPlan::Skip
+        } else if status.pending > 0 {
+            MaterialPlan::Classify
+        } else {
+            MaterialPlan::Digests(status.digest_files.clone())
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AppState {
     current: Arc<RwLock<LibrarySnapshot>>,
+    preparer: Arc<dyn MaterialPreparer>,
+    loaded: Arc<AtomicBool>,
+    providers: InfoDetector,
+    plantuml: InfoDetector,
+    tools: Option<InfoDetector>,
     pub version: String,
 }
 
@@ -32,8 +90,64 @@ impl AppState {
                 library: Arc::new(library),
                 root_display: display,
             })),
+            preparer: Arc::new(DefaultMaterialPreparer),
+            loaded: Arc::new(AtomicBool::new(true)),
+            providers: offline_providers(),
+            plantuml: offline_plantuml(),
+            tools: None,
             version: version.to_owned(),
         })
+    }
+
+    /// Boot with no library open: the 409 gate keeps library routes off the
+    /// placeholder snapshot until `set_library` installs the real one.
+    pub fn new_without_library(version: &str) -> Self {
+        // shortcut: the temp root is never read while `loaded` is false; upgrade
+        // when `library()` can return `Option<Arc<Library>>` without churn.
+        let root = std::env::temp_dir();
+        let library =
+            Arc::new(Library::open(&root).expect("the temp directory is a valid library root"));
+        let display = root.to_string_lossy().into_owned();
+        Self {
+            current: Arc::new(RwLock::new(LibrarySnapshot {
+                library,
+                root_display: display,
+            })),
+            preparer: Arc::new(DefaultMaterialPreparer),
+            loaded: Arc::new(AtomicBool::new(false)),
+            providers: offline_providers(),
+            plantuml: offline_plantuml(),
+            tools: None,
+            version: version.to_owned(),
+        }
+    }
+
+    /// Replace the offline detection seams with the real probes used by `serve`.
+    pub fn with_detectors(mut self, providers: InfoDetector, plantuml: InfoDetector) -> Self {
+        self.providers = providers;
+        self.plantuml = plantuml;
+        self
+    }
+
+    pub fn with_tools_detector(mut self, tools: InfoDetector) -> Self {
+        self.tools = Some(tools);
+        self
+    }
+
+    /// False until a library is opened, matching Go's `App.Library() == nil`.
+    pub fn has_library(&self) -> bool {
+        self.loaded.load(Ordering::Relaxed)
+    }
+
+    /// Swap the preparation seam (offline contract tests inject a recorder).
+    #[allow(dead_code)] // Wave E wires production preparation through AppState.
+    pub fn with_material_preparer(mut self, preparer: Arc<dyn MaterialPreparer>) -> Self {
+        self.preparer = preparer;
+        self
+    }
+
+    pub fn material_preparer(&self) -> &dyn MaterialPreparer {
+        self.preparer.as_ref()
     }
 
     fn snapshot(&self) -> LibrarySnapshot {
@@ -89,26 +203,31 @@ impl AppState {
             library,
             root_display: display,
         };
+        self.loaded.store(true, Ordering::Relaxed);
         Ok(())
     }
 
-    pub fn info(&self) -> AppInfo {
+    pub fn info(&self, refresh: bool) -> AppInfo {
         let cfg = Config::load();
-        let display = self.library_root_display();
-        let path = Path::new(&display);
+        let library = self.has_library().then(|| {
+            let display = self.library_root_display();
+            let name = Path::new(&display)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            LibraryRef {
+                path: display,
+                name,
+            }
+        });
         AppInfo {
             version: self.version.clone(),
-            library: Some(LibraryRef {
-                path: display.clone(),
-                name: path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-            }),
+            library,
             recent_libraries: cfg.recent_libraries.clone(),
             settings: cfg.settings.clone(),
-            providers: json!([]),
-            plantuml: json!({"java": false, "jar": false}),
+            providers: (self.providers)(refresh),
+            plantuml: (self.plantuml)(refresh),
+            tools: self.tools.as_ref().map(|detector| detector(refresh)),
             routing: RoutingInfo::defaults(),
         }
     }
@@ -135,11 +254,7 @@ impl AppState {
         let root = Path::new(&root_display);
         let dir = fsutil::safe_join(root, id)?;
         let mission_path = dir.join("study").join("mission.md");
-        let mission = match std::fs::read_to_string(&mission_path) {
-            Ok(s) => s.trim_start_matches('\u{feff}').to_owned(),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
-            Err(e) => return Err(e.into()),
-        };
+        let mission = fsutil::read_text(&mission_path)?.unwrap_or_default();
         Ok(Some(CourseDetail {
             card,
             mission,

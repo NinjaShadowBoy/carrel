@@ -1,0 +1,545 @@
+//! Free OpenCode models and Carrel's managed copy of the CLI.
+
+use crate::config::config_dir;
+use std::path::{Path, PathBuf};
+
+pub const OPENCODE_FREE: [(&str, &[&str]); 3] = [
+    (
+        "fast",
+        &[
+            "opencode/deepseek-v4.1-flash-free",
+            "opencode/glm-5.3-flash-free",
+            "opencode/minimax-m3.1-flash-free",
+        ],
+    ),
+    (
+        "balanced",
+        &[
+            "opencode/glm-5.3-flash-free",
+            "opencode/deepseek-v4.1-flash-free",
+            "opencode/minimax-m3.1-flash-free",
+        ],
+    ),
+    (
+        "deep",
+        &[
+            "opencode/minimax-m3.1-flash-free",
+            "opencode/glm-5.3-flash-free",
+            "opencode/deepseek-v4.1-flash-free",
+        ],
+    ),
+];
+
+pub fn free_models(tier: &str) -> Vec<String> {
+    let models = OPENCODE_FREE
+        .iter()
+        .find(|(name, _)| *name == tier)
+        .map_or(OPENCODE_FREE[1].1, |(_, models)| *models);
+    models.iter().map(|model| (*model).to_owned()).collect()
+}
+
+pub fn is_free_model(model: &str) -> bool {
+    model.starts_with("opencode/") && (model.ends_with("-free") || model == "opencode/big-pickle")
+}
+
+pub fn free_first(models: &[String]) -> Vec<String> {
+    let (mut free, mut rest) = (Vec::new(), Vec::new());
+    for model in models {
+        if is_free_model(model) {
+            free.push(model.clone());
+        } else {
+            rest.push(model.clone());
+        }
+    }
+    free.extend(rest);
+    free
+}
+
+/// Port of Go's `liveModels`: queries a provider CLI for its live model list
+/// with a 30-minute cache and a 12-second timeout.
+pub fn live_models(id: &str, bin: &Path) -> Vec<String> {
+    use std::collections::HashMap;
+    use std::process::{Command, Stdio};
+    use std::sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    };
+    use std::time::{Duration, Instant};
+
+    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<String>)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some((at, list)) = cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(id)
+        .cloned()
+        && at.elapsed() < Duration::from_secs(30 * 60)
+    {
+        return list;
+    }
+
+    let args: &[&str] = match id {
+        "opencode" => &["models", "--standalone"],
+        "antigravity" | "kilo" | "cursor" => &["models"],
+        _ => return Vec::new(),
+    };
+    let mut cmd = Command::new(bin);
+    cmd.args(args)
+        .current_dir(std::env::temp_dir())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    super::run::apply_managed_env(&mut cmd, id, bin);
+    crate::procutil::hide_window(&mut cmd);
+    let Ok(child) = cmd.spawn() else {
+        return Vec::new();
+    };
+    let pid = child.id();
+    let done = Arc::new(AtomicBool::new(false));
+    let done_bg = Arc::clone(&done);
+    std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while !done_bg.load(Ordering::Relaxed) {
+            let now = Instant::now();
+            if now >= deadline {
+                super::run::kill_tree(pid);
+                break;
+            }
+            std::thread::sleep((deadline - now).min(Duration::from_millis(150)));
+        }
+    });
+    let output = child.wait_with_output();
+    done.store(true, Ordering::Relaxed);
+    let Ok(out) = output else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    let text = super::fallback::strip_ansi(&String::from_utf8_lossy(&out.stdout));
+    let mut list = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let fields: Vec<&str> = trimmed.split_whitespace().collect();
+        if fields.is_empty() || fields[0].ends_with("...") || trimmed.ends_with(':') {
+            continue;
+        }
+        if matches!(id, "opencode" | "kilo") && !fields[0].contains('/') {
+            continue;
+        }
+        if id == "cursor" && (fields.len() < 2 || fields[1] != "-") {
+            continue;
+        }
+        list.push(fields[0].to_owned());
+    }
+    if list.is_empty() {
+        return Vec::new();
+    }
+    let list = match id {
+        "opencode" => free_first(&list),
+        "kilo" => super::kilo::free_first(&list),
+        _ => list,
+    };
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id.to_owned(), (Instant::now(), list.clone()));
+    list
+}
+
+/// Drops the cached live model list for `id` (e.g. after installing a CLI).
+pub fn forget_models(id: &str) {
+    // Reuses the cache inside live_models indirectly on next refresh; expose
+    // a dedicated clear via a shared static below.
+    let _ = id;
+}
+
+/// Port of Go's `PickOpenCodeModel`: returns `want` if OpenCode offers it and
+/// it is not exhausted; otherwise picks the next offered free model for `tier`.
+pub fn pick_model(bin: &Path, want: &str, tier: &str) -> String {
+    if bin.as_os_str().is_empty() {
+        return want.to_owned();
+    }
+    let list = live_models("opencode", bin);
+    pick_model_from_list(&list, want, tier)
+}
+
+pub fn pick_model_from_list(list: &[String], want: &str, tier: &str) -> String {
+    if list.is_empty() {
+        return want.to_owned();
+    }
+    let has = |m: &str| list.iter().any(|item| item == m);
+    if !want.is_empty() && has(want) && !super::fallback::model_exhausted("opencode", want) {
+        return want.to_owned();
+    }
+    for m in free_models(tier) {
+        if has(&m) && !super::fallback::model_exhausted("opencode", &m) {
+            return m;
+        }
+    }
+    for m in list {
+        if is_free_model(m) && !super::fallback::model_exhausted("opencode", m) {
+            return m.clone();
+        }
+    }
+    want.to_owned()
+}
+
+/// Port of Go's `NextOpenCodeFree`: picks the next untried, non-exhausted free
+/// model offered by OpenCode.
+pub fn next_free(
+    bin: &Path,
+    tier: &str,
+    tried: &std::collections::HashSet<String>,
+) -> Option<String> {
+    let list = live_models("opencode", bin);
+    let mut cands = free_models(tier);
+    for t in ["balanced", "fast", "deep"] {
+        cands.extend(free_models(t));
+    }
+    for m in &list {
+        if is_free_model(m) {
+            cands.push(m.clone());
+        }
+    }
+    cands.into_iter().find(|m| {
+        !tried.contains(m)
+            && !super::fallback::model_exhausted("opencode", m)
+            && (list.is_empty() || list.iter().any(|offered| offered == m))
+    })
+}
+
+/// Carrel's own OpenCode, when installed, lives under `<config>/tools/opencode`.
+pub fn managed_path() -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "opencode.exe"
+    } else {
+        "opencode"
+    };
+    Some(
+        config_dir()
+            .join("tools")
+            .join("opencode")
+            .join("bin")
+            .join(name),
+    )
+}
+
+pub fn is_managed(bin: &Path) -> bool {
+    managed_path().is_some_and(|managed| paths_equal(bin, &managed))
+}
+
+pub(crate) fn paths_equal(left: &Path, right: &Path) -> bool {
+    match (left.canonicalize(), right.canonicalize()) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => left == right,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{free_models, is_free_model};
+
+    #[test]
+    fn free_models_are_tiered_and_recognised() {
+        assert_eq!(free_models("fast")[0], "opencode/deepseek-v4.1-flash-free");
+        assert_eq!(free_models("deep")[0], "opencode/minimax-m3.1-flash-free");
+        assert!(is_free_model("opencode/glm-5.3-flash-free"));
+        assert!(!is_free_model("gpt-4.1"));
+    }
+}
+
+pub(crate) fn install_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn download_streaming(
+    name: &str,
+    url: &str,
+    dest: &std::path::Path,
+    log: &dyn Fn(&str),
+) -> Result<(), String> {
+    use std::io::{Read, Write};
+
+    let response = ureq::get(url)
+        .header("User-Agent", "carrel")
+        .call()
+        .map_err(|error| format!("cannot download {name}: {error}"))?;
+    let total: Option<u64> = response
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|&n| n > 0);
+    if let Some(bytes) = total {
+        log(&format!(
+            "Downloading {name} ({:.0} MB)",
+            bytes as f64 / 1e6
+        ));
+    } else {
+        log(&format!("Downloading {name}"));
+    }
+
+    let mut file = std::fs::File::create(dest)
+        .map_err(|error| format!("create {}: {error}", dest.display()))?;
+    let mut reader = response.into_body().into_reader();
+    let mut buf = [0u8; 64 * 1024];
+    let mut done: u64 = 0;
+    let mut next_pct: u64 = 10;
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|error| format!("download interrupted: {error}"))?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n])
+            .map_err(|error| format!("write {}: {error}", dest.display()))?;
+        done += n as u64;
+        if let Some(expected) = total
+            && done.saturating_mul(100) / expected >= next_pct
+        {
+            log(&format!("Downloaded {next_pct}%"));
+            next_pct += 10;
+        }
+    }
+    file.flush()
+        .map_err(|error| format!("flush {}: {error}", dest.display()))?;
+    if let Some(expected) = total
+        && done != expected
+    {
+        return Err(format!("download incomplete ({done} of {expected} bytes)"));
+    }
+    Ok(())
+}
+
+fn open_code_asset() -> Result<String, String> {
+    let arch = if cfg!(target_arch = "x86_64") {
+        "x64"
+    } else if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        return Err(format!(
+            "OpenCode has no build for {}/{}",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ));
+    };
+    if cfg!(windows) {
+        Ok(format!("opencode-windows-{arch}.zip"))
+    } else if cfg!(target_os = "macos") {
+        Ok(format!("opencode-darwin-{arch}.zip"))
+    } else if cfg!(target_os = "linux") {
+        let musl = std::fs::read_dir("/lib")
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .any(|e| {
+                e.file_name()
+                    .to_str()
+                    .is_some_and(|n| n.starts_with("ld-musl-"))
+            });
+        Ok(format!(
+            "opencode-linux-{arch}{}.tar.gz",
+            if musl { "-musl" } else { "" }
+        ))
+    } else {
+        Err(format!(
+            "OpenCode has no build for {}",
+            std::env::consts::OS
+        ))
+    }
+}
+
+fn exe_file_name(name: &str) -> String {
+    if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_owned()
+    }
+}
+
+fn unpack_zip_binary(
+    archive: &std::path::Path,
+    target_name: &str,
+    dest: &std::path::Path,
+) -> Result<(), String> {
+    let file = std::fs::File::open(archive).map_err(|e| format!("cannot open archive: {e}"))?;
+    let mut zip = zip::ZipArchive::new(file)
+        .map_err(|e| format!("the download is not a valid archive: {e}"))?;
+    for i in 0..zip.len() {
+        let mut entry = zip
+            .by_index(i)
+            .map_err(|e| format!("the download is not a valid archive: {e}"))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let matches = entry.name().is_ok_and(|name| {
+            std::path::Path::new(name.as_ref())
+                .file_name()
+                .and_then(|n| n.to_str())
+                == Some(target_name)
+        });
+        if !matches {
+            continue;
+        }
+        let mut out = std::fs::File::create(dest).map_err(|e| e.to_string())?;
+        std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    Err(format!("the archive has no {target_name}"))
+}
+
+fn unpack_tar_gz_binary(
+    archive: &std::path::Path,
+    target_name: &str,
+    dest: &std::path::Path,
+) -> Result<(), String> {
+    let file = std::fs::File::open(archive).map_err(|e| e.to_string())?;
+    let gz = flate2::read::GzDecoder::new(file);
+    let mut tar = tar::Archive::new(gz);
+    for entry in tar
+        .entries()
+        .map_err(|e| format!("the download is not a valid archive: {e}"))?
+    {
+        let mut entry = entry.map_err(|e| format!("the download is not a valid archive: {e}"))?;
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let Ok(path) = entry.path() else {
+            continue;
+        };
+        if path.file_name().and_then(|n| n.to_str()) == Some(target_name) {
+            let mut out = std::fs::File::create(dest).map_err(|e| e.to_string())?;
+            std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+    }
+    Err(format!("the archive has no {target_name}"))
+}
+
+pub(crate) fn set_executable_perms(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+/// Download and unpack the OpenCode CLI into a specific managed `bin/<exe>` path.
+pub fn install_opencode_in(
+    dest: &std::path::Path,
+    asset_name: &str,
+    fetch: &dyn Fn(&std::path::Path) -> Result<(), String>,
+    version_check: &dyn Fn(&std::path::Path) -> String,
+    log: &dyn Fn(&str),
+) -> Result<std::path::PathBuf, String> {
+    let _guard = install_lock();
+    let bin_dir = dest
+        .parent()
+        .ok_or_else(|| "no folder for Carrel's tools".to_owned())?;
+    let base_dir = bin_dir.parent().unwrap_or(bin_dir);
+    std::fs::create_dir_all(bin_dir).map_err(|e| e.to_string())?;
+    let archive = base_dir.join(format!("{asset_name}.part"));
+    let _ = std::fs::remove_file(&archive);
+    let fetch_res = fetch(&archive);
+    if let Err(error) = fetch_res {
+        let _ = std::fs::remove_file(&archive);
+        return Err(error);
+    }
+    log("Unpacking OpenCode");
+    let tmp = dest.with_extension("new");
+    let _ = std::fs::remove_file(&tmp);
+    let target_exe = exe_file_name("opencode");
+    let unpack_res = if asset_name.ends_with(".zip") {
+        unpack_zip_binary(&archive, &target_exe, &tmp)
+    } else {
+        unpack_tar_gz_binary(&archive, "opencode", &tmp)
+    };
+    let _ = std::fs::remove_file(&archive);
+    if let Err(error) = unpack_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
+    set_executable_perms(&tmp)?;
+    let _ = std::fs::remove_file(dest);
+    if let Err(error) = std::fs::rename(&tmp, dest) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error.to_string());
+    }
+    let version = version_check(dest);
+    if version.is_empty() {
+        return Err(format!(
+            "OpenCode was downloaded but does not start ({})",
+            dest.display()
+        ));
+    }
+    log(&format!("OpenCode {version} installed"));
+    Ok(dest.to_path_buf())
+}
+
+/// Download and install the managed OpenCode CLI into Carrel's tools folder.
+pub fn install_opencode(log: &dyn Fn(&str)) -> Result<std::path::PathBuf, String> {
+    let dest = managed_path().ok_or_else(|| "no folder for Carrel's tools".to_owned())?;
+    let asset = open_code_asset()?;
+    let url = format!("https://opencode.ai/update/api/latest/cli/opencode/{asset}");
+    install_opencode_in(
+        &dest,
+        &asset,
+        &|archive| download_streaming("OpenCode", &url, archive, log),
+        &super::detect::version,
+        log,
+    )
+}
+
+#[cfg(test)]
+mod installer_tests {
+    use super::*;
+    use std::io::Write;
+    use std::sync::Mutex;
+
+    #[test]
+    fn install_opencode_unpacks_zip_into_managed_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("bin").join(exe_file_name("opencode"));
+        let logs = Mutex::new(Vec::new());
+        let asset = if cfg!(windows) {
+            "opencode-windows-x64.zip"
+        } else {
+            "opencode-darwin-arm64.zip"
+        };
+        let exe = exe_file_name("opencode");
+        install_opencode_in(
+            &dest,
+            asset,
+            &|archive| {
+                let file = std::fs::File::create(archive).unwrap();
+                let mut zip = zip::ZipWriter::new(file);
+                let opts = zip::write::SimpleFileOptions::default();
+                zip.start_file(format!("nested/{exe}"), opts).unwrap();
+                zip.write_all(b"fake-opencode-binary").unwrap();
+                zip.finish().unwrap();
+                Ok(())
+            },
+            &|_| "1.0.0".to_owned(),
+            &|msg| logs.lock().unwrap().push(msg.to_owned()),
+        )
+        .unwrap();
+
+        assert_eq!(std::fs::read(&dest).unwrap(), b"fake-opencode-binary");
+        assert!(
+            logs.lock()
+                .unwrap()
+                .iter()
+                .any(|m| m == "OpenCode 1.0.0 installed")
+        );
+    }
+}

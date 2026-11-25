@@ -231,6 +231,30 @@ fn has_rubric(item: &Item) -> bool {
         .is_some_and(|r| !r.is_empty())
 }
 
+pub(crate) fn needs_rubric(item: &Item) -> bool {
+    has_rubric(item)
+}
+
+/// Go's `AutoGrade` for one item after its answer changed: score a closed
+/// item from its key, and drop stale auto credit on every other item.
+pub(crate) fn auto_grade_item(item: &mut Item) {
+    let format = item.q.get("format").and_then(Value::as_str).unwrap_or("");
+    let key = item.q.get("key").filter(|value| !value.is_null());
+    let choice_points = item
+        .q
+        .get("choice_points")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    if !CLOSED.contains(&format) || key.is_none() || choice_points == 0.0 {
+        item.auto = None;
+        return;
+    }
+    item.auto = Some(Auto {
+        pts: auto_points(item, format, key.unwrap_or(&Value::Null), choice_points),
+        max: choice_points,
+    });
+}
+
 pub(crate) fn is_closed(format: &str) -> bool {
     CLOSED.contains(&format)
 }
@@ -288,7 +312,7 @@ pub fn finalize(attempt: &mut Attempt) {
     .to_owned();
     attempt.score = Some(Score {
         pts: round(pts),
-        max: round(max),
+        max,
         on20: if max == 0.0 {
             0.0
         } else {

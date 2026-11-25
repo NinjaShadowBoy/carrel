@@ -1,27 +1,12 @@
-// Source modules are included wholesale by #[path]; unused helpers are expected here.
-#![allow(dead_code)]
-
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
+use carrel_rs::api;
 mod support;
 
-use api::{
+use axum::{Router, http::StatusCode};
+use carrel_rs::api::{
     event_hub::EventHub,
     jobs::{InProcessExecutor, JobExecutor, JobStore},
 };
-use app::AppState;
-use axum::{Router, http::StatusCode};
+use carrel_rs::app::AppState;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 use support::*;

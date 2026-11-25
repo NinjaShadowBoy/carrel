@@ -1,21 +1,23 @@
 //! Tool-install and provider check routes.
 //! Owned by the tools wave; add handlers without editing api/mod.rs.
 
+use crate::agent::detect::{
+    DetectProbe, OfflineProbe, SignInLauncher, TestOutcome, valid_provider,
+};
 use crate::app::AppState;
+use crate::visual::render::PLANTUML_VERSION;
 use axum::{Extension, Json, Router, extract::Path, http::StatusCode, routing::post};
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
-#[path = "tools/mod.rs"]
-mod tools;
-
 use super::ApiError;
 use super::jobs::{Job, JobExecutor};
-use tools::{PLANTUML_VERSION, ProviderTest};
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/tools/plantuml/install", post(install_plantuml))
+        .route("/tools/d2/install", post(install_d2_route))
+        .route("/tools/pdf/install", post(install_pdf_route))
         .route("/tools/opencode/install", post(install_opencode))
         .route("/tools/kilo/install", post(install_kilo))
         .route("/providers/{id}/test", post(test_provider))
@@ -30,28 +32,8 @@ fn queued_job(
     params: Map<String, Value>,
     provider: &str,
 ) -> Job {
-    let job = Job {
-        id: String::new(),
-        kind: kind.to_owned(),
-        course: String::new(),
-        params,
-        title,
-        status: String::new(),
-        created: String::new(),
-        started: None,
-        finished: None,
-        provider: provider.to_owned(),
-        model: String::new(),
-        tier: None,
-        effort: None,
-        after: None,
-        result: None,
-        error: None,
-        log: None,
-        usage: None,
-        usage_by_provider: None,
-        usage_by_model: None,
-    };
+    let mut job = Job::new(kind, "", title, params);
+    job.provider = provider.to_owned();
     let queued = executor.enqueue(job);
     tracing::info!(
         job_id = %queued.id,
@@ -77,6 +59,26 @@ async fn install_plantuml(Extension(executor): Extension<Arc<dyn JobExecutor>>) 
     ))
 }
 
+async fn install_d2_route(Extension(executor): Extension<Arc<dyn JobExecutor>>) -> Json<Job> {
+    Json(queued_job(
+        &executor,
+        "tools.d2",
+        "Installing D2 diagram engine".to_owned(),
+        Map::new(),
+        "",
+    ))
+}
+
+async fn install_pdf_route(Extension(executor): Extension<Arc<dyn JobExecutor>>) -> Json<Job> {
+    Json(queued_job(
+        &executor,
+        "tools.pdf",
+        "Installing PDF tools (Poppler)".to_owned(),
+        Map::new(),
+        "",
+    ))
+}
+
 async fn install_opencode(Extension(executor): Extension<Arc<dyn JobExecutor>>) -> Json<Job> {
     Json(queued_job(
         &executor,
@@ -97,19 +99,40 @@ async fn install_kilo(Extension(executor): Extension<Arc<dyn JobExecutor>>) -> J
     ))
 }
 
-async fn test_provider(Path(id): Path<String>) -> Result<Json<ProviderTest>, ApiError> {
-    if !tools::valid_provider(&id) {
+async fn test_provider(
+    Path(id): Path<String>,
+    probe: Option<Extension<Arc<dyn DetectProbe>>>,
+) -> Result<Json<TestOutcome>, ApiError> {
+    if !valid_provider(&id) {
         return Err(ApiError::BadRequest(format!("unknown provider {id}")));
     }
-    // Go probes the CLI here; this port runs no subprocess, so mirror its
-    // deterministic "binary not found" branch.
-    Ok(Json(ProviderTest::not_installed(&id)))
+    // Production default stays deterministic; inject a probe to exercise a
+    // real CLI without changing the offline contract.
+    let outcome = match probe {
+        Some(Extension(probe)) => {
+            let probe_id = id.clone();
+            tokio::task::spawn_blocking(move || probe.test(&probe_id))
+                .await
+                .map_err(|error| ApiError::BadRequest(format!("provider probe failed: {error}")))?
+        }
+        None => OfflineProbe.test(&id),
+    };
+    Ok(Json(outcome))
 }
 
-async fn signin(Path(id): Path<String>) -> Result<StatusCode, ApiError> {
-    if !tools::valid_provider(&id) {
+async fn signin(
+    Path(id): Path<String>,
+    launcher: Option<Extension<Arc<dyn SignInLauncher>>>,
+) -> Result<StatusCode, ApiError> {
+    if !valid_provider(&id) {
         return Err(ApiError::BadRequest(format!("unknown provider {id}")));
     }
-    // No terminal handoff exists in this port.
+    if let Some(Extension(launcher)) = launcher {
+        let provider = id.clone();
+        tokio::task::spawn_blocking(move || launcher.sign_in(&provider))
+            .await
+            .map_err(|error| ApiError::BadRequest(format!("provider sign-in failed: {error}")))?
+            .map_err(ApiError::BadRequest)?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }

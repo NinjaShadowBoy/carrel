@@ -6,8 +6,8 @@
 //! `api_headers` sees the request. Forwarded headers are trusted only from a
 //! loopback TCP peer (a local proxy); there is still no Tailscale CLI.
 
-use crate::api::remote_domain::{DeviceInfo, RemoteState};
-use crate::api::remote_routes::DEVICE_COOKIE;
+use crate::api::http_util;
+use crate::remote::{DeviceInfo, OsSnapshot, RemoteState};
 use axum::{
     Json,
     body::{Body, to_bytes},
@@ -97,6 +97,7 @@ fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
 #[derive(Clone, Debug)]
 pub struct LanHosts {
     primary_ip: String,
+    names: Vec<String>,
 }
 
 impl LanHosts {
@@ -110,6 +111,36 @@ impl LanHosts {
     pub fn with_primary_ip(primary_ip: impl Into<String>) -> Self {
         Self {
             primary_ip: primary_ip.into(),
+            names: Vec::new(),
+        }
+    }
+
+    /// Pure constructor from an injected OS snapshot: every interface address,
+    /// the host name (and `.local`) and the Tailscale name are accepted.
+    #[allow(dead_code)]
+    pub fn with_snapshot(snapshot: OsSnapshot) -> Self {
+        let mut names: Vec<String> = snapshot
+            .interfaces
+            .iter()
+            .map(|entry| entry.ip.trim().to_ascii_lowercase())
+            .filter(|ip| !ip.is_empty())
+            .collect();
+        let hostname = snapshot.hostname.trim().to_ascii_lowercase();
+        if !hostname.is_empty() {
+            names.push(hostname.clone());
+            names.push(format!("{hostname}.local"));
+        }
+        let tailscale_name = snapshot
+            .tailscale_name
+            .trim()
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        if !tailscale_name.is_empty() {
+            names.push(tailscale_name);
+        }
+        Self {
+            primary_ip: String::new(),
+            names,
         }
     }
 
@@ -122,7 +153,45 @@ impl LanHosts {
             || name == "127.0.0.1"
             || name == "::1"
             || (!self.primary_ip.is_empty() && name == self.primary_ip.to_ascii_lowercase())
+            || self.names.iter().any(|candidate| candidate == &name)
             || configured.iter().any(|host| host_name(host) == name)
+    }
+
+    pub fn allowed_with_snapshot(
+        &self,
+        raw: &str,
+        configured: &[String],
+        snapshot: &OsSnapshot,
+    ) -> bool {
+        if self.allowed(raw, configured) {
+            return true;
+        }
+        let name = host_name(raw);
+        if name.is_empty() {
+            return false;
+        }
+        let hostname = snapshot.hostname.trim().to_ascii_lowercase();
+        if !hostname.is_empty() && (name == hostname || name == format!("{hostname}.local")) {
+            return true;
+        }
+        let tailscale_name = snapshot
+            .tailscale_name
+            .trim()
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        if !tailscale_name.is_empty() && name == tailscale_name {
+            return true;
+        }
+        snapshot
+            .interfaces
+            .iter()
+            .any(|entry| entry.ip.trim().eq_ignore_ascii_case(&name))
+    }
+}
+
+impl Default for LanHosts {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -318,25 +387,22 @@ async fn lan_gate(
         .get(header::HOST)
         .and_then(|value| value.to_str().ok())
         .unwrap_or("");
-    let configured = remote.runtime().hosts;
-    if !hosts.allowed(host, &configured) {
+    let mut configured = remote.runtime().hosts;
+    let tailscale_name = remote.tailscale_dns_name();
+    if !tailscale_name.is_empty() {
+        configured.push(tailscale_name);
+    }
+    if !hosts.allowed_with_snapshot(host, &configured, &remote.current_os_snapshot()) {
         return lan_response((StatusCode::FORBIDDEN, "forbidden host").into_response());
     }
     if let Some(origin) = request
         .headers()
         .get(header::ORIGIN)
         .and_then(|value| value.to_str().ok())
+        && !http_util::origin_authority(origin)
+            .is_some_and(|authority| authority.eq_ignore_ascii_case(host.trim()))
     {
-        let authority = origin
-            .split_once("://")
-            .map(|(_, rest)| rest)
-            .unwrap_or(origin)
-            .split('/')
-            .next()
-            .unwrap_or("");
-        if !authority.eq_ignore_ascii_case(host.trim()) {
-            return lan_response((StatusCode::FORBIDDEN, "forbidden origin").into_response());
-        }
+        return lan_response((StatusCode::FORBIDDEN, "forbidden origin").into_response());
     }
 
     let method = request.method().clone();
@@ -357,12 +423,8 @@ async fn lan_gate(
         return lan_response(json_error(StatusCode::FORBIDDEN, "missing X-Carrel header"));
     }
 
-    let paired = request
-        .headers()
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|raw| cookie_value(raw, DEVICE_COOKIE))
-        .and_then(|cookie| remote.authenticate(cookie, &trust.client_ip));
+    let paired = http_util::cookie_value(request.headers(), http_util::DEVICE_COOKIE)
+        .and_then(|cookie| remote.authenticate(&cookie, &trust.client_ip));
     let pair_route = method == Method::POST && path == "/api/remote/pair";
     let Some(device) = paired else {
         if !pair_route {
@@ -397,12 +459,6 @@ async fn lan_gate(
     }
 
     lan_response(next.run(request).await)
-}
-
-fn cookie_value<'a>(raw: &'a str, name: &str) -> Option<&'a str> {
-    raw.split(';')
-        .filter_map(|part| part.trim().split_once('='))
-        .find_map(|(key, value)| (key == name).then_some(value.trim()))
 }
 
 async fn device_job_allowed(request: &mut Request) -> bool {

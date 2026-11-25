@@ -4,17 +4,16 @@
 use super::ApiError;
 use super::content_routes::course::{file_rows, load_materials};
 use super::exam::store_for;
-use super::exam_domain::store::{now_iso, parse_day};
 use super::jobs::JobStore;
 use crate::app::AppState;
 use crate::fsutil::{self, FsError};
 use crate::model::{CourseCard, DailyTarget, Syllabus, WeakConcept};
+use crate::timeutil;
 use serde_json::Value;
-use std::collections::HashMap;
 use std::path::Path;
 
 /// Mean box across bank concepts, rounded like Go's `int(x*1000+0.5)/1000`.
-pub(crate) fn mastery(boxes: i64, total: i64) -> f64 {
+pub fn mastery(boxes: i64, total: i64) -> f64 {
     if total <= 0 {
         return 0.0;
     }
@@ -23,42 +22,7 @@ pub(crate) fn mastery(boxes: i64, total: i64) -> f64 {
 
 /// Go's `time.Parse("2006-01-02", ...)`: strict layout and real calendar days.
 fn day_number(value: &str) -> Option<i64> {
-    let bytes = value.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
-        return None;
-    }
-    if bytes
-        .iter()
-        .enumerate()
-        .any(|(i, byte)| i != 4 && i != 7 && !byte.is_ascii_digit())
-    {
-        return None;
-    }
-    let year: i32 = value[0..4].parse().ok()?;
-    let month: usize = value[5..7].parse().ok()?;
-    let day: u32 = value[8..10].parse().ok()?;
-    if month == 0 || month > 12 {
-        return None;
-    }
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let lengths = [
-        31,
-        if leap { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    if day == 0 || day > lengths[month - 1] {
-        return None;
-    }
-    parse_day(value)
+    timeutil::parse_date(value).map(timeutil::days_from_date)
 }
 
 fn ceil_div(value: i64, by: i64) -> i64 {
@@ -66,7 +30,7 @@ fn ceil_div(value: i64, by: i64) -> i64 {
 }
 
 /// Port of Go `ComputeDailyTarget`. `exam_date` and `today` are YYYY-MM-DD.
-pub(crate) fn daily_target(
+pub fn daily_target(
     exam_date: &str,
     today: &str,
     lessons_left: i64,
@@ -210,17 +174,7 @@ fn summary_for(state: &AppState, id: &str) -> Option<Value> {
         return None;
     }
     let syllabus = state.library().syllabus(id).ok()?;
-    let mut lessons: HashMap<String, Vec<String>> = HashMap::new();
-    for module in &syllabus.modules {
-        for lesson in &module.lessons {
-            for concept in &lesson.concepts {
-                lessons
-                    .entry(concept.clone())
-                    .or_default()
-                    .push(lesson.id.clone());
-            }
-        }
-    }
+    let lessons = syllabus.concept_lessons_map();
     store.summary_value(&lessons).ok()
 }
 
@@ -276,7 +230,7 @@ pub(crate) fn enrich_card(state: &AppState, card: &mut CourseCard, store: &JobSt
                 });
         new_concepts = summary.get("new").and_then(Value::as_i64).unwrap_or(0);
     }
-    let today: String = now_iso().chars().take(10).collect();
+    let today = timeutil::today_date();
     let exam_date = card.course.exam_date.clone().unwrap_or_default();
     card.daily_target = daily_target(
         &exam_date,

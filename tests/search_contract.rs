@@ -1,14 +1,7 @@
 // `search.rs` is deliberately self-contained; include only its foundations.
-#![allow(dead_code)]
 
-#[path = "../src/digest.rs"]
-mod digest;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/search.rs"]
-mod search;
-
-use search::{KIND_LESSON, KIND_PAGE, Options};
+use carrel_rs::search::{KIND_LESSON, KIND_PAGE, Options};
+use carrel_rs::{digest, search};
 use std::path::Path;
 
 fn course(name: &str) -> tempfile::TempDir {
@@ -103,6 +96,7 @@ fn page_range_and_no_digest_lines_match_go() {
         digest::parse_page_range("2-1").unwrap_err().to_string(),
         "bad page range \"2-1\": want N or N-M"
     );
+    assert!(digest::parse_page_range("1 - 2").is_err());
     assert_eq!(
         search::no_digest_message("Cours1.pdf", 13, 14),
         "no digest pages for Cours1.pdf p. 13-14 (check the file name and the page range)"
@@ -164,4 +158,132 @@ fn snippet_caps_runes_and_squeezes_whitespace() {
     assert_eq!(search::snippet(text, 300), "alpha beta gamma");
     assert_eq!(search::snippet(text, 5), "alpha...");
     assert_eq!(search::snippet("éééé", 3), "ééé...");
+}
+
+#[test]
+fn index_cache_reuses_until_a_source_changes() {
+    let dir = course("Cours1.pdf.md");
+    let digest = dir
+        .path()
+        .join("study")
+        .join("digest")
+        .join("Cours1.pdf.md");
+    std::fs::write(&digest, "## p. 1\nalpha target\n").unwrap();
+    let opt = Options {
+        k: 5,
+        kinds: vec![KIND_PAGE],
+        files: Vec::new(),
+    };
+
+    assert_eq!(search::search(dir.path(), "alpha", &opt).len(), 1);
+    let before = search::builds(dir.path());
+    assert_eq!(search::search(dir.path(), "alpha", &opt).len(), 1);
+    assert_eq!(
+        search::builds(dir.path()),
+        before,
+        "unchanged sources rebuilt"
+    );
+
+    std::fs::write(&digest, "## p. 1\nalpha target alpha\n").unwrap();
+    assert_eq!(search::search(dir.path(), "alpha", &opt).len(), 1);
+    let after_size = search::builds(dir.path());
+    assert!(after_size > before, "a size change did not rebuild");
+
+    let modified = std::fs::metadata(&digest).unwrap().modified().unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&digest)
+        .unwrap()
+        .set_modified(modified + std::time::Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(search::search(dir.path(), "alpha", &opt).len(), 1);
+    let after_mtime = search::builds(dir.path());
+    assert!(
+        after_mtime > after_size,
+        "an mtime-only change did not rebuild"
+    );
+
+    let materials = dir.path().join("study").join("materials.json");
+    let original = std::fs::read_to_string(&materials).unwrap();
+    std::fs::write(&materials, format!("{original}\n")).unwrap();
+    assert_eq!(search::search(dir.path(), "alpha", &opt).len(), 1);
+    assert!(
+        search::builds(dir.path()) > after_mtime,
+        "a materials change did not rebuild"
+    );
+}
+
+#[test]
+fn rel_file_accepts_slash_native_absolute_and_course_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    std::fs::write(root.join("5-Tx.pdf"), b"pdf").unwrap();
+    std::fs::write(root.join("sub").join("other.pdf"), b"pdf").unwrap();
+    let base = root.file_name().unwrap().to_string_lossy();
+
+    assert_eq!(
+        search::rel_file(root, "5-Tx.pdf").unwrap(),
+        Path::new("5-Tx.pdf")
+    );
+    assert_eq!(
+        search::rel_file(root, "sub/other.pdf").unwrap(),
+        Path::new("sub/other.pdf")
+    );
+    assert_eq!(
+        search::rel_file(root, "sub\\other.pdf").unwrap(),
+        Path::new("sub/other.pdf")
+    );
+    // A safe internal `..` collapses like Go's path.Clean.
+    assert_eq!(
+        search::rel_file(root, "sub/../5-Tx.pdf").unwrap(),
+        Path::new("5-Tx.pdf")
+    );
+    let absolute = root
+        .join("sub")
+        .join("other.pdf")
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(
+        search::rel_file(root, &absolute).unwrap(),
+        Path::new("sub/other.pdf")
+    );
+    assert_eq!(
+        search::rel_file(root, &format!("{base}/5-Tx.pdf")).unwrap(),
+        Path::new("5-Tx.pdf")
+    );
+
+    let outside = tempfile::tempdir().unwrap();
+    let outside = outside
+        .path()
+        .join("secret.pdf")
+        .to_string_lossy()
+        .into_owned();
+    for bad in ["../secret.pdf", "../../secret.pdf", outside.as_str()] {
+        assert!(search::rel_file(root, bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn role_check_keeps_course_and_exercise_but_drops_work() {
+    let dir = course("ignored.pdf.md");
+    std::fs::write(
+        dir.path().join("study").join("materials.json"),
+        r#"{"rules":[{"path":"cours.pdf","role":"course","by":"ai"},{"path":"tp.pdf","role":"exercise","by":"ai"},{"path":"rendu.pdf","role":"work","by":"learner"}]}"#,
+    )
+    .unwrap();
+
+    for (file, expected) in [
+        ("cours.pdf", "course"),
+        ("tp.pdf", "exercise"),
+        ("rendu.pdf", "work"),
+    ] {
+        let role = search::role(dir.path(), Path::new(file));
+        assert_eq!(role, expected, "{file}");
+        assert_eq!(
+            search::role_weight(&role).is_some(),
+            expected != "work",
+            "{file}"
+        );
+    }
 }

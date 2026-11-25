@@ -1,13 +1,4 @@
-// Source modules are included wholesale by #[path]; unused helpers are expected here.
-#![allow(dead_code)]
-
-#[path = "../src/digest.rs"]
-mod digest;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/visual.rs"]
-mod visual;
-
+use carrel_rs::{digest, visual};
 use std::path::{Path, PathBuf};
 
 // Minimal synthetic 200x100 RGB PNG (signature + IHDR + one compressed row set).
@@ -274,4 +265,107 @@ fn cli_stubs_create_no_files() {
     let err = visual::crop_unported(&png).unwrap_err().to_string();
     assert!(err.contains("unported in Rust port"), "{err}");
     assert!(!fig.exists() && !svg.exists() && !png.exists());
+}
+fn raster(w: u32, h: u32) -> Vec<u8> {
+    let mut buf = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(w, h)
+        .write_to(&mut buf, image::ImageFormat::Png)
+        .unwrap();
+    buf.into_inner()
+}
+
+#[test]
+fn diagram_render_writes_and_replaces_the_svg_stamp() {
+    use carrel_rs::visual::{ScriptedDiagramEngine, render_diagram};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("a.d2");
+    write(&source, b"a -> b");
+    let target = tmp.path().join("a.svg");
+    let engine = ScriptedDiagramEngine::new().with_svg("a.d2", b"<svg><g/></svg>".to_vec());
+
+    let first = render_diagram(&engine, &source).unwrap();
+    assert_eq!(first.engine, "d2");
+    assert!(!first.redrawn);
+    let written = std::fs::read_to_string(&target).unwrap();
+    assert_eq!(written.matches("carrel:generated=").count(), 1, "{written}");
+    assert!(written.trim_end().ends_with("</svg>"));
+
+    let second = render_diagram(&engine, &source).unwrap();
+    assert!(second.redrawn);
+    let rewritten = std::fs::read_to_string(&target).unwrap();
+    assert_eq!(
+        rewritten.matches("carrel:generated=").count(),
+        1,
+        "{rewritten}"
+    );
+    assert_eq!(engine.calls().len(), 4);
+}
+
+#[test]
+fn production_raster_cropper_uses_the_pdf_engine_seam() {
+    use carrel_rs::pdf::ScriptedPdfEngine;
+    use carrel_rs::visual::{ProductionRasterCropper, RasterCropper};
+    use std::sync::Arc;
+
+    let engine = Arc::new(ScriptedPdfEngine::new().with_png("slides/a.pdf", 2, raster(200, 100)));
+    let cropper = ProductionRasterCropper::with_engine(engine.clone(), 150);
+    let crop = cropper
+        .crop("slides/a.pdf", 2, Some("0.25,0.5,0.5,0.25"))
+        .unwrap();
+    assert_eq!((crop.width, crop.height), (100, 25));
+    assert_eq!(visual::png_dimensions(&crop.png).unwrap(), (100, 25));
+    assert_eq!(
+        engine.calls(),
+        vec!["render_png:slides/a.pdf:[2]@150".to_owned()]
+    );
+    assert!(cropper.crop("slides/a.pdf", 0, None).is_err());
+}
+
+#[test]
+fn atlas_bundles_normalized_crops() {
+    use carrel_rs::visual::{AtlasRegion, crop_atlas};
+
+    let regions = vec![
+        AtlasRegion::new("left", "0,0,0.5,1").unwrap(),
+        AtlasRegion::new("right", "0.5,0,0.5,1").unwrap(),
+    ];
+    let bundle = crop_atlas(&raster(100, 80), &regions).unwrap();
+    assert_eq!(bundle.crops.len(), 2);
+    assert_eq!((bundle.crops[0].2, bundle.crops[0].3), (50, 80));
+    assert_eq!((bundle.crops[1].2, bundle.crops[1].3), (50, 80));
+    let manifest: serde_json::Value = serde_json::from_str(&bundle.manifest()).unwrap();
+    assert_eq!(manifest[0]["name"], "left");
+    assert_eq!(manifest[1]["file"], "right.png");
+    assert!(AtlasRegion::new("bad", "1,0,0.2,0.2").is_err());
+}
+
+#[test]
+fn write_svg_replaces_an_earlier_stamp_atomically() {
+    let tmp = tempfile::tempdir().unwrap();
+    let target = tmp.path().join("a.svg");
+    visual::write_svg(&target, b"<svg><!-- carrel:generated=old -->\n<g/></svg>\n").unwrap();
+    let written = std::fs::read_to_string(&target).unwrap();
+    assert_eq!(written.matches("carrel:generated=").count(), 1, "{written}");
+    assert!(!written.contains("old"), "{written}");
+    assert!(written.trim_end().ends_with("</svg>"));
+    assert!(!tmp.path().join("a.svg.tmp").exists());
+}
+
+#[test]
+fn crop_command_refuses_restricted_courses_before_any_render() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root.join("carrel.json").as_path(),
+        br#"{"restricted_folders":["R"]}"#,
+    );
+    let (restricted, _) = course(root, "R");
+    write(&restricted.join("secret.pdf"), b"%PDF");
+    let out = restricted.join("study/secret");
+    let error = visual::crop_command(&restricted, "secret.pdf", 1, &out, None, false, 200)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("restricted"), "{error}");
+    assert!(!restricted.join("study/secret.crop.png").exists());
 }

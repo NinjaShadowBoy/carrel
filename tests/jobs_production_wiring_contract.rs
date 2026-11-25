@@ -1,69 +1,24 @@
 // Production wiring: one shared store/hub/remote/runtime, offline provider only.
-#![allow(dead_code)]
 
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
+use carrel_rs::{api, model, remote, tutor};
 mod support;
 
-use api::event_hub::EventHub;
-use api::jobexec_domain::{
+use axum::{Router, http::StatusCode};
+use carrel_rs::api::event_hub::EventHub;
+use carrel_rs::api::jobs::{JobExecutor, JobStore};
+use carrel_rs::app::AppState;
+use carrel_rs::jobexec::{
     JobRuntime, OFFLINE_SUMMARY, OfflineProvider, ProviderCli, ProviderReply, ProviderRequest,
 };
-use api::jobs::{JobExecutor, JobStore};
-use app::AppState;
-use axum::{Router, http::StatusCode};
 use serde_json::Value;
 use std::{
-    ffi::OsString,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::Arc,
 };
-use support::{app_state, build_library, request};
+use support::{ConfigEnv, app_state, build_library, request};
 use tokio::sync::broadcast::Receiver;
 
 const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
-
-// Only the offline tutor test swaps CARREL_CONFIG_DIR; the other tests in this
-// binary never read it. The guard serialises the guarded writers.
-static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-struct ConfigEnv {
-    _guard: MutexGuard<'static, ()>,
-    previous: Option<OsString>,
-}
-
-impl ConfigEnv {
-    fn set(path: &Path) -> Self {
-        let guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let previous = std::env::var_os("CARREL_CONFIG_DIR");
-        // SAFETY: the lock above serialises every writer in this test binary.
-        unsafe { std::env::set_var("CARREL_CONFIG_DIR", path) };
-        Self {
-            _guard: guard,
-            previous,
-        }
-    }
-}
-
-impl Drop for ConfigEnv {
-    fn drop(&mut self) {
-        match &self.previous {
-            Some(value) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", value) },
-            None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
-        }
-    }
-}
 
 fn value(body: &[u8]) -> Value {
     serde_json::from_slice(body).unwrap()
@@ -106,7 +61,7 @@ fn production_router(
         events.clone(),
         provider,
     ));
-    let remote = Arc::new(api::remote_domain::RemoteState::default());
+    let remote = Arc::new(remote::RemoteState::default());
     let router = api::app_with_shared_parts(
         state,
         web_dir(),
@@ -377,12 +332,12 @@ async fn production_thread_answer_writes_thread_and_local_session_offline() {
     assert_eq!(messages[1]["job"], id);
 
     let sessions = value(&std::fs::read(cfg.path().join("tutor-sessions.json")).unwrap());
-    let key = library::tutor::key(&dir.path().canonicalize().unwrap().join("C"), "0001-a", "");
+    let key = tutor::key(&dir.path().canonicalize().unwrap().join("C"), "0001-a", "");
     let session = &sessions[key.as_str()];
     assert_eq!(session["provider"], "codex");
     assert_eq!(
         session["stamp"].as_str().unwrap(),
-        library::tutor::lesson_stamp(&dir.path().join("C/study/lessons/0001-a"))
+        tutor::lesson_stamp(&dir.path().join("C/study/lessons/0001-a"))
     );
     assert_eq!(session["turns"], 1);
 
@@ -418,8 +373,8 @@ async fn production_guest_thread_answer_stays_in_guest_files_and_session() {
         updated: "2026-11-24T10:05:00Z".into(),
     };
     let course_dir = dir.path().canonicalize().unwrap().join("C");
-    let owner_key = library::tutor::key(&course_dir, "0001-a", "");
-    library::tutor::put(&owner_key, &owner_session).unwrap();
+    let owner_key = tutor::key(&course_dir, "0001-a", "");
+    tutor::put(&owner_key, &owner_session).unwrap();
 
     let state = app_state(dir.path());
     let (router, _, store) = production_router(state, Arc::new(OfflineProvider));

@@ -14,7 +14,7 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 #[path = "system/mod.rs"]
-pub(crate) mod system;
+pub mod system;
 
 use super::ApiError;
 use super::jobs::JobStore;
@@ -23,7 +23,7 @@ use system::{
 };
 
 pub fn router() -> Router<AppState> {
-    super::telemetry_domain::init_from_env();
+    crate::telemetry::init_from_env();
     // `serve` installs a process ring; embedded/test routers keep isolated rings.
     let ring = system::process_ring_if_set().unwrap_or_else(|| Arc::new(DebugLogRing::default()));
     Router::new()
@@ -50,7 +50,7 @@ async fn set_library(
     state
         .set_library(&body.path, body.create)
         .map_err(|error| ApiError::BadRequest(error.to_string()))?;
-    Ok(Json(state.info()))
+    Ok(Json(state.info(false)))
 }
 
 async fn fs_dirs(Query(query): Query<DirQuery>) -> Result<Json<DirList>, ApiError> {
@@ -81,9 +81,7 @@ async fn debug_logs(
     Query(query): Query<LogQuery>,
     Extension(ring): Extension<Arc<DebugLogRing>>,
 ) -> Json<LogResponse> {
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-        .map(|value| value.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let home = crate::fsutil::home_dir_string();
     let root_display = state.library_root_display();
     let entries = ring
         .recent_where(system::log_limit(query.limit.as_deref()), query.keep())
@@ -100,7 +98,7 @@ async fn debug_logs(
         .collect();
     Json(LogResponse {
         entries,
-        log_file: super::telemetry_domain::log_file(),
+        log_file: crate::telemetry::log_file(),
     })
 }
 
@@ -112,6 +110,6 @@ async fn client_error(
     let Json(body) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
     let root_display = state.library_root_display();
     let entry = system::record_client_error(&ring, body, &root_display);
-    super::telemetry_domain::log((&entry).into());
+    crate::telemetry::log(entry);
     Ok(StatusCode::NO_CONTENT)
 }

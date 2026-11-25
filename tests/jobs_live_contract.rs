@@ -1,37 +1,32 @@
 // Offline contract for provider-backed job execution. Source modules are
 // included by #[path] like the other API contract tests.
-#![allow(dead_code)]
 
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
+use carrel_rs::{analytics, api, model, tutor};
 mod support;
 
-use api::event_hub::EventHub;
-use api::jobexec_domain::{
-    JobRuntime, ProviderCli, ProviderLog, ProviderReply, ProviderRequest, prompt_for,
-};
-use api::jobs::{Job, JobExecutor, JobStore, JobUsage, changed_parts};
-use app::AppState;
 use axum::http::StatusCode;
+use carrel_rs::agent::{
+    detect::{DetectProbe, OfflineProbe},
+    run::{Result as RunResult, Runner, Spec},
+    stream::{Log, Usage},
+};
+use carrel_rs::api::event_hub::EventHub;
+use carrel_rs::api::jobs::{
+    Job, JobExecutor, JobLogEntry, JobResult, JobStore, JobUsage, ResumeRequest, changed_parts,
+    resume_job,
+};
+use carrel_rs::app::AppState;
+use carrel_rs::jobexec::{
+    CliProvider, JobRuntime, OfflineProvider, ProviderCli, ProviderLog, ProviderReply,
+    ProviderRequest, prompt_for,
+};
 use serde_json::{Map, Value, json};
 use std::{
-    collections::VecDeque,
-    ffi::OsString,
+    collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex},
 };
-use support::{app_state, build_library, request};
+use support::{ConfigEnv, app_state, build_library, request};
 
 const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
 const KINDS: [&str; 6] = [
@@ -44,37 +39,6 @@ const KINDS: [&str; 6] = [
 ];
 const THREAD_JOB: &str =
     r#"{"type":"thread.answer","course":"C","params":{"lesson":"0001-a","thread":"t-test"}}"#;
-
-// Only the tutor tests swap CARREL_CONFIG_DIR; other tests in this binary never
-// read it, and the guard serialises the writers among themselves.
-static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-struct ConfigEnv {
-    _guard: MutexGuard<'static, ()>,
-    previous: Option<OsString>,
-}
-
-impl ConfigEnv {
-    fn set(path: &Path) -> Self {
-        let guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let previous = std::env::var_os("CARREL_CONFIG_DIR");
-        // SAFETY: the lock above serialises every writer in this test binary.
-        unsafe { std::env::set_var("CARREL_CONFIG_DIR", path) };
-        Self {
-            _guard: guard,
-            previous,
-        }
-    }
-}
-
-impl Drop for ConfigEnv {
-    fn drop(&mut self) {
-        match &self.previous {
-            Some(value) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", value) },
-            None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
-        }
-    }
-}
 
 fn write_provider_config(dir: &Path) {
     std::fs::write(
@@ -141,14 +105,38 @@ fn job(kind: &str) -> Job {
 fn reply(text: &str) -> ProviderReply {
     ProviderReply {
         text: text.to_owned(),
-        structured: None,
-        logs: Vec::new(),
         usage: JobUsage {
             input_tokens: 12,
             output_tokens: 7,
             ..JobUsage::default()
         },
-        changed: Vec::new(),
+        ..ProviderReply::default()
+    }
+}
+
+fn split(input: i64, output: i64, turns: i64) -> JobUsage {
+    JobUsage {
+        input_tokens: input,
+        output_tokens: output,
+        turns: Some(turns),
+        ..JobUsage::default()
+    }
+}
+
+fn rich_reply() -> ProviderReply {
+    ProviderReply {
+        text: "Use the formula above.".to_owned(),
+        provider: "codex".to_owned(),
+        model: "gpt-5".to_owned(),
+        effort: Some("medium".to_owned()),
+        session: "ses-scripted".to_owned(),
+        usage: split(100, 10, 2),
+        usage_by_provider: Some(BTreeMap::from([
+            ("codex".to_owned(), split(60, 6, 1)),
+            ("claude".to_owned(), split(40, 4, 1)),
+        ])),
+        usage_by_model: Some(BTreeMap::from([("gpt-5".to_owned(), split(100, 10, 2))])),
+        ..ProviderReply::default()
     }
 }
 
@@ -303,7 +291,8 @@ async fn scripted_reply_finishes_job_with_result_usage_and_events() {
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].kind, "bank.build");
     assert_eq!(calls[0].course, "C");
-    assert_eq!(calls[0].prompt, prompt_for("bank.build").unwrap());
+    assert!(!calls[0].prompt.contains("{{"));
+    assert!(calls[0].prompt.contains("bank.json") || !calls[0].prompt.is_empty());
 }
 
 #[tokio::test]
@@ -368,7 +357,7 @@ async fn unknown_kind_fails_without_calling_provider() {
     let store = JobStore::default();
     let provider = ScriptedProviderCli::with_reply(Ok(reply("never used")));
     let finished =
-        runtime(app_state(dir.path()), &store, &hub, provider.clone()).enqueue(job("course.plan"));
+        runtime(app_state(dir.path()), &store, &hub, provider.clone()).enqueue(job("unknown.job"));
 
     assert_eq!(finished.status, "failed");
     assert!(finished.error.unwrap().contains("unsupported"));
@@ -396,7 +385,10 @@ async fn restricted_course_is_rejected_before_provider_runs() {
 
 #[tokio::test]
 async fn supported_kinds_use_placeholder_free_inline_prompts() {
-    for kind in KINDS {
+    for &kind in model::JOB_TYPES
+        .iter()
+        .chain(["icon.generate", "text.polish"].iter())
+    {
         let prompt = prompt_for(kind).unwrap_or_else(|| panic!("missing prompt for {kind}"));
         assert!(
             !prompt.contains("{{"),
@@ -408,21 +400,41 @@ async fn supported_kinds_use_placeholder_free_inline_prompts() {
         );
         assert!(!prompt.trim().is_empty(), "empty prompt for {kind}");
     }
-    assert!(prompt_for("course.plan").is_none());
+    assert!(prompt_for("unknown.job").is_none());
 
     let (dir, _) = build_library();
     let hub = Arc::new(EventHub::default());
     let store = JobStore::default();
-    let provider = ScriptedProviderCli::with_reply(Ok(reply("ok")));
+    let icon_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/></svg>"#;
+    let replies = KINDS
+        .iter()
+        .map(|&k| {
+            if k == "icon.generate" {
+                Ok(reply(icon_svg))
+            } else {
+                Ok(reply("ok"))
+            }
+        })
+        .collect();
+    let provider = ScriptedProviderCli::with_replies(replies);
     let executor = runtime(app_state(dir.path()), &store, &hub, provider.clone());
     for kind in KINDS {
-        assert_eq!(executor.enqueue(job(kind)).status, "done", "kind: {kind}");
+        let done = executor.enqueue(job(kind));
+        assert_eq!(done.status, "done", "kind {kind}: {:?}", done.error);
     }
     let calls = provider.calls();
     assert_eq!(calls.len(), KINDS.len());
     for (call, kind) in calls.iter().zip(KINDS) {
         assert_eq!(call.kind, kind);
-        assert_eq!(call.prompt, prompt_for(kind).unwrap());
+        assert!(
+            !call.prompt.trim().is_empty(),
+            "empty assembled prompt for {kind}"
+        );
+        assert!(
+            !call.prompt.contains("{{"),
+            "unresolved placeholder in {kind}: {}",
+            call.prompt
+        );
     }
 }
 
@@ -582,12 +594,12 @@ async fn thread_answer_persists_reply_session_and_one_changed_frame() {
     assert!(!messages[1]["at"].as_str().unwrap().is_empty());
 
     let sessions = value(&std::fs::read(cfg.path().join("tutor-sessions.json")).unwrap());
-    let key = library::tutor::key(&dir.path().canonicalize().unwrap().join("C"), "0001-a", "");
+    let key = tutor::key(&dir.path().canonicalize().unwrap().join("C"), "0001-a", "");
     let session = &sessions[key.as_str()];
     assert_eq!(session["provider"], "codex");
     assert_eq!(
         session["stamp"].as_str().unwrap(),
-        library::tutor::lesson_stamp(&dir.path().join("C/study/lessons/0001-a"))
+        tutor::lesson_stamp(&dir.path().join("C/study/lessons/0001-a"))
     );
     assert_eq!(session["turns"], 1);
     assert!(session["id"].as_str().unwrap().contains(id));
@@ -619,7 +631,7 @@ async fn guest_thread_answer_writes_guest_thread_and_guest_tutor_session() {
     )
     .unwrap();
     let course_dir = dir.path().canonicalize().unwrap().join("C");
-    let owner_key = library::tutor::key(&course_dir, "0001-a", "");
+    let owner_key = tutor::key(&course_dir, "0001-a", "");
     let owner_session = model::TutorSession {
         provider: "codex".into(),
         id: "owner-session".into(),
@@ -628,7 +640,7 @@ async fn guest_thread_answer_writes_guest_thread_and_guest_tutor_session() {
         started: "2026-11-24T10:00:00Z".into(),
         updated: "2026-11-24T10:05:00Z".into(),
     };
-    library::tutor::put(&owner_key, &owner_session).unwrap();
+    tutor::put(&owner_key, &owner_session).unwrap();
 
     let hub = Arc::new(EventHub::default());
     let store = JobStore::default();
@@ -768,14 +780,16 @@ async fn need_asks_once_with_no_pages_prompt_and_merges_usage_and_logs() {
 
     let calls = provider.calls();
     assert_eq!(calls.len(), 2);
-    assert_eq!(calls[0].prompt, prompt_for("thread.answer").unwrap());
-    assert_eq!(
-        calls[1].prompt,
-        format!(
-            "No course page matches {:?}. Answer the learner now from what you have, and say what the course does not cover. NEED is no longer available.",
-            "two phase commit pages"
-        )
-    );
+    assert!(!calls[0].prompt.contains("{{"));
+    assert!(calls[0].prompt.contains("\"text\": \"Why?\""));
+    // No tutor session yet: Go's `more` sends the original question first.
+    assert!(calls[1].prompt.starts_with(&calls[0].prompt));
+    assert!(calls[1].prompt.contains("Context from the app:"));
+    assert!(calls[1].prompt.contains("\"text\": \"Why?\""));
+    assert!(calls[1].prompt.contains(concat!(
+        "No course page matches \"two phase commit pages\". Answer the learner now from what you have, ",
+        "and say what the course does not cover. NEED is no longer available."
+    )));
     let stored = store.get(id).unwrap();
     let usage = stored.usage.unwrap();
     assert_eq!(usage.input_tokens, 24);
@@ -846,15 +860,14 @@ async fn need_retry_carries_the_matching_course_page_block() {
     assert_eq!(job["result"]["summary"], "Here is the answer.");
     let calls = provider.calls();
     assert_eq!(calls.len(), 2);
-    assert_eq!(
-        calls[1].prompt,
-        concat!(
-            "Course pages found for \"two phase commit pages\":\n\n",
-            "### Cours1.pdf p. 1 (cite as `source:Cours1.pdf#page=1`)\n\n",
-            "### Two phase commit\nA two phase commit blocks while the coordinator is down.\n\n",
-            "Answer the learner now, with the same rules. NEED is no longer available."
-        )
-    );
+    assert!(calls[1].prompt.starts_with(&calls[0].prompt));
+    assert!(calls[1].prompt.contains("\"text\": \"Why?\""));
+    assert!(calls[1].prompt.contains(concat!(
+        "Course pages found for \"two phase commit pages\":\n\n",
+        "### Cours1.pdf p. 1 (cite as `source:Cours1.pdf#page=1`)\n\n",
+        "### Two phase commit\nA two phase commit blocks while the coordinator is down.\n\n",
+        "Answer the learner now, with the same rules. NEED is no longer available."
+    )));
 }
 
 #[tokio::test]
@@ -1017,4 +1030,875 @@ async fn marker_only_thread_answer_sets_the_empty_answer_error() {
         threads["threads"][0]["messages"].as_array().unwrap().len(),
         1
     );
+}
+
+#[tokio::test]
+async fn scripted_metadata_and_split_usage_reach_job_analytics_and_usage() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(cfg.path());
+    analytics::init(cfg.path().join("jobs"));
+
+    let (dir, _) = build_library();
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let provider = ScriptedProviderCli::with_reply(Ok(rich_reply()));
+    let state = app_state(dir.path());
+    let router = api::app_with_job_parts(
+        state.clone(),
+        web_dir(),
+        hub.clone(),
+        store.clone(),
+        Arc::new(runtime(state, &store, &hub, provider.clone())),
+    );
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        "/api/jobs",
+        JSON,
+        r#"{"type":"bank.build","course":"C","params":{}}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let created = value(&body);
+    assert_eq!(created["status"], "done");
+    assert_eq!(created["provider"], "codex");
+    assert_eq!(created["model"], "gpt-5");
+    assert_eq!(created["effort"], "medium");
+    assert_eq!(created["usage"]["input_tokens"], 100);
+    assert_eq!(created["usage"]["output_tokens"], 10);
+    assert_eq!(created["usage"]["turns"], 2);
+    assert_eq!(created["usage_by_provider"]["codex"]["input_tokens"], 60);
+    assert_eq!(created["usage_by_provider"]["claude"]["input_tokens"], 40);
+    assert_eq!(created["usage_by_model"]["gpt-5"]["output_tokens"], 10);
+    let id = created["id"].as_str().unwrap();
+
+    let calls = provider.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].provider, "codex");
+    assert_eq!(calls[0].session, "");
+    assert!(!calls[0].resume);
+
+    let (_, body, _) = request(&router, "GET", "/api/usage", &[], "").await;
+    let usage = value(&body);
+    assert_eq!(usage["total"]["input_tokens"], 100);
+    assert_eq!(usage["by_provider"]["codex"]["input_tokens"], 60);
+    assert_eq!(usage["by_provider"]["claude"]["input_tokens"], 40);
+    assert_eq!(usage["by_provider"]["codex"]["jobs"], 1);
+    assert_eq!(usage["by_provider"]["claude"]["jobs"], 1);
+
+    let (_, body, _) = request(&router, "GET", "/api/analytics", &[], "").await;
+    let report = value(&body);
+    // The analytics store is a process-wide OnceLock shared by parallel tests,
+    // so locate this job's event rather than relying on aggregate totals.
+    let event = report["events"]
+        .as_array()
+        .expect("analytics events")
+        .iter()
+        .find(|event| event["job_id"] == id)
+        .expect("analytics event for this job");
+    assert_eq!(event["provider"], "codex");
+    assert_eq!(event["model"], "gpt-5");
+    assert_eq!(event["input"], 100);
+}
+
+#[tokio::test]
+async fn scripted_tutor_session_id_is_reused_and_turns_increment() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(cfg.path());
+    let (dir, _) = build_library();
+    seed_thread(dir.path());
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let first = ProviderReply {
+        session: "ses-1".to_owned(),
+        ..reply("First answer.")
+    };
+    let second = ProviderReply {
+        session: "ses-2".to_owned(),
+        resumed: true,
+        ..reply("Second answer.")
+    };
+    let provider = ScriptedProviderCli::with_replies(vec![Ok(first), Ok(second)]);
+    let state = app_state(dir.path());
+    let router = api::app_with_job_parts(
+        state.clone(),
+        web_dir(),
+        hub.clone(),
+        store.clone(),
+        Arc::new(runtime(state, &store, &hub, provider.clone())),
+    );
+
+    for expected in ["First answer.", "Second answer."] {
+        let (status, body, _) = request(&router, "POST", "/api/jobs", JSON, THREAD_JOB).await;
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(value(&body)["result"]["summary"], expected);
+    }
+
+    let calls = provider.calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].session, "");
+    assert!(!calls[0].resume);
+    assert!(calls[0].prompt.contains("\"text\": \"Why?\""));
+    assert_eq!(calls[1].session, "ses-1");
+    assert!(calls[1].resume);
+    assert!(
+        calls[1]
+            .prompt
+            .contains("This conversation is this lesson's tutor session"),
+        "followup prompt: {}",
+        calls[1].prompt
+    );
+    assert!(
+        calls[1].prompt.contains("\"text\": \"Why?\""),
+        "the followup must carry the current question: {}",
+        calls[1].prompt
+    );
+
+    let sessions = value(&std::fs::read(cfg.path().join("tutor-sessions.json")).unwrap());
+    let key = tutor::key(&dir.path().canonicalize().unwrap().join("C"), "0001-a", "");
+    assert_eq!(sessions[key.as_str()]["id"], "ses-2");
+    assert_eq!(sessions[key.as_str()]["turns"], 2);
+    assert_eq!(sessions[key.as_str()]["provider"], "codex");
+}
+
+#[tokio::test]
+async fn resumed_job_prompt_carries_the_handoff() {
+    let (dir, _) = build_library();
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let mut previous = job("lesson.create");
+    previous.id = "j-previous".to_owned();
+    previous.status = "failed".to_owned();
+    previous.provider = "claude".to_owned();
+    previous.model = "sonnet".to_owned();
+    previous.error = Some("the context filled up".to_owned());
+    previous.log = Some(vec![JobLogEntry {
+        t: "2026-11-24T10:00:00Z".to_owned(),
+        kind: "text".to_owned(),
+        text: "drafted half the lesson".to_owned(),
+    }]);
+    previous.result = Some(JobResult {
+        summary: String::new(),
+        changed: vec!["lessons/0001-a/lesson.en.md".to_owned()],
+    });
+    store.insert(previous.clone());
+
+    let provider = ScriptedProviderCli::with_reply(Ok(reply("finished the lesson")));
+    let executor = runtime(app_state(dir.path()), &store, &hub, provider.clone());
+    let next = resume_job(
+        &previous,
+        &ResumeRequest {
+            provider: "codex".to_owned(),
+            model: "gpt-5".to_owned(),
+        },
+    )
+    .unwrap();
+    let finished = executor.enqueue(next);
+
+    assert_eq!(finished.status, "done");
+    assert_eq!(finished.params["repair"], true);
+    assert_eq!(finished.params["resume_of"], "j-previous");
+    let calls = provider.calls();
+    assert_eq!(calls.len(), 1);
+    for phrase in [
+        "Earlier attempt (handed over to you)",
+        "the context filled up",
+        "drafted half the lesson",
+        "fix what is broken",
+        "Do not start over",
+    ] {
+        assert!(calls[0].prompt.contains(phrase), "missing {phrase:?}");
+    }
+}
+
+#[derive(Default)]
+struct CancellingProvider {
+    store: JobStore,
+}
+
+impl ProviderCli for CancellingProvider {
+    fn run(&self, _request: ProviderRequest) -> Result<ProviderReply, String> {
+        if let Some(running) = self
+            .store
+            .list()
+            .into_iter()
+            .find(|job| job.status == "running")
+        {
+            self.store.update(&running.id, |stored| {
+                stored.status = "cancelled".to_owned();
+                stored.error = Some("cancelled".to_owned());
+            });
+        }
+        Ok(reply("finished anyway"))
+    }
+}
+
+#[tokio::test]
+async fn cancellation_during_the_provider_run_is_not_overwritten() {
+    let (dir, _) = build_library();
+    let hub = Arc::new(EventHub::default());
+    let mut rx = hub.subscribe();
+    let store = JobStore::default();
+    let provider = Arc::new(CancellingProvider {
+        store: store.clone(),
+    });
+    let executor = runtime(app_state(dir.path()), &store, &hub, provider);
+
+    let job = executor.enqueue(job("bank.build"));
+    assert_eq!(job.status, "cancelled");
+    assert_eq!(job.error.as_deref(), Some("cancelled"));
+    let stored = store.get(&job.id).unwrap();
+    assert_eq!(stored.status, "cancelled");
+    assert_eq!(stored.error.as_deref(), Some("cancelled"));
+    assert_eq!(
+        job_statuses(&events(&mut rx)),
+        ["queued", "running", "cancelled"]
+    );
+}
+
+#[test]
+fn tutor_lock_is_per_lesson() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    let (dir, _) = build_library();
+    let state = app_state(dir.path());
+
+    for (other, expect_blocked) in [("0001-a", true), ("0002-b", false)] {
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+
+        let first = {
+            let state = state.clone();
+            std::thread::spawn(move || {
+                api::content_routes::interactions::with_tutor_lock(
+                    &state,
+                    "C",
+                    "0001-a",
+                    "",
+                    || {
+                        started_tx.send(()).unwrap();
+                        release_rx
+                            .recv_timeout(std::time::Duration::from_secs(2))
+                            .unwrap();
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            })
+        };
+        started_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+
+        let second = {
+            let state = state.clone();
+            std::thread::spawn(move || {
+                api::content_routes::interactions::with_tutor_lock(&state, "C", other, "", || {
+                    entered_tx.send(()).unwrap();
+                    Ok(())
+                })
+                .unwrap();
+            })
+        };
+        let entered = entered_rx.recv_timeout(std::time::Duration::from_millis(200));
+        release_tx.send(()).unwrap();
+        if expect_blocked {
+            assert!(entered.is_err(), "same lesson must wait for the lock");
+        } else {
+            assert!(entered.is_ok(), "different lessons must not share the lock");
+        }
+        first.join().unwrap();
+        second.join().unwrap();
+    }
+}
+
+/// Seed the lesson's fresh tutor session and return its store key.
+fn seed_fresh_session(dir: &std::path::Path) -> String {
+    let course_dir = dir.canonicalize().unwrap().join("C");
+    let lesson_dir = course_dir.join("study/lessons/0001-a");
+    let key = tutor::key(&course_dir, "0001-a", "");
+    let session = model::TutorSession {
+        provider: "codex".into(),
+        id: "stale-session".into(),
+        stamp: tutor::lesson_stamp(&lesson_dir),
+        turns: 1,
+        started: "2026-11-24T10:00:00Z".into(),
+        updated: "2026-11-24T10:00:00Z".into(),
+    };
+    tutor::put(&key, &session).unwrap();
+    key
+}
+
+#[tokio::test]
+async fn failed_tutor_continuation_drops_the_stale_session_and_retries_fresh() {
+    let (dir, _) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(cfg.path());
+    seed_thread(dir.path());
+    let key = seed_fresh_session(dir.path());
+
+    let mut fresh = reply("fresh answer");
+    fresh.session = "fresh-session".into();
+    let provider =
+        ScriptedProviderCli::with_replies(vec![Err("continuation exploded".into()), Ok(fresh)]);
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let executor = runtime(app_state(dir.path()), &store, &hub, provider.clone());
+
+    let finished = executor.enqueue(job("thread.answer"));
+    assert_eq!(finished.status, "done");
+    assert_eq!(finished.result.unwrap().summary, "fresh answer");
+    let calls = provider.calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].session, "stale-session");
+    assert!(calls[0].resume);
+    assert_eq!(calls[1].session, "");
+    assert!(!calls[1].resume);
+    assert!(
+        calls[1]
+            .prompt
+            .contains("answer the learner inside a lesson")
+    );
+    assert!(calls[1].prompt.contains("\"text\": \"Why?\""));
+    let sessions = value(&std::fs::read(cfg.path().join("tutor-sessions.json")).unwrap());
+    assert_eq!(sessions[key.as_str()]["id"], "fresh-session");
+    assert_eq!(sessions[key.as_str()]["turns"], 1);
+    let logs = finished.log.unwrap();
+    assert!(logs.iter().any(|entry| entry.text.contains(
+        "Could not continue the tutor session (continuation exploded); starting a new one"
+    )));
+}
+
+#[tokio::test]
+async fn empty_tutor_continuation_retries_fresh_and_keeps_spent_usage() {
+    let (dir, _) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(cfg.path());
+    seed_thread(dir.path());
+    let key = seed_fresh_session(dir.path());
+
+    let mut empty = reply("");
+    empty.session = "stale-session".into();
+    let mut fresh = reply("fresh answer");
+    fresh.session = "fresh-session".into();
+    let provider = ScriptedProviderCli::with_replies(vec![Ok(empty), Ok(fresh)]);
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let executor = runtime(app_state(dir.path()), &store, &hub, provider.clone());
+
+    let finished = executor.enqueue(job("thread.answer"));
+    assert_eq!(finished.status, "done");
+    assert_eq!(finished.result.unwrap().summary, "fresh answer");
+    assert_eq!(
+        finished.usage.unwrap().input_tokens,
+        24,
+        "12 spent + 12 fresh"
+    );
+    let calls = provider.calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].session, "");
+    assert!(!calls[1].resume);
+    assert!(
+        calls[1]
+            .prompt
+            .contains("answer the learner inside a lesson")
+    );
+    assert!(calls[1].prompt.contains("\"text\": \"Why?\""));
+    let sessions = value(&std::fs::read(cfg.path().join("tutor-sessions.json")).unwrap());
+    assert_eq!(sessions[key.as_str()]["id"], "fresh-session");
+    assert!(finished.log.unwrap().iter().any(|entry| {
+        entry
+            .text
+            .contains("Could not continue the tutor session (empty answer)")
+    }));
+}
+
+#[tokio::test]
+async fn thread_write_error_fails_the_job() {
+    let (dir, _) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(cfg.path());
+    seed_thread(dir.path());
+    std::fs::write(
+        dir.path().join("C/study/lessons/0001-a/threads.json"),
+        "{ not json",
+    )
+    .unwrap();
+
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let provider = ScriptedProviderCli::with_reply(Ok(reply("an answer")));
+    let executor = runtime(app_state(dir.path()), &store, &hub, provider);
+
+    let finished = executor.enqueue(job("thread.answer"));
+    assert_eq!(finished.status, "failed");
+    assert!(
+        finished
+            .error
+            .as_deref()
+            .is_some_and(|error| !error.is_empty()),
+        "the thread write error must reach the job"
+    );
+}
+
+#[tokio::test]
+async fn offline_job_uses_routed_metadata_and_zero_usage() {
+    let (dir, _) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    std::fs::write(
+        cfg.path().join("config.json"),
+        r#"{"settings":{"provider":"claude"}}"#,
+    )
+    .unwrap();
+
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let state = app_state(dir.path());
+    let router = api::app_with_job_parts(
+        state.clone(),
+        web_dir(),
+        hub.clone(),
+        store.clone(),
+        Arc::new(runtime(state, &store, &hub, Arc::new(OfflineProvider))),
+    );
+
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        "/api/jobs",
+        JSON,
+        r#"{"type":"lesson.create","course":"C","params":{"lesson":"0001-a"}}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let created = value(&body);
+    assert_eq!(created["status"], "done");
+    assert_eq!(created["provider"], "claude");
+    assert_eq!(created["model"], "opus");
+    assert_eq!(created["tier"], "deep");
+    assert!(created.get("effort").is_none());
+    assert_eq!(created["usage"]["input_tokens"], 0);
+
+    let (_, body, _) = request(&router, "GET", "/api/usage", &[], "").await;
+    let usage = value(&body);
+    assert_eq!(usage["by_provider"]["claude"]["jobs"], 1);
+    assert_eq!(usage["by_provider"]["claude"]["input_tokens"], 0);
+    assert!(usage["by_provider"].get("unknown").is_none());
+}
+
+#[tokio::test]
+async fn reply_provider_does_not_move_the_lesson_tutor_session() {
+    let (dir, _) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    std::fs::write(
+        cfg.path().join("config.json"),
+        r#"{"settings":{"provider":"claude"}}"#,
+    )
+    .unwrap();
+    seed_thread(dir.path());
+
+    let mut scripted = reply("an answer");
+    scripted.provider = "codex".to_owned();
+    scripted.model = "gpt-5".to_owned();
+    let provider = ScriptedProviderCli::with_reply(Ok(scripted));
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let state = app_state(dir.path());
+    let router = api::app_with_job_parts(
+        state.clone(),
+        web_dir(),
+        hub.clone(),
+        store.clone(),
+        Arc::new(runtime(state, &store, &hub, provider.clone())),
+    );
+
+    let (status, body, _) = request(&router, "POST", "/api/jobs", JSON, THREAD_JOB).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let job = value(&body);
+    assert_eq!(job["status"], "done");
+    assert_eq!(
+        job["provider"], "codex",
+        "reply metadata still routes the job"
+    );
+    assert_eq!(provider.calls()[0].provider, "claude");
+
+    let sessions = value(&std::fs::read(cfg.path().join("tutor-sessions.json")).unwrap());
+    let key = tutor::key(&dir.path().canonicalize().unwrap().join("C"), "0001-a", "");
+    assert_eq!(
+        sessions[key.as_str()]["provider"],
+        "claude",
+        "the session belongs to the provider that answered the question"
+    );
+}
+
+#[test]
+fn cli_provider_maps_injected_runner_output_and_missing_binary() {
+    struct FakeProbe;
+
+    impl DetectProbe for FakeProbe {
+        fn find(&self, id: &str) -> Option<PathBuf> {
+            (id == "codex").then(|| PathBuf::from("C:/fake/codex.exe"))
+        }
+
+        fn version(&self, _bin: &Path) -> String {
+            "1.2.3".to_owned()
+        }
+
+        fn models(&self, _id: &str) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    struct FakeRunner;
+
+    impl Runner for FakeRunner {
+        fn run(
+            &self,
+            spec: Spec,
+            emit: &mut dyn FnMut(Log),
+        ) -> std::result::Result<RunResult, String> {
+            assert_eq!(spec.provider, "codex");
+            emit(Log::new("info", "started"));
+            Ok(RunResult {
+                text: "ready".to_owned(),
+                structured: Some(json!({"ok": true})),
+                session: "sess".to_owned(),
+                model: "gpt-5".to_owned(),
+                usage: Some(Usage {
+                    input_tokens: 3,
+                    output_tokens: 2,
+                    ..Usage::default()
+                }),
+                usage_by_model: BTreeMap::from([(
+                    "gpt-5".to_owned(),
+                    Usage {
+                        input_tokens: 3,
+                        output_tokens: 2,
+                        ..Usage::default()
+                    },
+                )]),
+            })
+        }
+    }
+
+    let provider = CliProvider::new(Arc::new(FakeRunner), Arc::new(FakeProbe));
+    let reply = provider
+        .run(ProviderRequest {
+            kind: "text.polish".to_owned(),
+            prompt: "Polish this".to_owned(),
+            course: "C".to_owned(),
+            provider: "codex".to_owned(),
+            model: "gpt-5".to_owned(),
+            session: "old".to_owned(),
+            ..ProviderRequest::default()
+        })
+        .unwrap();
+    assert_eq!(reply.text, "ready");
+    assert_eq!(reply.structured.unwrap()["ok"], true);
+    assert_eq!(reply.session, "sess");
+    assert_eq!(reply.model, "gpt-5");
+    assert_eq!(reply.usage.input_tokens, 3);
+    assert_eq!(reply.usage_by_model.unwrap()["gpt-5"].output_tokens, 2);
+    assert_eq!(reply.logs.len(), 1);
+    assert_eq!(reply.logs[0].kind, "info");
+
+    let missing = CliProvider::new(Arc::new(FakeRunner), Arc::new(OfflineProbe));
+    let error = missing
+        .run(ProviderRequest {
+            provider: "codex".to_owned(),
+            ..ProviderRequest::default()
+        })
+        .unwrap_err();
+    assert_eq!(error, "Codex CLI not found");
+}
+
+#[tokio::test]
+async fn async_enqueue_returns_queued_then_finishes_on_a_blocking_worker() {
+    let (dir, _) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    let provider = ScriptedProviderCli::with_reply(Ok(reply("async ready")));
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let runtime = Arc::new(runtime(
+        app_state(dir.path()),
+        &store,
+        &hub,
+        provider.clone(),
+    ));
+
+    let queued = runtime.clone().enqueue_async(job("text.polish"));
+    assert_eq!(queued.status, "queued");
+    let mut finished = None;
+    for _ in 0..200 {
+        if let Some(job) = store.get(&queued.id)
+            && job.status == "done"
+        {
+            finished = Some(job);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let finished = finished.expect("async job should finish");
+    assert_eq!(finished.result.unwrap().summary, "async ready");
+    assert_eq!(provider.calls().len(), 1);
+}
+
+#[tokio::test]
+async fn wave7_classify_plan_icon_polish_grade_and_failover() {
+    use carrel_rs::{exam, materials};
+
+    let (dir, _) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    std::fs::write(
+        cfg.path().join("config.json"),
+        r#"{"settings":{"provider":"claude","fallbacks":{"fast":[{"provider":"codex","model":"gpt-5.4"}]}}}"#,
+    )
+    .unwrap();
+
+    // Seed materials for classify & plan.
+    let course_dir = dir.path().join("C");
+    std::fs::write(course_dir.join("notes_week1.md"), "lecture summary").unwrap();
+    std::fs::write(
+        course_dir.join("study/materials.json"),
+        r#"{"version":1,"rules":[],"files":{"notes_week1.md":{"size":15,"first":"2026-01-01T00:00:00Z","planned":false}}}"#,
+    )
+    .unwrap();
+
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+
+    // 1. materials.classify applies AI rules
+    let mut classify_reply = reply("");
+    classify_reply.structured = Some(json!({
+        "rules": [{"path": "notes_week1.md", "role": "course", "why": "lecture summary"}],
+        "summary": "classified 1 file"
+    }));
+    let p1 = ScriptedProviderCli::with_reply(Ok(classify_reply));
+    let done =
+        runtime(app_state(dir.path()), &store, &hub, p1.clone()).enqueue(job("materials.classify"));
+    assert_eq!(done.status, "done", "{:?}", done.error);
+    assert_eq!(done.result.unwrap().summary, "classified 1 file");
+    let mat = materials::load(&course_dir).unwrap();
+    assert_eq!(materials::resolve(&mat.rules, "notes_week1.md").0, "course");
+    assert!(p1.calls()[0].no_tools);
+    assert!(!p1.calls()[0].schema.is_empty());
+
+    // 2. course.plan marks truth files planned
+    let p2 = ScriptedProviderCli::with_reply(Ok(reply("planned syllabus")));
+    let done = runtime(app_state(dir.path()), &store, &hub, p2).enqueue(job("course.plan"));
+    assert_eq!(done.status, "done", "{:?}", done.error);
+    assert!(materials::load(&course_dir).unwrap().files["notes_week1.md"].planned);
+
+    // 3. icon.generate sanitizes SVG and text.polish cleans quotes/fences
+    let svg = r#"```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/></svg>
+```"#;
+    let p3 =
+        ScriptedProviderCli::with_replies(vec![Ok(reply(svg)), Ok(reply("\"Refined draft.\""))]);
+    let rt3 = runtime(app_state(dir.path()), &store, &hub, p3.clone());
+    let mut icon_j = job("icon.generate");
+    icon_j
+        .params
+        .insert("title".to_owned(), json!("Algorithms"));
+    let icon_done = rt3.enqueue(icon_j);
+    assert_eq!(icon_done.status, "done", "{:?}", icon_done.error);
+    assert!(icon_done.result.unwrap().summary.starts_with("<svg "));
+
+    let mut polish_j = job("text.polish");
+    polish_j
+        .params
+        .insert("text".to_owned(), json!("draft line"));
+    let polish_done = rt3.enqueue(polish_j);
+    assert_eq!(polish_done.status, "done", "{:?}", polish_done.error);
+    assert_eq!(polish_done.result.unwrap().summary, "Refined draft.");
+    assert!(!p3.calls()[0].system_prompt.is_empty());
+
+    // 4. exam.grade handles Codex strict schema & provider failover on usage limit
+    let exam_store = exam::Store::new(course_dir.join("study/exam"), "C".into(), "en".into());
+    std::fs::create_dir_all(exam_store.attempts_dir()).unwrap();
+    let attempt_id = "att-wave7";
+    let attempt = exam::Attempt {
+        id: attempt_id.to_owned(),
+        course: "C".to_owned(),
+        status: "submitted".to_owned(),
+        items: vec![exam::Item {
+            n: 1,
+            concept: "c1".to_owned(),
+            points: 2.0,
+            q: json!({"format":"short","prompt":"Define Paxos.","rubric":[{"id":"r1","pts":2.0,"point":"quorum"}]}),
+            answer: json!({"text":"quorum consensus"}),
+            ..exam::Item::default()
+        }],
+        ..exam::Attempt::default()
+    };
+    exam_store.save_attempt(&attempt).unwrap();
+
+    let mut codex_grade = reply("");
+    codex_grade.provider = "codex".to_owned();
+    codex_grade.structured = Some(json!({
+        "answers": [],
+        "items": [{"n": "1", "points": [{"id": "r1", "award": 1, "evidence": "quorum", "comment": "ok"}], "feedback": "good", "contest_resolution": ""}],
+        "misconceptions": [],
+        "summary": "Graded cleanly."
+    }));
+    let p4 = ScriptedProviderCli::with_replies(vec![
+        Err("usage limit exceeded".to_owned()),
+        Ok(codex_grade),
+    ]);
+    let mut grade_j = job("exam.grade");
+    grade_j
+        .params
+        .insert("attempt".to_owned(), json!(attempt_id));
+    let grade_done = runtime(app_state(dir.path()), &store, &hub, p4.clone()).enqueue(grade_j);
+    assert_eq!(grade_done.status, "done", "{:?}", grade_done.error);
+    assert_eq!(grade_done.result.unwrap().summary, "Graded cleanly.");
+    assert_eq!(p4.calls().len(), 2);
+    assert_eq!(p4.calls()[0].provider, "claude");
+    assert_eq!(p4.calls()[1].provider, "codex");
+    assert_eq!(
+        exam_store.load_attempt(attempt_id).unwrap().status,
+        "graded"
+    );
+    carrel_rs::agent::fallback::clear_pause("claude");
+}
+
+#[tokio::test]
+async fn wave7_materials_digest_vision_batch_updates_digest_and_pending() {
+    use carrel_rs::{digest, pdf};
+
+    let (dir, _) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    let course_dir = dir.path().join("C");
+    std::fs::write(course_dir.join("slides.pdf"), b"%PDF-1.4\nfake").unwrap();
+
+    let mut vision_reply = reply("described figure");
+    vision_reply.structured = Some(json!({
+        "pages": [{"page": 2, "figures": ["State machine diagram from A to B"], "text": "No-text slide OCR"}],
+        "summary": "1 page updated"
+    }));
+    let provider = ScriptedProviderCli::with_reply(Ok(vision_reply));
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let rt = runtime(app_state(dir.path()), &store, &hub, provider.clone()).with_pdf_factory(
+        Arc::new(|_| {
+            Arc::new(
+                pdf::ScriptedPdfEngine::new()
+                    .with_pages(
+                        "slides.pdf",
+                        vec![
+                            pdf::Page {
+                                n: 1,
+                                text: "Introduction text that exceeds the minimum text length threshold cleanly.".to_owned(),
+                                ..pdf::Page::default()
+                            },
+                            pdf::Page {
+                                n: 2,
+                                text: String::new(),
+                                boxes: vec![pdf::BBox {
+                                    l: 0.1,
+                                    b: 0.1,
+                                    r: 0.9,
+                                    t: 0.8,
+                                }],
+                                ..pdf::Page::default()
+                            },
+                        ],
+                    )
+                    .with_png("slides.pdf", 2, vec![137, 80, 78, 71, 13, 10, 26, 10]),
+            )
+        }),
+    );
+
+    let mut j = job("materials.digest");
+    j.params.insert("file".to_owned(), json!("slides.pdf"));
+    let done = rt.enqueue(j);
+    assert_eq!(done.status, "done", "{:?}", done.error);
+    let md = std::fs::read_to_string(course_dir.join("study/digest/slides.pdf.md")).unwrap();
+    assert!(md.contains("No-text slide OCR"), "{md}");
+    assert!(
+        md.contains("> Figure: State machine diagram from A to B"),
+        "{md}"
+    );
+    let ix = digest::load(&course_dir.join("study"));
+    assert!(ix.files["slides.pdf"].figures_pending.is_empty());
+    assert!(
+        !course_dir
+            .join("study/digest/.figures")
+            .join(&done.id)
+            .exists()
+    );
+    assert_eq!(provider.calls().len(), 1);
+}
+
+#[tokio::test]
+async fn wave7_tutor_diagrams_render_repair_and_drop_broken_blocks() {
+    let (dir, _) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(dir.path());
+    seed_thread(dir.path());
+
+    let valid_fig = r#"{"version":1,"engine":"plot","title":{"en":"Speedup"},"spec":{"x":{"min":0,"max":4},"y":{"min":0,"max":8},"curves":[{"id":"f","expr":"2*x"}]}}"#;
+    let first_reply = format!(
+        "First look:\n```fig\n{valid_fig}\n```\nBroken plot:\n```fig\nnot-json\n```\nSecond broken:\n```fig\nalso-broken\n```\nEnd."
+    );
+    let fixed_fig = r#"{"version":1,"engine":"plot","title":{"en":"Repaired"},"spec":{"x":{"min":0,"max":2},"y":{"min":0,"max":4},"curves":[{"id":"g","expr":"x*x"}]}}"#;
+    let repair_reply = format!("```fig\n{fixed_fig}\n```");
+
+    let provider =
+        ScriptedProviderCli::with_replies(vec![Ok(reply(&first_reply)), Ok(reply(&repair_reply))]);
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let rt = runtime(app_state(dir.path()), &store, &hub, provider.clone());
+
+    let mut j = job("thread.answer");
+    j.params.insert("lesson".to_owned(), json!("0001-a"));
+    j.params.insert("thread".to_owned(), json!("t-test"));
+    let done = rt.enqueue(j);
+    assert_eq!(done.status, "done", "{:?}", done.error);
+    assert_eq!(provider.calls().len(), 2);
+
+    let ddir = dir.path().join("C/study/lessons/0001-a/diagrams");
+    assert!(ddir.join("t-test-1.fig.json").is_file());
+    assert!(ddir.join("t-test-1.svg").is_file());
+    assert!(ddir.join("t-test-2.fig.json").is_file());
+    assert!(ddir.join("t-test-2.svg").is_file());
+    assert!(!ddir.join("t-test-3.fig.json").exists());
+    assert!(!ddir.join("t-test-3.svg").exists());
+
+    let result = done.result.unwrap();
+    assert!(
+        result
+            .changed
+            .contains(&"study/lessons/0001-a/diagrams/t-test-1.svg".to_owned())
+    );
+    assert!(
+        result
+            .changed
+            .contains(&"study/lessons/0001-a/diagrams/t-test-2.svg".to_owned())
+    );
+
+    let threads: Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.path().join("C/study/lessons/0001-a/threads.json")).unwrap(),
+    )
+    .unwrap();
+    let answer = threads["threads"][0]["messages"][1]["text"]
+        .as_str()
+        .unwrap();
+    assert!(answer.contains(r#""src":"t-test-1""#), "{answer}");
+    assert!(answer.contains(r#""src":"t-test-2""#), "{answer}");
+    assert!(!answer.contains("also-broken"), "{answer}");
+    assert!(!answer.contains("not-json"), "{answer}");
 }

@@ -1,7 +1,6 @@
 //! Authoring endpoints that enqueue jobs: digests, icons and text polishing.
 //! No provider CLI or PDF extractor runs here; execution stays unported.
 
-use super::store;
 use crate::{
     api::{
         ApiError,
@@ -9,6 +8,7 @@ use crate::{
     },
     app::AppState,
     fsutil::{self, FsError},
+    materials, timeutil,
 };
 use axum::{
     Json,
@@ -16,73 +16,10 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
-use std::{fs, path::Path as StdPath, sync::Arc};
-
-const SKIP_DIRS: &[&str] = &[
-    "study",
-    ".git",
-    "node_modules",
-    "target",
-    "_build",
-    "deps",
-    ".venv",
-    ".pvenv",
-    "__pycache__",
-    ".idea",
-    ".vscode",
-];
+use std::{fs, path::Path as StdPath, sync::Arc, time::UNIX_EPOCH};
 
 pub(super) fn new_job(kind: &str, course: &str, title: String, params: Map<String, Value>) -> Job {
-    Job {
-        id: String::new(),
-        kind: kind.into(),
-        course: course.into(),
-        params,
-        title,
-        status: String::new(),
-        created: String::new(),
-        started: None,
-        finished: None,
-        provider: String::new(),
-        model: String::new(),
-        tier: None,
-        effort: None,
-        after: None,
-        result: None,
-        error: None,
-        log: None,
-        usage: None,
-        usage_by_provider: None,
-        usage_by_model: None,
-    }
-}
-
-fn role_of<'a>(rules: &'a [Value], rel: &str) -> &'a str {
-    let mut best: Option<(i32, &str)> = None;
-    for rule in rules {
-        let Some(path) = rule.get("path").and_then(Value::as_str) else {
-            continue;
-        };
-        let score = if path == rel {
-            100_000
-        } else if path.ends_with('/') && rel.starts_with(path) {
-            path.len() as i32 * 10
-        } else {
-            continue;
-        } + match rule.get("by").and_then(Value::as_str) {
-            Some("learner") => 3,
-            Some("ai") => 2,
-            _ => 1,
-        };
-        if best.is_none_or(|(current, _)| score > current) {
-            best = Some((
-                score,
-                rule.get("role").and_then(Value::as_str).unwrap_or(""),
-            ));
-        }
-    }
-    best.map(|(_, role)| role).unwrap_or("notes")
+    Job::new(kind, course, title, params)
 }
 
 fn walk_pdfs(dir: &StdPath, rel: &str, out: &mut Vec<(String, i64)>) -> Result<(), ApiError> {
@@ -98,7 +35,7 @@ fn walk_pdfs(dir: &StdPath, rel: &str, out: &mut Vec<(String, i64)>) -> Result<(
         let child = fsutil::safe_join(dir, &name)?;
         let kind = entry.file_type().map_err(FsError::from)?;
         if kind.is_dir() {
-            if !SKIP_DIRS.contains(&name.as_str()) && fsutil::valid_name(&name) {
+            if !materials::skip_dir(&name) && fsutil::valid_name(&name) {
                 let child_rel = if rel.is_empty() {
                     name
                 } else {
@@ -122,57 +59,35 @@ fn walk_pdfs(dir: &StdPath, rel: &str, out: &mut Vec<(String, i64)>) -> Result<(
 }
 
 fn digestable(course: &StdPath) -> Result<Vec<(String, i64)>, ApiError> {
-    let materials: Value =
-        store::read_json(&store::safe_rel(course, "study/materials.json")?)?.unwrap_or(Value::Null);
-    let rules: Vec<Value> = materials
-        .get("rules")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let files = materials.get("files").and_then(Value::as_object);
-    let mut rows = match files {
-        Some(files) if !files.is_empty() => files
+    let state = materials::load(course)?;
+    let mut rows = if !state.files.is_empty() {
+        state
+            .files
             .iter()
-            .filter(|(rel, seen)| {
-                rel.to_ascii_lowercase().ends_with(".pdf")
-                    && seen.get("size").and_then(Value::as_i64).unwrap_or(0) > 0
-            })
-            .map(|(rel, seen)| {
-                Ok((
-                    rel.clone(),
-                    seen.get("size").and_then(Value::as_i64).unwrap_or(0),
-                ))
-            })
-            .collect::<Result<Vec<_>, ApiError>>()?,
-        _ => {
-            let mut pdfs = Vec::new();
-            walk_pdfs(course, "", &mut pdfs)?;
-            pdfs
-        }
+            .filter(|(rel, seen)| rel.to_ascii_lowercase().ends_with(".pdf") && seen.size > 0)
+            .map(|(rel, seen)| (rel.clone(), seen.size))
+            .collect::<Vec<_>>()
+    } else {
+        let mut pdfs = Vec::new();
+        walk_pdfs(course, "", &mut pdfs)?;
+        pdfs
     };
-    rows.retain(|(rel, _)| matches!(role_of(&rules, rel), "course" | "exercise" | "notes"));
+    rows.retain(|(rel, _)| materials::is_digestable_role(materials::resolve(&state.rules, rel).0));
     rows.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(rows)
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
 fn ready(course: &StdPath, rel: &str, size: i64) -> Result<bool, ApiError> {
-    let index: Value = store::read_json(&store::safe_rel(course, "study/digest/index.json")?)?
+    let index: Value = fsutil::read_json(&fsutil::safe_join(course, "study/digest/index.json")?)?
         .unwrap_or(Value::Null);
     let entry = &index["files"][rel];
     if !entry.is_object() || entry["size"].as_i64() != Some(size) {
         return Ok(false);
     }
-    let pdf = store::safe_rel(course, rel)?;
-    let hash = sha256_hex(&fs::read(&pdf).map_err(FsError::from)?);
+    let pdf = fsutil::safe_join(course, rel)?;
+    let (hash, _) = fsutil::sha256_file(&pdf)?;
     Ok(entry["sha256"].as_str() == Some(hash.as_str())
-        && store::safe_rel(course, &format!("study/digest/{rel}.md"))
+        && fsutil::safe_join(course, &format!("study/digest/{rel}.md"))
             .is_ok_and(|path| path.is_file()))
 }
 
@@ -181,41 +96,121 @@ pub struct JobIds {
     jobs: Vec<String>,
 }
 
-pub async fn post_digests(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Extension(store): Extension<JobStore>,
-    Extension(executor): Extension<Arc<dyn job_api::JobExecutor>>,
-) -> Result<Json<JobIds>, ApiError> {
-    let Some(course) = state.library().course(&id)? else {
-        return Err(ApiError::NotFound("unknown course"));
-    };
-    if course.restricted || course.mode == "sources" {
-        return Ok(Json(JobIds { jobs: Vec::new() }));
+/// Go's classify job: one per course at a time, deduplicated on active jobs.
+pub(crate) fn ensure_classify(
+    course: &str,
+    queue: &JobStore,
+    executor: &dyn job_api::JobExecutor,
+) -> String {
+    let active = queue.find(|job| {
+        job.kind == "materials.classify"
+            && job.course == course
+            && matches!(job.status.as_str(), "queued" | "running")
+    });
+    if let Some(active) = active {
+        return active.id;
     }
-    let root_display = state.library_root_display();
-    let root = StdPath::new(&root_display);
-    let dir = fsutil::safe_join(root, &id)?;
+    let job = executor.enqueue(new_job(
+        "materials.classify",
+        course,
+        "Sorting new course files".to_owned(),
+        Map::new(),
+    ));
+    tracing::info!(job_id = %job.id, course = %course, "materials.classify queued");
+    job.id
+}
+
+/// Go's `lastDigestFailed`: the newest digest job for this file failed after
+/// the file was last modified, so the watcher must not retry it every minute.
+fn last_digest_failed(dir: &StdPath, queue: &JobStore, course: &str, rel: &str) -> bool {
+    // Newest matching digest job first, looking past `list()`'s 100-job cap.
+    let Some(job) = queue.find(|job| {
+        job.kind == "materials.digest"
+            && job.course == course
+            && job.params.get("file").and_then(Value::as_str) == Some(rel)
+    }) else {
+        return false;
+    };
+    if job.status != "failed" {
+        return false;
+    }
+    let Some(at) = timeutil::parse_rfc3339_secs(&job.created) else {
+        return false;
+    };
+    let modified = fsutil::safe_join(dir, rel)
+        .ok()
+        .and_then(|path| path.metadata().ok())
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|elapsed| elapsed.as_secs() as i64);
+    modified.is_some_and(|mtime| mtime < at)
+}
+
+/// Extracted core of `post_digests`, shared with the automatic watcher path.
+/// `auto = true` suppresses a recent failure until the PDF changes.
+pub(crate) fn ensure_digests(
+    dir: &StdPath,
+    course: &str,
+    files: Vec<(String, i64)>,
+    auto: bool,
+    queue: &JobStore,
+    executor: &dyn job_api::JobExecutor,
+) -> Result<Vec<String>, ApiError> {
     let mut jobs = Vec::new();
-    for (file, size) in digestable(&dir)? {
-        if ready(&dir, &file, size)? {
+    for (file, size) in files {
+        if ready(dir, &file, size)? {
             continue;
         }
-        if let Some(active) = store.find_active_digest(&id, &file) {
+        if let Some(active) = queue.find_active_digest(course, &file) {
             jobs.push(active.id);
+            continue;
+        }
+        if auto && last_digest_failed(dir, queue, course, &file) {
             continue;
         }
         let mut params = Map::new();
         params.insert("file".into(), Value::String(file.clone()));
         let job = executor.enqueue(new_job(
             "materials.digest",
-            &id,
+            course,
             format!("Preparing course file: {file}"),
             params,
         ));
-        tracing::info!(job_id = %job.id, course = %id, file = %file, "materials.digest queued");
+        tracing::info!(job_id = %job.id, course = %course, file = %file, "materials.digest queued");
         jobs.push(job.id);
     }
+    Ok(jobs)
+}
+
+/// Queue `materials.digest` for every digestable, non-restricted PDF in `course_id`.
+pub(crate) fn ensure_digests_for_course(
+    state: &AppState,
+    course_id: &str,
+    queue: &JobStore,
+    executor: &dyn job_api::JobExecutor,
+) -> Result<Vec<String>, ApiError> {
+    let Some(course) = state.library().course(course_id)? else {
+        return Ok(Vec::new());
+    };
+    if course.restricted || course.mode == "sources" {
+        return Ok(Vec::new());
+    }
+    let root_display = state.library_root_display();
+    let root = StdPath::new(&root_display);
+    let dir = fsutil::safe_join(root, course_id)?;
+    ensure_digests(&dir, course_id, digestable(&dir)?, false, queue, executor)
+}
+
+pub async fn post_digests(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Extension(store): Extension<JobStore>,
+    Extension(executor): Extension<Arc<dyn job_api::JobExecutor>>,
+) -> Result<Json<JobIds>, ApiError> {
+    if state.library().course(&id)?.is_none() {
+        return Err(ApiError::NotFound("unknown course"));
+    }
+    let jobs = ensure_digests_for_course(&state, &id, &store, executor.as_ref())?;
     Ok(Json(JobIds { jobs }))
 }
 

@@ -1,27 +1,13 @@
 // Owner/device GET /api/app shape and course file response header contracts.
-// Source modules are included wholesale by #[path]; unused helpers are expected here.
-#![allow(dead_code)]
 
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
+use carrel_rs::api;
 mod support;
 
 use axum::{Router, http::HeaderMap, http::header};
 use std::sync::{Arc, OnceLock};
 use support::*;
 
-use api::remote_domain::{RemoteState, RuntimeUpdate};
+use carrel_rs::remote::{RemoteState, RuntimeUpdate};
 
 type Shared = Arc<RemoteState>;
 

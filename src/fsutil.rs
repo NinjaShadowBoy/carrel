@@ -1,8 +1,13 @@
-//! Path validation shared by the read-only API layer.
+//! Path validation, locking, atomic persistence, BOM-safe reads and OS helpers.
 
+use serde::{Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::io;
+use std::fs;
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Debug)]
 pub enum FsError {
@@ -82,7 +87,7 @@ pub fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, FsError> {
 }
 
 /// Canonicalize the longest existing prefix, then re-append the missing tail.
-fn canonicalize_existing(path: &Path) -> Result<PathBuf, FsError> {
+pub(crate) fn canonicalize_existing(path: &Path) -> Result<PathBuf, FsError> {
     if let Ok(p) = path.canonicalize() {
         return Ok(p);
     }
@@ -102,6 +107,209 @@ fn canonicalize_existing(path: &Path) -> Result<PathBuf, FsError> {
         out.push(part);
     }
     Ok(out)
+}
+
+/// Return a process-local mutex keyed by normalized path (no leaked boxes).
+pub fn path_lock(path: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let key = canonicalize_existing(path)
+        .unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
+    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .entry(key)
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
+
+pub fn with_path_lock<T>(path: &Path, f: impl FnOnce() -> T) -> T {
+    let lock = path_lock(path);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    f()
+}
+
+/// Atomic same-directory temp-file write + persist. Callers hold any logical locks.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), FsError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| FsError::Invalid("file has no name".into()))?;
+    let mut tmp = tempfile::Builder::new()
+        .prefix(&format!(".{name}."))
+        .suffix(".tmp")
+        .tempfile_in(parent)?;
+    tmp.write_all(bytes)?;
+    tmp.flush()?;
+    tmp.persist(path).map_err(|err| FsError::Io(err.error))?;
+    Ok(())
+}
+
+pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), FsError> {
+    let bytes = serde_json::to_vec_pretty(value)?;
+    write_atomic(path, &bytes)
+}
+
+pub fn write_json_atomic_nl<T: Serialize>(path: &Path, value: &T) -> Result<(), FsError> {
+    let mut bytes = serde_json::to_vec_pretty(value)?;
+    bytes.push(b'\n');
+    write_atomic(path, &bytes)
+}
+
+pub fn strip_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)
+}
+
+pub fn strip_bom_str(text: &str) -> &str {
+    text.trim_start_matches('\u{feff}')
+}
+
+pub fn read_text(path: &Path) -> Result<Option<String>, FsError> {
+    match fs::read_to_string(path) {
+        Ok(s) => Ok(Some(strip_bom_str(&s).to_owned())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(FsError::Io(e)),
+    }
+}
+
+pub fn read_text_or_empty(path: &Path) -> String {
+    fs::read_to_string(path)
+        .map(|s| strip_bom_str(&s).to_owned())
+        .unwrap_or_default()
+}
+
+pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, FsError> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(serde_json::from_slice(strip_bom(&bytes))?)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(FsError::Io(e)),
+    }
+}
+
+pub fn read_json_value(path: &Path) -> Option<serde_json::Value> {
+    read_json(path).ok().flatten()
+}
+
+pub fn remove_if_exists(path: &Path) -> Result<(), FsError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(FsError::Io(e)),
+    }
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+pub fn sha256_file(path: &Path) -> Result<(String, i64), FsError> {
+    let mut file = fs::File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut size = 0i64;
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        size += n as i64;
+        hash.update(&buf[..n]);
+    }
+    let hex = hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok((hex, size))
+}
+
+pub fn restricted_folders(root: &Path) -> HashSet<String> {
+    read_json_value(&root.join("carrel.json"))
+        .and_then(|doc| {
+            doc.get("restricted_folders")
+                .and_then(|v| v.as_array())
+                .map(|names| {
+                    names
+                        .iter()
+                        .filter_map(|v| v.as_str())
+                        .map(|s| s.to_ascii_lowercase())
+                        .collect()
+                })
+        })
+        .unwrap_or_default()
+}
+
+pub fn home_dir() -> Option<PathBuf> {
+    let primary = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(primary)
+        .filter(|v| !v.is_empty())
+        .or_else(|| {
+            if cfg!(windows) {
+                std::env::var_os("HOME").filter(|v| !v.is_empty())
+            } else {
+                None
+            }
+        })
+        .map(PathBuf::from)
+}
+
+pub fn home_dir_string() -> String {
+    home_dir()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+pub fn clip_text(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let mut out: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        out.push('…');
+    }
+    out
+}
+
+pub fn os_name() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "darwin",
+        other => other,
+    }
+}
+
+/// Open a URL in the user's default browser (or log it when `CARREL_OPEN_URL_LOG` is set).
+pub fn open_browser_url(url: &str) -> Result<(), String> {
+    if let Some(log) = std::env::var_os("CARREL_OPEN_URL_LOG").filter(|v| !v.is_empty()) {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .map_err(|e| e.to_string())?;
+        writeln!(file, "{url}").map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(windows)]
+    let result = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
+        .spawn()
+        .map(|_| ());
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open")
+        .arg(url)
+        .spawn()
+        .map(|_| ());
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open")
+        .arg(url)
+        .spawn()
+        .map(|_| ());
+    result.map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

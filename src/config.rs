@@ -1,11 +1,17 @@
 //! Read-only access to the app config in the OS config folder.
 
+use crate::fsutil::{self, FsError};
+use crate::model::{PROVIDER_IDS, valid_provider};
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
 pub struct Config {
     pub settings: Value,
     pub recent_libraries: Vec<String>,
+    /// `<config>/config.json` `remote` object; `None` means phone access is off.
+    pub remote: Option<Value>,
+    /// Other top-level keys Go preserves across settings/remote writes.
+    pub other: Map<String, Value>,
 }
 
 /// `<CARREL_CONFIG_DIR>`, else the OS config folder plus `carrel`.
@@ -28,7 +34,7 @@ fn defaults() -> Map<String, Value> {
     json!({
         "ui_lang": "en",
         "theme": "system",
-        "provider": "",
+        "provider": "claude",
         "model": "",
         "auto_grade": true,
         "max_parallel_jobs": 2
@@ -38,25 +44,15 @@ fn defaults() -> Map<String, Value> {
     .unwrap_or_default()
 }
 
-const PROVIDERS: &[&str] = &[
-    "claude",
-    "codex",
-    "antigravity",
-    "copilot",
-    "cursor",
-    "kiro",
-    "cline",
-    "opencode",
-    "kilo",
-];
-
 impl Config {
     /// Missing or invalid config.json falls back to defaults; unknown keys survive.
     pub fn load() -> Self {
         let mut settings = defaults();
         let mut recent_libraries = Vec::new();
+        let mut remote = None;
+        let mut other = Map::new();
         if let Ok(bytes) = std::fs::read(config_dir().join("config.json")) {
-            let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+            let bytes = fsutil::strip_bom(&bytes);
             if let Ok(doc) = serde_json::from_slice::<Value>(bytes)
                 && let Some(obj) = doc.as_object()
             {
@@ -72,16 +68,50 @@ impl Config {
                         .map(str::to_owned)
                         .collect();
                 }
+                remote = obj.get("remote").filter(|value| !value.is_null()).cloned();
+                other.extend(
+                    obj.iter()
+                        .filter(|(key, _)| {
+                            !matches!(key.as_str(), "settings" | "recent_libraries" | "remote")
+                        })
+                        .map(|(key, value)| (key.clone(), value.clone())),
+                );
             }
         }
         Self {
             settings: Value::Object(settings),
             recent_libraries,
+            remote,
+            other,
         }
     }
 
-    pub fn update_settings(body: &[u8]) -> Result<Value, crate::fsutil::FsError> {
-        use crate::fsutil::FsError;
+    fn document(&self) -> Value {
+        let mut fields = self.other.clone();
+        fields.insert("settings".to_owned(), self.settings.clone());
+        fields.insert("recent_libraries".to_owned(), json!(self.recent_libraries));
+        if let Some(remote) = &self.remote {
+            fields.insert("remote".to_owned(), remote.clone());
+        }
+        Value::Object(fields)
+    }
+
+    /// One atomic temp-file + rename write shared by every config mutation.
+    fn persist(&self) -> Result<(), FsError> {
+        let path = config_dir().join("config.json");
+        let bytes =
+            serde_json::to_vec(&self.document()).map_err(|e| FsError::Invalid(e.to_string()))?;
+        fsutil::write_atomic(&path, &bytes)
+    }
+
+    /// Save the phone-access settings, keeping settings and recent libraries.
+    pub fn save_remote_config(remote: Option<Value>) -> Result<(), FsError> {
+        let mut cfg = Self::load();
+        cfg.remote = remote;
+        cfg.persist()
+    }
+
+    pub fn update_settings(body: &[u8]) -> Result<Value, FsError> {
         let mut cfg = Self::load();
 
         // Parse partial JSON object.
@@ -174,10 +204,10 @@ impl Config {
             let s = v
                 .as_str()
                 .ok_or_else(|| FsError::Invalid("provider must be a string".to_string()))?;
-            if !s.is_empty() && !PROVIDERS.contains(&s) {
+            if !s.is_empty() && !valid_provider(s) {
                 return Err(FsError::Invalid(format!(
                     "provider must be one of {}",
-                    PROVIDERS.join(", ")
+                    PROVIDER_IDS.join(", ")
                 )));
             }
         } else {
@@ -185,44 +215,86 @@ impl Config {
         }
 
         let merged = cfg.settings.clone();
-
-        // Persist full config atomically.
-        let dir = config_dir();
-        std::fs::create_dir_all(&dir).map_err(FsError::Io)?;
-        let path = dir.join("config.json");
-        let doc = json!({
-            "settings": cfg.settings,
-            "recent_libraries": cfg.recent_libraries,
-        });
-        let bytes = serde_json::to_vec(&doc).map_err(|e| FsError::Invalid(e.to_string()))?;
-        // atomic temp + rename
-        let tmp = dir.join("config.json.tmp");
-        std::fs::write(&tmp, &bytes).map_err(FsError::Io)?;
-        std::fs::rename(&tmp, &path).map_err(FsError::Io)?;
-
+        cfg.persist()?;
         Ok(merged)
     }
 
     /// Remember a library as the most recent one, capped like Go's 10 entries.
-    pub fn add_recent_library(path: &str) -> Result<(), crate::fsutil::FsError> {
-        use crate::fsutil::FsError;
+    pub fn add_recent_library(path: &str) -> Result<(), FsError> {
         let mut cfg = Self::load();
         cfg.recent_libraries
-            .retain(|saved| saved != path && !saved.is_empty());
+            .retain(|saved| !saved.is_empty() && !same_library_path(saved, path));
         cfg.recent_libraries.insert(0, path.to_owned());
         cfg.recent_libraries.truncate(10);
+        cfg.persist()
+    }
+}
 
-        let dir = config_dir();
-        std::fs::create_dir_all(&dir).map_err(FsError::Io)?;
-        let path = dir.join("config.json");
-        let doc = json!({
-            "settings": cfg.settings,
-            "recent_libraries": cfg.recent_libraries,
-        });
-        let bytes = serde_json::to_vec(&doc).map_err(|e| FsError::Invalid(e.to_string()))?;
-        let tmp = dir.join("config.json.tmp");
-        std::fs::write(&tmp, &bytes).map_err(FsError::Io)?;
-        std::fs::rename(&tmp, &path).map_err(FsError::Io)?;
-        Ok(())
+/// Go's `filepath.Clean` for the comparison only: the stored spelling is kept.
+fn clean_library_path(raw: &str) -> String {
+    let normalized = raw.replace('\\', "/");
+    let absolute = normalized.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for part in normalized.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
+            }
+            ".." if !absolute => parts.push(part),
+            ".." => {}
+            _ => parts.push(part),
+        }
+    }
+    let mut out = if absolute {
+        "/".to_owned()
+    } else {
+        String::new()
+    };
+    out.push_str(&parts.join("/"));
+    out
+}
+
+fn same_library_path(left: &str, right: &str) -> bool {
+    let (left, right) = (clean_library_path(left), clean_library_path(right));
+    #[cfg(windows)]
+    {
+        left.eq_ignore_ascii_case(&right)
+    }
+    #[cfg(not(windows))]
+    {
+        left == right
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_run_provider_matches_go() {
+        assert_eq!(defaults()["provider"], "claude");
+    }
+
+    #[test]
+    fn settings_writes_preserve_go_top_level_keys() {
+        // No process env here: this module is also compiled into integration
+        // tests that swap CARREL_CONFIG_DIR under their own lock.
+        let mut other = Map::new();
+        other.insert("updated".into(), json!("2026-01-01"));
+        other.insert("plantuml_jar".into(), json!("p.jar"));
+        let mut settings = defaults();
+        settings.insert("theme".into(), json!("dark"));
+        let cfg = Config {
+            settings: Value::Object(settings),
+            recent_libraries: Vec::new(),
+            remote: None,
+            other,
+        };
+
+        let doc = cfg.document();
+        assert_eq!(doc["updated"], "2026-01-01");
+        assert_eq!(doc["plantuml_jar"], "p.jar");
+        assert_eq!(doc["settings"]["theme"], "dark");
     }
 }

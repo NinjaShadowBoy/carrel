@@ -10,11 +10,9 @@ use axum::{
 #[path = "authoring/courses.rs"]
 mod courses;
 #[path = "authoring/jobs.rs"]
-mod jobs;
+pub(crate) mod jobs;
 #[path = "authoring/materials.rs"]
 mod materials;
-#[path = "authoring/store.rs"]
-mod store;
 
 pub fn router() -> Router<AppState> {
     Router::new()

@@ -1,23 +1,9 @@
-// Source modules are included wholesale by #[path]; unused helpers are expected here.
-#![allow(dead_code)]
-
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
 mod support;
 
-use api::system_routes::system::{ClientError, DebugLogRing, TraceRingLayer, record_client_error};
 use axum::http::StatusCode;
+use carrel_rs::api::system_routes::system::{
+    ClientError, DebugLogRing, TraceRingLayer, record_client_error,
+};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use support::*;
@@ -126,7 +112,7 @@ async fn debug_logs_filters_like_go_and_reports_the_jsonl_path() {
 
 #[test]
 fn log_filter_applies_the_go_level_threshold() {
-    use api::system_routes::system::{DebugLogRing, LogEntry, LogQuery};
+    use carrel_rs::api::system_routes::system::{DebugLogRing, LogEntry, LogQuery};
 
     let ring = DebugLogRing::default();
     for (level, msg) in [

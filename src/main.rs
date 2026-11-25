@@ -1,16 +1,8 @@
-mod api;
-mod app;
-mod config;
-mod digest;
-mod doctor;
-mod fsutil;
-mod library;
-mod model;
-#[allow(dead_code)] // the nested copy in library.rs serves the shared store
-mod tutor;
-mod visual;
-
 use axum::{Router, middleware};
+use carrel_rs::{
+    agent, analytics, api, app, config, digest, doctor, exam, fsutil, jobexec, library, model, pdf,
+    remote, search, telemetry, visual,
+};
 use clap::{Parser, Subcommand};
 use std::{
     net::SocketAddr,
@@ -29,6 +21,11 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+enum VisualAction {
+    Guide { names: Vec<String> },
+}
+
+#[derive(Subcommand)]
 enum Commands {
     Serve {
         #[arg(long)]
@@ -37,6 +34,8 @@ enum Commands {
         port: u16,
         #[arg(long)]
         web_dir: Option<PathBuf>,
+        #[arg(long)]
+        no_browser: bool,
         #[arg(long)]
         lan: bool,
         #[arg(long, default_value_t = 0)]
@@ -66,6 +65,18 @@ enum Commands {
     Guide {
         names: Vec<String>,
     },
+    Visual {
+        #[command(subcommand)]
+        action: VisualAction,
+    },
+    Asset {
+        #[command(subcommand)]
+        action: AssetAction,
+    },
+    Icon {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     Validate {
         course: PathBuf,
     },
@@ -74,6 +85,19 @@ enum Commands {
     },
     Pending {
         course: PathBuf,
+    },
+    Grade {
+        course: PathBuf,
+        attempt: String,
+        file: PathBuf,
+    },
+    Glossary {
+        #[command(subcommand)]
+        action: MergeAction,
+    },
+    Bank {
+        #[command(subcommand)]
+        action: MergeAction,
     },
     Search {
         course: PathBuf,
@@ -88,8 +112,228 @@ enum Commands {
         file: String,
         range: String,
     },
+    Tools {
+        #[command(subcommand)]
+        action: ToolsAction,
+    },
     Doctor,
     Version,
+}
+
+#[derive(Subcommand)]
+enum ToolsAction {
+    /// Show status of external tools (D2, PlantUML, PDF).
+    Status,
+    /// Install managed external tools (all, d2, plantuml, pdf).
+    Install { targets: Vec<String> },
+}
+
+#[derive(Subcommand)]
+enum MergeAction {
+    Add { course: PathBuf, file: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum AssetAction {
+    Search {
+        #[arg(long, default_value = "")]
+        pack: String,
+        query: Vec<String>,
+    },
+    Fetch {
+        #[arg(long, default_value_t = carrel_rs::assets::DEFAULT_SIZE)]
+        size: i32,
+        spec: String,
+        out: PathBuf,
+    },
+    Resolve {
+        #[arg(long)]
+        dir: PathBuf,
+        #[arg(long, default_value_t = carrel_rs::assets::DEFAULT_SIZE)]
+        size: i32,
+        items: Vec<String>,
+    },
+}
+
+fn icons_cache_dir() -> PathBuf {
+    config::config_dir().join("tools").join("icons")
+}
+
+fn is_in_study_dir(path: &Path) -> bool {
+    let abs = match std::path::absolute(path) {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+    let mut stack = Vec::<String>::new();
+    for comp in abs.components() {
+        match comp {
+            std::path::Component::ParentDir => {
+                if stack.pop().is_none() {
+                    return false;
+                }
+            }
+            std::path::Component::Normal(seg) => {
+                stack.push(seg.to_string_lossy().into_owned());
+            }
+            _ => {}
+        }
+    }
+    stack.iter().any(|seg| seg == "study")
+}
+
+fn asset_command(action: AssetAction) -> Result<(), Box<dyn std::error::Error>> {
+    let cache = icons_cache_dir();
+    match action {
+        AssetAction::Search { pack, query } => {
+            let joined = query.join(" ");
+            let matches = carrel_rs::assets::search(&cache, &pack, &joined)?;
+            if matches.is_empty() {
+                println!("no assets found");
+                return Ok(());
+            }
+            for m in matches {
+                if m.license.is_empty() {
+                    println!("{} — {}", m.spec, m.title);
+                } else {
+                    println!("{} — {} ({})", m.spec, m.title, m.license);
+                }
+            }
+            Ok(())
+        }
+        AssetAction::Fetch { size, spec, out } => {
+            if !is_in_study_dir(&out) {
+                return Err(
+                    "write assets inside a course's study folder, e.g. study/lessons/<lesson>/diagrams/assets/<name>.svg"
+                        .into(),
+                );
+            }
+            let res = carrel_rs::assets::fetch(&cache, &spec, &out, size)?;
+            println!("{}", res.description);
+            if let Some(credit) = res.credit {
+                println!("{}", serde_json::to_string(&credit)?);
+            }
+            Ok(())
+        }
+        AssetAction::Resolve { dir, size, items } => {
+            if !is_in_study_dir(&dir) {
+                return Err(
+                    "write assets inside a course's study folder, e.g. study/lessons/<lesson>/diagrams/assets"
+                        .into(),
+                );
+            }
+            if items.is_empty() {
+                return Err("provide alias=spec items to resolve".into());
+            }
+            let mut pairs = Vec::with_capacity(items.len());
+            let mut seen = std::collections::HashSet::new();
+            for item in &items {
+                let Some((alias, spec)) = item.split_once('=') else {
+                    return Err(format!("bad asset {item:?}: want alias=spec").into());
+                };
+                let alias = alias.trim();
+                let spec = spec.trim();
+                if alias.is_empty() || spec.is_empty() || !fsutil::valid_name(alias) {
+                    return Err(format!("bad asset {item:?}: want alias=spec").into());
+                }
+                if !seen.insert(alias.to_owned()) {
+                    return Err(format!("duplicate asset alias {alias:?}").into());
+                }
+                let ext = Path::new(spec)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|s| format!(".{}", s.to_ascii_lowercase()))
+                    .filter(|e| matches!(e.as_str(), ".svg" | ".png" | ".jpg" | ".jpeg"))
+                    .unwrap_or_else(|| ".svg".to_owned());
+                pairs.push((alias.to_owned(), spec.to_owned(), ext));
+            }
+            std::fs::create_dir_all(&dir)?;
+            let mut files = serde_json::Map::new();
+            let mut credits = Vec::new();
+            let mut errors = Vec::new();
+            for chunk in pairs.chunks(8) {
+                std::thread::scope(|scope| {
+                    let mut handles = Vec::with_capacity(chunk.len());
+                    for (alias, spec, ext) in chunk {
+                        let out_path = dir.join(format!("{alias}{ext}"));
+                        let cache_ref = &cache;
+                        let dir_ref = &dir;
+                        handles.push((
+                            alias.as_str(),
+                            out_path.clone(),
+                            scope.spawn(move || {
+                                match carrel_rs::assets::fetch(cache_ref, spec, &out_path, size) {
+                                    Ok(res) => Ok((res, out_path)),
+                                    Err(err) if err.contains(".png") => {
+                                        let png_path = dir_ref.join(format!("{alias}.png"));
+                                        carrel_rs::assets::fetch(cache_ref, spec, &png_path, size)
+                                            .map(|res| (res, png_path))
+                                    }
+                                    Err(err) => Err(err),
+                                }
+                            }),
+                        ));
+                    }
+                    for (alias, _, handle) in handles {
+                        match handle.join() {
+                            Ok(Ok((res, final_path))) => {
+                                files.insert(
+                                    alias.to_owned(),
+                                    serde_json::Value::String(
+                                        final_path.to_string_lossy().into_owned(),
+                                    ),
+                                );
+                                if let Some(c) = res.credit {
+                                    credits.push(c);
+                                }
+                            }
+                            Ok(Err(err)) => errors.push(format!("{alias}: {err}")),
+                            Err(_) => errors.push(format!("{alias}: worker panicked")),
+                        }
+                    }
+                });
+            }
+            if !errors.is_empty() {
+                return Err(errors.join("; ").into());
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "files": files,
+                    "credits": credits,
+                }))?
+            );
+            Ok(())
+        }
+    }
+}
+
+fn icon_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let cache = icons_cache_dir();
+    if args.first().map(String::as_str) == Some("search") {
+        let query = args[1..].join(" ");
+        let matches = carrel_rs::icons::search(&cache, &query)?;
+        if matches.is_empty() {
+            println!("no icons found");
+            return Ok(());
+        }
+        for m in matches {
+            println!("{} — {}", m.spec, m.title);
+        }
+        return Ok(());
+    }
+    if args.len() != 2 {
+        return Err("usage: carrel icon search <query> | carrel icon <spec> <out.svg>".into());
+    }
+    let out = PathBuf::from(&args[1]);
+    if !is_in_study_dir(&out) {
+        return Err(
+            "write icons inside a course's study folder, e.g. study/lessons/<lesson>/diagrams/icons/<name>.svg"
+                .into(),
+        );
+    }
+    let msg = carrel_rs::icons::fetch(&cache, &args[0], &out)?;
+    println!("{msg}");
+    Ok(())
 }
 
 fn version_output() -> &'static str {
@@ -100,17 +344,75 @@ fn is_version_alias(arg: &std::ffi::OsStr) -> bool {
     arg == std::ffi::OsStr::new("--version") || arg == std::ffi::OsStr::new("-v")
 }
 
-fn choose_library_root(explicit: Option<PathBuf>, recent: &[String]) -> Result<PathBuf, String> {
-    if let Some(path) = explicit {
-        return std::path::absolute(path).map_err(|error| error.to_string());
-    }
-    for candidate in recent {
-        let path = Path::new(candidate);
-        if library::Library::open(path).is_ok() {
-            return std::path::absolute(path).map_err(|error| error.to_string());
+fn normalize_cli_args(mut args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let insert_serve = match args.get(1).and_then(|s| s.to_str()) {
+        None => true,
+        Some(first) => {
+            first.starts_with('-') && !matches!(first, "-h" | "--help" | "-V" | "--version" | "-v")
         }
+    };
+    if insert_serve {
+        args.insert(1, std::ffi::OsString::from("serve"));
     }
-    Err("no library configured: pass --library or set a recent library".to_owned())
+    args
+}
+
+/// Production executor: real provider CLIs, bounded by `max_parallel_jobs`.
+struct AsyncJobExecutor(Arc<jobexec::JobRuntime>);
+
+impl api::jobs::JobExecutor for AsyncJobExecutor {
+    fn enqueue(&self, job: api::jobs::Job) -> api::jobs::Job {
+        self.0.clone().enqueue_async(job)
+    }
+}
+
+fn provider_detector() -> app::InfoDetector {
+    Arc::new(|force| {
+        let providers = agent::detect::detect_probed(force, &agent::detect::RealProbe);
+        serde_json::to_value(providers).unwrap_or_else(|_| serde_json::json!([]))
+    })
+}
+
+fn plantuml_detector() -> app::InfoDetector {
+    Arc::new(|force| {
+        serde_json::to_value(visual::detect_plantuml(force))
+            .unwrap_or_else(|_| serde_json::json!({"java": false, "jar": false}))
+    })
+}
+
+fn tools_detector() -> app::InfoDetector {
+    Arc::new(|force| {
+        serde_json::json!({
+            "d2": visual::detect_d2(force),
+            "pdf": pdf::detect_pdf_tool(force),
+        })
+    })
+}
+
+fn production_setup_hooks() -> remote::SetupHooks {
+    remote::SetupHooks {
+        log: Arc::new(|message| tracing::info!(tailscale = %message, "tailscale setup")),
+        open_url: Arc::new(fsutil::open_browser_url),
+    }
+}
+
+/// `None` means boot with no library, matching Go's nil `App.lib`.
+fn choose_library_root_opt(explicit: Option<PathBuf>, recent: &[String]) -> Option<PathBuf> {
+    if let Some(path) = explicit {
+        return std::path::absolute(path).ok();
+    }
+    recent.iter().find_map(|candidate| {
+        let path = Path::new(candidate);
+        library::Library::open(path)
+            .ok()
+            .and_then(|_| std::path::absolute(path).ok())
+    })
+}
+
+#[cfg(test)]
+fn choose_library_root(explicit: Option<PathBuf>, recent: &[String]) -> Result<PathBuf, String> {
+    choose_library_root_opt(explicit, recent)
+        .ok_or_else(|| "no library configured: pass --library or set a recent library".to_owned())
 }
 
 /// Go's `courseDirArg` plus `Validate`: prints findings and returns the exit flag.
@@ -148,19 +450,21 @@ fn validate_command(input: &Path) -> i32 {
     }
 }
 
-/// Go's `recompute`: rebuild progress.json from every non-in-progress attempt.
-fn recompute_course(course: &Path) -> Result<usize, String> {
-    let dir = library::search::course_dir(course)?;
-    let bytes =
-        std::fs::read(dir.join("study").join("course.json")).map_err(|error| error.to_string())?;
-    let meta: model::Course =
-        serde_json::from_str(String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}'))
-            .map_err(|error| error.to_string())?;
-    let store = api::exam_domain::Store::new(
+fn open_exam_store(course: &Path) -> Result<exam::Store, String> {
+    let dir = search::course_dir(course)?;
+    let meta: model::Course = fsutil::read_json(&dir.join("study").join("course.json"))
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "course.json not found".to_owned())?;
+    Ok(exam::Store::new(
         dir.join("study").join("exam"),
         meta.id,
         meta.primary_language,
-    );
+    ))
+}
+
+/// Go's `recompute`: rebuild progress.json from every non-in-progress attempt.
+fn recompute_course(course: &Path) -> Result<usize, String> {
+    let store = open_exam_store(course)?;
     let progress = store.recompute().map_err(|error| error.to_string())?;
     Ok(progress["concepts"]
         .as_object()
@@ -192,17 +496,7 @@ fn recompute_command(course: &Path) -> i32 {
 /// Go's `pending`: build the exam store the same way `recompute` does and
 /// serialize its pending attempts as indented JSON with a trailing newline.
 fn pending_course(course: &Path) -> Result<String, String> {
-    let dir = library::search::course_dir(course)?;
-    let bytes =
-        std::fs::read(dir.join("study").join("course.json")).map_err(|error| error.to_string())?;
-    let meta: model::Course =
-        serde_json::from_str(String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}'))
-            .map_err(|error| error.to_string())?;
-    let store = api::exam_domain::Store::new(
-        dir.join("study").join("exam"),
-        meta.id,
-        meta.primary_language,
-    );
+    let store = open_exam_store(course)?;
     let pending = store.pending().map_err(|error| error.to_string())?;
     let json = serde_json::to_string_pretty(&pending).map_err(|error| error.to_string())?;
     Ok(format!("{json}\n"))
@@ -227,46 +521,135 @@ fn pending_command(course: &Path) -> i32 {
     }
 }
 
+/// Go's `carrel grade`: apply a manual grade file and return the success text
+/// plus whether any items were skipped (Go exits 1 in that case).
+fn grade_result(course: &Path, attempt: &str, file: &Path) -> Result<(String, bool), String> {
+    use exam::grade::{GradeOutput, apply_grades};
+
+    // Go's fsutil.ReadJSON: a missing file is an empty grade output, not an error.
+    let output: GradeOutput = match std::fs::read(file) {
+        Ok(bytes) => {
+            let bytes = fsutil::strip_bom(&bytes);
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            serde_json::from_slice(bytes).map_err(|error| format!("{name}: {error}"))?
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => GradeOutput::default(),
+        Err(error) => return Err(error.to_string()),
+    };
+    let store = open_exam_store(course)?;
+    let result = apply_grades(&store, attempt, &output).map_err(|error| error.to_string())?;
+    let score = result.attempt.score.unwrap_or_default();
+    let mut line = format!(
+        "{}: {}, {:.2}/20, pending {}",
+        result.attempt.id, result.attempt.status, score.on20, score.pending_items
+    );
+    if !result.missing.is_empty() {
+        let missing = result
+            .missing
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        line.push_str(&format!("\nnot graded: [{missing}]"));
+    }
+    Ok((line, !result.missing.is_empty()))
+}
+
+fn grade_command(course: &Path, attempt: &str, file: &Path) -> i32 {
+    match grade_result(course, attempt, file) {
+        Ok((line, skipped)) => {
+            println!("{line}");
+            i32::from(skipped)
+        }
+        Err(message) => {
+            println!("{message}");
+            1
+        }
+    }
+}
+
+fn merge_output(course: &Path, kind: &str, input: &[u8]) -> Result<String, String> {
+    let course = search::course_dir(course)?;
+    let count = match kind {
+        "glossary" => library::merge::add_glossary_terms(&course, input),
+        "bank" => library::merge::add_bank_concepts(&course, input),
+        _ => unreachable!("merge kind is fixed by the CLI"),
+    }
+    .map_err(|error| error.to_string())?;
+    Ok(format!("merged {count} {kind} item(s)"))
+}
+
+fn merge_command(course: &Path, kind: &str, file: &str) -> i32 {
+    use std::io::Read;
+
+    let bytes = if file == "-" {
+        let mut bytes = Vec::new();
+        if let Err(error) = std::io::stdin().read_to_end(&mut bytes) {
+            println!("{error}");
+            return 1;
+        }
+        bytes
+    } else {
+        match std::fs::read(file) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                println!("{error}");
+                return 1;
+            }
+        }
+    };
+    match merge_output(course, kind, &bytes) {
+        Ok(line) => {
+            println!("{line}");
+            0
+        }
+        Err(message) => {
+            println!("{message}");
+            1
+        }
+    }
+}
+
 /// `carrel-rs search`: resolve and guard the course, then print Go's hit lines.
 fn search_command(course: &Path, query: &str, k: usize, lessons: bool) -> i32 {
-    let dir = match library::search::course_dir(course) {
+    let dir = match search::course_dir(course) {
         Ok(dir) => dir,
         Err(message) => {
             println!("{message}");
             return 1;
         }
     };
-    if let Some(message) = library::search::restricted_error(&dir) {
+    if let Some(message) = search::restricted_error(&dir) {
         println!("{message}");
         return 1;
     }
-    let mut kinds = vec![library::search::KIND_PAGE];
+    let mut kinds = vec![search::KIND_PAGE];
     if lessons {
-        kinds.push(library::search::KIND_LESSON);
+        kinds.push(search::KIND_LESSON);
     }
-    let hits = library::search::search(
+    let hits = search::search(
         &dir,
         query,
-        &library::search::Options {
+        &search::Options {
             k,
             kinds,
             files: Vec::new(),
         },
     );
-    print!("{}", library::search::render_hits(&hits));
+    print!("{}", search::render_hits(&hits));
     0
 }
 
 /// `carrel-rs pages`: existing digest text plus one newline, or a status line.
 fn pages_command(course: &Path, file: &str, range: &str) -> i32 {
-    let dir = match library::search::course_dir(course) {
+    let dir = match search::course_dir(course) {
         Ok(dir) => dir,
         Err(message) => {
             println!("{message}");
             return 1;
         }
     };
-    if let Some(message) = library::search::restricted_error(&dir) {
+    if let Some(message) = search::restricted_error(&dir) {
         println!("{message}");
         return 1;
     }
@@ -277,9 +660,22 @@ fn pages_command(course: &Path, file: &str, range: &str) -> i32 {
             return 2;
         }
     };
-    let text = digest::pages(&dir.join("study"), file, from, to);
+    let rel = match search::rel_file(&dir, file) {
+        Ok(rel) if !rel.as_os_str().is_empty() => rel,
+        _ => {
+            println!("{}", search::no_digest_message(file, from, to));
+            return 1;
+        }
+    };
+    let role = search::role(&dir, &rel);
+    if search::role_weight(&role).is_none() {
+        println!("{}", search::no_digest_message(file, from, to));
+        return 1;
+    }
+    let rel = rel.to_string_lossy();
+    let text = digest::pages(&dir.join("study"), &rel, from, to);
     if text.is_empty() {
-        println!("{}", library::search::no_digest_message(file, from, to));
+        println!("{}", search::no_digest_message(file, from, to));
         return 1;
     }
     println!("{text}");
@@ -287,13 +683,7 @@ fn pages_command(course: &Path, file: &str, range: &str) -> i32 {
 }
 
 fn web_dir(explicit: Option<PathBuf>) -> PathBuf {
-    if let Some(dir) = explicit {
-        return dir;
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("_carrel/web/dist")
+    explicit.unwrap_or_default()
 }
 
 #[tokio::main]
@@ -306,7 +696,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::subscriber::set_global_default(subscriber)
         .expect("tracing subscriber is already installed");
 
-    let args: Vec<_> = std::env::args_os().collect();
+    let args = normalize_cli_args(std::env::args_os().collect());
     if args.get(1).is_some_and(|arg| is_version_alias(arg)) {
         println!("{}", version_output());
         return Ok(());
@@ -317,30 +707,38 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             library,
             port,
             web_dir: explicit_web_dir,
+            no_browser,
             lan,
             lan_port,
             lan_bind,
         } => {
-            let library = choose_library_root(library, &config::Config::load().recent_libraries)?;
+            let library_root =
+                choose_library_root_opt(library, &config::Config::load().recent_libraries);
+            let state = match &library_root {
+                Some(root) => app::AppState::new(root, env!("CARGO_PKG_VERSION"))?,
+                None => app::AppState::new_without_library(env!("CARGO_PKG_VERSION")),
+            }
+            .with_detectors(provider_detector(), plantuml_detector())
+            .with_tools_detector(tools_detector());
             let web = web_dir(explicit_web_dir);
-            if !web.join("index.html").is_file() {
+            if !web.as_os_str().is_empty() && !web.join("index.html").is_file() {
                 warn!(path = %web.display(), "web UI not built: no index.html");
             }
 
-            api::telemetry_domain::init_default();
-            api::analytics_domain::init_default();
-            let state = app::AppState::new(&library, env!("CARGO_PKG_VERSION"))?;
+            telemetry::init_default();
+            analytics::init_default();
             let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
             tracing::info!("listening on {}", listener.local_addr()?);
 
-            let saved = api::remote_domain::load_saved_runtime();
+            let saved = remote::load_saved_runtime();
             let start_lan = saved.enabled || lan;
             let remote_port = if lan_port > 0 { lan_port } else { saved.port };
-            let remote = Arc::new(api::remote_domain::RemoteState::open(
+            let remote = Arc::new(remote::RemoteState::open(
                 config::config_dir().join("devices.json"),
             ));
+            remote.enable_live_os();
             remote
-                .set_runtime(api::remote_domain::RuntimeUpdate {
+                .set_runtime(remote::RuntimeUpdate {
                     enabled: Some(start_lan),
                     port: Some(remote_port),
                     hosts: Some(saved.hosts),
@@ -354,17 +752,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let events = Arc::new(api::event_hub::EventHub::default());
             events.clone().spawn_heartbeat(Duration::from_secs(20));
             let store = api::jobs::JobStore::default();
-            let provider: Arc<dyn api::jobexec_domain::ProviderCli> =
-                Arc::new(api::jobexec_domain::OfflineProvider);
-            let executor: Arc<dyn api::jobs::JobExecutor> =
-                Arc::new(api::jobexec_domain::JobRuntime::new(
-                    state.clone(),
-                    store.clone(),
-                    events.clone(),
-                    provider,
-                ));
-            let router: Router =
-                api::app_with_shared_parts(state, web, events, store, executor, remote.clone());
+            let analytics_store = analytics::AnalyticsStore::new(config::config_dir().join("jobs"));
+            if let Err(error) = analytics::startup_backfill(&analytics_store, &store.list()) {
+                tracing::warn!(error = %error, "analytics backfill failed");
+            }
+            let provider: Arc<dyn jobexec::ProviderCli> = Arc::new(jobexec::CliProvider::default());
+            let runtime = Arc::new(
+                jobexec::JobRuntime::new(state.clone(), store.clone(), events.clone(), provider)
+                    .with_tool_installer(Arc::new(jobexec::LiveToolInstaller))
+                    .with_pdf_factory(Arc::new(|dir| pdf::production_engine(dir))),
+            );
+            let executor: Arc<dyn api::jobs::JobExecutor> = Arc::new(AsyncJobExecutor(runtime));
+            let router: Router = api::app_with_shared_parts(
+                state.clone(),
+                web,
+                events.clone(),
+                store.clone(),
+                executor.clone(),
+                remote.clone(),
+            )
+            .layer(axum::Extension(
+                Arc::new(agent::detect::RealProbe) as Arc<dyn agent::detect::DetectProbe>
+            ))
+            .layer(axum::Extension(Arc::new(agent::detect::RealSignInLauncher)
+                as Arc<dyn agent::detect::SignInLauncher>))
+            .layer(axum::Extension(api::jobs::ImplicitDigestDeps));
             let hosts = api::listener::LanHosts::new();
             let owner_hosts = hosts.clone();
             let owner_remote = remote.clone();
@@ -379,39 +791,57 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         next,
                     )
                 }));
+            let lan_hosts = hosts.clone();
+            let lan_remote = remote.clone();
+            let lan = router.layer(middleware::from_fn(move |request, next| {
+                api::listener::listener_gate(
+                    api::listener::ListenerMode::Lan,
+                    lan_hosts.clone(),
+                    lan_remote.clone(),
+                    request,
+                    next,
+                )
+            }));
+            remote.set_controller(Arc::new(remote::LiveListenerController::new(lan)));
+            remote.set_tailscale_probe(Arc::new(remote::CliTailscaleProbe::new()));
+            remote.set_tailscale_setup(Arc::new(remote::CliTailscaleSetup::new(
+                production_setup_hooks(),
+            )));
             if start_lan {
-                let raw_bind = remote.runtime().bind;
-                let bind = remote.effective_bind();
-                let target = api::remote_domain::listen_host(if bind.is_empty() {
-                    &raw_bind
-                } else {
-                    &bind
-                });
-                let lan_listener =
-                    tokio::net::TcpListener::bind(format!("{target}:{remote_port}")).await?;
                 tracing::info!(
-                    address = %lan_listener.local_addr()?,
-                    "phone listener started (paired devices only)"
+                    bind = %remote.effective_bind(),
+                    port = remote_port,
+                    "starting phone listener"
                 );
-                let lan = router.layer(middleware::from_fn(move |request, next| {
-                    api::listener::listener_gate(
-                        api::listener::ListenerMode::Lan,
-                        hosts.clone(),
-                        remote.clone(),
-                        request,
-                        next,
-                    )
-                }));
-                tokio::spawn(async move {
-                    if let Err(error) = axum::serve(
-                        lan_listener,
-                        lan.into_make_service_with_connect_info::<SocketAddr>(),
-                    )
+                remote.sync_controller(Some(true));
+            }
+            let watch_state = state;
+            let watch_store = store;
+            let watch_exec = executor;
+            let watch_events = events;
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                let mut interval = tokio::time::interval(Duration::from_secs(60));
+                loop {
+                    interval.tick().await;
+                    let s = watch_state.clone();
+                    let st = watch_store.clone();
+                    let ex = watch_exec.clone();
+                    let ev = watch_events.clone();
+                    if let Err(error) = tokio::task::spawn_blocking(move || {
+                        api::content_routes::course::scan_library_once(&s, &st, ex.as_ref(), &ev);
+                    })
                     .await
                     {
-                        tracing::error!(error = %error, "phone listener stopped");
+                        warn!(error = %error, "library rescan task failed");
                     }
-                });
+                }
+            });
+            if !no_browser {
+                let local_url = format!("http://{}/", listener.local_addr()?);
+                if let Err(error) = fsutil::open_browser_url(&local_url) {
+                    warn!(error = %error, "failed to open browser");
+                }
             }
             axum::serve(
                 listener,
@@ -420,16 +850,44 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await?;
             Ok(())
         }
-        Commands::Render { files, .. } => {
-            let Some(path) = files.first() else {
-                return Err(
-                    "render: unported in Rust port (no diagram sources are rendered)".into(),
-                );
-            };
-            visual::render_unported(path).map_err(Into::into)
+        Commands::Render {
+            validate,
+            lang,
+            files,
+        } => {
+            use std::io::Write;
+            visual::render_command(&files, lang.as_deref())?;
+            if let Some(course_dir) = validate {
+                let flag = validate_command(&course_dir);
+                let _ = std::io::stdout().flush();
+                if flag != 0 {
+                    std::process::exit(flag);
+                }
+            }
+            Ok(())
         }
-        Commands::Crop { course, .. } => visual::crop_unported(&course).map_err(Into::into),
-        Commands::Guide { names } => {
+        Commands::Crop {
+            box_arg,
+            auto,
+            dpi,
+            course,
+            pdf_rel,
+            page,
+            out_base,
+        } => visual::crop_command(
+            &course,
+            &pdf_rel,
+            page,
+            &out_base,
+            box_arg.as_deref(),
+            auto,
+            dpi,
+        )
+        .map_err(Into::into),
+        Commands::Guide { names }
+        | Commands::Visual {
+            action: VisualAction::Guide { names },
+        } => {
             let names = if names.is_empty() {
                 vec!["all".to_owned()]
             } else {
@@ -440,6 +898,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Ok(())
         }
+        Commands::Asset { action } => asset_command(action),
+        Commands::Icon { args } => icon_command(&args),
         Commands::Validate { course } => {
             use std::io::Write;
             let flag = validate_command(&course);
@@ -455,6 +915,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Commands::Pending { course } => {
             use std::io::Write;
             let flag = pending_command(&course);
+            let _ = std::io::stdout().flush();
+            std::process::exit(flag);
+        }
+        Commands::Grade {
+            course,
+            attempt,
+            file,
+        } => {
+            use std::io::Write;
+            let flag = grade_command(&course, &attempt, &file);
+            let _ = std::io::stdout().flush();
+            std::process::exit(flag);
+        }
+        Commands::Glossary { action } => {
+            use std::io::Write;
+            let MergeAction::Add { course, file } = action;
+            let flag = merge_command(&course, "glossary", &file.to_string_lossy());
+            let _ = std::io::stdout().flush();
+            std::process::exit(flag);
+        }
+        Commands::Bank { action } => {
+            use std::io::Write;
+            let MergeAction::Add { course, file } = action;
+            let flag = merge_command(&course, "bank", &file.to_string_lossy());
             let _ = std::io::stdout().flush();
             std::process::exit(flag);
         }
@@ -479,6 +963,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = std::io::stdout().flush();
             std::process::exit(flag);
         }
+        Commands::Tools { action } => tools_command(action),
         Commands::Doctor => {
             use std::io::Write;
             let flag = doctor::command();
@@ -487,6 +972,104 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Commands::Version => {
             println!("{}", version_output());
+            Ok(())
+        }
+    }
+}
+
+fn tools_command(action: ToolsAction) -> Result<(), Box<dyn std::error::Error>> {
+    match action {
+        ToolsAction::Status => {
+            let d2 = visual::detect_d2(true);
+            let puml = visual::detect_plantuml(true);
+            let pdf = pdf::detect_pdf_tool(true);
+            println!(
+                "Tools dir: {}",
+                config::config_dir().join("tools").display()
+            );
+            if d2.installed {
+                let kind = if d2.managed { "managed" } else { "system" };
+                println!("  D2:       OK ({} {kind}, {})", d2.version, d2.path);
+            } else {
+                println!("  D2:       missing (run `carrel tools install d2`)");
+            }
+            println!(
+                "  Java:     {}",
+                if puml.java {
+                    format!("OK ({})", puml.java_version)
+                } else {
+                    "missing".to_owned()
+                }
+            );
+            println!(
+                "  PlantUML: {}",
+                if puml.jar {
+                    format!("OK ({})", puml.jar_version)
+                } else {
+                    "missing (run `carrel tools install plantuml`)".to_owned()
+                }
+            );
+            if pdf.installed {
+                let kind = if pdf.managed { "managed" } else { "system" };
+                println!("  PDF:      OK ({} {} {kind})", pdf.backend, pdf.version);
+            } else {
+                println!("  PDF:      missing ({})", pdf.hint);
+            }
+            Ok(())
+        }
+        ToolsAction::Install { targets } => {
+            let expanded: Vec<String> =
+                if targets.is_empty() || targets.iter().any(|t| t.eq_ignore_ascii_case("all")) {
+                    vec!["d2".to_owned(), "plantuml".to_owned(), "pdf".to_owned()]
+                } else {
+                    targets
+                        .into_iter()
+                        .map(|t| t.to_ascii_lowercase())
+                        .collect()
+                };
+            let explicit_all = expanded == ["d2", "plantuml", "pdf"];
+            let progress = |msg: &str| println!("{msg}");
+            for target in expanded {
+                match target.as_str() {
+                    "d2" => {
+                        let path = visual::install_d2(&progress)?;
+                        let info = visual::detect_d2(true);
+                        println!("D2 ready: {} ({})", info.version, path.display());
+                    }
+                    "plantuml" => {
+                        let tools_dir = config::config_dir().join("tools");
+                        std::fs::create_dir_all(&tools_dir)?;
+                        let path = visual::install_plantuml_in(
+                            &tools_dir,
+                            &visual::render::HttpDownloader,
+                            &progress,
+                        )?;
+                        let info = visual::detect_plantuml(true);
+                        println!("PlantUML ready: {} ({})", info.jar_version, path.display());
+                    }
+                    "pdf" => {
+                        if explicit_all && !cfg!(windows) {
+                            let info = pdf::detect_pdf_tool(true);
+                            println!("PDF: {}", info.hint);
+                            continue;
+                        }
+                        let dir = pdf::install_pdf_tools(&progress)?;
+                        let info = pdf::detect_pdf_tool(true);
+                        println!(
+                            "PDF ready: {} {} ({})",
+                            info.backend,
+                            info.version,
+                            dir.display()
+                        );
+                    }
+                    other => {
+                        return Err(format!(
+                            "unknown tool target {other:?} (expected all, d2, plantuml, pdf)"
+                        )
+                        .into());
+                    }
+                }
+            }
             Ok(())
         }
     }
@@ -639,6 +1222,7 @@ mod tests {
             "serve",
             "--library",
             ".",
+            "--no-browser",
             "--lan",
             "--lan-port",
             "4581",
@@ -648,17 +1232,45 @@ mod tests {
         .unwrap();
         match cli.command {
             Commands::Serve {
+                no_browser,
                 lan,
                 lan_port,
                 lan_bind,
                 ..
             } => {
+                assert!(no_browser);
                 assert!(lan);
                 assert_eq!(lan_port, 4581);
                 assert_eq!(lan_bind, "127.0.0.1");
             }
             _ => panic!("expected serve"),
         }
+
+        let norm_empty = normalize_cli_args(vec!["carrel-rs".into()]);
+        assert_eq!(norm_empty, vec!["carrel-rs", "serve"]);
+        let norm_flags = normalize_cli_args(vec![
+            "carrel-rs".into(),
+            "--port".into(),
+            "8080".into(),
+            "--no-browser".into(),
+        ]);
+        assert!(matches!(
+            Cli::try_parse_from(norm_flags).unwrap().command,
+            Commands::Serve {
+                port: 8080,
+                no_browser: true,
+                ..
+            }
+        ));
+        let norm_help = normalize_cli_args(vec!["carrel-rs".into(), "--help".into()]);
+        assert_eq!(norm_help, vec!["carrel-rs", "--help"]);
+        let cli = Cli::try_parse_from(["carrel-rs", "visual", "guide", "plot"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Visual {
+                action: VisualAction::Guide { .. }
+            }
+        ));
     }
 
     #[test]
@@ -752,6 +1364,194 @@ mod tests {
     }
 
     #[test]
+    fn merge_subcommands_parse() {
+        for (kind, expected) in [("glossary", "glossary"), ("bank", "bank")] {
+            let cli = Cli::try_parse_from(["carrel-rs", kind, "add", "C", "input.json"]).unwrap();
+            match cli.command {
+                Commands::Glossary { action } | Commands::Bank { action } => match action {
+                    MergeAction::Add { course, file } => {
+                        assert_eq!(course, PathBuf::from("C"));
+                        assert_eq!(file, PathBuf::from("input.json"));
+                        assert_eq!(
+                            expected,
+                            if kind == "glossary" {
+                                "glossary"
+                            } else {
+                                "bank"
+                            }
+                        );
+                    }
+                },
+                _ => panic!("expected {kind}"),
+            }
+        }
+        assert!(Cli::try_parse_from(["carrel-rs", "glossary"]).is_err());
+    }
+
+    #[test]
+    fn merge_output_merges_glossary_terms() {
+        let dir = tempfile::tempdir().unwrap();
+        let course = dir.path().join("Course");
+        let study = course.join("study");
+        std::fs::create_dir_all(study.join("exam")).unwrap();
+        std::fs::write(
+            study.join("course.json"),
+            r#"{"title":"Bases","languages":["fr"],"primary_language":"fr","mode":"materials","created":"2026-01-01T00:00:00Z"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            study.join("syllabus.json"),
+            r#"{"created":"2026-01-01T00:00:00Z","modules":[]}"#,
+        )
+        .unwrap();
+        let input = br#"{"terms":[{"id":"t1","term":"Foo","definition":"Bar","lessons":[]}]}"#;
+
+        assert_eq!(
+            merge_output(&course, "glossary", input).unwrap(),
+            "merged 1 glossary item(s)"
+        );
+        let doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(study.join("glossary.json")).unwrap()).unwrap();
+        assert_eq!(doc["terms"][0]["id"], "t1");
+
+        let input = br#"{"terms":[{"id":"t2","term":"Bar","definition":"Baz","lessons":[]}]}"#;
+        assert_eq!(
+            merge_output(&study, "glossary", input).unwrap(),
+            "merged 1 glossary item(s)"
+        );
+        let doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(study.join("glossary.json")).unwrap()).unwrap();
+        assert_eq!(doc["terms"][1]["id"], "t2");
+    }
+
+    #[test]
+    fn grade_subcommand_parses() {
+        let cli = Cli::try_parse_from(["carrel-rs", "grade", "C", "a1", "grades.json"]).unwrap();
+        match cli.command {
+            Commands::Grade {
+                course,
+                attempt,
+                file,
+            } => {
+                assert_eq!(course, PathBuf::from("C"));
+                assert_eq!(attempt, "a1");
+                assert_eq!(file, PathBuf::from("grades.json"));
+            }
+            _ => panic!("expected grade"),
+        }
+        assert!(Cli::try_parse_from(["carrel-rs", "grade", "C", "a1"]).is_err());
+    }
+
+    #[test]
+    fn grade_output_applies_manual_grades() {
+        let dir = tempfile::tempdir().unwrap();
+        let course = dir.path().join("C");
+        let exam = course.join("study").join("exam");
+        std::fs::create_dir_all(exam.join("attempts")).unwrap();
+        std::fs::write(
+            course.join("study").join("course.json"),
+            r#"{"id":"C","primary_language":"en"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            exam.join("attempts").join("a1.json"),
+            r#"{
+                "id":"a1","course":"C","mode":"screen","kind":"exam","status":"submitted",
+                "created":"2026-01-02T03:04:05Z","limit_min":0,"bank_version":{},
+                "items":[{"n":1,"concept":"c1","concept_title":"C1","topic":"m1","variant":"v1",
+                    "points":2,"sources":[],"q":{"format":"short","rubric":[{"id":"r1","pts":2,"point":"x"}]},
+                    "answer":{}}]
+            }"#,
+        )
+        .unwrap();
+        let grades = dir.path().join("grades.json");
+        std::fs::write(
+            &grades,
+            r#"{"items":{"1":{"points":[{"id":"r1","award":0.5}],"feedback":"ok"}}}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            grade_result(&course, "a1", &grades).unwrap().0,
+            "a1: graded, 10.00/20, pending 0"
+        );
+        let bytes = std::fs::read(exam.join("attempts").join("a1.json")).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(saved["status"], "graded");
+        assert_eq!(saved["items"][0]["grading"]["grader"], "manual");
+        assert_eq!(saved["items"][0]["grading"]["pts"], 1.0);
+        assert!(exam.join("progress.json").is_file());
+    }
+
+    #[test]
+    fn grade_missing_file_applies_empty_grades_and_finalizes() {
+        let dir = tempfile::tempdir().unwrap();
+        let course = dir.path().join("C");
+        let exam = course.join("study").join("exam");
+        std::fs::create_dir_all(exam.join("attempts")).unwrap();
+        std::fs::write(
+            course.join("study").join("course.json"),
+            r#"{"id":"C","primary_language":"en"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            exam.join("attempts").join("a1.json"),
+            r#"{
+                "id":"a1","course":"C","mode":"screen","kind":"exam","status":"submitted",
+                "created":"2026-01-02T03:04:05Z","limit_min":0,"bank_version":{},
+                "items":[{"n":1,"concept":"c1","concept_title":"C1","topic":"m1","variant":"v1",
+                    "points":2,"sources":[],"q":{"format":"short","rubric":[{"id":"r1","pts":2,"point":"x"}]},
+                    "answer":{}}]
+            }"#,
+        )
+        .unwrap();
+
+        let (line, skipped) = grade_result(&course, "a1", &dir.path().join("absent.json")).unwrap();
+        assert!(skipped);
+        assert!(line.contains("not graded: [1]"), "{line}");
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(exam.join("attempts").join("a1.json")).unwrap())
+                .unwrap();
+        assert_eq!(saved["status"], "submitted");
+        assert_eq!(saved["items"][0]["grading"]["status"], "error");
+        assert!(exam.join("progress.json").is_file());
+    }
+
+    #[test]
+    fn grade_missing_items_use_go_spacing() {
+        let dir = tempfile::tempdir().unwrap();
+        let course = dir.path().join("C");
+        let exam = course.join("study").join("exam");
+        std::fs::create_dir_all(exam.join("attempts")).unwrap();
+        std::fs::write(
+            course.join("study").join("course.json"),
+            r#"{"id":"C","primary_language":"en"}"#,
+        )
+        .unwrap();
+        let items = (1..=2)
+            .map(|n| {
+                format!(
+                    r#"{{"n":{n},"concept":"c{n}","concept_title":"C{n}","topic":"m","variant":"v","points":2,"sources":[],"q":{{"format":"short","rubric":[{{"id":"r","pts":2,"point":"x"}}]}},"answer":{{}}}}"#
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        std::fs::write(
+            exam.join("attempts").join("a1.json"),
+            format!(
+                r#"{{"id":"a1","course":"C","mode":"screen","kind":"exam","status":"submitted","created":"2026-01-02T03:04:05Z","limit_min":0,"bank_version":{{}},"items":[{items}]}}"#
+            ),
+        )
+        .unwrap();
+        let grades = dir.path().join("grades.json");
+        std::fs::write(&grades, "{}").unwrap();
+
+        let (line, skipped) = grade_result(&course, "a1", &grades).unwrap();
+        assert!(skipped);
+        assert!(line.contains("\nnot graded: [1 2]"), "{line}");
+    }
+
+    #[test]
     fn version_subcommand_parses() {
         let cli = Cli::try_parse_from(["carrel-rs", "version"]).unwrap();
         assert!(matches!(cli.command, Commands::Version));
@@ -826,5 +1626,120 @@ mod tests {
 
         assert_eq!(pending_course(&input).unwrap_err(), expected);
         assert_eq!(pending_command(&input), 1);
+    }
+
+    #[test]
+    fn asset_and_icon_subcommands_parse_and_check_study_jail() {
+        let cli =
+            Cli::try_parse_from(["carrel-rs", "asset", "search", "--pack", "elec", "resistor"])
+                .unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Asset {
+                action: AssetAction::Search { .. }
+            }
+        ));
+
+        let cli = Cli::try_parse_from([
+            "carrel-rs",
+            "asset",
+            "fetch",
+            "elec:resistor",
+            "C/study/r.svg",
+            "--size",
+            "48",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Asset {
+                action: AssetAction::Fetch { .. }
+            }
+        ));
+
+        let cli = Cli::try_parse_from([
+            "carrel-rs",
+            "asset",
+            "resolve",
+            "--dir",
+            "C/study/diagrams/assets",
+            "r=elec:resistor",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Asset {
+                action: AssetAction::Resolve { .. }
+            }
+        ));
+
+        let cli = Cli::try_parse_from(["carrel-rs", "icon", "search", "rust"]).unwrap();
+        assert!(matches!(cli.command, Commands::Icon { .. }));
+        let cli =
+            Cli::try_parse_from(["carrel-rs", "icon", "devicon:rust", "C/study/rust.svg"]).unwrap();
+        assert!(matches!(cli.command, Commands::Icon { .. }));
+
+        assert!(is_in_study_dir(Path::new("C/study/diagrams/r.svg")));
+        assert!(!is_in_study_dir(Path::new("C/outside/r.svg")));
+        assert!(!is_in_study_dir(Path::new("C/study/../outside/r.svg")));
+    }
+
+    #[test]
+    fn offline_elec_asset_search_and_fetch_work_in_study_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let study_out = dir.path().join("C/study/diagrams/assets/resistor.svg");
+        let resolve_dir = dir.path().join("C/study/diagrams/resolved");
+
+        asset_command(AssetAction::Search {
+            pack: "elec".to_owned(),
+            query: vec!["resistor".to_owned()],
+        })
+        .unwrap();
+
+        asset_command(AssetAction::Fetch {
+            size: 48,
+            spec: "elec:resistor".to_owned(),
+            out: study_out.clone(),
+        })
+        .unwrap();
+        assert!(study_out.is_file());
+
+        asset_command(AssetAction::Resolve {
+            dir: resolve_dir.clone(),
+            size: 48,
+            items: vec!["r=elec:resistor".to_owned(), "bat=elec:battery".to_owned()],
+        })
+        .unwrap();
+        assert!(resolve_dir.join("r.svg").is_file());
+        assert!(resolve_dir.join("bat.svg").is_file());
+
+        let outside = dir.path().join("C/not_study/r.svg");
+        assert!(
+            asset_command(AssetAction::Fetch {
+                size: 48,
+                spec: "elec:resistor".to_owned(),
+                out: outside,
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn tools_cli_parses_status_and_install() {
+        let cli = Cli::try_parse_from(["carrel-rs", "tools", "status"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Tools {
+                action: ToolsAction::Status
+            }
+        ));
+
+        let cli = Cli::try_parse_from(["carrel-rs", "tools", "install", "d2", "pdf"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Tools {
+                action: ToolsAction::Install { ref targets }
+            } if targets == &["d2", "pdf"]
+        ));
     }
 }

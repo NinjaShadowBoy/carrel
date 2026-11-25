@@ -2,17 +2,34 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-const TIER_FAST: &str = "fast";
-const TIER_BALANCED: &str = "balanced";
-const TIER_DEEP: &str = "deep";
+pub const TIER_FAST: &str = "fast";
+pub const TIER_BALANCED: &str = "balanced";
+pub const TIER_DEEP: &str = "deep";
 /// Tier order shown in the UI (Go `Tiers`); model triples follow this order.
-const TIERS: [&str; 3] = [TIER_FAST, TIER_BALANCED, TIER_DEEP];
+pub const TIERS: [&str; 3] = [TIER_FAST, TIER_BALANCED, TIER_DEEP];
+
+/// Canonical provider order shown in config validation and provider detection.
+pub const PROVIDER_IDS: &[&str] = &[
+    "claude",
+    "codex",
+    "antigravity",
+    "copilot",
+    "cursor",
+    "kiro",
+    "cline",
+    "opencode",
+    "kilo",
+];
+
+pub fn valid_provider(id: &str) -> bool {
+    PROVIDER_IDS.contains(&id)
+}
 
 /// Provider and its three tier models, in Go's `FallbackOrder`: one table
 /// feeds both `tier_models` and `default_fallbacks` so they cannot drift.
-const PROVIDER_MODELS: [(&str, [&str; 3]); 9] = [
+pub const PROVIDER_MODELS: [(&str, [&str; 3]); 9] = [
     ("claude", ["haiku", "sonnet", "opus"]),
     ("codex", ["", "", ""]),
     (
@@ -46,7 +63,7 @@ const PROVIDER_MODELS: [(&str, [&str; 3]); 9] = [
 ];
 
 /// Default tier of each agent job type (Go `DefaultTiers`).
-const JOB_TIERS: [(&str, &str); 12] = [
+pub const JOB_TIERS: [(&str, &str); 12] = [
     ("course.plan", TIER_DEEP),
     ("lesson.create", TIER_DEEP),
     ("lesson.translate", TIER_FAST),
@@ -61,8 +78,143 @@ const JOB_TIERS: [(&str, &str); 12] = [
     ("diagram.redraw", TIER_BALANCED),
 ];
 
+pub const JOB_TYPES: &[&str] = &[
+    "course.plan",
+    "lesson.create",
+    "lesson.translate",
+    "thread.answer",
+    "diagram.redraw",
+    "bank.build",
+    "bank.extend",
+    "exam.grade",
+    "reference.create",
+    "resources.find",
+    "materials.digest",
+    "materials.classify",
+];
+
+pub const AGENT_JOB_TYPES: &[&str] = JOB_TYPES;
+
 /// Codex reasoning effort per tier (Go `CodexEffort`).
-const CODEX_EFFORT: [&str; 3] = ["low", "medium", "high"];
+pub const CODEX_EFFORT: [&str; 3] = ["low", "medium", "high"];
+
+pub fn default_tier_for(kind: &str) -> &'static str {
+    JOB_TIERS
+        .iter()
+        .find(|(job, _)| *job == kind)
+        .map(|(_, tier)| *tier)
+        .unwrap_or(TIER_BALANCED)
+}
+
+pub fn default_model_for(provider: &str, tier: &str) -> &'static str {
+    let Some(tier_idx) = TIERS.iter().position(|t| *t == tier) else {
+        return "";
+    };
+    PROVIDER_MODELS
+        .iter()
+        .find(|(id, _)| *id == provider)
+        .map(|(_, models)| models[tier_idx])
+        .unwrap_or("")
+}
+
+pub fn codex_effort_for(tier: &str) -> &'static str {
+    TIERS
+        .iter()
+        .position(|t| *t == tier)
+        .map(|idx| CODEX_EFFORT[idx])
+        .unwrap_or("medium")
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunStep {
+    pub provider: String,
+    pub model: String,
+    pub effort: String,
+}
+
+fn valid_tier(tier: &str) -> bool {
+    matches!(tier, TIER_FAST | TIER_BALANCED | TIER_DEEP)
+}
+
+pub fn tier_route_from_settings(settings: &Value, provider: &str, tier: &str) -> (String, String) {
+    let mut model = default_model_for(provider, tier).to_owned();
+    if let Some(custom) = settings
+        .get("tier_models")
+        .and_then(Value::as_object)
+        .and_then(|map| map.get(provider))
+        .and_then(Value::as_object)
+        .and_then(|tiers| tiers.get(tier))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        model = custom.to_owned();
+    }
+    let effort = if provider == "codex" {
+        codex_effort_for(tier).to_owned()
+    } else {
+        String::new()
+    };
+    (model, effort)
+}
+
+/// Port of Go's `Settings.Chain`: ordered fallback steps after `first`.
+pub fn fallback_chain(settings: &Value, first: RunStep, tier: &str) -> Vec<RunStep> {
+    let mut out = vec![first.clone()];
+    let single_model = settings
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let no_fallbacks = settings
+        .get("no_fallbacks")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !single_model.is_empty() || no_fallbacks || !valid_tier(tier) {
+        return out;
+    }
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(format!("{}|{}", first.provider, first.model));
+
+    let custom_steps: Vec<FallbackStep> = settings
+        .get("fallbacks")
+        .and_then(Value::as_object)
+        .and_then(|m| m.get(tier))
+        .and_then(|v| serde_json::from_value::<Vec<FallbackStep>>(v.clone()).ok())
+        .unwrap_or_default();
+    let auto = custom_steps.is_empty();
+    let steps = if auto {
+        let tier_idx = TIERS.iter().position(|t| *t == tier).unwrap_or(1);
+        PROVIDER_MODELS
+            .iter()
+            .map(|(provider, models)| FallbackStep {
+                provider: (*provider).to_owned(),
+                model: models[tier_idx].to_owned(),
+            })
+            .collect()
+    } else {
+        custom_steps
+    };
+
+    for step in steps {
+        if !valid_provider(&step.provider) {
+            continue;
+        }
+        let (mut model, effort) = tier_route_from_settings(settings, &step.provider, tier);
+        if !step.model.is_empty() && !auto {
+            model = step.model;
+        }
+        let key = format!("{}|{model}", step.provider);
+        if !seen.insert(key) {
+            continue;
+        }
+        out.push(RunStep {
+            provider: step.provider,
+            model,
+            effort,
+        });
+    }
+    out
+}
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct LibraryRef {
@@ -141,6 +293,8 @@ pub struct AppInfo {
     pub settings: Value,
     pub providers: Value,
     pub plantuml: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Value>,
     pub routing: RoutingInfo,
 }
 
@@ -249,6 +403,23 @@ pub struct Syllabus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated: Option<String>,
     pub modules: Vec<Module>,
+}
+
+impl Syllabus {
+    pub fn concept_lessons_map(&self) -> HashMap<String, Vec<String>> {
+        let mut lessons: HashMap<String, Vec<String>> = HashMap::new();
+        for module in &self.modules {
+            for lesson in &module.lessons {
+                for concept in &lesson.concepts {
+                    lessons
+                        .entry(concept.clone())
+                        .or_default()
+                        .push(lesson.id.clone());
+                }
+            }
+        }
+        lessons
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

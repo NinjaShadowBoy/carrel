@@ -1,43 +1,52 @@
+use crate::api::http_util::{self, DEVICE_COOKIE};
 use crate::api::jobs::JobStore;
 use crate::api::listener::RequestTrust;
-use crate::api::remote_domain::RemoteState;
-use crate::api::remote_routes::{DEVICE_COOKIE, guest_daily_ai};
+use crate::api::remote_routes::guest_daily_ai;
 use crate::app::AppState;
 use crate::config::Config;
-use crate::model::{DeviceAppInfo, PublicDevice};
+use crate::model::DeviceAppInfo;
+use crate::remote::RemoteState;
 use axum::body::Bytes;
 use axum::{
     Json,
-    extract::{Extension, State},
-    http::{HeaderMap, HeaderValue, header},
+    extract::{Extension, Query, State},
+    http::HeaderMap,
     response::{IntoResponse, Response},
 };
+use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// 30 days of idle use, matching `remote::IdleExpiry` in the Go app.
-const COOKIE_MAX_AGE: u64 = 30 * 24 * 60 * 60;
+#[derive(Deserialize)]
+pub struct AppQuery {
+    #[serde(default)]
+    refresh: Option<String>,
+}
 
 pub async fn info(
     State(state): State<AppState>,
     Extension(remote): Extension<Arc<RemoteState>>,
     Extension(store): Extension<JobStore>,
+    Query(query): Query<AppQuery>,
     headers: HeaderMap,
     trust: Option<Extension<RequestTrust>>,
 ) -> Response {
-    // shortcut: offline provider re-detection is unported, so ?refresh=1 is
-    // accepted on the owner path but has no work to trigger.
+    // Paired devices never force a re-detection: Go calls Info(false) for them.
+    let refresh = query
+        .refresh
+        .as_deref()
+        .is_some_and(|value| !value.is_empty());
     let (client_ip, secure) = trust.as_ref().map_or(("", false), |Extension(trust)| {
         (trust.client_ip.as_str(), trust.secure)
     });
-    let Some(cookie) = cookie_value(&headers, DEVICE_COOKIE) else {
-        return Json(state.info()).into_response();
+    let Some(cookie) = http_util::cookie_value(&headers, DEVICE_COOKIE) else {
+        return Json(state.info(refresh)).into_response();
     };
-    let Some(device) = remote.authenticate(cookie, client_ip) else {
-        return Json(state.info()).into_response();
+    let Some(device) = remote.authenticate(&cookie, client_ip) else {
+        return Json(state.info(refresh)).into_response();
     };
 
-    let mut info = state.info();
+    let mut info = state.info(false);
     if let Some(library) = &mut info.library {
         library.path.clear();
     }
@@ -51,34 +60,19 @@ pub async fn info(
         .map(|learner| store.count_today_for_learner(learner))
         .unwrap_or(0);
     let guest_ai_left = (device.scope == "guest").then(|| (guest_daily_ai() - used as i64).max(0));
-    let public = PublicDevice {
-        id: device.id,
-        name: device.name,
-        scope: device.scope,
-        created: device.created,
-        last_seen: device.last_seen,
-        last_ip: device.last_ip,
-        user_agent: device.user_agent,
-        learner: device.learner,
-    };
     let mut response = Json(DeviceAppInfo {
         info,
-        device: Some(public),
+        device: Some(device.into_public()),
         guest_ai_left,
     })
     .into_response();
-    slide_cookie(&mut response, cookie, secure);
+    http_util::set_device_cookie(
+        response.headers_mut(),
+        &cookie,
+        http_util::DEVICE_COOKIE_MAX_AGE,
+        secure,
+    );
     response
-}
-
-fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers
-        .get(header::COOKIE)?
-        .to_str()
-        .ok()?
-        .split(';')
-        .filter_map(|part| part.trim().split_once('='))
-        .find_map(|(key, value)| (key == name).then_some(value.trim()))
 }
 
 fn without_provider_paths(providers: &Value) -> Value {
@@ -100,23 +94,10 @@ fn without_provider_paths(providers: &Value) -> Value {
     }
 }
 
-fn slide_cookie(response: &mut Response, cookie: &str, secure: bool) {
-    // Secure only from a trusted forwarded HTTPS request; never log the cookie.
-    let mut header = format!(
-        "{DEVICE_COOKIE}={cookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age={COOKIE_MAX_AGE}"
-    );
-    if secure {
-        header.push_str("; Secure");
-    }
-    if let Ok(value) = HeaderValue::from_str(&header) {
-        response.headers_mut().append(header::SET_COOKIE, value);
-    }
-}
-
 pub async fn put_settings(
     State(state): State<AppState>,
     body: Bytes,
 ) -> Result<Json<crate::model::AppInfo>, crate::api::ApiError> {
     Config::update_settings(&body).map_err(|e| crate::api::ApiError::BadRequest(e.to_string()))?;
-    Ok(Json(state.info()))
+    Ok(Json(state.info(false)))
 }

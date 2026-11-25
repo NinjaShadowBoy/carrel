@@ -1,15 +1,19 @@
 //! Wrap an existing `<name>.crop.png` in a semantic SVG.
 
 use super::envelope::{Fig, resolve_label, term_for};
-use super::png::png_dimensions;
+use super::png::{CropBox, crop_to_box, image_dimensions, parse_crop_box};
 use super::theme::{
     ColorInk, ColorMuted, ColorRule, esc, math_attr, plain_math_fallback, semantic_attrs, svg_open,
     theme_base64_encode, tone,
 };
 use super::{Options, VisualError};
-use crate::fsutil;
+use crate::{fsutil, pdf::PdfEngine};
 use serde::Deserialize;
-use std::path::Path;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
 
 #[derive(Debug, Deserialize)]
 struct CropSpec {
@@ -119,7 +123,7 @@ pub fn render_crop(file_path: &Path, fig: &Fig, opts: &Options) -> Result<Vec<u8
         fsutil::safe_join(file_path.parent().unwrap_or_else(|| Path::new(".")), image)?;
     let bytes = std::fs::read(&image_path)
         .map_err(|e| VisualError::Invalid(format!("crop image {image:?}: {e}")))?;
-    let (width, height) = png_dimensions(&bytes)?;
+    let (width, height) = image_dimensions(&bytes)?;
     let mut disp_w = f64::from(width);
     let mut disp_h = f64::from(height);
     if disp_w > 720.0 {
@@ -358,6 +362,161 @@ pub fn render_crop(file_path: &Path, fig: &Fig, opts: &Options) -> Result<Vec<u8
     Ok(out.into_bytes())
 }
 
+/// The PNG bytes and pixel size of one crop.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RasterCrop {
+    pub png: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub box_: CropBox,
+}
+
+pub trait RasterCropper: Send + Sync {
+    fn crop(
+        &self,
+        pdf_rel: &str,
+        page: i32,
+        box_arg: Option<&str>,
+    ) -> Result<RasterCrop, VisualError>;
+}
+
+/// Go's fallback region when auto-detection finds no figure objects.
+const BODY_BOX: &str = "0.04,0.12,0.92,0.80";
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UnsupportedRasterCropper;
+
+impl RasterCropper for UnsupportedRasterCropper {
+    fn crop(
+        &self,
+        _pdf_rel: &str,
+        _page: i32,
+        _box_arg: Option<&str>,
+    ) -> Result<RasterCrop, VisualError> {
+        Err(VisualError::Unported(
+            "PDF crop: unported in Rust port".to_owned(),
+        ))
+    }
+}
+
+/// Test-only double: fixture PNG bytes, with no PDF process or file write.
+#[derive(Debug, Default)]
+pub struct ScriptedRasterCropper {
+    pages: Mutex<BTreeMap<(String, i32), Vec<u8>>>,
+    calls: Mutex<Vec<String>>,
+}
+
+impl ScriptedRasterCropper {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_png(self, pdf_rel: &str, page: i32, png: impl Into<Vec<u8>>) -> Self {
+        self.pages
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert((pdf_rel.to_owned(), page), png.into());
+        self
+    }
+
+    pub fn calls(&self) -> Vec<String> {
+        self.calls
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    fn record(&self, call: String) {
+        self.calls
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(call);
+    }
+}
+
+impl RasterCropper for ScriptedRasterCropper {
+    fn crop(
+        &self,
+        pdf_rel: &str,
+        page: i32,
+        box_arg: Option<&str>,
+    ) -> Result<RasterCrop, VisualError> {
+        self.record(format!(
+            "crop:{pdf_rel}#{page}:{}",
+            box_arg
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or("auto")
+        ));
+        let source = self
+            .pages
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&(pdf_rel.to_owned(), page))
+            .cloned()
+            .ok_or_else(|| {
+                VisualError::Invalid(format!("no scripted PNG for {pdf_rel:?} p.{page}"))
+            })?;
+        let selected = box_arg
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or(BODY_BOX);
+        let (png, width, height, box_) = crop_to_box(&source, parse_crop_box(selected)?)?;
+        Ok(RasterCrop {
+            png,
+            width,
+            height,
+            box_,
+        })
+    }
+}
+
+/// Production cropper: every PDF page render goes through `PdfEngine`.
+#[derive(Clone)]
+pub struct ProductionRasterCropper {
+    engine: Arc<dyn PdfEngine>,
+    dpi: i32,
+}
+
+impl ProductionRasterCropper {
+    pub fn new(course_dir: impl Into<PathBuf>) -> Self {
+        Self::with_engine(crate::pdf::production_engine(course_dir), 200)
+    }
+
+    pub fn with_engine(engine: Arc<dyn PdfEngine>, dpi: i32) -> Self {
+        Self { engine, dpi }
+    }
+}
+
+impl RasterCropper for ProductionRasterCropper {
+    fn crop(
+        &self,
+        pdf_rel: &str,
+        page: i32,
+        box_arg: Option<&str>,
+    ) -> Result<RasterCrop, VisualError> {
+        if page < 1 {
+            return Err(VisualError::Invalid(format!(
+                "bad page number {page}: want >= 1"
+            )));
+        }
+        let rendered = self
+            .engine
+            .render_png(pdf_rel, &[page], self.dpi)
+            .map_err(|error| VisualError::Invalid(error.to_string()))?;
+        let source = rendered
+            .get(&page)
+            .ok_or_else(|| VisualError::Invalid(format!("no PNG produced for page {page}")))?;
+        let selected = box_arg
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or(BODY_BOX);
+        let (png, width, height, box_) = crop_to_box(source, parse_crop_box(selected)?)?;
+        Ok(RasterCrop {
+            png,
+            width,
+            height,
+            box_,
+        })
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

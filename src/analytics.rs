@@ -1,10 +1,10 @@
 //! Persistent analytics event log: `<config_dir>/jobs/analytics.jsonl`.
 //!
-//! Mirrors Go's jobs.Manager append-only event log, without rotation. Included
-//! by #[path] in contract tests where most helpers stay unused.
-#![allow(dead_code)]
+//! Mirrors Go's jobs.Manager append-only event log, without rotation.
 
-use super::analytics::AnalyticsEvent;
+use crate::api::analytics::{AnalyticsEvent, event_from_job};
+use crate::api::jobs::Job;
+use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -47,12 +47,29 @@ impl AnalyticsStore {
         let Ok(bytes) = std::fs::read(&self.path) else {
             return Vec::new();
         };
-        let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+        let bytes = crate::fsutil::strip_bom(&bytes);
         String::from_utf8_lossy(bytes)
             .lines()
             .filter_map(|line| serde_json::from_str::<AnalyticsEvent>(line).ok())
             .filter(|event| !event.id.is_empty())
             .collect()
+    }
+
+    /// Go's `backfillLocked`: record finished or usage-bearing jobs that predate
+    /// the event log, skipping anything already recorded by event id.
+    pub fn backfill(&self, jobs: &[Job]) -> io::Result<()> {
+        let mut seen: BTreeSet<String> = self.read().into_iter().map(|event| event.id).collect();
+        for job in jobs {
+            if job.finished.is_none() && job.usage.is_none() {
+                continue;
+            }
+            let event = event_from_job(job);
+            if event.id.is_empty() || !seen.insert(event.id.clone()) {
+                continue;
+            }
+            self.append(&event)?;
+        }
+        Ok(())
     }
 }
 
@@ -79,4 +96,10 @@ pub fn record(event: AnalyticsEvent) {
 
 pub fn events() -> Vec<AnalyticsEvent> {
     STORE.get().map(AnalyticsStore::read).unwrap_or_default()
+}
+
+/// Injected startup hook: callers pass whatever job snapshot they loaded. No
+/// persisted job files are read here, so tests can supply jobs directly.
+pub fn startup_backfill(store: &AnalyticsStore, jobs: &[Job]) -> io::Result<()> {
+    store.backfill(jobs)
 }

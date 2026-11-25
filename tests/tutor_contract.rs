@@ -1,50 +1,9 @@
-// Source modules are included wholesale by #[path]; unused helpers are expected here.
-#![allow(dead_code)]
+mod support;
 
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/model.rs"]
-mod model;
-#[path = "../src/tutor.rs"]
-mod tutor;
-
-use std::{
-    ffi::OsString,
-    path::Path,
-    sync::{Mutex, MutexGuard},
-};
-
-// Every test in this binary swaps CARREL_CONFIG_DIR, so they must not overlap.
-static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-struct ConfigEnv {
-    _guard: MutexGuard<'static, ()>,
-    previous: Option<OsString>,
-}
-
-impl ConfigEnv {
-    fn set(path: &Path) -> Self {
-        let guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let previous = std::env::var_os("CARREL_CONFIG_DIR");
-        // SAFETY: the lock above serialises every writer in this test binary.
-        unsafe { std::env::set_var("CARREL_CONFIG_DIR", path) };
-        Self {
-            _guard: guard,
-            previous,
-        }
-    }
-}
-
-impl Drop for ConfigEnv {
-    fn drop(&mut self) {
-        match &self.previous {
-            Some(value) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", value) },
-            None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
-        }
-    }
-}
+use carrel_rs::{model, tutor};
+use serde_json::json;
+use std::{collections::BTreeMap, path::Path};
+use support::ConfigEnv;
 
 fn session(id: &str, stamp: &str, turns: i64) -> model::TutorSession {
     model::TutorSession {
@@ -168,4 +127,51 @@ fn keys_are_isolated_per_course_and_lesson() {
     assert_eq!(tutor::get(&c).unwrap().unwrap().id, "c");
     assert_eq!(tutor::get(&alice).unwrap().unwrap().id, "alice");
     assert_eq!(tutor::get(&bob).unwrap().unwrap().id, "bob");
+}
+
+#[test]
+fn followup_context_drops_session_material_and_builds_followup_prompt() {
+    let vars = tutor::TutorVars {
+        docs: vec![
+            tutor::TutorDoc {
+                title: "Lesson text".into(),
+                body: "the full lesson".into(),
+            },
+            tutor::TutorDoc {
+                title: "Course pages for the lesson".into(),
+                body: "pages already in the session".into(),
+            },
+            tutor::TutorDoc {
+                title: tutor::QUESTION_DOC_TITLE.into(),
+                body: "new page for this question".into(),
+            },
+        ],
+        context: BTreeMap::from([
+            ("earlier".to_owned(), json!(["old threads"])),
+            ("thread".to_owned(), json!("new thread")),
+        ]),
+    };
+
+    let reduced = tutor::followup_context(&vars);
+    assert_eq!(reduced.docs.len(), 1);
+    assert_eq!(reduced.docs[0].title, tutor::QUESTION_DOC_TITLE);
+    assert_eq!(reduced.docs[0].body, "new page for this question");
+    assert!(!reduced.context.contains_key("earlier"));
+    assert_eq!(reduced.context["thread"], json!("new thread"));
+
+    let prompt = tutor::followup_prompt(&reduced);
+    for phrase in [
+        "This conversation is this lesson's tutor session",
+        "Answer in the thread's language",
+        "as I said above",
+        "new page for this question",
+    ] {
+        assert!(prompt.contains(phrase), "missing {phrase:?}");
+    }
+    assert!(
+        prompt.contains("new thread"),
+        "the followup must keep the current thread: {prompt}"
+    );
+    assert!(!prompt.contains("the full lesson"));
+    assert!(!prompt.contains("old threads"));
 }

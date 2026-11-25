@@ -1,0 +1,682 @@
+//! Subprocess execution for provider CLIs, ported from Go's `agent/run.go`.
+//! `RealRunner` is the only production path; tests inject a scripted runner.
+
+use super::fallback::strip_ansi;
+use super::stream::{Log, StreamResult, Usage};
+use crate::procutil;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+const ERROR_TAIL: usize = 800;
+
+/// One CLI invocation. Paths are supplied by the caller, never built from URLs.
+#[derive(Clone, Debug, Default)]
+pub struct Spec {
+    pub provider: String,
+    pub bin: PathBuf,
+    pub model: String,
+    pub effort: String,
+    pub prompt: String,
+    pub course_dir: PathBuf,
+    pub study_dir: PathBuf,
+    pub work_dir: PathBuf,
+    pub session: String,
+    pub resume: bool,
+    pub no_tools: bool,
+    pub schema: String,
+    pub system_prompt: String,
+    pub timeout: Option<Duration>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Result {
+    pub text: String,
+    pub structured: Option<Value>,
+    pub session: String,
+    pub model: String,
+    pub usage: Option<Usage>,
+    pub usage_by_model: BTreeMap<String, Usage>,
+}
+
+pub trait Runner: Send + Sync {
+    fn run(&self, spec: Spec, emit: &mut dyn FnMut(Log)) -> std::result::Result<Result, String>;
+}
+
+struct CommandPlan {
+    args: Vec<String>,
+    stdin: Vec<u8>,
+    last_file: Option<PathBuf>,
+}
+
+fn schema_note(schema: &str) -> String {
+    let compact = serde_json::from_str::<Value>(schema)
+        .ok()
+        .and_then(|v| serde_json::to_string(&v).ok())
+        .unwrap_or_else(|| schema.trim().to_owned());
+    format!(
+        "\n\n## Output format\n\nWhen the work is done, your final message must be only a JSON object that matches this JSON schema, with no text and no code fence around it:\n\n{compact}\n"
+    )
+}
+
+const CLAUDE_KEPT_KEYS: &[&str] = &[
+    "env",
+    "apiKeyHelper",
+    "awsAuthRefresh",
+    "awsCredentialExport",
+    "forceLoginMethod",
+    "forceLoginOrgUUID",
+    "model",
+];
+
+fn claude_kept_settings() -> Option<String> {
+    let home = crate::fsutil::home_dir()?;
+    let raw = fs::read_to_string(home.join(".claude").join("settings.json")).ok()?;
+    let all = serde_json::from_str::<serde_json::Map<String, Value>>(&raw).ok()?;
+    let mut kept = serde_json::Map::new();
+    for &key in CLAUDE_KEPT_KEYS {
+        if let Some(val) = all.get(key) {
+            kept.insert(key.to_owned(), val.clone());
+        }
+    }
+    if kept.is_empty() {
+        return None;
+    }
+    serde_json::to_string(&Value::Object(kept)).ok()
+}
+
+fn command_line(spec: &Spec, work_dir: &Path) -> std::result::Result<CommandPlan, String> {
+    let model = spec.model.as_str();
+    let session = spec.session.as_str();
+    let has_schema = !spec.schema.trim().is_empty();
+    let schema_file = if has_schema && matches!(spec.provider.as_str(), "codex" | "antigravity") {
+        let path = work_dir.join("schema.json");
+        fs::write(&path, spec.schema.as_bytes())
+            .map_err(|error| format!("writing schema file: {error}"))?;
+        Some(path)
+    } else {
+        None
+    };
+    let mut prompt = spec.prompt.clone();
+    if has_schema
+        && matches!(
+            spec.provider.as_str(),
+            "opencode" | "copilot" | "kilo" | "cursor" | "cline" | "kiro"
+        )
+    {
+        prompt.push_str(&schema_note(&spec.schema));
+    }
+
+    let mut last_file = None;
+    let args: Vec<String> = match spec.provider.as_str() {
+        "claude" => {
+            let mut args = vec![
+                "-p".into(),
+                "--output-format".into(),
+                "stream-json".into(),
+                "--verbose".into(),
+                "--permission-mode".into(),
+                "acceptEdits".into(),
+            ];
+            if !model.is_empty() {
+                args.extend(["--model".into(), model.into()]);
+            }
+            if !session.is_empty() {
+                let flag = if spec.resume {
+                    "--resume"
+                } else {
+                    "--session-id"
+                };
+                args.extend([flag.into(), session.into()]);
+            }
+            if has_schema {
+                let compact = serde_json::from_str::<Value>(&spec.schema)
+                    .ok()
+                    .and_then(|v| serde_json::to_string(&v).ok())
+                    .unwrap_or_else(|| spec.schema.trim().to_owned());
+                args.extend(["--json-schema".into(), compact]);
+            }
+            args.extend([
+                "--setting-sources".into(),
+                String::new(),
+                "--strict-mcp-config".into(),
+            ]);
+            if let Some(kept) = claude_kept_settings() {
+                args.extend(["--settings".into(), kept]);
+            }
+            if !spec.system_prompt.is_empty() {
+                args.extend(["--system-prompt".into(), spec.system_prompt.clone()]);
+            }
+            if spec.no_tools {
+                args.extend(["--tools".into(), String::new()]);
+            } else {
+                args.extend([
+                    "--add-dir".into(),
+                    path_text(&spec.study_dir),
+                    "--allowedTools".into(),
+                    "Read".into(),
+                    "Write".into(),
+                    "Edit".into(),
+                    "Glob".into(),
+                    "Grep".into(),
+                    "WebSearch".into(),
+                    "WebFetch".into(),
+                ]);
+            }
+            args
+        }
+        "codex" => {
+            let mut args = if spec.resume && !session.is_empty() {
+                vec![
+                    "exec".into(),
+                    "resume".into(),
+                    "--json".into(),
+                    "--skip-git-repo-check".into(),
+                    "-c".into(),
+                    "sandbox_mode=\"workspace-write\"".into(),
+                ]
+            } else {
+                vec![
+                    "exec".into(),
+                    "--json".into(),
+                    "-C".into(),
+                    path_text(&spec.course_dir),
+                    "--sandbox".into(),
+                    "workspace-write".into(),
+                    "--skip-git-repo-check".into(),
+                ]
+            };
+            if !model.is_empty() {
+                args.extend(["-m".into(), model.into()]);
+            }
+            if !spec.effort.is_empty() {
+                args.extend([
+                    "-c".into(),
+                    format!("model_reasoning_effort=\"{}\"", spec.effort),
+                ]);
+            }
+            if let Some(ref sf) = schema_file {
+                args.extend(["--output-schema".into(), path_text(sf)]);
+            }
+            if !work_dir.as_os_str().is_empty() {
+                let lf = work_dir.join("last-message.txt");
+                args.extend(["-o".into(), path_text(&lf)]);
+                last_file = Some(lf);
+            }
+            if spec.resume && !session.is_empty() {
+                args.push(session.to_owned());
+            }
+            args.push("-".into());
+            args
+        }
+        "antigravity" => {
+            let mut args = vec![
+                "--input-format".into(),
+                "stream-json".into(),
+                "--output-format".into(),
+                "stream-json".into(),
+                "--mode".into(),
+                "accept-edits".into(),
+                "--dangerously-skip-permissions".into(),
+                "--disable-slash-commands".into(),
+            ];
+            if !model.is_empty() {
+                args.extend(["--model".into(), model.into()]);
+            }
+            if spec.resume && !session.is_empty() {
+                args.extend(["--conversation".into(), session.into()]);
+            }
+            if let Some(ref sf) = schema_file {
+                args.extend(["--json-schema".into(), path_text(sf)]);
+            }
+            let add_dir = if spec.study_dir.as_os_str().is_empty() {
+                &spec.course_dir
+            } else {
+                &spec.study_dir
+            };
+            args.extend(["--add-dir".into(), path_text(add_dir), "-p=".into()]);
+            let stdin = json!({"event":"user","message":{"role":"user","content":prompt}})
+                .to_string()
+                + "\n";
+            return Ok(CommandPlan {
+                args,
+                stdin: stdin.into_bytes(),
+                last_file,
+            });
+        }
+        "opencode" | "kilo" => {
+            let mut args = if spec.provider == "opencode" {
+                vec![
+                    "run".into(),
+                    "--standalone".into(),
+                    "--format".into(),
+                    "json".into(),
+                    "--auto".into(),
+                ]
+            } else {
+                vec![
+                    "run".into(),
+                    "--format".into(),
+                    "json".into(),
+                    "--auto".into(),
+                ]
+            };
+            if !model.is_empty() {
+                args.extend(["-m".into(), model.into()]);
+            }
+            if spec.resume && !session.is_empty() {
+                args.extend(["-s".into(), session.into()]);
+            }
+            args
+        }
+        "cursor" | "cline" => {
+            let prompt_file = work_dir.join("prompt.md");
+            fs::write(&prompt_file, &prompt)
+                .map_err(|error| format!("writing prompt file: {error}"))?;
+            let note = format!(
+                "Your full instructions for this task are in the file {}. Read that whole file first, then do exactly what it says.",
+                path_text(&prompt_file)
+            );
+            let mut args = if spec.provider == "cursor" {
+                vec![
+                    "-p".into(),
+                    "--output-format".into(),
+                    "stream-json".into(),
+                    "--force".into(),
+                    "--trust".into(),
+                    "--workspace".into(),
+                    path_text(&spec.course_dir),
+                ]
+            } else {
+                vec!["--json".into(), "--cwd".into(), path_text(&spec.course_dir)]
+            };
+            if !model.is_empty() {
+                let flag = if spec.provider == "cursor" {
+                    "--model"
+                } else {
+                    "-m"
+                };
+                args.extend([flag.into(), model.into()]);
+            }
+            if spec.resume && !session.is_empty() {
+                let flag = if spec.provider == "cursor" {
+                    "--resume"
+                } else {
+                    "--id"
+                };
+                args.extend([flag.into(), session.into()]);
+            }
+            args.push(note);
+            return Ok(CommandPlan {
+                args,
+                stdin: Vec::new(),
+                last_file,
+            });
+        }
+        "kiro" => {
+            let mut args = vec![
+                "chat".into(),
+                "--no-interactive".into(),
+                "--trust-all-tools".into(),
+            ];
+            if !model.is_empty() && model != "auto" {
+                args.extend(["--model".into(), model.into()]);
+            }
+            if spec.resume && !session.is_empty() {
+                args.extend(["--resume-id".into(), session.into()]);
+            }
+            args
+        }
+        "copilot" => {
+            let add_dir = if spec.study_dir.as_os_str().is_empty() {
+                &spec.course_dir
+            } else {
+                &spec.study_dir
+            };
+            let mut args = vec![
+                "--output-format".into(),
+                "json".into(),
+                "--allow-all-tools".into(),
+                "--allow-all-urls".into(),
+                "--no-ask-user".into(),
+                "--no-color".into(),
+                "--no-auto-update".into(),
+                "--disable-builtin-mcps".into(),
+                "--add-dir".into(),
+                path_text(add_dir),
+            ];
+            if !model.is_empty() {
+                args.extend(["--model".into(), model.into()]);
+            }
+            if spec.resume && !session.is_empty() {
+                args.push(format!("--resume={session}"));
+            }
+            args
+        }
+        other => return Err(format!("unknown provider {other:?}")),
+    };
+    Ok(CommandPlan {
+        args,
+        stdin: prompt.into_bytes(),
+        last_file,
+    })
+}
+
+fn path_text(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+pub fn is_managed(bin: &Path) -> bool {
+    super::opencode::is_managed(bin) || super::kilo::is_managed(bin)
+}
+
+pub(crate) fn apply_managed_env(command: &mut Command, provider: &str, bin: &Path) {
+    command.env("CARREL", "1");
+    if is_managed(bin) {
+        let home = crate::config::config_dir()
+            .join("tools")
+            .join(provider)
+            .join("home");
+        for key in ["config", "data", "state", "cache"] {
+            command.env(format!("XDG_{}_HOME", key.to_uppercase()), home.join(key));
+        }
+    }
+}
+
+fn provider_env(command: &mut Command, spec: &Spec) {
+    apply_managed_env(command, &spec.provider, &spec.bin);
+    command.env("PWD", path_text(&spec.course_dir));
+    // Provider self-updaters spawn detached child processes that can flash a console window.
+    command.env("CLINE_NO_AUTO_UPDATE", "1");
+    command.env("DISABLE_AUTOUPDATER", "1");
+}
+
+fn model_note(model: &str, effort: &str) -> String {
+    let mut parts = Vec::new();
+    if !model.is_empty() {
+        parts.push(format!("model {model}"));
+    }
+    if !effort.is_empty() {
+        parts.push(format!("{effort} effort"));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", parts.join(", "))
+    }
+}
+
+fn stderr_tail(text: &str) -> String {
+    let cleaned = strip_ansi(text);
+    let lines: Vec<&str> = cleaned.trim().lines().rev().take(5).collect();
+    let tail: String = lines.into_iter().rev().collect::<Vec<_>>().join("\n");
+    if tail.chars().count() > ERROR_TAIL {
+        tail.chars().take(ERROR_TAIL).collect()
+    } else {
+        tail
+    }
+}
+
+fn with_stderr(error: String, stderr: &str) -> String {
+    let tail = stderr_tail(stderr);
+    if tail.is_empty() {
+        strip_ansi(&error)
+    } else {
+        format!("{}: {tail}", strip_ansi(&error))
+    }
+}
+
+pub(crate) fn kill_tree(pid: u32) {
+    #[cfg(windows)]
+    {
+        let mut k = Command::new("taskkill");
+        k.args(["/T", "/F", "/PID", &pid.to_string()]);
+        procutil::hide_window(&mut k);
+        let _ = k.output();
+    }
+    #[cfg(not(windows))]
+    {
+        let mut k = Command::new("kill");
+        k.args(["-9", &pid.to_string()]);
+        let _ = k.output();
+    }
+}
+
+#[derive(Default)]
+pub struct RealRunner;
+
+impl Runner for RealRunner {
+    fn run(&self, spec: Spec, emit: &mut dyn FnMut(Log)) -> std::result::Result<Result, String> {
+        if spec.bin.as_os_str().is_empty() {
+            return Err(format!("{} CLI not found", spec.provider));
+        }
+        let _temp_work = if spec.work_dir.as_os_str().is_empty() {
+            Some(
+                tempfile::Builder::new()
+                    .prefix("carrel-job-")
+                    .tempdir()
+                    .map_err(|error| format!("creating work dir: {error}"))?,
+            )
+        } else {
+            None
+        };
+        let work_dir = _temp_work
+            .as_ref()
+            .map_or_else(|| spec.work_dir.clone(), |dir| dir.path().to_path_buf());
+        let mut run = || {
+            let plan = command_line(&spec, &work_dir)?;
+            let args = plan.args;
+            let stdin = plan.stdin;
+            let last_file = plan.last_file;
+            let mut command = Command::new(&spec.bin);
+            command
+                .args(&args)
+                .current_dir(&spec.course_dir)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            provider_env(&mut command, &spec);
+            procutil::hide_window(&mut command);
+            let mut child = command
+                .spawn()
+                .map_err(|error| format!("cannot start {}: {error}", spec.provider))?;
+            let child_pid = child.id();
+            let done_flag = Arc::new(AtomicBool::new(false));
+            let timed_out = Arc::new(AtomicBool::new(false));
+            let _watchdog = spec.timeout.map(|limit| {
+                let done = Arc::clone(&done_flag);
+                let hit = Arc::clone(&timed_out);
+                std::thread::spawn(move || {
+                    let deadline = Instant::now() + limit;
+                    while !done.load(Ordering::Relaxed) {
+                        let now = Instant::now();
+                        if now >= deadline {
+                            hit.store(true, Ordering::Relaxed);
+                            kill_tree(child_pid);
+                            break;
+                        }
+                        let step = (deadline - now).min(Duration::from_millis(200));
+                        std::thread::sleep(step);
+                    }
+                })
+            });
+            if let Some(mut input) = child.stdin.take() {
+                // Ignore broken pipe if CLI exited early (e.g. auth/flag error);
+                // stdout/stderr will explain why.
+                let _ = input.write_all(&stdin);
+            }
+            let stdout = child.stdout.take().ok_or("missing stdout pipe")?;
+            let stderr = child.stderr.take().ok_or("missing stderr pipe")?;
+            let stderr_reader = std::thread::spawn(move || {
+                let mut text = String::new();
+                let _ = BufReader::new(stderr).read_to_string(&mut text);
+                text
+            });
+            let bin_name = spec
+                .bin
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&spec.provider);
+            emit(Log::new(
+                "info",
+                &format!(
+                    "Starting {bin_name}{}",
+                    model_note(&spec.model, &spec.effort)
+                ),
+            ));
+            let strip = vec![path_text(&spec.study_dir), path_text(&spec.course_dir)];
+            let mut parser = super::stream::parser_with_strip(&spec.provider, strip);
+            for line in BufReader::new(stdout).lines() {
+                let line = match line {
+                    Ok(l) => l,
+                    Err(error) => {
+                        emit(Log::new("error", &format!("reading output: {error}")));
+                        break;
+                    }
+                };
+                if line.trim().is_empty() && spec.provider != "kiro" {
+                    continue;
+                }
+                parser.line(&line);
+                for log in parser.take_logs() {
+                    emit(log);
+                }
+            }
+            let status = child
+                .wait()
+                .map_err(|error| format!("waiting for CLI: {error}"))?;
+            done_flag.store(true, Ordering::Relaxed);
+            let stderr_text = stderr_reader.join().unwrap_or_default();
+            let StreamResult {
+                mut text,
+                mut structured,
+                session,
+                model,
+                usage,
+                usage_by_model,
+                error,
+            } = super::stream::Parser::finish(parser);
+            if let Some(lf) = last_file
+                && let Ok(raw) = fs::read_to_string(&lf)
+                && !raw.trim().is_empty()
+            {
+                text = raw.trim().to_owned();
+                if !spec.schema.trim().is_empty() {
+                    let stripped = text
+                        .trim()
+                        .trim_start_matches("```json")
+                        .trim_start_matches("```")
+                        .trim_end_matches("```")
+                        .trim();
+                    if let Ok(parsed) = serde_json::from_str::<Value>(stripped) {
+                        structured = Some(parsed);
+                    }
+                }
+            }
+            let session = if session.is_empty() {
+                spec.session.clone()
+            } else {
+                session
+            };
+            let model = if model.is_empty() {
+                spec.model.clone()
+            } else {
+                model
+            };
+            let result = Result {
+                text,
+                structured,
+                session,
+                model,
+                usage,
+                usage_by_model,
+            };
+            if timed_out.load(Ordering::Relaxed) {
+                return Err(with_stderr(
+                    format!("{} timed out", spec.provider),
+                    &stderr_text,
+                ));
+            }
+            if let Some(error) = error {
+                return Err(with_stderr(error, &stderr_text));
+            }
+            if !status.success() {
+                return Err(with_stderr(
+                    format!("{} exited: {status}", spec.provider),
+                    &stderr_text,
+                ));
+            }
+            Ok(result)
+        };
+        run()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Spec, command_line};
+    use std::path::PathBuf;
+
+    fn spec(provider: &str) -> Spec {
+        Spec {
+            provider: provider.to_owned(),
+            course_dir: PathBuf::from("C/course"),
+            study_dir: PathBuf::from("C/course/study"),
+            model: "m-1".into(),
+            effort: "high".into(),
+            session: "s-1".into(),
+            resume: true,
+            ..Spec::default()
+        }
+    }
+
+    #[test]
+    fn args_follow_each_cli_contract() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut codex_spec = spec("codex");
+        codex_spec.schema = r#"{ "type": "object" }"#.into();
+        codex_spec.no_tools = true;
+        let codex = command_line(&codex_spec, tmp.path()).unwrap().args;
+        assert_eq!(codex[..3], ["exec", "resume", "--json"]);
+        assert!(codex.contains(&"--output-schema".to_owned()));
+        assert!(codex.contains(&"s-1".to_owned()));
+        assert_eq!(codex.last().map(String::as_str), Some("-"));
+        assert!(tmp.path().join("schema.json").is_file());
+
+        let mut copilot_spec = spec("copilot");
+        copilot_spec.no_tools = true;
+        let copilot = command_line(&copilot_spec, tmp.path()).unwrap().args;
+        assert!(!copilot.iter().any(|a| a.contains("do not use tools")));
+
+        let mut claude_spec = spec("claude");
+        claude_spec.schema = r#"{ "type": "object" }"#.into();
+        let claude = command_line(&claude_spec, tmp.path()).unwrap().args;
+        assert!(claude.contains(&"--json-schema".to_owned()));
+        assert!(claude.contains(&r#"{"type":"object"}"#.to_owned()));
+
+        let opencode = command_line(&spec("opencode"), PathBuf::new().as_path())
+            .unwrap()
+            .args;
+        assert!(opencode.contains(&"--standalone".to_owned()));
+        assert!(opencode.contains(&"-s".to_owned()));
+
+        let kilo = command_line(&spec("kilo"), PathBuf::new().as_path())
+            .unwrap()
+            .args;
+        assert!(!kilo.contains(&"--standalone".to_owned()));
+
+        let cline = command_line(&spec("cline"), tmp.path()).unwrap().args;
+        assert!(cline.contains(&"-m".to_owned()));
+        assert!(!cline.contains(&"--model".to_owned()));
+    }
+}

@@ -2,17 +2,21 @@
 //! Owned by the exam-completion wave; add routes here without editing api/mod.rs.
 
 use super::ApiError;
+use super::courses::file_response;
 use super::event_hub::EventHub;
-use super::exam_domain::{ExamExport, Store, sanitize_scan_name};
+use super::exam::store_for;
 use super::jobs::{Job, JobExecutor, JobResult, JobStore, check_guest_ai};
 use super::lessons::learner_from_request;
 use super::listener::RequestTrust;
-use super::remote_domain::RemoteState;
+use super::upload::{
+    PartData, SpillBudget, UploadSpill, from_extension, read_part_with_budget, scan_multipart_error,
+};
 use crate::app::AppState;
+use crate::exam::{ExamExport, sanitize_scan_name};
 use crate::fsutil::{self, FsError};
+use crate::remote::RemoteState;
 use axum::{
     Json, Router,
-    body::Body,
     extract::{DefaultBodyLimit, Extension, FromRequest, Multipart, Path, Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
@@ -43,24 +47,6 @@ pub fn router() -> Router<AppState> {
         .merge(scans)
 }
 
-fn store_for(state: &AppState, id: &str) -> Result<Store, ApiError> {
-    if !fsutil::valid_name(id) {
-        return Err(ApiError::NotFound("unknown course"));
-    }
-    let library = state.library();
-    let course = library
-        .course(id)?
-        .ok_or(ApiError::NotFound("unknown course"))?;
-    let root_display = state.library_root_display();
-    let root = std::path::Path::new(&root_display);
-    let course_dir = fsutil::safe_join(root, id)?;
-    Ok(Store::new(
-        course_dir.join("study").join("exam"),
-        id.to_owned(),
-        course.primary_language,
-    ))
-}
-
 fn domain_error(error: FsError) -> ApiError {
     match error {
         FsError::Invalid(message) if !message.contains("does not exist") => {
@@ -82,28 +68,7 @@ fn grade_job(course: &str, aid: &str, learner: &str) -> Job {
     if !learner.is_empty() {
         params.insert("learner".to_owned(), Value::String(learner.to_owned()));
     }
-    Job {
-        id: String::new(),
-        kind: "exam.grade".to_owned(),
-        course: course.to_owned(),
-        params,
-        title: "Grading exam".to_owned(),
-        status: String::new(),
-        created: String::new(),
-        started: None,
-        finished: None,
-        provider: String::new(),
-        model: String::new(),
-        tier: None,
-        effort: None,
-        after: None,
-        result: None,
-        error: None,
-        log: None,
-        usage: None,
-        usage_by_provider: None,
-        usage_by_model: None,
-    }
+    Job::new("exam.grade", course, "Grading exam", params)
 }
 
 /// A submitted or contested attempt always gets a grade job, even when no
@@ -115,20 +80,8 @@ async fn enqueue_grade_job(
     aid: &str,
     learner: &str,
 ) -> Job {
-    let listed = jobs.list();
-    let active = listed.into_iter().find(|job| {
-        job.kind == "exam.grade"
-            && job.course == course
-            && job.params.get("attempt").and_then(Value::as_str) == Some(aid)
-            && job
-                .params
-                .get("learner")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                == learner
-            && matches!(job.status.as_str(), "queued" | "running")
-    });
-    active.unwrap_or_else(|| executor.enqueue(grade_job(course, aid, learner)))
+    jobs.find_active_grade(course, aid, learner)
+        .unwrap_or_else(|| executor.enqueue(grade_job(course, aid, learner)))
 }
 
 #[derive(Deserialize)]
@@ -157,34 +110,7 @@ pub async fn asset(
         return Err(ApiError::NotFound("file does not exist"));
     }
     let bytes = std::fs::read(&path).map_err(|error| ApiError::Fs(error.into()))?;
-    let extension = path
-        .extension()
-        .and_then(|part| part.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let content_type = match extension.as_str() {
-        "svg" => "image/svg+xml",
-        "json" => "application/json; charset=utf-8",
-        "html" | "htm" | "md" | "txt" | "puml" | "iuml" | "tex" | "java" | "ex" | "exs" | "go"
-        | "py" | "c" | "h" | "sql" | "csv" => "text/plain; charset=utf-8",
-        _ => "application/octet-stream",
-    };
-    let mut response = (StatusCode::OK, Body::from(bytes)).into_response();
-    let headers = response.headers_mut();
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-    headers.insert(
-        header::CONTENT_DISPOSITION,
-        HeaderValue::from_static("inline"),
-    );
-    if extension == "svg" {
-        headers.insert(
-            header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static(
-                "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
-            ),
-        );
-    }
-    Ok(response)
+    Ok(file_response(relative, bytes))
 }
 
 #[derive(Deserialize)]
@@ -195,13 +121,51 @@ struct ContestBody {
     note: String,
 }
 
+pub struct ContestCtx {
+    jobs: JobStore,
+    executor: Arc<dyn JobExecutor>,
+    remote: Arc<RemoteState>,
+    headers: HeaderMap,
+    client_ip: String,
+}
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for ContestCtx {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let Extension(jobs): Extension<JobStore> = Extension::from_request_parts(parts, state)
+            .await
+            .map_err(|_| ApiError::BadRequest("missing jobs".into()))?;
+        let Extension(executor): Extension<Arc<dyn JobExecutor>> =
+            Extension::from_request_parts(parts, state)
+                .await
+                .map_err(|_| ApiError::BadRequest("missing executor".into()))?;
+        let Extension(remote): Extension<Arc<RemoteState>> =
+            Extension::from_request_parts(parts, state)
+                .await
+                .map_err(|_| ApiError::BadRequest("missing remote".into()))?;
+        let headers = parts.headers.clone();
+        let client_ip = parts
+            .extensions
+            .get::<RequestTrust>()
+            .map(|trust| trust.client_ip.clone())
+            .unwrap_or_default();
+        Ok(Self {
+            jobs,
+            executor,
+            remote,
+            headers,
+            client_ip,
+        })
+    }
+}
+
 pub async fn contest(
     State(state): State<AppState>,
-    Extension(jobs): Extension<JobStore>,
-    Extension(executor): Extension<Arc<dyn JobExecutor>>,
-    Extension(remote): Extension<Arc<RemoteState>>,
-    headers: HeaderMap,
-    trust: Option<Extension<RequestTrust>>,
+    ctx: ContestCtx,
     Path((id, aid)): Path<(String, String)>,
     body: String,
 ) -> Result<Json<Value>, ApiError> {
@@ -211,13 +175,9 @@ pub async fn contest(
     let attempt = exam_store
         .contest(&aid, payload.n, &payload.note)
         .map_err(domain_error)?;
-    let client_ip = trust
-        .as_ref()
-        .map_or("", |Extension(trust)| trust.client_ip.as_str());
-    let learner = learner_from_request(&headers, &remote, client_ip);
-    // Go swallows the quota error here: the contest itself is already saved.
-    if check_guest_ai(&jobs, &learner).is_ok() {
-        enqueue_grade_job(&jobs, &executor, &id, &aid, &learner).await;
+    let learner = learner_from_request(&ctx.headers, &ctx.remote, &ctx.client_ip);
+    if check_guest_ai(&ctx.jobs, &learner).is_ok() {
+        enqueue_grade_job(&ctx.jobs, &ctx.executor, &id, &aid, &learner).await;
     }
     as_value(attempt)
 }
@@ -286,8 +246,10 @@ pub async fn upload_scans(
     State(state): State<AppState>,
     Path((id, aid)): Path<(String, String)>,
     Extension(hub): Extension<Arc<EventHub>>,
+    spill: Option<Extension<Arc<dyn UploadSpill>>>,
     request: Request,
 ) -> Result<Response, ApiError> {
+    let spill = from_extension(spill);
     let content_type = request
         .headers()
         .get(header::CONTENT_TYPE)
@@ -312,8 +274,11 @@ pub async fn upload_scans(
     let mut multipart = Multipart::from_request(request, &state)
         .await
         .map_err(|error| ApiError::BadRequest(format!("bad upload: {error}")))?;
-    let mut saved = Vec::new();
-    let mut index = 0usize;
+    // Go's ParseMultipartForm groups `files[]` before `files` regardless of
+    // wire order; keep that order for both the scan-N fallback and the response.
+    let mut bracketed: Vec<(String, PartData)> = Vec::new();
+    let mut plain: Vec<(String, PartData)> = Vec::new();
+    let budget = SpillBudget::new(32 << 20);
     while let Some(field) = multipart
         .next_field()
         .await
@@ -323,10 +288,10 @@ pub async fn upload_scans(
         if field_name != "files[]" && field_name != "files" {
             continue;
         }
+        let use_brackets = field_name == "files[]";
         let Some(raw_name) = field.file_name().map(str::to_owned) else {
             continue;
         };
-        index += 1;
         // Go's sanitizer would quietly flatten a traversal name; reject it
         // instead so no derived path can ever point outside the scan folder.
         if !raw_name.is_empty() && fsutil::check_rel(&raw_name).is_err() {
@@ -335,8 +300,25 @@ pub async fn upload_scans(
             ));
         }
         let sanitized = sanitize_scan_name(&raw_name);
+        let data = read_part_with_budget(
+            field,
+            32 << 20,
+            spill.as_ref(),
+            &budget,
+            scan_multipart_error,
+        )
+        .await?;
+        if use_brackets {
+            bracketed.push((sanitized, data));
+        } else {
+            plain.push((sanitized, data));
+        }
+    }
+    bracketed.extend(plain);
+    let mut saved = Vec::new();
+    for (index, (sanitized, data)) in bracketed.into_iter().enumerate() {
         let name = if sanitized.is_empty() {
-            format!("scan-{index}")
+            format!("scan-{}", index + 1)
         } else {
             sanitized
         };
@@ -345,10 +327,7 @@ pub async fn upload_scans(
                 "bad upload: unsafe file name".to_owned(),
             ));
         }
-        let bytes = field
-            .bytes()
-            .await
-            .map_err(|error| ApiError::BadRequest(format!("bad upload: {error}")))?;
+        let bytes = data.into_bytes()?;
         let saved_name = exam_store
             .save_scan(&aid, &name, &bytes)
             .map_err(domain_error)?;

@@ -1,6 +1,7 @@
 //! `GET /api/analytics` — persistent usage/cost report.
 
-use super::jobs::{Job, JobUsage, now_iso};
+use super::jobs::{Job, JobUsage};
+use crate::timeutil::{format_date, monday_of_week, now_iso, parse_date, parse_rfc3339_ms};
 use axum::{Json, extract::Query};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -188,92 +189,11 @@ fn task_category(task: &str) -> &'static str {
     }
 }
 
-fn number(text: &str, from: usize, to: usize) -> Option<i64> {
-    text.get(from..to)?.parse().ok()
-}
-
-/// Days from 1970-01-01, after Howard Hinnant's civil calendar algorithms.
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = year - i64::from(month <= 2);
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = month + if month > 2 { -3 } else { 9 };
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = mp + if mp < 10 { 3 } else { -9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    (year, month, day)
-}
-
-/// RFC3339 UTC milliseconds, without a date dependency. Accepts `Z` and
-/// numeric offsets; unparseable timestamps yield no duration.
-fn epoch_millis(text: &str) -> Option<i64> {
-    let bytes = text.as_bytes();
-    if bytes.len() < 20
-        || bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || bytes[10] != b'T'
-        || bytes[13] != b':'
-        || bytes[16] != b':'
-    {
-        return None;
-    }
-    let year = number(text, 0, 4)?;
-    let month = number(text, 5, 7)?;
-    let day = number(text, 8, 10)?;
-    let hour = number(text, 11, 13)?;
-    let minute = number(text, 14, 16)?;
-    let second = number(text, 17, 19)?;
-
-    let days = days_from_civil(year, month, day);
-    let mut millis = (days * 86_400 + hour * 3_600 + minute * 60 + second) * 1000;
-
-    let mut rest = &text[19..];
-    if let Some(fraction) = rest.strip_prefix('.') {
-        let digits: Vec<u8> = fraction.bytes().take_while(u8::is_ascii_digit).collect();
-        if digits.is_empty() {
-            return None;
-        }
-        let mut scale = 100;
-        for digit in digits.iter().take(3) {
-            millis += i64::from(digit - b'0') * scale;
-            scale /= 10;
-        }
-        rest = &fraction[digits.len()..];
-    }
-    if let Some(tail) = rest.strip_prefix('Z') {
-        if !tail.is_empty() {
-            return None;
-        }
-    } else if rest.len() == 6
-        && matches!(rest.as_bytes()[0], b'+' | b'-')
-        && rest.as_bytes()[3] == b':'
-    {
-        let sign = if rest.starts_with('-') { -1 } else { 1 };
-        let offset = (number(rest, 1, 3)? * 3_600 + number(rest, 4, 6)? * 60) * 1000;
-        millis -= sign * offset;
-    } else {
-        return None;
-    }
-    Some(millis)
-}
-
 fn duration_between(started: Option<&str>, finished: Option<&str>) -> i64 {
     let (Some(started), Some(finished)) = (started, finished) else {
         return 0;
     };
-    let (Some(start), Some(end)) = (epoch_millis(started), epoch_millis(finished)) else {
+    let (Some(start), Some(end)) = (parse_rfc3339_ms(started), parse_rfc3339_ms(finished)) else {
         return 0;
     };
     (end - start).max(0)
@@ -408,7 +328,7 @@ fn estimate_cost(provider: &str, model: &str, usage: &JobUsage) -> Option<f64> {
         .iter()
         .find_map(|prefix| name.strip_prefix(prefix))
         .unwrap_or(name.as_str());
-    let normalized = strip_model_dates(&bare.replace('_', "-").replace('.', "-"));
+    let normalized = strip_model_dates(&bare.replace(['_', '.'], "-"));
     let norm = normalized.trim();
     if norm.is_empty() {
         return None;
@@ -500,7 +420,7 @@ pub fn event_from_job(job: &Job) -> AnalyticsEvent {
 
 /// Best-effort final-state recording, called by the job runtime after `finished`.
 pub fn record_job_event(job: &Job) {
-    super::analytics_domain::record(event_from_job(job));
+    crate::analytics::record(event_from_job(job));
 }
 
 fn add_totals(dst: &mut BTreeMap<String, AnalyticsTotals>, key: &str, ev: &AnalyticsEvent) {
@@ -574,21 +494,9 @@ fn bucket_key(timestamp: &str, bucket: &str) -> String {
 /// Monday date for a full RFC3339 timestamp, keyed by its own calendar date as
 /// Go does (the parsed offset does not shift the wall-clock day).
 fn week_start(timestamp: &str, day: &str) -> Option<String> {
-    if epoch_millis(timestamp).is_none() {
-        return None;
-    }
-    let bytes = day.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
-        return None;
-    }
-    let (year, month, date) = (number(day, 0, 4)?, number(day, 5, 7)?, number(day, 8, 10)?);
-    let days = days_from_civil(year, month, date);
-    if civil_from_days(days) != (year, month, date) {
-        return None;
-    }
-    let weekday = (days + 4).rem_euclid(7); // 1970-01-01 was a Thursday
-    let (year, month, date) = civil_from_days(days - (weekday + 6) % 7);
-    Some(format!("{year:04}-{month:02}-{date:02}"))
+    parse_rfc3339_ms(timestamp)?;
+    let date = parse_date(day)?;
+    Some(format_date(monday_of_week(date)))
 }
 
 fn build_series(events: &[AnalyticsEvent], bucket: &str) -> Vec<AnalyticsBucket> {
@@ -654,7 +562,7 @@ fn build_series(events: &[AnalyticsEvent], bucket: &str) -> Vec<AnalyticsBucket>
 }
 
 pub async fn report(Query(query): Query<AnalyticsQuery>) -> Json<AnalyticsReport> {
-    let all = super::analytics_domain::events();
+    let all = crate::analytics::events();
     let facets = event_facets(&all);
     let events = filter_events(all, &query);
 

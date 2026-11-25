@@ -1,14 +1,15 @@
 //! HTTP routes for offline manifests and `.carrel` packages.
 
-use super::{ApiError, event_hub::EventHub};
+use super::{
+    ApiError,
+    event_hub::EventHub,
+    upload::{UploadSpill, from_extension, package_multipart_error, read_part},
+};
 use crate::app::AppState;
 use axum::{
     Json, Router,
     body::Body,
-    extract::{
-        DefaultBodyLimit, Extension, FromRequest, Multipart, Path, Query, Request, State,
-        multipart::MultipartError,
-    },
+    extract::{DefaultBodyLimit, Extension, FromRequest, Multipart, Path, Query, Request, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -22,13 +23,18 @@ mod packages;
 use packages::{ExportQuery, FormFields, ImportQuery, MAX_BYTES};
 
 pub fn router() -> Router<AppState> {
+    // Multipart is streamed from the body, so only these two routes own the
+    // 300 MiB cap; the pending-import JSON route keeps the API-wide 32 MiB.
+    let imports = Router::new()
+        .route("/import/inspect", post(inspect))
+        .route("/import", post(import))
+        .layer(DefaultBodyLimit::max(MAX_BYTES as usize));
     Router::new()
         .route("/courses/{id}/offline", get(offline))
         .route("/courses/{id}/export", get(export))
-        .route("/import/inspect", post(inspect))
-        .route("/import", post(import))
         .route("/imports/pending", get(pending))
         .route("/imports/pending/import", post(import_pending))
+        .merge(imports)
 }
 
 pub async fn offline(
@@ -71,17 +77,14 @@ fn upload_body_error(err: axum::Error) -> ApiError {
     }
 }
 
-fn upload_multipart_error(err: MultipartError) -> ApiError {
-    if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
-        too_large()
-    } else {
-        ApiError::BadRequest(format!("bad upload: {err}"))
-    }
-}
-
 /// Read a package from a raw zip/octet-stream body or the `file` field of a
 /// multipart form, mirroring Go's `readUpload`. Both shapes share a 300 MiB cap.
-async fn package_body(req: Request, state: &AppState) -> Result<(Vec<u8>, FormFields), ApiError> {
+/// Multipart file parts over 1 MiB stream to the injected spiller.
+async fn package_body(
+    req: Request,
+    state: &AppState,
+    spill: &dyn UploadSpill,
+) -> Result<(Vec<u8>, FormFields), ApiError> {
     let (parts, body) = req.into_parts();
     let content_type = parts.headers.get(header::CONTENT_TYPE).cloned();
     let mime = content_type
@@ -100,7 +103,7 @@ async fn package_body(req: Request, state: &AppState) -> Result<(Vec<u8>, FormFi
         "" | "application/zip" | "application/octet-stream" => false,
         "multipart/form-data" => true,
         _ => {
-            return Err(ApiError::BadRequest(
+            return Err(ApiError::UnsupportedMedia(
                 "expected application/zip, application/octet-stream or multipart/form-data"
                     .to_owned(),
             ));
@@ -115,22 +118,15 @@ async fn package_body(req: Request, state: &AppState) -> Result<(Vec<u8>, FormFi
     {
         return Err(too_large());
     }
-    let bytes = axum::body::to_bytes(body, MAX_BYTES as usize)
-        .await
-        .map_err(upload_body_error)?;
     if !is_multipart {
+        let bytes = axum::body::to_bytes(body, MAX_BYTES as usize)
+            .await
+            .map_err(upload_body_error)?;
         return Ok((bytes.to_vec(), FormFields::default()));
     }
 
-    let mut builder = Request::builder().method("POST").uri("/");
-    if let Some(value) = &content_type {
-        builder = builder.header(header::CONTENT_TYPE, value.clone());
-    }
-    let mut form_request = builder.body(Body::from(bytes)).map_err(|_| {
-        ApiError::BadRequest("bad upload: invalid multipart Content-Type".to_owned())
-    })?;
-    // `Multipart` otherwise applies axum's 2 MiB default body limit.
-    DefaultBodyLimit::disable().apply(&mut form_request);
+    // Stream file parts straight from the body: no whole-form byte buffer.
+    let form_request = Request::from_parts(parts, body);
     let mut multipart = Multipart::from_request(form_request, state)
         .await
         .map_err(|err| ApiError::BadRequest(format!("bad upload: {err}")))?;
@@ -139,26 +135,26 @@ async fn package_body(req: Request, state: &AppState) -> Result<(Vec<u8>, FormFi
     while let Some(field) = multipart
         .next_field()
         .await
-        .map_err(upload_multipart_error)?
+        .map_err(package_multipart_error)?
     {
         let name = field.name().unwrap_or("").to_owned();
         match name.as_str() {
             // Go keeps the first `file` part; later parts are ignored.
             "file" if file.is_none() => {
                 file = Some(
-                    field
-                        .bytes()
-                        .await
-                        .map_err(upload_multipart_error)?
-                        .to_vec(),
+                    read_part(field, 1 << 20, spill, package_multipart_error)
+                        .await?
+                        .into_bytes()?,
                 );
             }
             "target" | "name" | "overwrite" => {
-                let value = field.text().await.map_err(upload_multipart_error)?;
+                let value = field.text().await.map_err(package_multipart_error)?;
+                // Go's r.MultipartForm.Value[k][0] wins: ignore later duplicates.
                 match name.as_str() {
-                    "target" => fields.target = Some(value),
-                    "name" => fields.name = Some(value),
-                    _ => fields.overwrite = Some(value),
+                    "target" if fields.target.is_none() => fields.target = Some(value),
+                    "name" if fields.name.is_none() => fields.name = Some(value),
+                    "overwrite" if fields.overwrite.is_none() => fields.overwrite = Some(value),
+                    _ => {}
                 }
             }
             _ => {}
@@ -171,14 +167,17 @@ async fn package_body(req: Request, state: &AppState) -> Result<(Vec<u8>, FormFi
 
 pub async fn inspect(
     State(state): State<AppState>,
+    spill: Option<Extension<Arc<dyn UploadSpill>>>,
     req: Request,
-) -> Result<impl IntoResponse, ApiError> {
-    let (bytes, _) = package_body(req, &state).await?;
-    Ok(Json(packages::inspect(&state, &bytes)?))
+) -> Result<Response, ApiError> {
+    let spill = from_extension(spill);
+    let (bytes, _) = package_body(req, &state, spill.as_ref()).await?;
+    let inspected = packages::inspect(&state, &bytes).map_err(ApiError::from)?;
+    Ok(Json(inspected).into_response())
 }
 
 /// Mirror Go's `publishImport`: the views refetch on these events.
-pub(crate) fn publish_import(hub: &EventHub, result: &crate::model::ImportResult) {
+pub fn publish_import(hub: &EventHub, result: &crate::model::ImportResult) {
     let course = &result.course;
     match result.kind.as_str() {
         "course" => hub.publish(json!({ "type": "changed", "course": course, "what": "course" })),
@@ -205,42 +204,27 @@ pub async fn import(
     State(state): State<AppState>,
     Query(query): Query<ImportQuery>,
     Extension(hub): Extension<Arc<EventHub>>,
+    spill: Option<Extension<Arc<dyn UploadSpill>>>,
     req: Request,
-) -> Result<impl IntoResponse, ApiError> {
-    let (bytes, fields) = package_body(req, &state).await?;
+) -> Result<Response, ApiError> {
+    let spill = from_extension(spill);
+    let (bytes, fields) = package_body(req, &state, spill.as_ref()).await?;
     let input = packages::Input::from_query_and_form(query, fields);
-    let result = packages::import(&state, input, &bytes)?;
+    let result = packages::import(&state, input, &bytes).map_err(ApiError::from)?;
     publish_import(&hub, &result);
-    Ok(Json(result))
+    Ok(Json(result).into_response())
 }
 
 pub async fn pending(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(packages::pending(&state)?))
 }
 
-#[derive(Debug, serde::Deserialize)]
-pub struct PendingImportBody {
-    pub path: String,
-    #[serde(default)]
-    pub target: Option<String>,
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub overwrite: bool,
-}
-
 pub async fn import_pending(
     State(state): State<AppState>,
     Extension(hub): Extension<Arc<EventHub>>,
-    Json(body): Json<PendingImportBody>,
-) -> Result<impl IntoResponse, ApiError> {
-    let input = crate::model::PendingImportRequest {
-        path: body.path,
-        target: body.target,
-        name: body.name,
-        overwrite: body.overwrite,
-    };
-    let result = packages::import_pending(&state, input)?;
+    Json(input): Json<crate::model::PendingImportRequest>,
+) -> Result<Response, ApiError> {
+    let result = packages::import_pending(&state, input).map_err(ApiError::from)?;
     publish_import(&hub, &result);
-    Ok(Json(result))
+    Ok(Json(result).into_response())
 }

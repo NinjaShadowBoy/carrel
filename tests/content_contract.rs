@@ -1,57 +1,10 @@
-// Source modules are included wholesale by #[path]; unused helpers are expected here.
-#![allow(dead_code)]
-
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
+use carrel_rs::{api, app};
 mod support;
 
 use sha2::{Digest, Sha256};
 use support::*;
 
 const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
-
-// Tutor and guest tests swap CARREL_CONFIG_DIR; guard them against parallel tests.
-static CONFIG_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-struct ConfigEnv {
-    _guard: std::sync::MutexGuard<'static, ()>,
-    previous: Option<std::ffi::OsString>,
-}
-
-impl ConfigEnv {
-    fn set(path: &std::path::Path) -> Self {
-        let guard = CONFIG_ENV_LOCK
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        let previous = std::env::var_os("CARREL_CONFIG_DIR");
-        // SAFETY: the lock above serialises every writer in this test binary.
-        unsafe { std::env::set_var("CARREL_CONFIG_DIR", path) };
-        Self {
-            _guard: guard,
-            previous,
-        }
-    }
-}
-
-impl Drop for ConfigEnv {
-    fn drop(&mut self) {
-        match &self.previous {
-            Some(value) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", value) },
-            None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
-        }
-    }
-}
 
 fn write(root: &std::path::Path, rel: &str, body: &str) {
     let path = root.join(rel);
@@ -599,34 +552,35 @@ async fn threads_lifecycle_and_tutor_reset() {
     let (dir, root) = build_library();
     let config = tempfile::tempdir().unwrap();
     let _config_env = ConfigEnv::set(config.path());
-    let hub = std::sync::Arc::new(crate::api::event_hub::EventHub::default());
+    let hub = std::sync::Arc::new(carrel_rs::api::event_hub::EventHub::default());
     let mut events = hub.subscribe();
     let web_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
         .join("_carrel/web/dist");
     let state = app_state(dir.path());
-    let router = crate::api::app_with_events(state.clone(), web_dir, hub);
+    let router = carrel_rs::api::app_with_events(state.clone(), web_dir, hub);
     let base = "/api/courses/C/lessons/0001-a";
 
     let lesson_dir = root.join("C/study/lessons/0001-a");
     let course_dir =
-        crate::fsutil::safe_join(std::path::Path::new(&state.library_root_display()), "C").unwrap();
-    let key = crate::library::tutor::key(&course_dir, "0001-a", "");
-    let saved = crate::model::TutorSession {
-        provider: String::new(),
+        carrel_rs::fsutil::safe_join(std::path::Path::new(&state.library_root_display()), "C")
+            .unwrap();
+    let key = carrel_rs::tutor::key(&course_dir, "0001-a", "");
+    let saved = carrel_rs::model::TutorSession {
+        provider: "claude".into(),
         id: "sess-1".into(),
-        stamp: crate::library::tutor::lesson_stamp(&lesson_dir),
+        stamp: carrel_rs::tutor::lesson_stamp(&lesson_dir),
         turns: 2,
         started: "2026-11-24T10:00:00Z".into(),
         updated: "2026-11-24T10:05:00Z".into(),
     };
-    crate::library::tutor::put(&key, &saved).unwrap();
+    carrel_rs::tutor::put(&key, &saved).unwrap();
 
     let (status, body, _) = request(&router, "GET", base, &[], "").await;
     assert_eq!(status, axum::http::StatusCode::OK);
     let tutor = &json(&body)["tutor"];
-    assert_eq!(tutor["provider"], "");
+    assert_eq!(tutor["provider"], "claude");
     assert_eq!(tutor["id"], "sess-1");
     assert_eq!(tutor["stamp"], saved.stamp);
     assert_eq!(tutor["turns"], 2);
@@ -715,7 +669,7 @@ async fn threads_lifecycle_and_tutor_reset() {
         changed,
         serde_json::json!({"type":"changed","course":"C","what":"threads","id":"0001-a"})
     );
-    assert_eq!(crate::library::tutor::get(&key).unwrap(), None);
+    assert_eq!(carrel_rs::tutor::get(&key).unwrap(), None);
 
     let (status, body, _) = request(&router, "GET", base, &[], "").await;
     assert_eq!(status, axum::http::StatusCode::OK);
@@ -737,9 +691,9 @@ async fn guest_lesson_readout_progress_threads_and_reset_use_personal_paths() {
     let (dir, root) = build_library();
     let cfg = tempfile::tempdir().unwrap();
     let _config_env = ConfigEnv::set(cfg.path());
-    let remote = std::sync::Arc::new(crate::api::remote_domain::RemoteState::default());
+    let remote = std::sync::Arc::new(carrel_rs::remote::RemoteState::default());
     remote
-        .set_runtime(crate::api::remote_domain::RuntimeUpdate {
+        .set_runtime(carrel_rs::remote::RuntimeUpdate {
             enabled: Some(true),
             ..Default::default()
         })
@@ -755,7 +709,11 @@ async fn guest_lesson_readout_progress_threads_and_reset_use_personal_paths() {
             Some("guest"),
         )
         .unwrap();
-    let cookie_header = format!("{}={}", crate::api::remote_routes::DEVICE_COOKIE, cookie);
+    let cookie_header = format!(
+        "{}={}",
+        carrel_rs::api::remote_routes::DEVICE_COOKIE,
+        cookie
+    );
     let guest_headers = [("Cookie", cookie_header.as_str())];
     let guest_json = [
         ("Content-Type", "application/json"),
@@ -767,23 +725,24 @@ async fn guest_lesson_readout_progress_threads_and_reset_use_personal_paths() {
         .unwrap()
         .join("_carrel/web/dist");
     let state = app_state(dir.path());
-    let router = crate::api::app_with_shared(
+    let router = carrel_rs::api::app_with_shared(
         state.clone(),
         web_dir,
-        std::sync::Arc::new(crate::api::event_hub::EventHub::default()),
+        std::sync::Arc::new(carrel_rs::api::event_hub::EventHub::default()),
         remote,
     );
     let base = "/api/courses/C/lessons/0001-a";
 
     let lesson_dir = root.join("C/study/lessons/0001-a");
     let course_dir =
-        crate::fsutil::safe_join(std::path::Path::new(&state.library_root_display()), "C").unwrap();
-    let owner_key = crate::library::tutor::key(&course_dir, "0001-a", "");
-    let guest_key = crate::library::tutor::key(&course_dir, "0001-a", "alice");
-    let session = crate::model::TutorSession {
-        provider: String::new(),
+        carrel_rs::fsutil::safe_join(std::path::Path::new(&state.library_root_display()), "C")
+            .unwrap();
+    let owner_key = carrel_rs::tutor::key(&course_dir, "0001-a", "");
+    let guest_key = carrel_rs::tutor::key(&course_dir, "0001-a", "alice");
+    let session = carrel_rs::model::TutorSession {
+        provider: "claude".into(),
         id: String::new(),
-        stamp: crate::library::tutor::lesson_stamp(&lesson_dir),
+        stamp: carrel_rs::tutor::lesson_stamp(&lesson_dir),
         turns: 1,
         started: "2026-11-24T10:00:00Z".into(),
         updated: "2026-11-24T10:05:00Z".into(),
@@ -792,8 +751,8 @@ async fn guest_lesson_readout_progress_threads_and_reset_use_personal_paths() {
     owner_session.id = "owner-session".into();
     let mut guest_session = session;
     guest_session.id = "guest-session".into();
-    crate::library::tutor::put(&owner_key, &owner_session).unwrap();
-    crate::library::tutor::put(&guest_key, &guest_session).unwrap();
+    carrel_rs::tutor::put(&owner_key, &owner_session).unwrap();
+    carrel_rs::tutor::put(&guest_key, &guest_session).unwrap();
 
     let (status, body, _) = request(&router, "GET", base, &guest_headers, "").await;
     assert_eq!(status, axum::http::StatusCode::OK);
@@ -872,9 +831,9 @@ async fn guest_lesson_readout_progress_threads_and_reset_use_personal_paths() {
     )
     .await;
     assert_eq!(status, axum::http::StatusCode::OK);
-    assert!(crate::library::tutor::get(&guest_key).unwrap().is_none());
+    assert!(carrel_rs::tutor::get(&guest_key).unwrap().is_none());
     assert_eq!(
-        crate::library::tutor::get(&owner_key).unwrap().unwrap().id,
+        carrel_rs::tutor::get(&owner_key).unwrap().unwrap().id,
         "owner-session"
     );
 }
@@ -889,9 +848,9 @@ async fn capped_guest_thread_returns_error_without_enqueue() {
     )
     .unwrap();
     let _config_env = ConfigEnv::set(cfg.path());
-    let remote = std::sync::Arc::new(crate::api::remote_domain::RemoteState::default());
+    let remote = std::sync::Arc::new(carrel_rs::remote::RemoteState::default());
     remote
-        .set_runtime(crate::api::remote_domain::RuntimeUpdate {
+        .set_runtime(carrel_rs::remote::RuntimeUpdate {
             enabled: Some(true),
             ..Default::default()
         })
@@ -907,7 +866,11 @@ async fn capped_guest_thread_returns_error_without_enqueue() {
             Some("guest"),
         )
         .unwrap();
-    let cookie_header = format!("{}={}", crate::api::remote_routes::DEVICE_COOKIE, cookie);
+    let cookie_header = format!(
+        "{}={}",
+        carrel_rs::api::remote_routes::DEVICE_COOKIE,
+        cookie
+    );
     let guest_json = [
         ("Content-Type", "application/json"),
         ("Cookie", cookie_header.as_str()),
@@ -917,10 +880,10 @@ async fn capped_guest_thread_returns_error_without_enqueue() {
         .parent()
         .unwrap()
         .join("_carrel/web/dist");
-    let router = crate::api::app_with_shared(
+    let router = carrel_rs::api::app_with_shared(
         app_state(dir.path()),
         web_dir,
-        std::sync::Arc::new(crate::api::event_hub::EventHub::default()),
+        std::sync::Arc::new(carrel_rs::api::event_hub::EventHub::default()),
         remote,
     );
 
@@ -1467,13 +1430,13 @@ async fn skipped_accepts_lesson_from_merged_syllabus() {
         "C/study/lessons/0009-extra/lesson.en.md",
         "# Extra\n",
     );
-    let hub = std::sync::Arc::new(crate::api::event_hub::EventHub::default());
+    let hub = std::sync::Arc::new(carrel_rs::api::event_hub::EventHub::default());
     let mut events = hub.subscribe();
     let web_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
         .join("_carrel/web/dist");
-    let router = crate::api::app_with_events(app_state(dir.path()), web_dir, hub);
+    let router = carrel_rs::api::app_with_events(app_state(dir.path()), web_dir, hub);
 
     let (status, body, _) = request(&router, "GET", "/api/courses/C", &[], "").await;
     assert_eq!(status, axum::http::StatusCode::OK);
@@ -1579,4 +1542,295 @@ async fn skipped_rejects_unknown_lesson_before_writing() {
         assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "body: {body}");
         assert!(!path.exists(), "unknown lesson wrote skipped.json");
     }
+}
+
+// --- Automatic material preparation after the /files rescan (queue-only) ---
+
+#[derive(Clone, Default)]
+struct RecordingPreparer {
+    calls: std::sync::Arc<std::sync::Mutex<Vec<app::MaterialStatus>>>,
+    /// When set, the scripted plan overrides the production decision; all calls
+    /// are still recorded, and the default decision is used when it is absent.
+    plan: Option<app::MaterialPlan>,
+}
+
+impl app::MaterialPreparer for RecordingPreparer {
+    fn plan(&self, status: &app::MaterialStatus) -> app::MaterialPlan {
+        self.calls
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(status.clone());
+        self.plan
+            .clone()
+            .unwrap_or_else(|| app::MaterialPreparer::plan(&app::DefaultMaterialPreparer, status))
+    }
+}
+
+fn job_router(state: app::AppState) -> (axum::Router, api::jobs::JobStore) {
+    let web_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("_carrel/web/dist");
+    let store = api::jobs::JobStore::default();
+    let hub = std::sync::Arc::new(carrel_rs::api::event_hub::EventHub::default());
+    let executor = std::sync::Arc::new(api::jobs::InProcessExecutor {
+        store: store.clone(),
+        events: hub.clone(),
+    });
+    let router = carrel_rs::api::app_with_job_parts(state, web_dir, hub, store.clone(), executor);
+    (router, store)
+}
+
+#[tokio::test]
+async fn files_auto_prepare_enqueues_classify_when_roles_pending() {
+    let config = tempfile::tempdir().unwrap();
+    let _config_env = ConfigEnv::set(config.path());
+    let (dir, root) = build_library();
+    write(&root, "C/Cours1.pdf", "cours");
+    write(
+        &root,
+        "C/study/materials.json",
+        r#"{"version":1,"files":{"Cours1.pdf":{"size":5,"first_seen":"t","planned":false}},"rules":[],"scanned":"t"}"#,
+    );
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (router, store) = job_router(app_state(dir.path()).with_material_preparer(
+        std::sync::Arc::new(RecordingPreparer {
+            calls: calls.clone(),
+            plan: None,
+        }),
+    ));
+
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/files", &[], "").await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let jobs = store.list();
+    assert_eq!(jobs.len(), 1, "jobs: {jobs:?}");
+    assert_eq!(jobs[0].kind, "materials.classify");
+    assert_eq!(jobs[0].course, "C");
+    assert_eq!(jobs[0].status, "queued");
+    let calls = calls.lock().unwrap_or_else(|error| error.into_inner());
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].course, "C");
+    assert!(calls[0].pending >= 1, "status: {:?}", calls[0]);
+    assert!(!calls[0].restricted && !calls[0].sources && !calls[0].manual);
+    // Queue-only: no engine ran and no digest file appeared.
+    assert!(!root.join("C/study/digest").exists());
+}
+
+#[tokio::test]
+async fn files_auto_prepare_enqueues_one_digest_per_non_ready_pdf() {
+    let config = tempfile::tempdir().unwrap();
+    let _config_env = ConfigEnv::set(config.path());
+    let (dir, root) = build_library();
+    write(&root, "C/A.pdf", "aaaa");
+    write(&root, "C/B.pdf", "bbbb");
+    let hash = sha256_hex(b"aaaa");
+    write(&root, "C/study/digest/A.pdf.md", "# digest");
+    write(
+        &root,
+        "C/study/digest/index.json",
+        &format!(r#"{{"files":{{"A.pdf":{{"sha256":"{hash}","size":4,"pages":1}}}}}}"#),
+    );
+    write(
+        &root,
+        "C/study/materials.json",
+        r#"{"version":1,"rules":[{"path":"A.pdf","role":"course","by":"learner"},{"path":"B.pdf","role":"exercise","by":"learner"}],
+            "files":{"A.pdf":{"size":4,"first_seen":"t","planned":true},"B.pdf":{"size":4,"first_seen":"t","planned":true}},"scanned":"t"}"#,
+    );
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (router, store) = job_router(app_state(dir.path()).with_material_preparer(
+        std::sync::Arc::new(RecordingPreparer {
+            calls: calls.clone(),
+            plan: None,
+        }),
+    ));
+
+    let (status, body, _) = request(&router, "GET", "/api/courses/C/files", &[], "").await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let jobs = store.list();
+    assert_eq!(jobs.len(), 1, "jobs: {jobs:?}");
+    assert_eq!(jobs[0].kind, "materials.digest");
+    assert_eq!(jobs[0].params["file"], "B.pdf");
+    assert_eq!(
+        calls.lock().unwrap_or_else(|e| e.into_inner())[0].pending,
+        0
+    );
+    assert!(!root.join("C/study/digest/B.pdf.md").exists());
+}
+
+#[tokio::test]
+async fn files_auto_prepare_reuses_active_digest_job() {
+    let config = tempfile::tempdir().unwrap();
+    let _config_env = ConfigEnv::set(config.path());
+    let (dir, root) = build_library();
+    write(
+        &root,
+        "C/study/materials.json",
+        r#"{"version":1,"rules":[{"path":"notes.pdf","role":"course","by":"learner"}],
+            "files":{"notes.pdf":{"size":4,"first_seen":"t","planned":true}},"scanned":"t"}"#,
+    );
+    let (router, store) = job_router(app_state(dir.path()));
+
+    let (status, _, _) = request(&router, "GET", "/api/courses/C/files", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let first = store.list();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].kind, "materials.digest");
+
+    let (status, _, _) = request(&router, "GET", "/api/courses/C/files", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let again = store.list();
+    assert_eq!(again.len(), 1, "duplicate digest job: {again:?}");
+    assert_eq!(again[0].id, first[0].id);
+}
+
+#[tokio::test]
+async fn files_auto_prepare_skips_restricted_sources_and_manual() {
+    let config = tempfile::tempdir().unwrap();
+    let _config_env = ConfigEnv::set(config.path());
+    std::fs::write(
+        config.path().join("config.json"),
+        r#"{"settings":{"manual_materials":true}}"#,
+    )
+    .unwrap();
+
+    let (dir, root) = build_library();
+    write(&root, "carrel.json", r#"{"restricted_folders":["C"]}"#);
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (restricted_router, restricted_store) = job_router(
+        app_state(dir.path()).with_material_preparer(std::sync::Arc::new(RecordingPreparer {
+            calls: calls.clone(),
+            plan: None,
+        })),
+    );
+    let (status, _, _) = request(&restricted_router, "GET", "/api/courses/C/files", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert!(restricted_store.list().is_empty());
+    assert!(calls.lock().unwrap_or_else(|e| e.into_inner())[0].restricted);
+
+    // A fresh library for each mode, keeping the manual setting above in force.
+    for (change, expected_flag, manifest) in [
+        (
+            "sources",
+            "sources",
+            r#"{"settings":{"manual_materials":false}}"#,
+        ),
+        (
+            "manual",
+            "manual",
+            r#"{"settings":{"manual_materials":true}}"#,
+        ),
+    ] {
+        std::fs::write(config.path().join("config.json"), manifest).unwrap();
+        let (lib, lib_root) = build_library();
+        if change == "sources" {
+            let mut course = json(&std::fs::read(lib_root.join("C/study/course.json")).unwrap());
+            course["mode"] = serde_json::json!("sources");
+            std::fs::write(
+                lib_root.join("C/study/course.json"),
+                serde_json::to_string(&course).unwrap(),
+            )
+            .unwrap();
+        }
+        let per_case_calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (router, store) = job_router(app_state(lib.path()).with_material_preparer(
+            std::sync::Arc::new(RecordingPreparer {
+                calls: per_case_calls.clone(),
+                plan: None,
+            }),
+        ));
+        let (status, _, _) = request(&router, "GET", "/api/courses/C/files", &[], "").await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{change}");
+        assert!(store.list().is_empty(), "{change} queued a job");
+        let recorded = per_case_calls.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(recorded.len(), 1, "{change}");
+        let guard = match expected_flag {
+            "sources" => recorded[0].sources,
+            _ => recorded[0].manual,
+        };
+        assert!(guard, "{expected_flag} flag missing: {:?}", recorded[0]);
+    }
+}
+
+#[tokio::test]
+async fn files_auto_prepare_suppresses_repeated_failure_until_file_changes() {
+    let config = tempfile::tempdir().unwrap();
+    let _config_env = ConfigEnv::set(config.path());
+    let (dir, root) = build_library();
+    write(
+        &root,
+        "C/study/materials.json",
+        r#"{"version":1,"rules":[{"path":"notes.pdf","role":"course","by":"learner"}],
+            "files":{"notes.pdf":{"size":4,"first_seen":"t","planned":true}},"scanned":"t"}"#,
+    );
+    let (router, store) = job_router(app_state(dir.path()));
+    let (status, _, _) = request(&router, "GET", "/api/courses/C/files", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let id = store.list()[0].id.clone();
+    store
+        .update(&id, |job| {
+            job.status = "failed".into();
+            job.created = "2099-01-01T00:00:00Z".into();
+        })
+        .unwrap();
+
+    let (status, _, _) = request(&router, "GET", "/api/courses/C/files", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(
+        store.list().len(),
+        1,
+        "a failed digest was retried automatically"
+    );
+
+    // The file changes after the failed job: Go's mtime check allows one retry.
+    let later = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(4_102_444_800);
+    std::fs::File::options()
+        .write(true)
+        .open(root.join("C/notes.pdf"))
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    let (status, _, _) = request(&router, "GET", "/api/courses/C/files", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let jobs = store.list();
+    assert_eq!(jobs.len(), 2, "retry after a file change: {jobs:?}");
+    assert_eq!(jobs[0].kind, "materials.digest");
+    assert_ne!(jobs[0].id, id);
+}
+
+#[tokio::test]
+async fn empty_materials_digest_plan_skips_work_pdfs() {
+    let config = tempfile::tempdir().unwrap();
+    let _config_env = ConfigEnv::set(config.path());
+    let (dir, root) = build_library();
+    // A learner work PDF is deliberately not scanned into materials.files, so
+    // the fallback walk runs; Go's digestable() still rejects its role.
+    write(&root, "C/rendu.pdf", "work");
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (router, _) = job_router(app_state(dir.path()).with_material_preparer(
+        std::sync::Arc::new(RecordingPreparer {
+            calls: calls.clone(),
+            plan: None,
+        }),
+    ));
+
+    let (status, _, _) = request(&router, "GET", "/api/courses/C/files", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let recorded = calls.lock().unwrap_or_else(|error| error.into_inner());
+    assert_eq!(recorded.len(), 1);
+    let paths: Vec<&str> = recorded[0]
+        .digest_files
+        .iter()
+        .map(|(path, _)| path.as_str())
+        .collect();
+    assert_eq!(paths, ["notes.pdf"], "work PDF leaked into the digest plan");
 }

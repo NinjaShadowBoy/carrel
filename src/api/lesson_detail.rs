@@ -1,16 +1,14 @@
 //! Lesson-detail fields derived from the lesson's own files and exam progress.
 //! Ported from Go `app.lessonDetail` and `library.LessonProblems`.
 
-use super::exam_domain::store::Store;
+use crate::exam::store::Store;
+use crate::fsutil;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 
 fn read_json(path: &Path) -> Option<Value> {
-    let bytes = fs::read(path).ok()?;
-    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
-    serde_json::from_slice(bytes).ok()
+    fsutil::read_json_value(path)
 }
 
 /// Concepts listed by the lesson's own `lesson.json`, in that order. Titles come

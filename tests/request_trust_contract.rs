@@ -1,21 +1,7 @@
 // Go's pure trust chain: peerIP → viaProxy → fromInternet/clientIP/secure.
-#![allow(dead_code)]
 
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
-use api::listener::RequestTrust;
 use axum::http::HeaderMap;
+use carrel_rs::api::listener::RequestTrust;
 use std::net::SocketAddr;
 
 fn peer(ip: &str) -> SocketAddr {

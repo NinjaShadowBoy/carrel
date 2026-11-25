@@ -21,7 +21,17 @@ Request rules (enforced by the backend):
   [Phone access](#phone-access).
 - Every `/api` response has `Cache-Control: no-store`.
 - Status codes: `400` bad input, `404` unknown course, lesson, thread,
-  attempt or job, `409` when no library is open, `415` wrong content type.
+  attempt or job, `409` when no library is open or a package conflicts,
+  `413` upload over the route limit, `415` wrong content type.
+
+`serve` boots without a library when no explicit `--library` is given and no
+recent library opens. Then `GET /app` returns `library: null` and every
+library-dependent `/api` route answers `409 {"error":"no library open"}`.
+Routes Go serves without a library stay available: `/app`, `/app/settings`,
+`/app/library`, `/fs/dirs`, `/remote*`, `/tools*`, `/providers*`,
+`/debug/logs`, `/debug/client-error`, job/events/report/usage/analytics/
+changelog reads and job cancel. `POST /app/library` validates and opens the
+root, persists it as a recent library, and enables the gated routes.
 
 ## App
 
@@ -90,10 +100,26 @@ interface ProviderInfo {
 | POST | `/providers/:id/test` | | `{ok, message, model?, seconds}` (one short prompt on the fast model) |
 | POST | `/providers/:id/signin` | | `null` (opens a terminal with the CLI's sign-in command) |
 | GET | `/debug/logs?limit=` | | `{records: LogRecord[]}` (owner scope; recent structured server/client log records from the in-memory ring buffer, scrubbed of PII) |
-| POST | `/debug/client-error` | `{kind, message, stack?, route?, request_id?}` | `{ok: true}` (forwards frontend errors into structured server logs and `carrel.jsonl`) |
+| POST | `/debug/client-error` | `{kind, message, stack?, route?/url?, request_id?}` | `{ok: true}` (forwards frontend errors into structured server logs and `carrel.jsonl`) |
 
-`GET /app?refresh=1` re-detects providers, Java and PlantUML (otherwise
-cached for a minute).
+`GET /app?refresh=1` re-detects providers, Java and PlantUML (otherwise cached
+for a minute). Production `serve` installs real detectors: provider discovery
+probes the installed CLIs, and PlantUML detection checks Java and
+`plantuml.jar`. Embedded/test routers keep deterministic offline detectors.
+`PUT /app/settings` and authenticated device requests call the detectors
+without forcing a refresh.
+
+The reused Vue client installs its error bridge (`app.config.errorHandler`,
+`window.error` and `unhandledrejection`), so Vue, window, API and diagram
+errors reach `/debug/client-error`; the server scrubs paths and identifiers
+before writing to the ring and `carrel.jsonl`.
+
+`POST /providers/:id/test` still uses the offline probe unless a real
+`DetectProbe` is injected, and `/providers/:id/signin` returns `204` without a
+terminal handoff. Agent jobs do run the detected provider CLIs. The three
+`/tools/*/install` routes still only queue jobs: the production runtime runs
+agent jobs, not `tools.plantuml`, `tools.opencode` or `tools.kilo`, so no
+download happens here.
 
 `/fs/dirs`: `path` must be absolute. `dirs` are absolute paths of the
 subfolders (hidden ones skipped); show the last segment as the name and pass
@@ -112,6 +138,19 @@ interfaces, port 4580 by default (fixed, no fallback: a phone bookmark
 includes it); `--lan-port N` and `--lan-bind ADDR` override that. With
 `remote.local_only` it listens on `127.0.0.1` only, for use behind
 `tailscale serve`.
+
+Port status: this section is the Go contract. Production `serve` installs
+`CliTailscaleProbe`, `CliTailscaleSetup` and `LiveListenerController`: Tailscale
+JSON status is read from the CLI (30 s cache, bypassed by `GET /remote?refresh=1`),
+setup/funnel run real `tailscale up`, `serve` and `funnel` commands with browser
+consent hooks, and `PUT /remote` opens or closes the live phone listener. The
+LAN host gate accepts loopback, the OS's primary local IP and the current
+`remote.hosts`. An `OsSnapshot` seam covers every interface, host name (and
+`.local`) and MagicDNS name, but is not installed in `serve`, so production
+`RemoteStatus.addresses` lists configured hosts and Tailscale URLs rather than
+enumerating all interfaces. When Tailscale is missing, the Rust setup opens the
+vendor download page and waits for the CLI instead of downloading and checking
+its Authenticode signature.
 
 Away from home: `tailscale serve --bg http://127.0.0.1:<port>` exposes the
 phone listener as `https://<pc>.<tailnet>.ts.net/` inside the tailnet.
@@ -342,6 +381,12 @@ Field notes:
   `due`, `mastery` (mean box / 5) and `last_score` (newest `graded`
   attempt) come from the exam bank and are 0 / absent without a bank.
 - `next_lesson` is the first syllabus lesson whose status is not `done`.
+- `/files` rescans first, then queues one `materials.classify` job while roles
+  are still guessed, otherwise `materials.digest` jobs for PDFs with a
+  `course`/`exercise`/`notes` role. Restricted, `sources` and manual-material
+  courses are skipped; no PDF engine reads a file here. Automatic digest
+  enqueueing skips a PDF whose newest digest job failed after the file was last
+  modified; explicit `POST /digests` still retries it.
 - `weak_concepts` (at most 12): concepts with a confident error, lapses
   while in box 0 or 1, or a last score under 0.8; confident errors first,
   then lowest box.
@@ -411,16 +456,19 @@ provider error on failure) and writes a local tutor session keyed by the job id.
 Guest devices get their own `|learner` session key, and their progress, threads
 and reset live under `<config>/guests/<learner>/<course>/lessons/<lid>`; owner
 keys stay byte-identical. A whole-line `NEED: <words>` reply gets one bounded
-retry: page-only BM25 over `study/digest/**.md` (course and exercise pages weigh
-1.0, notes 0.6) adds Go's cited page blocks up to 14 KB, or the no-course-page
-prompt when nothing matches. `MISCONCEPTION <concept>: <text>` lines are
+retry: the cached index is ranked with lessons loaded, then only page hits are
+kept (course and exercise pages weigh 1.0, notes 0.6) and glossary expansion is
+skipped, adding Go's cited page blocks up to 14 KB, or the no-course-page prompt
+when nothing matches. `MISCONCEPTION <concept>: <text>` lines are
 stripped from the answer and appended to the exam bank, publishing an extra
-`changed(what: "exam")`. Real provider sessions, resume and `thread.followup`
-remain unported.
+`changed(what: "exam")`. Local `thread.followup` prompt/context helpers,
+resumed-job hand-off notes and a per-lesson tutor lock are ported. Production
+`CliProvider` starts and resumes real provider sessions through the detected
+CLI; the offline test provider only simulates them.
 
-The same retrieval index now backs two CLI commands. The NEED retry still calls
-the page-only wrapper: no lesson docs and no glossary expansion, so its prompt
-is unchanged.
+The same cached index backs two CLI commands. The NEED retry ranks that index
+(lessons loaded), keeps only page hits and skips glossary expansion, so its
+prompt shape is unchanged.
 
 | Command | Contract |
 |---|---|
@@ -428,14 +476,28 @@ is unchanged.
 | `carrel-rs pages <course> <file.pdf> <from>[-<to>]` | `study/digest/<file>.md` sections for the inclusive range, plus one newline, exit 0; a bad range prints `bad page range ...`, exit 2; missing digest or pages prints `no digest pages for ...`, exit 1. |
 | `carrel-rs recompute <course>` | Rebuilds `study/exam/progress.json` from every non-`in_progress` attempt and prints `<n> concepts with history`, exit 0; path/read/write errors print to stdout and exit 1. |
 | `carrel-rs pending <course>` | Prints 2-space-indented JSON with a trailing newline for every `submitted` attempt, including attempts with no pending items (`items: []`); empty output is `[]`. Items are `!item_done || contest.resolution == ""`, with raw prompt/options/key/rubric/model_answer keys, `diagram_source` from `.d2`/`.fig.json`/`.puml` capped at 8 KiB, and deliberate grading secrets. |
+| `carrel-rs grade <course> <attempt> <grades.json>` | Validates all item/answer/award/rubric keys before writing, then applies manual grades, misconceptions and progress. A missing grades file counts as no grades. Success prints `%s: %s, %.2f/20, pending %d`; skipped items add one `not graded: [1 2]` line (space-separated ids) and exit 1. Runtime errors print to stdout and exit 1. |
+| `carrel-rs glossary add <course> <file>` / `carrel-rs bank add <course> <file>` | Merge `terms`/`concepts` into the study files, keeping key order, rejecting duplicate ids, stamping entries and rolling back if course validation fails; `-` reads stdin. Success prints `merged <n> <kind> item(s)`. |
 | `carrel-rs version` (`--version`, `-v`) | Prints the crate version to stdout with a trailing newline and exits 0; aliases are only recognised as the first argument, like Go. |
 
-All four course commands accept a course folder or its `study/` folder. For the two
+`carrel-rs pending` always serializes `sources` as `[]`; Go leaves it `null`
+for older attempts whose item sources are absent. That wire difference is
+deliberate.
+
+All course commands accept a course folder or its `study/` folder. For the two
 retrieval commands, a course marked `restricted` in `study/course.json` or in
 the parent library's `carrel.json` `restricted_folders` (case-insensitive) is
 refused before any digest, lesson or glossary file is read: `{base} is a restricted course: search
 and pages do not read it`, exit 1. Clap replaces Go's interleaved flag parser
 and usage/error text for bad arguments; that exact text is a gap.
+
+The Rust port does not embed all of Go's engines: `.d2` rendering needs `d2` on
+`PATH` (or `CARREL_D2_BIN`), legacy `.puml` needs Java 11+ and
+`plantuml.jar`, PDF text/page reads and crops use in-process PDFium when its
+native library loads; otherwise they need `CARREL_PDFIUM` or Poppler's
+`pdfinfo`/`pdftotext`/`pdftoppm` (or `mutool`). Phone setup/funnel needs the
+`tailscale` CLI, and agent jobs need the selected provider CLI. These tools are
+optional at boot; offline routes and contract tests do not require them.
 
 ## Exam
 
@@ -454,7 +516,7 @@ Same behaviour as the v1 exam app (`_exam/exam.py`), under
 | POST | `.../attempts/:aid/contest` | `{n, note}` | `Attempt` (+ `exam.grade` job) |
 | POST | `.../attempts/:aid/scans` | multipart `files[]` | `{files: string[]}` |
 | POST | `.../attempts/:aid/grade` | | `Job` |
-| GET | `/courses/:id/exam/export` | | export bundle |
+| GET | `/courses/:id/exam/export` | | export bundle (excludes `in_progress` attempts) |
 | POST | `/courses/:id/exam/import` | export bundle | `{added}` |
 
 `kind: "lesson"` with `concepts` builds an exam on exactly those concepts (a
@@ -517,7 +579,7 @@ interface ExamSummary {
   calibration: Partial<Record<"sure" | "unsure" | "guess", { n: number; mean: number }>>;
   due: number; new: number; total: number;
 }
-interface ExamExport { course: string; exported: ISO; progress: unknown; attempts: Attempt[] }
+interface ExamExport { course: string; exported: ISO; progress: unknown; attempts: Attempt[] } // attempts excludes in_progress: their answers would leak mid-exam; export after submitting
 ```
 
 Notes:
@@ -531,8 +593,13 @@ Notes:
   job of that attempt instead of starting a second one. When rubric items still
   need provider grading, `.../grade` returns 400 with `{"error": ...}` and the
   queued job remains for retry.
-- Scans accept the multipart field `files[]` (or `files`); names are
-  sanitised and de-duplicated.
+- Scans accept the multipart field `files[]` (or `files`); `files[]` parts are
+  grouped before `files` regardless of wire order, names are sanitised and
+  de-duplicated, and unnamed files get `scan-1`, `scan-2`, ...
+- `/exam/export` only includes attempts that are not `in_progress`. An
+  in-progress attempt still carries its items with answers, so exporting it
+  would leak the answers mid-exam; export after submitting (round-trip
+  import of submitted/graded attempts is unaffected).
 
 ## Jobs
 
@@ -612,15 +679,18 @@ is `failed` with the errors in `error` (the files are kept). Jobs that were
 `error: "app restarted"`.
 
 `POST /jobs/:jid/resume` runs a `failed` or `cancelled` AI task again as a
-new job with the same type and params plus `resume_of: <jid>`. `provider`
-and `model` pick the AI (`""` = the settings; `model` `""` = that
-provider's model for the task's size). The new run's prompt gets a hand-off
-of the failed one: its error, its last 25 steps, the study files it changed
-and the lesson problems `validate` reports. A `lesson.create` resumed after
-it had written a lesson gets `lesson` and `repair: true`, so it finishes
-that lesson instead of starting the next one. A resumed `thread.answer`
-puts its thread back to `pending`. From a device, only the job types it may
-start can be resumed.
+new job with the same type and params plus `resume_of: <jid>`; only agent job
+types can be resumed. `provider` and `model` pick the AI (`""` = the settings;
+`model` `""` = that provider's model for the task's size). Blank fields fall
+back to the settings' tier routing and Codex effort. The new run's prompt gets
+a hand-off of the failed one: its error, its last 25 steps and the study files
+it changed. A `lesson.create` resumed after it had written a lesson gets
+`lesson` and `repair: true`, so it finishes that lesson instead of starting the
+next one. A resumed `thread.answer`
+puts its thread back to `pending` and publishes `changed(what: "threads")`;
+a resumed `exam.grade` returns the active grade job for the same attempt
+instead of starting another. From a device, only the job types it may start
+can be resumed.
 
 ## Events (Server-Sent Events)
 
@@ -656,8 +726,10 @@ only. Other content types get `415`.
 | POST | `/imports/pending/import` | `{path, target?, name?, overwrite?}` | `ImportResult` with `marked` |
 
 `target` is `new` (a new course folder) or the folder name of a course.
-`overwrite` is `1` or `true`. An upload is limited to 300 MB, and the
-package is kept in a temporary file while it is read.
+`overwrite` is `1` or `true`. An upload is limited to 300 MB. Raw bodies are
+buffered to that cap; multipart file parts over 1 MiB spill to temp files
+removed when the request ends, and repeated `target`/`name`/`overwrite` fields
+use the first value.
 
 ```ts
 interface Inspected {
@@ -698,6 +770,11 @@ interface PendingPackage {
 }
 ```
 
+A course package into a restricted folder keeps that folder restricted even
+if the package says otherwise; `course.json` is written last so a partial
+import never makes a plain folder look like a course. `module_added` is
+omitted when false.
+
 Example, a lesson package into an existing course whose lesson id is taken:
 
 ```
@@ -710,9 +787,10 @@ POST /api/import?target=GDGE   Content-Type: application/zip   (body: the .carre
 
 Errors: `400` for a bad package (`bad package: ...`: not a zip, a failed check
 or an unsupported `format`) and for a bad request (`bad request: ...`: a
-target that is not a folder, a lesson into `new`, a pending path that is not
-a package). `404` for an unknown course, lesson or file. `409` for no library
-open, and for a course package whose target is already a course
+target that is not a folder or course, a lesson into `new`, a restricted
+target, a pending path that is not a package). `404` for an unknown course,
+lesson or file. `409` for no library open, and for a course package whose
+target is already a course
 (`conflict: ...`). `413` when the upload is over 300 MB. `415` for a wrong
 `Content-Type`.
 

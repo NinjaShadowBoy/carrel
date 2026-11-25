@@ -2,10 +2,15 @@
 
 use crate::api::event_hub::EventHub;
 use crate::api::listener::RequestTrust;
-use crate::api::remote_domain::{RemoteState, valid_learner};
 use crate::api::remote_routes::guest_daily_ai;
 use crate::app::AppState;
+use crate::config::Config;
 use crate::fsutil::valid_name;
+use crate::model::{
+    AGENT_JOB_TYPES, JOB_TYPES, codex_effort_for, default_model_for, default_tier_for,
+    valid_provider,
+};
+use crate::remote::{RemoteState, valid_learner};
 use axum::{
     Json,
     extract::rejection::JsonRejection,
@@ -19,7 +24,6 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
 };
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::ApiError;
 use super::lessons::learner_from_request;
@@ -27,20 +31,65 @@ use super::lessons::learner_from_request;
 pub(crate) const GUEST_AI_LIMIT_MESSAGE: &str =
     "today's AI questions for guests are used up; they come back tomorrow";
 
-const JOB_TYPES: &[&str] = &[
-    "course.plan",
-    "lesson.create",
-    "lesson.translate",
-    "thread.answer",
-    "diagram.redraw",
-    "bank.build",
-    "bank.extend",
-    "exam.grade",
-    "reference.create",
-    "resources.find",
-    "materials.digest",
-    "materials.classify",
-];
+/// Go's `Settings.RouteFor` + `startJob`: resolve the provider, model, tier and
+/// effort a job runs with, so an offline reply does not leave them `unknown`.
+pub(crate) fn apply_route(job: &mut Job) {
+    let settings = Config::load().settings;
+    let setting = |key: &str| settings.get(key).and_then(Value::as_str).unwrap_or("");
+    let single_model = setting("model");
+    let tier = if single_model.is_empty() {
+        let configured = settings
+            .get("tiers")
+            .and_then(Value::as_object)
+            .and_then(|tiers| tiers.get(&job.kind))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let default = default_tier_for(&job.kind);
+        if matches!(configured, "fast" | "balanced" | "deep") {
+            configured
+        } else {
+            default
+        }
+    } else {
+        ""
+    };
+    let provider = if single_model.is_empty() {
+        settings
+            .get("tier_providers")
+            .and_then(Value::as_object)
+            .and_then(|providers| providers.get(tier))
+            .and_then(Value::as_str)
+            .filter(|provider| valid_provider(provider))
+            .unwrap_or_else(|| setting("provider"))
+    } else {
+        setting("provider")
+    };
+    if job.provider.is_empty() {
+        job.provider = provider.to_owned();
+    }
+    if job.model.is_empty() {
+        job.model = if single_model.is_empty() {
+            settings
+                .get("tier_models")
+                .and_then(Value::as_object)
+                .and_then(|models| models.get(provider))
+                .and_then(Value::as_object)
+                .and_then(|models| models.get(tier))
+                .and_then(Value::as_str)
+                .filter(|model| !model.is_empty())
+                .unwrap_or_else(|| default_model_for(provider, tier))
+                .to_owned()
+        } else {
+            single_model.to_owned()
+        };
+    }
+    if job.tier.is_none() && !tier.is_empty() {
+        job.tier = Some(tier.to_owned());
+    }
+    if job.effort.is_none() && provider == "codex" && !tier.is_empty() {
+        job.effort = Some(codex_effort_for(tier).to_owned());
+    }
+}
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct JobRequest {
@@ -97,7 +146,38 @@ pub struct JobUsage {
     pub jobs: Option<i64>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+impl JobUsage {
+    pub fn add_from(&mut self, src: &Self) {
+        self.input_tokens += src.input_tokens;
+        self.output_tokens += src.output_tokens;
+        macro_rules! add {
+            ($field:ident) => {
+                if let Some(value) = src.$field {
+                    self.$field = Some(self.$field.unwrap_or(0) + value);
+                }
+            };
+        }
+        add!(cache_read_tokens);
+        add!(cache_write_tokens);
+        add!(cached_output);
+        add!(turns);
+        add!(llm_trips);
+        add!(tool_calls);
+        add!(duration_ms);
+        add!(diagrams_rendered);
+        add!(diagrams_redrawn);
+        add!(lessons_in_syllabus);
+        add!(jobs);
+        if let Some(value) = src.cost_usd {
+            self.cost_usd = Some(self.cost_usd.unwrap_or(0.0) + value);
+        }
+        if src.cost_estimated == Some(true) {
+            self.cost_estimated = Some(true);
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct Job {
     pub id: String,
     #[serde(rename = "type")]
@@ -133,43 +213,26 @@ pub struct Job {
     pub usage_by_model: Option<BTreeMap<String, JobUsage>>,
 }
 
+impl Job {
+    pub fn new(
+        kind: impl Into<String>,
+        course: impl Into<String>,
+        title: impl Into<String>,
+        params: Map<String, Value>,
+    ) -> Self {
+        Self {
+            kind: kind.into(),
+            course: course.into(),
+            title: title.into(),
+            params,
+            ..Self::default()
+        }
+    }
+}
+
 static JOB_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// RFC3339 UTC timestamp, built from `std` because the crate has no date dependency.
-pub(crate) fn now_iso() -> String {
-    fn is_leap(year: u32) -> bool {
-        year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
-    }
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let (days, rem) = (secs / 86_400, secs % 86_400);
-    let (mut year, mut day) = (1970_u32, days);
-    loop {
-        let length = if is_leap(year) { 366 } else { 365 };
-        if day < length {
-            break;
-        }
-        day -= length;
-        year += 1;
-    }
-    let february = if is_leap(year) { 29 } else { 28 };
-    let months = [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    let mut month = 0;
-    while day >= months[month] {
-        day -= months[month];
-        month += 1;
-    }
-    format!(
-        "{year:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        month + 1,
-        day + 1,
-        rem / 3600,
-        (rem % 3600) / 60,
-        rem % 60
-    )
-}
+pub use crate::timeutil::now_iso;
 
 pub(crate) fn new_job_id() -> String {
     let stamp = now_iso();
@@ -194,12 +257,12 @@ pub struct JobStore {
 }
 
 impl JobStore {
-    pub(crate) fn insert(&self, job: Job) {
+    pub fn insert(&self, job: Job) {
         let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
         jobs.insert(0, job);
     }
 
-    pub(crate) fn list(&self) -> Vec<Job> {
+    pub fn list(&self) -> Vec<Job> {
         self.jobs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -207,6 +270,16 @@ impl JobStore {
             .take(100)
             .cloned()
             .collect()
+    }
+
+    /// First job matching `predicate`, without the 100-job cap on `list()`.
+    pub(crate) fn find(&self, predicate: impl Fn(&Job) -> bool) -> Option<Job> {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|job| predicate(job))
+            .cloned()
     }
 
     /// Every usage-bearing job, without the 100-job cap on `list()`.
@@ -220,7 +293,7 @@ impl JobStore {
             .collect()
     }
 
-    pub(crate) fn get(&self, id: &str) -> Option<Job> {
+    pub fn get(&self, id: &str) -> Option<Job> {
         self.jobs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -229,7 +302,7 @@ impl JobStore {
             .cloned()
     }
 
-    pub(crate) fn update(&self, id: &str, change: impl FnOnce(&mut Job)) -> Option<Job> {
+    pub fn update(&self, id: &str, change: impl FnOnce(&mut Job)) -> Option<Job> {
         let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
         let job = jobs.iter_mut().find(|job| job.id == id)?;
         change(job);
@@ -237,7 +310,7 @@ impl JobStore {
     }
 
     /// Jobs started today for one guest profile (`params.learner`).
-    pub(crate) fn count_today_for_learner(&self, learner: &str) -> usize {
+    pub fn count_today_for_learner(&self, learner: &str) -> usize {
         let created = now_iso();
         let day = created.split('T').next().unwrap_or("");
         self.jobs
@@ -316,6 +389,7 @@ impl JobExecutor for InProcessExecutor {
         job.id = new_job_id();
         job.status = "queued".to_owned();
         job.created = now_iso();
+        apply_route(&mut job);
         self.store.insert(job.clone());
         let mut snapshot = job.clone();
         snapshot.log = None;
@@ -479,10 +553,16 @@ pub async fn list(
     Json(jobs)
 }
 
+/// Opt-in router extension enabling implicit `materials.classify` / `materials.digest`
+/// `after` dependencies on reading jobs (wired by `serve`, off in offline contract tests).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ImplicitDigestDeps;
+
 pub async fn create(
     State(state): State<AppState>,
     axum::extract::Extension(store): axum::extract::Extension<JobStore>,
     axum::extract::Extension(executor): axum::extract::Extension<Arc<dyn JobExecutor>>,
+    implicit_digests: Option<axum::extract::Extension<ImplicitDigestDeps>>,
     payload: Result<Json<JobRequest>, JsonRejection>,
 ) -> Result<Json<Job>, ApiError> {
     let Json(request) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
@@ -498,28 +578,35 @@ pub async fn create(
     {
         return Err(ApiError::BadRequest("unknown course".to_owned()));
     }
-    let job = Job {
-        id: String::new(),
-        kind: request.kind.clone(),
-        course: request.course.clone(),
-        params: request.params.clone(),
-        title: title_for(&request),
-        status: String::new(),
-        created: String::new(),
-        started: None,
-        finished: None,
-        provider: String::new(),
-        model: String::new(),
-        tier: None,
-        effort: None,
-        after: None,
-        result: None,
-        error: None,
-        log: None,
-        usage: None,
-        usage_by_provider: None,
-        usage_by_model: None,
-    };
+    let mut job = Job::new(
+        &request.kind,
+        &request.course,
+        title_for(&request),
+        request.params.clone(),
+    );
+    if implicit_digests.is_some()
+        && matches!(
+            request.kind.as_str(),
+            "course.plan" | "lesson.create" | "bank.build" | "bank.extend" | "reference.create"
+        )
+    {
+        if let Some(classify) = store.find(|candidate| {
+            candidate.kind == "materials.classify"
+                && candidate.course == request.course
+                && matches!(candidate.status.as_str(), "queued" | "running")
+        }) {
+            job.after.get_or_insert_with(Vec::new).push(classify.id);
+        }
+        let digests = crate::api::authoring_routes::jobs::ensure_digests_for_course(
+            &state,
+            &request.course,
+            &store,
+            executor.as_ref(),
+        )?;
+        if !digests.is_empty() {
+            job.after.get_or_insert_with(Vec::new).extend(digests);
+        }
+    }
     // The runtime executes inline, so its snapshot is the response payload.
     let job = executor.enqueue(job);
     tracing::info!(
@@ -592,9 +679,133 @@ pub struct ResumeRequest {
     pub model: String,
 }
 
+fn clip_text(text: &str, max: usize) -> String {
+    let trimmed = text.trim();
+    let mut chars = trimmed.chars();
+    let mut out: String = chars.by_ref().take(max).collect();
+    if chars.next().is_some() {
+        out.push('…');
+    }
+    out
+}
+
+fn changed_lesson(changed: &[String]) -> &str {
+    for path in changed {
+        if let Some(rest) = path.strip_prefix("lessons/")
+            && let Some((lesson, tail)) = rest.split_once('/')
+            && !lesson.is_empty()
+            && tail != "threads.json"
+            && tail != "progress.json"
+        {
+            return lesson;
+        }
+    }
+    ""
+}
+
+/// Go's `handoffNote`: what the previous attempt did, so the new provider
+/// continues instead of starting over.
+pub fn handoff_note(prev: &Job) -> String {
+    let mut out = String::from("\n\n# Earlier attempt (handed over to you)\n\n");
+    let who = prev.provider.clone();
+    let why = prev
+        .error
+        .clone()
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| prev.status.clone());
+    out.push_str(&format!(
+        "This task already ran once, with {}{}, and stopped: {}\n\n",
+        who,
+        if prev.model.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", prev.model)
+        },
+        clip_text(&why, 400)
+    ));
+    let steps: Vec<String> = prev
+        .log
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter(|entry| matches!(entry.kind.as_str(), "tool" | "text"))
+        .map(|entry| {
+            format!(
+                "- {}: {}",
+                entry.kind,
+                clip_text(&entry.text, 300).replace('\n', " ")
+            )
+        })
+        .collect();
+    let steps = if steps.len() > 25 {
+        &steps[steps.len() - 25..]
+    } else {
+        &steps
+    };
+    if !steps.is_empty() {
+        out.push_str("Its last steps, oldest first:\n\n");
+        out.push_str(&steps.join("\n"));
+        out.push_str("\n\n");
+    }
+    if let Some(changed) = prev.result.as_ref()
+        && !changed.changed.is_empty()
+    {
+        out.push_str("Study files it changed: ");
+        out.push_str(&changed.changed.join(", "));
+        out.push_str("\n\n");
+    }
+    out.push_str(
+        "Continue from where it stopped. Its work is in the study files: check them, keep what is \
+correct, fix what is broken and finish the rest. Do not start over, and do not redo work that is done.\n",
+    );
+    out
+}
+
+/// Pure counterpart of Go's `ResumeJob` validation and successor build.
+pub fn resume_job(prev: &Job, body: &ResumeRequest) -> Result<Job, ApiError> {
+    if !AGENT_JOB_TYPES.contains(&prev.kind.as_str()) {
+        return Err(ApiError::BadRequest("only AI tasks can be resumed".into()));
+    }
+    if !matches!(prev.status.as_str(), "failed" | "cancelled") {
+        return Err(ApiError::BadRequest(
+            "only a failed or cancelled task can be resumed".into(),
+        ));
+    }
+    let provider = body.provider.trim();
+    if !provider.is_empty() && !valid_provider(provider) {
+        return Err(ApiError::BadRequest(format!(
+            "unknown provider \"{provider}\""
+        )));
+    }
+    let mut params = prev.params.clone();
+    params.insert("resume_of".to_owned(), Value::String(prev.id.clone()));
+    if prev.kind == "lesson.create" {
+        let lesson = if param_str(&params, "lesson").is_empty() {
+            changed_lesson(
+                prev.result
+                    .as_ref()
+                    .map(|result| result.changed.as_slice())
+                    .unwrap_or(&[]),
+            )
+        } else {
+            param_str(&params, "lesson")
+        };
+        if !lesson.is_empty() {
+            params.insert("lesson".to_owned(), Value::String(lesson.to_owned()));
+        }
+        params.insert("repair".to_owned(), Value::Bool(true));
+    }
+    let mut job = Job::new(&prev.kind, &prev.course, &prev.title, params);
+    job.provider = provider.to_owned();
+    job.model = body.model.trim().to_owned();
+    Ok(job)
+}
+
 pub async fn resume(
+    State(state): State<AppState>,
     axum::extract::Extension(store): axum::extract::Extension<JobStore>,
     axum::extract::Extension(executor): axum::extract::Extension<Arc<dyn JobExecutor>>,
+    axum::extract::Extension(hub): axum::extract::Extension<Arc<EventHub>>,
     Path(id): Path<String>,
     payload: Result<Json<ResumeRequest>, JsonRejection>,
 ) -> Result<Json<Job>, ApiError> {
@@ -603,37 +814,33 @@ pub async fn resume(
     }
     let Json(body) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
     let prev = store.get(&id).ok_or(ApiError::NotFound("unknown job"))?;
-    if !matches!(prev.status.as_str(), "failed" | "cancelled") {
-        return Err(ApiError::BadRequest(
-            "only a failed or cancelled task can be resumed".to_owned(),
-        ));
+    let next = resume_job(&prev, &body)?;
+    if next.kind == "exam.grade"
+        && let Some(active) = store.find_active_grade(
+            &next.course,
+            param_str(&next.params, "attempt"),
+            param_str(&next.params, "learner"),
+        )
+    {
+        return Ok(Json(active));
     }
-    let mut params = prev.params.clone();
-    params.insert("resume_of".to_owned(), Value::String(prev.id.clone()));
-    let next = Job {
-        id: String::new(),
-        kind: prev.kind.clone(),
-        course: prev.course.clone(),
-        params,
-        title: prev.title.clone(),
-        status: String::new(),
-        created: String::new(),
-        started: None,
-        finished: None,
-        provider: body.provider,
-        model: body.model,
-        tier: None,
-        effort: None,
-        after: None,
-        result: None,
-        error: None,
-        log: None,
-        usage: None,
-        usage_by_provider: None,
-        usage_by_model: None,
-    };
     if matches!(next.kind.as_str(), "thread.answer" | "exam.grade") {
         check_guest_ai(&store, param_str(&next.params, "learner"))?;
+    }
+    if next.kind == "thread.answer" {
+        let lesson = param_str(&next.params, "lesson");
+        crate::api::content_routes::interactions::reset_thread(
+            &state,
+            &next.course,
+            lesson,
+            param_str(&next.params, "thread"),
+            param_str(&next.params, "learner"),
+        )?;
+        let mut event = json!({ "type": "changed", "course": next.course, "what": "threads" });
+        if !lesson.is_empty() {
+            event["id"] = json!(lesson);
+        }
+        hub.publish(event);
     }
     let queued = executor.enqueue(next);
     Ok(Json(queued))

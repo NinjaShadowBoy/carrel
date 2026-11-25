@@ -1,13 +1,13 @@
 //! Lesson assets, diagram variants and Tier B SVG cache.
 
-use super::{store, support};
+use super::support;
 use crate::{
     api::{
         ApiError,
-        exam_domain::{Attempt, Item, Store, public_attempt},
         jobs::{Job, JobExecutor},
     },
     app::AppState,
+    exam::{Attempt, Item, Store, public_attempt},
     fsutil::{self, FsError},
 };
 use axum::{
@@ -99,28 +99,7 @@ pub struct DrillBody {
 }
 
 fn diagram_job(kind: &str, course: &str, title: String, params: Map<String, Value>) -> Job {
-    Job {
-        id: String::new(),
-        kind: kind.into(),
-        course: course.into(),
-        params,
-        title,
-        status: String::new(),
-        created: String::new(),
-        started: None,
-        finished: None,
-        provider: String::new(),
-        model: String::new(),
-        tier: None,
-        effort: None,
-        after: None,
-        result: None,
-        error: None,
-        log: None,
-        usage: None,
-        usage_by_provider: None,
-        usage_by_model: None,
-    }
+    Job::new(kind, course, title, params)
 }
 
 fn lesson_params(lid: &str, name: &str) -> Map<String, Value> {
@@ -679,7 +658,7 @@ pub async fn put_active(
     if active.is_empty() {
         return Err(ApiError::BadRequest("active is required".into()));
     }
-    let manifest = store::with_lock(&path, || {
+    let manifest = fsutil::with_path_lock(&path, || -> Result<VariantsManifest, ApiError> {
         let mut manifest = read_manifest(&path)?;
         let known =
             active == "original" || manifest.variants.iter().any(|variant| variant.id == active);
@@ -688,7 +667,7 @@ pub async fn put_active(
         }
         manifest.active = active;
         stamp_manifest(&mut manifest);
-        store::write_json(&path, &manifest)?;
+        fsutil::write_json_atomic(&path, &manifest)?;
         Ok(manifest)
     })?;
     Ok(Json(manifest))
@@ -708,7 +687,7 @@ pub async fn delete_variant(
             "cannot delete original diagram".into(),
         ));
     }
-    let manifest = store::with_lock(&path, || {
+    let manifest = fsutil::with_path_lock(&path, || -> Result<VariantsManifest, ApiError> {
         let mut manifest = read_manifest(&path)?;
         let Some(index) = manifest.variants.iter().position(|v| v.id == vid) else {
             return Err(ApiError::NotFound("variant not found"));
@@ -733,7 +712,7 @@ pub async fn delete_variant(
             }
         }
         stamp_manifest(&mut manifest);
-        store::write_json(&path, &manifest)?;
+        fsutil::write_json_atomic(&path, &manifest)?;
         Ok(manifest)
     })?;
     Ok(Json(manifest))
@@ -783,19 +762,6 @@ fn unsafe_svg(svg: &str) -> bool {
     false
 }
 
-fn stamp_svg(svg: &str, now: &str) -> String {
-    let mut stamped = svg.to_owned();
-    while let Some(start) = stamped.find("<!-- carrel:generated=")
-        && let Some(end) = stamped[start..].find("-->")
-    {
-        stamped.replace_range(start..=start + end + 2, "");
-    }
-    if let Some(pos) = stamped.find("</svg>") {
-        stamped.insert_str(pos, &format!("<!-- carrel:generated={now} -->\n"));
-    }
-    stamped
-}
-
 pub async fn put_cache(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -821,8 +787,10 @@ pub async fn put_cache(
         return Err(ApiError::BadRequest("unsafe or invalid svg".into()));
     }
     let svg_path = fsutil::safe_join(&target_dir, &format!("{}.svg", body.name))?;
-    let svg = stamp_svg(&body.svg, &support::now_utc());
-    store::with_lock(&svg_path, || store::write_bytes(&svg_path, svg.as_bytes()))?;
+    let svg = crate::visual::stamp_svg(&body.svg);
+    fsutil::with_path_lock(&svg_path, || {
+        fsutil::write_atomic(&svg_path, svg.as_bytes())
+    })?;
     Ok(Json(json!({ "ok": true })))
 }
 

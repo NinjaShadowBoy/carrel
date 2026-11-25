@@ -9,6 +9,7 @@ pub mod event_hub;
 pub mod events;
 pub mod exam;
 pub mod exam_extra_routes;
+pub mod http_util;
 pub mod jobs;
 pub mod lesson_detail;
 pub mod lessons;
@@ -18,30 +19,17 @@ pub mod remote_routes;
 pub mod static_files;
 pub mod system_routes;
 pub mod tools_routes;
+pub mod upload;
 pub mod usage;
-
-#[path = "../exam/mod.rs"]
-pub mod exam_domain;
-
-#[path = "../remote.rs"]
-pub mod remote_domain;
-
-#[path = "../jobexec.rs"]
-pub mod jobexec_domain;
-
-#[path = "../analytics.rs"]
-pub mod analytics_domain;
-
-#[path = "../telemetry.rs"]
-pub mod telemetry_domain;
 
 use crate::app::AppState;
 use crate::fsutil::FsError;
+use crate::remote::RemoteState;
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Extension, Request},
+    extract::{DefaultBodyLimit, Extension, Request, State},
     http::{
-        HeaderValue, StatusCode,
+        HeaderValue, Method, StatusCode,
         header::{self, CACHE_CONTROL},
     },
     middleware::{self, Next},
@@ -85,7 +73,7 @@ pub fn app_with_shared(
     state: AppState,
     web_dir: PathBuf,
     events: Arc<event_hub::EventHub>,
-    remote: Arc<remote_domain::RemoteState>,
+    remote: Arc<RemoteState>,
 ) -> Router {
     let store = jobs::JobStore::default();
     let executor: Arc<dyn jobs::JobExecutor> = Arc::new(jobs::InProcessExecutor {
@@ -110,7 +98,7 @@ pub fn app_with_job_parts(
         events,
         store,
         executor,
-        Arc::new(remote_domain::RemoteState::default()),
+        Arc::new(RemoteState::default()),
     )
 }
 
@@ -120,7 +108,7 @@ pub fn app_with_shared_parts(
     events: Arc<event_hub::EventHub>,
     store: jobs::JobStore,
     executor: Arc<dyn jobs::JobExecutor>,
-    remote: Arc<remote_domain::RemoteState>,
+    remote: Arc<RemoteState>,
 ) -> Router {
     let api = Router::new()
         .route("/app", get(app::info))
@@ -165,6 +153,11 @@ pub fn app_with_shared_parts(
         .layer(Extension(remote))
         .layer(Extension(events))
         .layer(DefaultBodyLimit::max(32 * 1024 * 1024))
+        // Inside api_headers so the 409 still gets a request id and no-store.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_library,
+        ))
         .layer(middleware::from_fn(api_headers))
         .with_state(state);
 
@@ -178,8 +171,9 @@ pub enum ApiError {
     Fs(FsError),
     NotFound(&'static str),
     BadRequest(String),
-    #[allow(dead_code)] // constructed by the package-import wave
+    Conflict(String),
     TooLarge(String),
+    UnsupportedMedia(String),
 }
 
 impl From<FsError> for ApiError {
@@ -188,15 +182,19 @@ impl From<FsError> for ApiError {
     }
 }
 
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        let (status, message) = match self {
-            Self::NotFound(message) => (StatusCode::NOT_FOUND, message.to_owned()),
-            Self::BadRequest(message) => (StatusCode::BAD_REQUEST, message),
-            Self::TooLarge(message) => (StatusCode::PAYLOAD_TOO_LARGE, message),
+impl ApiError {
+    fn status_and_message(&self) -> (StatusCode, String) {
+        match self {
+            Self::NotFound(message) => (StatusCode::NOT_FOUND, (*message).to_owned()),
+            Self::BadRequest(message) => (StatusCode::BAD_REQUEST, message.clone()),
+            Self::Conflict(message) => (StatusCode::CONFLICT, message.clone()),
+            Self::TooLarge(message) => (StatusCode::PAYLOAD_TOO_LARGE, message.clone()),
+            Self::UnsupportedMedia(message) => {
+                (StatusCode::UNSUPPORTED_MEDIA_TYPE, message.clone())
+            }
             Self::Fs(error) => {
                 let message = error.to_string();
-                let status = match &error {
+                let status = match error {
                     FsError::UnsafePath => StatusCode::BAD_REQUEST,
                     FsError::Io(source) if source.kind() == std::io::ErrorKind::NotFound => {
                         StatusCode::NOT_FOUND
@@ -208,7 +206,17 @@ impl IntoResponse for ApiError {
                 };
                 (status, message)
             }
-        };
+        }
+    }
+
+    pub fn message(&self) -> String {
+        self.status_and_message().1
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, message) = self.status_and_message();
 
         let mut response = (status, Json(json!({ "error": message }))).into_response();
         response.headers_mut().insert(
@@ -292,6 +300,44 @@ fn optional_sidecar(path: &str, query: Option<&str>) -> bool {
         })
 }
 
+/// Routes Go serves with no library open: app/library/config, remote setup,
+/// tool/provider probes, job/state readouts, logs, report, usage, analytics,
+/// changelog and events. `POST /jobs` still needs a course, so it is gated.
+fn library_free(method: &Method, path: &str) -> bool {
+    let read_only = matches!(method, &Method::GET | &Method::HEAD);
+    (read_only
+        && matches!(
+            path,
+            "/app" | "/jobs" | "/report" | "/events" | "/usage" | "/analytics" | "/changelog"
+        ))
+        || matches!(
+            (method, path),
+            (&Method::PUT, "/app/settings")
+                | (&Method::POST, "/app/library")
+                | (&Method::POST, "/debug/client-error")
+        )
+        || (*method == Method::POST && path.starts_with("/jobs/") && path.ends_with("/cancel"))
+        || matches!(path, "/fs/dirs" | "/remote" | "/debug/logs")
+        || path.starts_with("/remote/")
+        || path.starts_with("/tools/")
+        || path.starts_with("/providers/")
+        || (read_only && path.starts_with("/jobs/"))
+}
+
+/// Go's `ErrNoLibrary` mapping: library-dependent routes return 409 until a
+/// library is opened through `POST /api/app/library`.
+pub async fn require_library(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let library_free = library_free(request.method(), request.uri().path());
+    if !state.has_library() && !library_free {
+        return ApiError::Conflict("no library open".to_owned()).into_response();
+    }
+    next.run(request).await
+}
+
 pub async fn api_headers(request: Request, next: Next) -> Response {
     // The LAN gate already checked the Host allowlist and Origin/Host equality.
     let lan = request.extensions().get::<ListenerMode>() == Some(&ListenerMode::Lan);
@@ -309,17 +355,10 @@ pub async fn api_headers(request: Request, next: Next) -> Response {
             .headers()
             .get(header::ORIGIN)
             .and_then(|value| value.to_str().ok())
+            && origin != "null"
+            && !http_util::origin_authority(origin).is_some_and(|auth| is_loopback_host(&auth))
         {
-            let authority = origin
-                .split_once("://")
-                .map(|(_, rest)| rest)
-                .unwrap_or(origin)
-                .split('/')
-                .next()
-                .unwrap_or("");
-            if origin != "null" && !is_loopback_host(authority) {
-                return (StatusCode::FORBIDDEN, "forbidden origin").into_response();
-            }
+            return (StatusCode::FORBIDDEN, "forbidden origin").into_response();
         }
     }
 

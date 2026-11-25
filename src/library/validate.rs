@@ -3,53 +3,23 @@
 
 use crate::fsutil;
 use crate::model::Validation;
+use crate::visual::envelope;
 use serde_json::Value;
 
-// Include the existing envelope helpers here so every integration test that
-// includes `library.rs` needs no extra module declaration.
-#[allow(dead_code)]
-#[path = "../visual/envelope.rs"]
-mod envelope;
-
-#[path = "exam_bank.rs"]
-mod exam_bank;
-
+use super::exam_bank;
 pub(crate) use exam_bank::resolve_diagram_source;
-
-#[allow(dead_code)]
-#[derive(Debug)]
-enum VisualError {
-    Invalid(String),
-    Fs(fsutil::FsError),
-}
-
-impl From<fsutil::FsError> for VisualError {
-    fn from(error: fsutil::FsError) -> Self {
-        Self::Fs(error)
-    }
-}
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
 fn read_json(path: &Path) -> Option<Value> {
-    let bytes = fs::read(path).ok()?;
-    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
-    serde_json::from_slice(bytes).ok()
+    fsutil::read_json_value(path)
 }
 
 /// Missing files stay silent; malformed or unreadable files report a parse error.
 fn read_json_checked(path: &Path) -> Result<Option<Value>, String> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.to_string()),
-    };
-    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
-    serde_json::from_slice(bytes)
-        .map(Some)
-        .map_err(|error| error.to_string())
+    fsutil::read_json(path).map_err(|error| error.to_string())
 }
 
 /// Go's `model.Text.Empty`: absent, null, an empty string or a map with no
@@ -69,7 +39,7 @@ fn text_is_zero(value: Option<&Value>) -> bool {
 }
 
 /// Go's `model.Text.HasLang`: a plain string counts as the primary language.
-fn has_lang(value: Option<&Value>, lang: &str, primary: &str) -> bool {
+pub(super) fn has_lang(value: Option<&Value>, lang: &str, primary: &str) -> bool {
     match value {
         Some(Value::String(s)) => lang == primary && !s.is_empty(),
         Some(Value::Object(map)) => map
@@ -107,7 +77,9 @@ fn days_in_month(year: u32, month: u32) -> u32 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
-        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
+            29
+        }
         2 => 28,
         _ => 0,
     }
@@ -126,7 +98,7 @@ fn valid_date(s: &str) -> bool {
 }
 
 /// RFC 3339 with Go's optional fractional seconds and `Z`/`±hh:mm` zone.
-fn valid_timestamp(s: &str) -> bool {
+pub(super) fn valid_timestamp(s: &str) -> bool {
     let b = s.as_bytes();
     if b.len() < 20
         || b[4] != b'-'
@@ -182,13 +154,13 @@ fn timestamp_errors(file: &str, values: &[&str]) -> Vec<String> {
     }
 }
 
-fn valid_color(s: &str) -> bool {
+pub fn valid_color(s: &str) -> bool {
     s.len() == 7 && s.starts_with('#') && s.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
 }
 
 /// Go's `ValidateCourseJSON`, with serde's parse error on malformed input.
 pub fn course_json_errors(data: &[u8]) -> Vec<String> {
-    let data = data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(data);
+    let data = fsutil::strip_bom(data);
     let value: Value = match serde_json::from_slice(data) {
         Ok(value) => value,
         Err(error) => return vec![format!("course.json: {error}")],
@@ -631,33 +603,11 @@ fn validate_quiz(quiz: &Value) -> Vec<String> {
     errors
 }
 
-fn hex_digit(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 /// Go's `url.PathUnescape`, leaving malformed escapes untouched.
 fn path_unescape(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_digit(bytes[i + 1]), hex_digit(bytes[i + 2]))
-        {
-            out.push(hi * 16 + lo);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    percent_encoding::percent_decode_str(s)
+        .decode_utf8_lossy()
+        .into_owned()
 }
 
 /// Targets of Go's markdown `source:` links, without their optional fragment.
@@ -746,13 +696,13 @@ fn check_source(out: &mut Validation, course_dir: &Path, where_: &str, target: &
 }
 
 #[derive(Default)]
-struct CourseInfo {
-    languages: Vec<String>,
-    primary_language: String,
-    modules: HashSet<String>,
-    module_order: Vec<String>,
-    lesson_ids: HashSet<String>,
-    disk_lesson_ids: HashSet<String>,
+pub(super) struct CourseInfo {
+    pub(super) languages: Vec<String>,
+    pub(super) primary_language: String,
+    pub(super) modules: HashSet<String>,
+    pub(super) module_order: Vec<String>,
+    pub(super) lesson_ids: HashSet<String>,
+    pub(super) disk_lesson_ids: HashSet<String>,
 }
 
 fn disk_lessons(course_dir: &Path) -> Vec<String> {
@@ -830,53 +780,45 @@ fn validate_lesson(
     info: &CourseInfo,
 ) {
     let rel = format!("lessons/{lid}");
-    match fs::read(dir.join("lesson.json")) {
-        Ok(bytes) => {
-            let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
-            match serde_json::from_slice::<Value>(bytes) {
-                Ok(meta) => {
-                    let created = meta.get("created").and_then(Value::as_str).unwrap_or("");
-                    let updated = meta.get("updated").and_then(Value::as_str).unwrap_or("");
-                    out.errors.extend(timestamp_errors(
-                        &format!("{rel}/lesson.json"),
-                        &[created, updated],
-                    ));
-                    let id = meta.get("id").and_then(Value::as_str).unwrap_or("");
-                    if id != lid {
-                        out.errors.push(format!(
-                            "{rel}/lesson.json: id {id:?} must equal the folder name"
-                        ));
-                    }
-                    if text_empty(meta.get("title")) {
-                        out.errors.push(format!("{rel}/lesson.json: no title"));
-                    }
-                    let module = meta.get("module").and_then(Value::as_str).unwrap_or("");
-                    if !module.is_empty()
-                        && !info.modules.is_empty()
-                        && !info.modules.contains(module)
-                    {
-                        out.warnings.push(format!(
-                            "{rel}/lesson.json: module {module} is not in the syllabus"
-                        ));
-                    }
-                    if let Some(url) = meta
-                        .get("primary_source")
-                        .and_then(|source| source.get("url"))
-                        .and_then(Value::as_str)
-                        && let Some(target) = url.strip_prefix("source:")
-                    {
-                        check_source(
-                            out,
-                            course_dir,
-                            &format!("{rel}/lesson.json"),
-                            target.split('#').next().unwrap_or(""),
-                        );
-                    }
-                }
-                Err(error) => out.errors.push(format!("{rel}/lesson.json: {error}")),
+    match read_json_checked(&dir.join("lesson.json")) {
+        Ok(Some(meta)) => {
+            let created = meta.get("created").and_then(Value::as_str).unwrap_or("");
+            let updated = meta.get("updated").and_then(Value::as_str).unwrap_or("");
+            out.errors.extend(timestamp_errors(
+                &format!("{rel}/lesson.json"),
+                &[created, updated],
+            ));
+            let id = meta.get("id").and_then(Value::as_str).unwrap_or("");
+            if id != lid {
+                out.errors.push(format!(
+                    "{rel}/lesson.json: id {id:?} must equal the folder name"
+                ));
+            }
+            if text_empty(meta.get("title")) {
+                out.errors.push(format!("{rel}/lesson.json: no title"));
+            }
+            let module = meta.get("module").and_then(Value::as_str).unwrap_or("");
+            if !module.is_empty() && !info.modules.is_empty() && !info.modules.contains(module) {
+                out.warnings.push(format!(
+                    "{rel}/lesson.json: module {module} is not in the syllabus"
+                ));
+            }
+            if let Some(url) = meta
+                .get("primary_source")
+                .and_then(|source| source.get("url"))
+                .and_then(Value::as_str)
+                && let Some(target) = url.strip_prefix("source:")
+            {
+                check_source(
+                    out,
+                    course_dir,
+                    &format!("{rel}/lesson.json"),
+                    target.split('#').next().unwrap_or(""),
+                );
             }
         }
-        Err(_) => out.errors.push(format!("{rel}/lesson.json: missing")),
+        Ok(None) => out.errors.push(format!("{rel}/lesson.json: missing")),
+        Err(error) => out.errors.push(format!("{rel}/lesson.json: {error}")),
     }
 
     let mut names: Vec<String> = fs::read_dir(dir)
@@ -902,8 +844,9 @@ fn validate_lesson(
             .to_owned();
         md_langs.push(lang.clone());
         let where_ = format!("{rel}/{name}");
-        let md = match fs::read_to_string(dir.join(&name)) {
-            Ok(text) => text.trim_start_matches('\u{feff}').to_owned(),
+        let md = match fsutil::read_text(&dir.join(&name)) {
+            Ok(Some(text)) => text,
+            Ok(None) => String::new(),
             Err(error) => {
                 out.errors.push(format!("{where_}: {error}"));
                 continue;

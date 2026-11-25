@@ -1,26 +1,11 @@
-// Source modules are included wholesale by #[path]; unused helpers are expected here.
-#![allow(dead_code)]
-
-#[path = "../src/api/mod.rs"]
-mod api;
-#[path = "../src/app.rs"]
-mod app;
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/fsutil.rs"]
-mod fsutil;
-#[path = "../src/library.rs"]
-mod library;
-#[path = "../src/model.rs"]
-mod model;
-
+use carrel_rs::{api, app, remote};
 mod support;
 
-use api::{
+use axum::http::StatusCode;
+use carrel_rs::api::{
     event_hub::EventHub,
     jobs::{InProcessExecutor, JobStore},
 };
-use axum::http::StatusCode;
 use serde_json::json;
 use std::{path::PathBuf, sync::Arc};
 use support::*;
@@ -36,7 +21,7 @@ fn router_with_events(state: app::AppState, events: Arc<api::event_hub::EventHub
         state,
         web_dir,
         events,
-        Arc::new(api::remote_domain::RemoteState::default()),
+        Arc::new(remote::RemoteState::default()),
     )
 }
 
@@ -408,6 +393,39 @@ async fn post_digests_reuses_running_job_but_not_a_failed_one() {
 }
 
 #[tokio::test]
+async fn post_digests_reuses_and_retries_past_the_list_cap() {
+    let (dir, _) = build_library();
+    let store = JobStore::default();
+    let router = router_with_store(app_state(dir.path()), store.clone());
+    let (_, body, _) = request(&router, "POST", "/api/courses/C/digests", JSON, "{}").await;
+    let id = value(&body)["jobs"][0].as_str().unwrap().to_owned();
+
+    for _ in 0..100 {
+        let (status, _, _) = request(
+            &router,
+            "POST",
+            "/api/jobs",
+            JSON,
+            r#"{"type":"lesson.create","course":"C"}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    assert_eq!(store.list().len(), 100);
+
+    let (_, body, _) = request(&router, "POST", "/api/courses/C/digests", JSON, "{}").await;
+    assert_eq!(value(&body)["jobs"], json!([id]));
+
+    store
+        .update(&id, |job| job.status = "failed".into())
+        .unwrap();
+    let (_, body, _) = request(&router, "POST", "/api/courses/C/digests", JSON, "{}").await;
+    let retry = value(&body)["jobs"][0].as_str().unwrap().to_owned();
+    assert_ne!(retry, id);
+    assert!(store.list().iter().any(|job| job.id == retry));
+}
+
+#[tokio::test]
 async fn post_digests_skips_restricted_and_sources_courses() {
     let (dir, root) = build_library();
     write(&root, "carrel.json", r#"{"restricted_folders":["C"]}"#);
@@ -429,6 +447,28 @@ async fn post_digests_skips_restricted_and_sources_courses() {
     let (status, body, _) = request(&router2, "POST", "/api/courses/C/digests", JSON, "{}").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(value(&body)["jobs"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn post_digests_manual_retry_ignores_recent_automatic_failure() {
+    let (dir, _) = build_library();
+    let store = JobStore::default();
+    let router = router_with_store(app_state(dir.path()), store.clone());
+    let (_, body, _) = request(&router, "POST", "/api/courses/C/digests", JSON, "{}").await;
+    let id = value(&body)["jobs"][0].as_str().unwrap().to_owned();
+    store
+        .update(&id, |job| {
+            job.status = "failed".into();
+            job.created = "2099-01-01T00:00:00Z".into();
+        })
+        .unwrap();
+
+    // The watcher suppresses a recent failure; a manual request must still retry.
+    let (status, body, _) = request(&router, "POST", "/api/courses/C/digests", JSON, "{}").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let retry = value(&body)["jobs"][0].as_str().unwrap().to_owned();
+    assert_ne!(retry, id);
+    assert_eq!(store.list().len(), 2);
 }
 
 #[tokio::test]
@@ -613,4 +653,53 @@ async fn put_course_publishes_changed_course_event() {
         changed,
         vec![json!({"type": "changed", "course": "C", "what": "course"})]
     );
+}
+
+#[tokio::test]
+async fn files_classify_reuses_an_active_job_past_the_list_cap() {
+    let (dir, root) = build_library();
+    write(&root, "C/planning.pdf", "course");
+    write(
+        &root,
+        "C/study/materials.json",
+        r#"{"version":1,"files":{"planning.pdf":{"size":6,"first_seen":"t","planned":true}},"rules":[],"scanned":"t"}"#,
+    );
+    let store = JobStore::default();
+    let router = router_with_store(app_state(dir.path()), store.clone());
+
+    // The active classify job is oldest; 100 newer jobs push it past list()'s cap.
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        "/api/jobs",
+        JSON,
+        r#"{"type":"materials.classify","course":"C"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let active = value(&body)["id"].as_str().unwrap().to_owned();
+    assert_eq!(store.list()[0].id, active);
+
+    for _ in 0..100 {
+        let (status, _, _) = request(
+            &router,
+            "POST",
+            "/api/jobs",
+            JSON,
+            r#"{"type":"lesson.create","course":"C"}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let listed = store.list();
+    assert_eq!(listed.len(), 100);
+    assert!(listed.iter().all(|job| job.kind == "lesson.create"));
+
+    // planning.pdf has an auto role, so /files plans a classify job that must
+    // reuse the active one even though it sits beyond the 100-job window.
+    let (status, _, _) = request(&router, "GET", "/api/courses/C/files", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let after = store.list();
+    assert_eq!(after.len(), 100, "a duplicate classify job was queued");
+    assert!(after.iter().all(|job| job.kind == "lesson.create"));
 }

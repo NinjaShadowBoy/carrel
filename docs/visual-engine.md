@@ -95,7 +95,7 @@ Carrel replaces "PlantUML for everything" with a small set of high-leverage
 | `d2` | A (Go, embedded) | `<name>.d2` | CS (C4, UML, ER, sequences, states), Law (multi-party cases, court/procedure flows), Bio (pathways, feedback loops), Org/Process | **Wave 1** |
 | `structure` | A (Go) | `<name>.fig.json` | Law & History (timelines, Kelsen pyramids), CS (OSI/memory stacks), Geology (stratigraphic columns with USGS patterns), Ecology (trophic pyramids) | **Wave 1** |
 | `plot` | A (Go) | `<name>.fig.json` | Math ($f(x)$, tangents, integrals), Economics (supply/demand, surplus/DWL shading, equilibria), Physics (cycles, waves), Physiology (action potentials), Stats (distributions) | **Wave 1** |
-| `crop` | A (Go + WASM PDFium) | `<name>.fig.json` + `<name>.crop.png` | Any course with PDF slides: histology, X-rays, artwork, complex lecturer figures + crisp vector callouts | **Wave 1** |
+| `crop` | A (Go + WASM PDFium; Rust: in-process native PDFium) | `<name>.fig.json` + `<name>.crop.png` | Any course with PDF slides: histology, X-rays, artwork, complex lecturer figures + crisp vector callouts | **Wave 1** |
 | `puml` | A (legacy) | `<name>.puml` | Existing courses only; no longer required or prompted in onboarding | Legacy |
 | `chem` | B (Vue + Go validator) | `<name>.fig.json` | Organic/inorganic chemistry, biochemistry, pharmacology (SMILES structures + reaction schemes) | **Wave 2** |
 | `chart` | B (Vue + Go validator) | `<name>.fig.json` | Empirical datasets, histograms, box plots, scatter regressions, climate graphs | **Wave 2** |
@@ -483,7 +483,7 @@ All commands follow Carrel's strict single-command permission filter
 | Command | Purpose |
 |---|---|
 | `carrel render <file>` | Dispatches by extension (`.d2`, `.fig.json`, `.puml`). Writes `<name>.svg` next to the source (or validates Tier B specs) and prints the SVG path on success or `<file>:<line>: <error>` on failure. |
-| `carrel crop <course-dir> <pdf-rel> <page> <out-base> [--box x,y,w,h \| --auto] [--dpi 200]` | Renders `<page>` (1-based) via WASM PDFium, crops either `--box` or `--auto` (tight bounding box of non-template figures from `internal/pdf/analyze.go`), writes `<out-base>.crop.png`, and prints its pixel dimensions and normalized box. Refuses `restricted` courses just like `carrel pages`. |
+| `carrel crop <course-dir> <pdf-rel> <page> <out-base> [--box x,y,w,h \| --auto] [--dpi 200]` | Renders `<page>` (1-based) via PDFium (WASM in Go; native in-process in Rust), crops either `--box` or `--auto` (Go port: tight bounding box of non-template figures from `internal/pdf/analyze.go`), writes `<out-base>.crop.png`, and prints its pixel dimensions and normalized box. Refuses `restricted` courses just like `carrel pages`. |
 | `carrel asset search [--pack <p>] <query>` | Searches multi-domain SVG packs. |
 | `carrel asset fetch <spec> <out.svg> [--size N]` | Downloads & normalizes an SVG asset + prints attribution metadata. |
 | `carrel visual guide <engine>` | Prints a compact (~25-line) syntax & schema reference with one worked example for `d2`, `plot`, `structure`, `crop`, etc. Keeps base system prompts tiny. |
@@ -740,8 +740,9 @@ on-demand discovery:
      with embedded USGS lithology `<pattern>`s).
    - Pure-Go **`plot`** renderer (safe math expression parser, curves, shaded
      regions, equilibria, drop-lines, vectors, annotations).
-   - **`carrel crop`** + pure-Go **`crop`** callout overlay renderer (built on
-     existing WASM PDFium in `internal/pdf`).
+   - **`carrel crop`** + **`crop`** callout overlay renderer (built on
+     WASM in Go's `internal/pdf`; in-process `pdf::PdfiumEngine` in Rust, with the
+     external Poppler/mutool engine as fallback).
    - **`carrel visual guide <engine>`** CLI command.
 2. **Multi-Domain Asset Registry (`internal/assets/` + `carrel asset`)**
    - Generalize `internal/icons/` to support `tech:`, `ui:`, `bio:`, `med:`,
