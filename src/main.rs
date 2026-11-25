@@ -688,8 +688,10 @@ fn web_dir(explicit: Option<PathBuf>) -> PathBuf {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // No ANSI colors: the console created by double-clicking the exe does
+    // not process them, so they would print as literal escape codes.
     let subscriber = tracing_subscriber::registry()
-        .with(tracing_subscriber::fmt::layer())
+        .with(tracing_subscriber::fmt::layer().with_ansi(false))
         .with(api::system_routes::system::TraceRingLayer::new(
             api::system_routes::system::process_ring(),
         ));
