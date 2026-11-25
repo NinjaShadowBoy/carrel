@@ -32,14 +32,7 @@ pub fn valid_provider(id: &str) -> bool {
 pub const PROVIDER_MODELS: [(&str, [&str; 3]); 9] = [
     ("claude", ["haiku", "sonnet", "opus"]),
     ("codex", ["", "", ""]),
-    (
-        "antigravity",
-        [
-            "gemini-3.8-flash-low",
-            "gemini-3.8-flash-high",
-            "claude-opus-4-6-thinking",
-        ],
-    ),
+    ("antigravity", ["", "", ""]),
     ("cursor", ["", "", ""]),
     ("copilot", ["", "", ""]),
     ("kiro", ["", "", ""]),

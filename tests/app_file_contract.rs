@@ -44,11 +44,7 @@ fn expected_routing() -> serde_json::Value {
             "claude": {"fast": "haiku", "balanced": "sonnet", "deep": "opus"},
             "codex": {"fast": "", "balanced": "", "deep": ""},
             "copilot": {"fast": "", "balanced": "", "deep": ""},
-            "antigravity": {
-                "fast": "gemini-3.8-flash-low",
-                "balanced": "gemini-3.8-flash-high",
-                "deep": "claude-opus-4-6-thinking"
-            },
+            "antigravity": {"fast": "", "balanced": "", "deep": ""},
             "opencode": {
                 "fast": "opencode/deepseek-v4.1-flash-free",
                 "balanced": "opencode/glm-5.3-flash-free",
@@ -68,7 +64,7 @@ fn expected_routing() -> serde_json::Value {
             "fast": [
                 {"provider": "claude", "model": "haiku"},
                 {"provider": "codex", "model": ""},
-                {"provider": "antigravity", "model": "gemini-3.8-flash-low"},
+                {"provider": "antigravity", "model": ""},
                 {"provider": "cursor", "model": ""},
                 {"provider": "copilot", "model": ""},
                 {"provider": "kiro", "model": ""},
@@ -79,7 +75,7 @@ fn expected_routing() -> serde_json::Value {
             "balanced": [
                 {"provider": "claude", "model": "sonnet"},
                 {"provider": "codex", "model": ""},
-                {"provider": "antigravity", "model": "gemini-3.8-flash-high"},
+                {"provider": "antigravity", "model": ""},
                 {"provider": "cursor", "model": ""},
                 {"provider": "copilot", "model": ""},
                 {"provider": "kiro", "model": ""},
@@ -90,7 +86,7 @@ fn expected_routing() -> serde_json::Value {
             "deep": [
                 {"provider": "claude", "model": "opus"},
                 {"provider": "codex", "model": ""},
-                {"provider": "antigravity", "model": "claude-opus-4-6-thinking"},
+                {"provider": "antigravity", "model": ""},
                 {"provider": "cursor", "model": ""},
                 {"provider": "copilot", "model": ""},
                 {"provider": "kiro", "model": ""},

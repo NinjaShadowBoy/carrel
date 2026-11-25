@@ -149,7 +149,9 @@ const tierProvider = (tier: Tier): Settings['provider'] =>
 const tierDefault = (tier: Tier) => {
   const p = tierProvider(tier)
   const m = routing.value?.tier_models[p]?.[tier]
-  return m || t('settings.codexTier', { effort: routing.value?.codex_effort[tier] ?? '' })
+  if (m) return m
+  if (p === 'codex') return t('settings.codexTier', { effort: routing.value?.codex_effort[tier] ?? '' })
+  return t('settings.fallback.cliDefault')
 }
 const tierModel = (tier: Tier) => {
   const p = tierProvider(tier)

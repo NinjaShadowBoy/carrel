@@ -55,32 +55,134 @@ pub fn free_first(models: &[String]) -> Vec<String> {
     free
 }
 
+type ModelCacheMap = std::collections::HashMap<String, (std::time::Instant, Vec<String>)>;
+
+fn model_cache() -> &'static std::sync::Mutex<ModelCacheMap> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<ModelCacheMap>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Returns the cached live model list for `id` if it is still fresh (< 30 min),
+/// without spawning any subprocess.
+pub fn cached_live_models(id: &str) -> Option<Vec<String>> {
+    let guard = model_cache().lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .get(id)
+        .filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(30 * 60))
+        .map(|(_, list)| list.clone())
+}
+
+/// Pure parser for `<provider> models` stdout, keeping parsing testable offline.
+pub fn parse_live_models(id: &str, raw_stdout: &str) -> Vec<String> {
+    let text = super::fallback::strip_ansi(raw_stdout);
+    if id == "kiro" {
+        return parse_kiro_models(&text);
+    }
+    let mut list = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let fields: Vec<&str> = trimmed.split_whitespace().collect();
+        if fields.is_empty()
+            || fields[0].ends_with("...")
+            || trimmed.ends_with(':')
+            || trimmed.starts_with("---")
+            || matches!(fields[0], "Fetching" | "Loading" | "Usage" | "Usage:")
+        {
+            continue;
+        }
+        if matches!(id, "opencode" | "kilo") && !fields[0].contains('/') {
+            continue;
+        }
+        if id == "cursor" && (fields.len() < 2 || fields[1] != "-") {
+            continue;
+        }
+        let model = fields[0].to_owned();
+        if seen.insert(model.clone()) {
+            list.push(model);
+        }
+    }
+    if list.is_empty() {
+        return Vec::new();
+    }
+    match id {
+        "opencode" => free_first(&list),
+        "kilo" => super::kilo::free_first(&list),
+        _ => list,
+    }
+}
+
+/// Parses `kiro-cli chat --list-models --format json` (or plain-text fallback).
+fn parse_kiro_models(text: &str) -> Vec<String> {
+    let trimmed = text.trim();
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed)
+        && let Some(arr) = val.get("models").and_then(serde_json::Value::as_array)
+    {
+        let default_model = val
+            .get("default_model")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty());
+        let mut list = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        if let Some(def) = default_model
+            && seen.insert(def.to_owned())
+        {
+            list.push(def.to_owned());
+        }
+        for item in arr {
+            let model = item
+                .get("model_id")
+                .or_else(|| item.get("model_name"))
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.is_empty());
+            if let Some(m) = model
+                && seen.insert(m.to_owned())
+            {
+                list.push(m.to_owned());
+            }
+        }
+        if !list.is_empty() {
+            return list;
+        }
+    }
+    // Plain-text fallback: lines like `* auto  1.00x credits ...` or `  claude-sonnet-4.5 ...`
+    let mut list = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.ends_with(':') || trimmed.starts_with("Available ") {
+            continue;
+        }
+        let cleaned = trimmed.strip_prefix('*').map(str::trim).unwrap_or(trimmed);
+        if let Some(first) = cleaned.split_whitespace().next()
+            && !first.is_empty()
+            && seen.insert(first.to_owned())
+        {
+            list.push(first.to_owned());
+        }
+    }
+    list
+}
+
 /// Port of Go's `liveModels`: queries a provider CLI for its live model list
-/// with a 30-minute cache and a 12-second timeout.
-pub fn live_models(id: &str, bin: &Path) -> Vec<String> {
-    use std::collections::HashMap;
+/// with a 30-minute cache and a 12-second timeout. When `force` is true, skips
+/// the cache so newly added provider/CLI models show up immediately.
+pub fn live_models_with_options(id: &str, bin: &Path, force: bool) -> Vec<String> {
     use std::process::{Command, Stdio};
     use std::sync::{
-        Arc, Mutex, OnceLock,
+        Arc,
         atomic::{AtomicBool, Ordering},
     };
     use std::time::{Duration, Instant};
 
-    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<String>)>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some((at, list)) = cache
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(id)
-        .cloned()
-        && at.elapsed() < Duration::from_secs(30 * 60)
-    {
+    if !force && let Some(list) = cached_live_models(id) {
         return list;
     }
 
     let args: &[&str] = match id {
         "opencode" => &["models", "--standalone"],
         "antigravity" | "kilo" | "cursor" => &["models"],
+        "kiro" => &["chat", "--list-models", "--format", "json"],
         _ => return Vec::new(),
     };
     let mut cmd = Command::new(bin);
@@ -116,42 +218,29 @@ pub fn live_models(id: &str, bin: &Path) -> Vec<String> {
     if !out.status.success() {
         return Vec::new();
     }
-    let text = super::fallback::strip_ansi(&String::from_utf8_lossy(&out.stdout));
-    let mut list = Vec::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        let fields: Vec<&str> = trimmed.split_whitespace().collect();
-        if fields.is_empty() || fields[0].ends_with("...") || trimmed.ends_with(':') {
-            continue;
-        }
-        if matches!(id, "opencode" | "kilo") && !fields[0].contains('/') {
-            continue;
-        }
-        if id == "cursor" && (fields.len() < 2 || fields[1] != "-") {
-            continue;
-        }
-        list.push(fields[0].to_owned());
-    }
+    let list = parse_live_models(id, &String::from_utf8_lossy(&out.stdout));
     if list.is_empty() {
         return Vec::new();
     }
-    let list = match id {
-        "opencode" => free_first(&list),
-        "kilo" => super::kilo::free_first(&list),
-        _ => list,
-    };
-    cache
+    model_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(id.to_owned(), (Instant::now(), list.clone()));
     list
 }
 
-/// Drops the cached live model list for `id` (e.g. after installing a CLI).
+/// Port of Go's `liveModels`: queries a provider CLI for its live model list
+/// with a 30-minute cache and a 12-second timeout.
+pub fn live_models(id: &str, bin: &Path) -> Vec<String> {
+    live_models_with_options(id, bin, false)
+}
+
+/// Drops the cached live model list for `id` (e.g. after installing/updating a CLI).
 pub fn forget_models(id: &str) {
-    // Reuses the cache inside live_models indirectly on next refresh; expose
-    // a dedicated clear via a shared static below.
-    let _ = id;
+    model_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(id);
 }
 
 /// Port of Go's `PickOpenCodeModel`: returns `want` if OpenCode offers it and
@@ -238,7 +327,7 @@ pub(crate) fn paths_equal(left: &Path, right: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{free_models, is_free_model};
+    use super::{cached_live_models, forget_models, free_models, is_free_model, parse_live_models};
 
     #[test]
     fn free_models_are_tiered_and_recognised() {
@@ -246,6 +335,59 @@ mod tests {
         assert_eq!(free_models("deep")[0], "opencode/minimax-m3.1-flash-free");
         assert!(is_free_model("opencode/glm-5.3-flash-free"));
         assert!(!is_free_model("gpt-4.1"));
+    }
+
+    #[test]
+    fn parses_live_models_for_antigravity_opencode_and_cursor() {
+        let agy_out = "Fetching available models...\n\
+            gemini-4-neon-high\tGemini 4 Neon (High)\n\
+            gemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n\
+            claude-opus-5-5-high\tClaude Opus 5.5 (High)\n\
+            gemini-4-neon-high\tDuplicate\n";
+        assert_eq!(
+            parse_live_models("antigravity", agy_out),
+            vec![
+                "gemini-4-neon-high",
+                "gemini-4-carbon-medium",
+                "claude-opus-5-5-high",
+            ]
+        );
+
+        let oc_out = "Available models:\nopenai/gpt-5\nopencode/glm-5.3-flash-free\n";
+        assert_eq!(
+            parse_live_models("opencode", oc_out),
+            vec!["opencode/glm-5.3-flash-free", "openai/gpt-5"]
+        );
+
+        let cursor_out = "auto - Auto\ngpt-5 - GPT-5\nnot-a-model\n";
+        assert_eq!(
+            parse_live_models("cursor", cursor_out),
+            vec!["auto", "gpt-5"]
+        );
+
+        let kiro_json = r#"{"models":[{"model_id":"claude-sonnet-4.5","model_name":"claude-sonnet-4.5"},{"model_id":"auto","model_name":"auto"},{"model_id":"glm-5"}],"default_model":"auto"}"#;
+        assert_eq!(
+            parse_live_models("kiro", kiro_json),
+            vec!["auto", "claude-sonnet-4.5", "glm-5"]
+        );
+
+        let kiro_text = "Available models (* = default):\n\n* auto  1.00x credits  Default\n  deepseek-3.2  0.25x credits\n";
+        assert_eq!(
+            parse_live_models("kiro", kiro_text),
+            vec!["auto", "deepseek-3.2"]
+        );
+    }
+
+    #[test]
+    fn forget_models_clears_cached_entry() {
+        let key = "__test_provider_cache__";
+        super::model_cache().lock().unwrap().insert(
+            key.to_owned(),
+            (std::time::Instant::now(), vec!["m1".into()]),
+        );
+        assert_eq!(cached_live_models(key), Some(vec!["m1".to_owned()]));
+        forget_models(key);
+        assert_eq!(cached_live_models(key), None);
     }
 }
 
