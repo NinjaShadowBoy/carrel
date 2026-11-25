@@ -776,7 +776,7 @@ impl ProductionDiagramEngine {
             runner: Arc::new(SystemCommandRunner),
             java,
             jar,
-            include_dir: crate::config::config_dir().join("runtime"),
+            include_dir: crate::config::runtime_assets_dir(),
             d2_bin,
             auto_install: true,
         }

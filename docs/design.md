@@ -159,10 +159,10 @@ final message) always goes in. `thread.answer` adds `diagrams` only for a
 | `{{languages}}`, `{{primary_language}}` | e.g. `fr, en` and `en` |
 | `{{mode}}` | `materials` / `sources` / `mixed` |
 | `{{restricted_rules}}` | contents of `agent/restricted.md` when the course is `restricted`, else empty |
-| `{{formats_doc}}` | absolute path of `docs/formats.md`, extracted from the binary into the config dir at startup |
+| `{{formats_doc}}` | the job's sections of `docs/formats.md`, inlined from the binary (Go passes an extracted path instead) |
 | `{{today}}` | `YYYY-MM-DD` (templates do not use it; the date is in the input) |
 | `{{ui_lang}}` | learner's UI language |
-| `{{c4_style}}` | absolute path of `carrel-c4.iuml` |
+| `{{c4_style}}` | absolute path of the extracted `carrel-c4.iuml` |
 
 The `# Input` section holds, in order: documents the backend already loaded
 (`agent.Vars.Docs`, each quoted whole in a Markdown fence), the job params
@@ -194,9 +194,12 @@ rely on it; other courses use it to point the agent at specific files.
 `thread.answer` takes the agent's final message as the tutor reply. Every
 other job takes it as `result.summary`.
 
-Embedded files (`agent/*.md`, `agent/schemas/*.json`, `assets/carrel-c4.iuml`,
-`docs/formats.md`) are extracted to `<config dir>/carrel/runtime/<version>/`
-at startup, so agents and PlantUML can read them by path.
+Templates, schemas and `docs/formats.md` are read straight from the binary and
+never touch disk. The PlantUML styles (`assets/carrel-c4.iuml`,
+`assets/carrel.iuml`) are extracted on first use to
+`<config dir>/carrel/runtime/<version>/assets/`, which is also PlantUML's
+include path, so `!include carrel-c4.iuml` works and `{{c4_style}}` can name
+the file by absolute path.
 
 The assembled prompt is passed on stdin, not argv (Windows argv limits).
 

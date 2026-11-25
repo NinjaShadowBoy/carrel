@@ -2074,7 +2074,7 @@ impl JobRuntime {
             params: job.params.clone(),
             today,
             ui_lang,
-            c4_style: String::new(),
+            c4_style: crate::config::runtime_asset("carrel-c4.iuml"),
             context: Value::Null,
             materials: materials_text,
             attach,

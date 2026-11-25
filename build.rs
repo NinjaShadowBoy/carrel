@@ -1,15 +1,16 @@
 use std::env;
 
-const REQUIRED_ASSET_DIRS: [(&str, bool); 4] = [
+const REQUIRED_ASSET_DIRS: [(&str, bool); 5] = [
     ("web/dist", true),
     ("../_carrel/agent", false),
     ("../_carrel/docs", false),
+    ("../_carrel/assets", false),
     ("../_carrel/internal/visual/atlases", false),
 ];
 
 fn missing_asset(path: &str) -> ! {
     panic!(
-        "missing required asset path: {path}. For web/dist (and index.html), run `bun run build` in _carrel-rs/web; sibling ../_carrel is still needed for agent/docs/atlases."
+        "missing required asset path: {path}. For web/dist (and index.html), run `bun run build` in _carrel-rs/web; sibling ../_carrel is still needed for agent/docs/assets/atlases."
     );
 }
 

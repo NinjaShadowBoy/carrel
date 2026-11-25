@@ -9,22 +9,6 @@ const SKIP: &str = "SKIP (unported in Rust port)";
 const PDFIUM_OFFLINE: &str = "SKIP (offline; native PDFium used at runtime)";
 const ISSUE_LIMIT: usize = 5;
 
-fn runtime_name(version: &str) -> String {
-    if version.is_empty() {
-        return "dev".to_owned();
-    }
-    version
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
 /// Initialises the JSONL sink, prints the report and returns Go's exit flag.
 pub fn command() -> i32 {
     telemetry::init_default();
@@ -67,7 +51,7 @@ pub fn render_live(
         "runtime dir:",
         config_dir
             .join("runtime")
-            .join(runtime_name(version))
+            .join(crate::config::runtime_name(version))
             .display()
     );
 
@@ -225,7 +209,7 @@ pub fn render_with_probe(
         "runtime dir:",
         config_dir
             .join("runtime")
-            .join(runtime_name(version))
+            .join(crate::config::runtime_name(version))
             .display()
     );
     const INJECTED: &str = "INJECTED (scripted test double only)";
