@@ -3,7 +3,8 @@
 use crate::fsutil::{self, FsError};
 use crate::model::{PROVIDER_IDS, valid_provider};
 use serde_json::{Map, Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 pub struct Config {
     pub settings: Value,
@@ -15,12 +16,25 @@ pub struct Config {
 }
 
 /// `<CARREL_CONFIG_DIR>`, else the OS config folder plus `carrel`.
+///
+/// A host may let the process read `%APPDATA%` yet deny every file creation
+/// there (sandboxed or application-controlled binaries). When a real create
+/// probe fails, fall back to a portable `<exe dir>/carrel-data` so settings,
+/// logs and job scratch files keep working instead of failing on every write.
 pub fn config_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("CARREL_CONFIG_DIR")
         && !d.is_empty()
     {
         return PathBuf::from(d);
     }
+    static PORTABLE: OnceLock<Option<PathBuf>> = OnceLock::new();
+    match PORTABLE.get_or_init(portable_fallback) {
+        Some(dir) => dir.clone(),
+        None => os_config_dir(),
+    }
+}
+
+fn os_config_dir() -> PathBuf {
     #[cfg(windows)]
     let base = std::env::var_os("APPDATA").map(PathBuf::from);
     #[cfg(not(windows))]
@@ -28,6 +42,78 @@ pub fn config_dir() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
     base.unwrap_or_default().join("carrel")
+}
+
+/// `None` keeps the OS folder; `Some` names a writable portable folder.
+fn portable_fallback() -> Option<PathBuf> {
+    let primary = os_config_dir();
+    if writable(&primary) {
+        return None;
+    }
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let candidates = [
+        exe_dir.map(|dir| dir.join("carrel-data")),
+        std::env::current_dir()
+            .ok()
+            .map(|dir| dir.join("carrel-data")),
+    ];
+    for candidate in candidates.into_iter().flatten() {
+        if writable(&candidate) {
+            adopt_existing(&primary, &candidate);
+            tracing::warn!(
+                path = %candidate.display(),
+                primary = %primary.display(),
+                "config folder refused writes; using a portable data folder"
+            );
+            return Some(candidate);
+        }
+    }
+    tracing::warn!(
+        path = %primary.display(),
+        "config folder refused writes and no portable fallback is writable"
+    );
+    None
+}
+
+/// A real create probe: an ACL or sandbox can make a directory look writable
+/// while every `create_new` there fails.
+fn writable(dir: &Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(format!(".write-probe-{}", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Keep the learner's settings when the OS folder is readable but not writable.
+fn adopt_existing(primary: &Path, portable: &Path) {
+    let target = portable.join("config.json");
+    if target.exists() {
+        return;
+    }
+    let Ok(bytes) = std::fs::read(primary.join("config.json")) else {
+        return;
+    };
+    match fsutil::write_atomic(&target, &bytes) {
+        Ok(()) => {
+            tracing::info!(path = %target.display(), "settings copied into the portable folder")
+        }
+        Err(error) => {
+            tracing::warn!(error = %error, path = %target.display(), "copying settings into the portable folder failed")
+        }
+    }
 }
 
 fn defaults() -> Map<String, Value> {

@@ -837,7 +837,93 @@ pub fn detect_backend(runner: &dyn PdfRunner) -> PdfBackend {
 
 static PDF_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<PdfToolInfo>>> =
     std::sync::OnceLock::new();
+static PDF_REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PDF_INSTALL_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+
+fn pdf_hint() -> String {
+    if cfg!(windows) {
+        "Poppler auto-installs on first PDF job, or click Install in Settings.".to_owned()
+    } else if cfg!(target_os = "macos") {
+        "Install with: brew install poppler".to_owned()
+    } else {
+        "Install poppler-utils (or mupdf-tools) via your package manager.".to_owned()
+    }
+}
+
+/// Pure filesystem/PATH check (zero subprocess spawns) used to avoid blocking
+/// cold `/api/app` and to skip redundant `-v` spawns in production probing.
+fn detect_backend_fast_in(tools_dir: &Path) -> PdfBackend {
+    if let Some(value) = std::env::var_os("CARREL_PDFIUM")
+        && !value.is_empty()
+        && Path::new(&value).is_file()
+    {
+        return PdfBackend::Pdfium(PathBuf::from(value));
+    }
+    let on_path = |name: &str| {
+        let exe = poppler_exe(name);
+        crate::procutil::find_in_path(&[exe.as_str()]).is_some()
+    };
+    if on_path("pdfinfo") && on_path("pdftotext") && on_path("pdftoppm") {
+        return PdfBackend::Poppler;
+    }
+    let managed = managed_poppler_bin_in(tools_dir);
+    if poppler_dir_ready(&managed) {
+        return PdfBackend::PopplerDir(managed);
+    }
+    if on_path("mutool") {
+        return PdfBackend::Mutool;
+    }
+    PdfBackend::Unavailable
+}
+
+fn pdf_tool_info_from_backend(backend: PdfBackend, runner: Option<&dyn PdfRunner>) -> PdfToolInfo {
+    let hint = pdf_hint();
+    match backend {
+        PdfBackend::Pdfium(_) => PdfToolInfo {
+            installed: true,
+            backend: "pdfium".to_owned(),
+            managed: false,
+            version: String::new(),
+            auto_installable: cfg!(windows),
+            hint,
+        },
+        PdfBackend::Poppler => PdfToolInfo {
+            installed: true,
+            backend: "poppler".to_owned(),
+            managed: false,
+            version: runner.map_or_else(String::new, |r| poppler_version("pdfinfo", r)),
+            auto_installable: cfg!(windows),
+            hint,
+        },
+        PdfBackend::PopplerDir(bin) => {
+            let prog = poppler_program(Some(&bin), "pdfinfo");
+            PdfToolInfo {
+                installed: true,
+                backend: "poppler".to_owned(),
+                managed: true,
+                version: runner.map_or_else(String::new, |r| poppler_version(&prog, r)),
+                auto_installable: cfg!(windows),
+                hint,
+            }
+        }
+        PdfBackend::Mutool => PdfToolInfo {
+            installed: true,
+            backend: "mutool".to_owned(),
+            managed: false,
+            version: String::new(),
+            auto_installable: cfg!(windows),
+            hint,
+        },
+        PdfBackend::Unavailable => PdfToolInfo {
+            installed: false,
+            backend: "none".to_owned(),
+            managed: false,
+            version: String::new(),
+            auto_installable: cfg!(windows),
+            hint,
+        },
+    }
+}
 
 fn poppler_version(program: &str, runner: &dyn PdfRunner) -> String {
     let Ok(out) = runner.run(&CommandSpec::new(program, ["-v".to_owned()])) else {
@@ -866,68 +952,47 @@ pub fn detect_pdf_tool_in(tools_dir: &Path, runner: &dyn PdfRunner, force: bool)
     if !force && let Some(cached) = cache.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         return cached;
     }
-    let hint = if cfg!(windows) {
-        "Poppler auto-installs on first PDF job, or click Install in Settings.".to_owned()
-    } else if cfg!(target_os = "macos") {
-        "Install with: brew install poppler".to_owned()
-    } else {
-        "Install poppler-utils (or mupdf-tools) via your package manager.".to_owned()
-    };
-    let info = match detect_backend_in(tools_dir, runner) {
-        PdfBackend::Pdfium(_) => PdfToolInfo {
-            installed: true,
-            backend: "pdfium".to_owned(),
-            managed: false,
-            version: String::new(),
-            auto_installable: cfg!(windows),
-            hint,
-        },
-        PdfBackend::Poppler => PdfToolInfo {
-            installed: true,
-            backend: "poppler".to_owned(),
-            managed: false,
-            version: poppler_version("pdfinfo", runner),
-            auto_installable: cfg!(windows),
-            hint,
-        },
-        PdfBackend::PopplerDir(bin) => {
-            let prog = poppler_program(Some(&bin), "pdfinfo");
-            PdfToolInfo {
-                installed: true,
-                backend: "poppler".to_owned(),
-                managed: true,
-                version: poppler_version(&prog, runner),
-                auto_installable: cfg!(windows),
-                hint,
-            }
-        }
-        PdfBackend::Mutool => PdfToolInfo {
-            installed: true,
-            backend: "mutool".to_owned(),
-            managed: false,
-            version: String::new(),
-            auto_installable: cfg!(windows),
-            hint,
-        },
-        PdfBackend::Unavailable => PdfToolInfo {
-            installed: false,
-            backend: "none".to_owned(),
-            managed: false,
-            version: String::new(),
-            auto_installable: cfg!(windows),
-            hint,
-        },
-    };
+    let backend = detect_backend_in(tools_dir, runner);
+    let info = pdf_tool_info_from_backend(backend, Some(runner));
+    *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(info.clone());
+    info
+}
+
+fn detect_pdf_tool_live(tools_dir: &Path) -> PdfToolInfo {
+    let backend = detect_backend_fast_in(tools_dir);
+    let info = pdf_tool_info_from_backend(backend, Some(&SystemPdfRunner));
+    let cache = PDF_CACHE.get_or_init(|| std::sync::Mutex::new(None));
     *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(info.clone());
     info
 }
 
 pub fn detect_pdf_tool(force: bool) -> PdfToolInfo {
-    detect_pdf_tool_in(
-        &crate::config::config_dir().join("tools"),
-        &SystemPdfRunner,
-        force,
-    )
+    let tools = crate::config::config_dir().join("tools");
+    if !force {
+        let cache = PDF_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+        if let Some(cached) = cache.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return cached;
+        }
+        if PDF_REFRESHING
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .is_ok()
+        {
+            let bg_tools = tools.clone();
+            let _ = std::thread::Builder::new()
+                .name("carrel-detect-pdf".into())
+                .spawn(move || {
+                    let _ = detect_pdf_tool_live(&bg_tools);
+                    PDF_REFRESHING.store(false, std::sync::atomic::Ordering::Release);
+                });
+        }
+        return pdf_tool_info_from_backend(detect_backend_fast_in(&tools), None);
+    }
+    detect_pdf_tool_live(&tools)
 }
 
 /// Download and unpack prebuilt Windows Poppler binaries (`poppler-windows`) into `tools_dir/poppler`.

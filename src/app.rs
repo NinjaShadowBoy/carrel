@@ -207,6 +207,31 @@ impl AppState {
         Ok(())
     }
 
+    /// Pre-warm provider, PlantUML and tool caches in background threads on boot,
+    /// matching Go's `App.WarmUp`, so initial page loads never wait on CLI probes.
+    pub fn warm_up(&self) {
+        let providers = self.providers.clone();
+        let plantuml = self.plantuml.clone();
+        let tools = self.tools.clone();
+        let _ = std::thread::Builder::new()
+            .name("carrel-warmup".into())
+            .spawn(move || {
+                std::thread::scope(|scope| {
+                    scope.spawn(move || {
+                        let _ = providers(true);
+                    });
+                    scope.spawn(move || {
+                        let _ = plantuml(true);
+                    });
+                    if let Some(tools) = tools {
+                        scope.spawn(move || {
+                            let _ = tools(true);
+                        });
+                    }
+                });
+            });
+    }
+
     pub fn info(&self, refresh: bool) -> AppInfo {
         let cfg = Config::load();
         let library = self.has_library().then(|| {
@@ -220,14 +245,33 @@ impl AppState {
                 name,
             }
         });
+        let (providers, plantuml, tools) = if refresh {
+            std::thread::scope(|scope| {
+                let p = scope.spawn(|| (self.providers)(true));
+                let pl = scope.spawn(|| (self.plantuml)(true));
+                let t = scope.spawn(|| self.tools.as_ref().map(|detector| detector(true)));
+                (
+                    p.join().unwrap_or_else(|_| json!([])),
+                    pl.join()
+                        .unwrap_or_else(|_| json!({"java": false, "jar": false})),
+                    t.join().unwrap_or(None),
+                )
+            })
+        } else {
+            (
+                (self.providers)(false),
+                (self.plantuml)(false),
+                self.tools.as_ref().map(|detector| detector(false)),
+            )
+        };
         AppInfo {
             version: self.version.clone(),
             library,
             recent_libraries: cfg.recent_libraries.clone(),
             settings: cfg.settings.clone(),
-            providers: (self.providers)(refresh),
-            plantuml: (self.plantuml)(refresh),
-            tools: self.tools.as_ref().map(|detector| detector(refresh)),
+            providers,
+            plantuml,
+            tools,
             routing: RoutingInfo::defaults(),
         }
     }

@@ -403,21 +403,257 @@ pub fn open_browser_url(url: &str) -> Result<(), String> {
         return Ok(());
     }
     #[cfg(windows)]
-    let result = std::process::Command::new("rundll32")
-        .args(["url.dll,FileProtocolHandler", url])
-        .spawn()
-        .map(|_| ());
+    {
+        open_in_windows(url)
+    }
     #[cfg(target_os = "macos")]
-    let result = std::process::Command::new("open")
-        .arg(url)
-        .spawn()
-        .map(|_| ());
+    {
+        std::process::Command::new("open")
+            .arg(url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
     #[cfg(all(not(windows), not(target_os = "macos")))]
-    let result = std::process::Command::new("xdg-open")
-        .arg(url)
-        .spawn()
-        .map(|_| ());
-    result.map_err(|error| error.to_string())
+    {
+        open_in_linux(url)
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+fn open_in_linux(url: &str) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let mut errors = Vec::new();
+    for (program, args) in [
+        ("xdg-open", [url].as_slice()),
+        ("gio", ["open", url].as_slice()),
+        ("sensible-browser", [url].as_slice()),
+    ] {
+        match Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(_) => return Ok(()),
+            Err(error) => errors.push(format!("{program}: {error}")),
+        }
+    }
+    Err(errors.join("; "))
+}
+
+/// Hand `url` to the shell the way Explorer does for a double-click, then fall
+/// back to the launch commands other tools use. `ShellExecuteW` is the only one
+/// that reports why it refused: the two fallbacks return success as soon as the
+/// helper process starts, so a broken browser association fails silently.
+#[cfg(windows)]
+fn open_in_windows(url: &str) -> Result<(), String> {
+    let mut errors = Vec::new();
+    match shell_execute(url) {
+        Ok(()) => return Ok(()),
+        Err(error) => errors.push(format!("shell: {error}")),
+    }
+    use std::os::windows::process::CommandExt as _;
+    let start = ["/c", "start", "", url];
+    let handler = ["url.dll,FileProtocolHandler", url];
+    for (program, arguments) in [("cmd", start.as_slice()), ("rundll32", handler.as_slice())] {
+        let spawned = std::process::Command::new(program)
+            .args(arguments)
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW: no console flash
+            .spawn();
+        match spawned {
+            Ok(_) => return Ok(()),
+            Err(error) => errors.push(format!("{program}: {error}")),
+        }
+    }
+    Err(errors.join("; "))
+}
+
+/// `ShellExecuteW("open", url)`: a return value above 32 means accepted.
+/// Initializes COM STA on the calling thread (required by Shell extensions when
+/// invoked from a background worker thread) and balances it with `CoUninitialize`.
+#[cfg(windows)]
+fn shell_execute(url: &str) -> Result<(), String> {
+    use std::ffi::{OsStr, c_void};
+    use std::os::windows::ffi::OsStrExt as _;
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn CoInitializeEx(reserved: *mut c_void, coinit: u32) -> i32;
+        fn CoUninitialize();
+    }
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            window: *mut c_void,
+            operation: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show: i32,
+        ) -> *mut c_void;
+    }
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
+    const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
+    fn wide(value: &str) -> Vec<u16> {
+        OsStr::new(value)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+    let operation = wide("open");
+    let target = wide(url);
+    // SAFETY: STA COM init/uninit are balanced on this thread whenever hr >= 0;
+    // both wide strings are NUL-terminated and outlive ShellExecuteW.
+    let result = unsafe {
+        let hr = CoInitializeEx(
+            std::ptr::null_mut(),
+            COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE,
+        );
+        let rc = ShellExecuteW(
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1, // SW_SHOWNORMAL
+        ) as isize;
+        if hr >= 0 {
+            CoUninitialize();
+        }
+        rc
+    };
+    if result <= 32 {
+        return Err(format!("ShellExecuteW returned {result}"));
+    }
+    Ok(())
+}
+
+/// True on Windows when this process is running below Medium Integrity (for
+/// example because the binary inherited `Mandatory Label\Low Mandatory Level`
+/// from a sandboxed folder), which blocks browser activation and writes to
+/// normal user folders. Always `false` on non-Windows platforms.
+pub fn is_low_integrity_process() -> bool {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut c_void;
+            fn CloseHandle(handle: *mut c_void) -> i32;
+        }
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+            fn GetTokenInformation(
+                token: *mut c_void,
+                info_class: u32,
+                info: *mut c_void,
+                len: u32,
+                ret_len: *mut u32,
+            ) -> i32;
+            fn GetSidSubAuthorityCount(sid: *mut c_void) -> *mut u8;
+            fn GetSidSubAuthority(sid: *mut c_void, sub: u32) -> *mut u32;
+        }
+        const TOKEN_QUERY: u32 = 0x0008;
+        const TOKEN_INTEGRITY_LEVEL: u32 = 25;
+        const SECURITY_MANDATORY_MEDIUM_RID: u32 = 0x2000;
+        // SAFETY: all handles/buffers are local and validated before dereference.
+        unsafe {
+            let mut token: *mut c_void = std::ptr::null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0
+                || token.is_null()
+            {
+                return false;
+            }
+            let mut needed = 0u32;
+            GetTokenInformation(
+                token,
+                TOKEN_INTEGRITY_LEVEL,
+                std::ptr::null_mut(),
+                0,
+                &mut needed,
+            );
+            if needed < std::mem::size_of::<*mut c_void>() as u32 {
+                CloseHandle(token);
+                return false;
+            }
+            let mut buf = vec![0u8; needed as usize];
+            let ok = GetTokenInformation(
+                token,
+                TOKEN_INTEGRITY_LEVEL,
+                buf.as_mut_ptr().cast::<c_void>(),
+                needed,
+                &mut needed,
+            );
+            CloseHandle(token);
+            if ok == 0 {
+                return false;
+            }
+            // First field of TOKEN_MANDATORY_LABEL is SID_AND_ATTRIBUTES.Sid.
+            let sid = std::ptr::read_unaligned(buf.as_ptr().cast::<*mut c_void>());
+            if sid.is_null() {
+                return false;
+            }
+            let count_ptr = GetSidSubAuthorityCount(sid);
+            if count_ptr.is_null() || *count_ptr == 0 {
+                return false;
+            }
+            let rid_ptr = GetSidSubAuthority(sid, u32::from(*count_ptr - 1));
+            !rid_ptr.is_null() && *rid_ptr < SECURITY_MANDATORY_MEDIUM_RID
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Turns on VT (ANSI) processing for the attached console and reports whether
+/// coloured output will render. A redirected stdout, `NO_COLOR`, or a console
+/// that refuses the mode all mean plain text.
+pub fn enable_ansi_console() -> bool {
+    use std::io::IsTerminal as _;
+    if !std::io::stdout().is_terminal() || std::env::var_os("NO_COLOR").is_some() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        enable_virtual_terminal()
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
+}
+
+/// `ENABLE_VIRTUAL_TERMINAL_PROCESSING` on the standard output console. The
+/// console a double-click creates starts without it and would print escape
+/// codes as literal text, so colours are only safe once this succeeds.
+#[cfg(windows)]
+fn enable_virtual_terminal() -> bool {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(which: u32) -> *mut c_void;
+        fn GetConsoleMode(console: *mut c_void, mode: *mut u32) -> i32;
+        fn SetConsoleMode(console: *mut c_void, mode: u32) -> i32;
+    }
+    const STD_OUTPUT_HANDLE: u32 = u32::MAX - 10; // -11
+    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
+    // SAFETY: the handle comes from this process, the mode word points at a
+    // live local, and the calls only read and set console state.
+    unsafe {
+        let console = GetStdHandle(STD_OUTPUT_HANDLE);
+        let mut mode = 0u32;
+        if GetConsoleMode(console, &mut mode) == 0 {
+            return false;
+        }
+        if mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING != 0 {
+            return true;
+        }
+        SetConsoleMode(console, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0
+    }
 }
 
 #[cfg(test)]

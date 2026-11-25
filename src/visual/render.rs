@@ -9,7 +9,10 @@ use serde::Serialize;
 use std::{
     env, fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 pub const PLANTUML_VERSION: &str = "1.2026.2";
@@ -92,7 +95,22 @@ fn d2_release_asset_suffix() -> Result<String, VisualError> {
 }
 
 static D2_CACHE: OnceLock<Mutex<Option<D2Info>>> = OnceLock::new();
+static D2_REFRESHING: AtomicBool = AtomicBool::new(false);
 static D2_INSTALL_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn fast_d2_in(tools_dir: &Path) -> D2Info {
+    let found = find_d2_in(tools_dir);
+    let managed_path = managed_d2_path_in(tools_dir);
+    let managed = found.as_ref().is_some_and(|p| p == &managed_path);
+    D2Info {
+        installed: found.is_some(),
+        managed,
+        version: String::new(),
+        path: found
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    }
+}
 
 pub fn detect_d2_in(tools_dir: &Path, force: bool) -> D2Info {
     let cache = D2_CACHE.get_or_init(|| Mutex::new(None));
@@ -129,7 +147,27 @@ pub fn detect_d2_in(tools_dir: &Path, force: bool) -> D2Info {
 }
 
 pub fn detect_d2(force: bool) -> D2Info {
-    detect_d2_in(&crate::config::config_dir().join("tools"), force)
+    let tools = crate::config::config_dir().join("tools");
+    if !force {
+        let cache = D2_CACHE.get_or_init(|| Mutex::new(None));
+        if let Some(cached) = cache.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return cached;
+        }
+        if D2_REFRESHING
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            let bg_tools = tools.clone();
+            let _ = std::thread::Builder::new()
+                .name("carrel-detect-d2".into())
+                .spawn(move || {
+                    let _ = detect_d2_in(&bg_tools, true);
+                    D2_REFRESHING.store(false, Ordering::Release);
+                });
+        }
+        return fast_d2_in(&tools);
+    }
+    detect_d2_in(&tools, true)
 }
 
 fn unpack_d2_tar_gz(archive: &Path, target_name: &str, dest: &Path) -> Result<(), VisualError> {
@@ -411,6 +449,22 @@ pub fn parse_jar_version(output: &str) -> Option<String> {
 }
 
 static PLANT_CACHE: OnceLock<Mutex<Option<PlantUmlInfo>>> = OnceLock::new();
+static PLANT_REFRESHING: AtomicBool = AtomicBool::new(false);
+
+fn fast_plantuml_info() -> PlantUmlInfo {
+    let java = SystemToolProbe.java();
+    let jar = SystemToolProbe.jar();
+    let jar_version = jar
+        .as_deref()
+        .and_then(jar_file_version)
+        .unwrap_or_default();
+    PlantUmlInfo {
+        java: java.is_some(),
+        java_version: String::new(),
+        jar: jar.is_some(),
+        jar_version,
+    }
+}
 
 fn probe_info(probe: &dyn ToolProbe) -> PlantUmlInfo {
     let java = probe.java();
@@ -453,7 +507,29 @@ pub fn detect_plantuml_with(probe: &dyn ToolProbe, force: bool) -> PlantUmlInfo 
 }
 
 pub fn detect_plantuml(force: bool) -> PlantUmlInfo {
-    detect_plantuml_with(&SystemToolProbe, force)
+    if !force {
+        let cache = PLANT_CACHE.get_or_init(|| Mutex::new(None));
+        if let Some(cached) = cache
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+        {
+            return cached;
+        }
+        if PLANT_REFRESHING
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            let _ = std::thread::Builder::new()
+                .name("carrel-detect-plantuml".into())
+                .spawn(|| {
+                    let _ = detect_plantuml_with(&SystemToolProbe, true);
+                    PLANT_REFRESHING.store(false, Ordering::Release);
+                });
+        }
+        return fast_plantuml_info();
+    }
+    detect_plantuml_with(&SystemToolProbe, true)
 }
 
 /// GitHub release lookup/download, injectable so tests never use the network.

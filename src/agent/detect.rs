@@ -6,9 +6,10 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{
     env,
+    io::Read as _,
     path::{Path, PathBuf},
-    process::Command,
-    sync::{Mutex, OnceLock},
+    process::{Command, Stdio},
+    sync::{Condvar, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -291,19 +292,39 @@ pub fn version_from_output(output: &str) -> Option<String> {
     None
 }
 
-/// Runs `<bin> --version`. No timeout seam here: the probe is short-lived.
+/// Runs `<bin> --version` with a 5 s timeout so a wedged CLI cannot stall detection.
 pub fn version(bin: &Path) -> String {
     let mut command = Command::new(bin);
-    command.arg("--version");
-    crate::procutil::hide_window(&mut command);
     command
-        .output()
-        .ok()
-        .and_then(|out| {
-            let text = String::from_utf8_lossy(&out.stdout);
-            version_from_output(&text)
-        })
-        .unwrap_or_default()
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    crate::procutil::hide_window(&mut command);
+    let Ok(mut child) = command.spawn() else {
+        return String::new();
+    };
+    let mut stdout = child.stdout.take();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return String::new();
+            }
+        }
+    }
+    let mut bytes = Vec::new();
+    if let Some(mut pipe) = stdout.take() {
+        let _ = pipe.read_to_end(&mut bytes);
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    version_from_output(&text).unwrap_or_default()
 }
 
 pub fn default_models(id: &str) -> Vec<String> {
@@ -406,38 +427,66 @@ impl DetectProbe for RealProbe {
     }
 }
 
-/// Injected probes are deliberately uncached: every call sees the fake.
+fn build_provider_info(id: &str, probe: &dyn DetectProbe, with_version: bool) -> ProviderInfo {
+    let info = setup(id);
+    let bin = probe.find(id);
+    let is_managed = bin.as_deref().is_some_and(super::run::is_managed);
+    let path = bin.as_ref().map(|bin| bin.to_string_lossy().into_owned());
+    let version = if with_version {
+        bin.as_ref().and_then(|bin| {
+            let found = probe.version(bin);
+            (!found.is_empty()).then_some(found)
+        })
+    } else {
+        None
+    };
+    ProviderInfo {
+        id: id.to_owned(),
+        name: provider_name(id).to_owned(),
+        available: bin.is_some(),
+        path,
+        version,
+        models: probe.models(id),
+        install_cmd: info.and_then(|setup| nonempty(setup.install_cmd)),
+        login_cmd: info.and_then(|setup| nonempty(setup.login_cmd)),
+        doc_url: info.and_then(|setup| nonempty(setup.doc_url)),
+        can_install: can_install(id).then_some(true),
+        managed: is_managed.then_some(true),
+    }
+}
+
+/// Probes every provider in parallel when `with_version` is true, or runs a fast
+/// filesystem-only check (no subprocesses) when `with_version` is false.
+fn probe_all(probe: &dyn DetectProbe, with_version: bool) -> Vec<ProviderInfo> {
+    if !with_version {
+        return PROVIDER_IDS
+            .iter()
+            .map(|id| build_provider_info(id, probe, false))
+            .collect();
+    }
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = PROVIDER_IDS
+            .iter()
+            .map(|id| scope.spawn(move || build_provider_info(id, probe, true)))
+            .collect();
+        handles
+            .into_iter()
+            .enumerate()
+            .map(|(index, handle)| {
+                handle
+                    .join()
+                    .unwrap_or_else(|_| build_provider_info(PROVIDER_IDS[index], probe, false))
+            })
+            .collect()
+    })
+}
+
+/// Injected probes run in parallel and update the shared cache.
 pub fn detect_probed(force: bool, probe: &dyn DetectProbe) -> Vec<ProviderInfo> {
-    let cached = if force { None } else { cached_detection() };
-    if let Some(info) = cached {
+    if !force && let Some(info) = fresh_cached_detection() {
         return info;
     }
-    let out: Vec<ProviderInfo> = PROVIDER_IDS
-        .iter()
-        .map(|id| {
-            let info = setup(id);
-            let bin = probe.find(id);
-            let is_managed = bin.as_deref().is_some_and(super::run::is_managed);
-            let path = bin.as_ref().map(|bin| bin.to_string_lossy().into_owned());
-            let version = bin.as_ref().and_then(|bin| {
-                let found = probe.version(bin);
-                (!found.is_empty()).then_some(found)
-            });
-            ProviderInfo {
-                id: (*id).to_owned(),
-                name: provider_name(id).to_owned(),
-                available: bin.is_some(),
-                path,
-                version,
-                models: probe.models(id),
-                install_cmd: info.and_then(|setup| nonempty(setup.install_cmd)),
-                login_cmd: info.and_then(|setup| nonempty(setup.login_cmd)),
-                doc_url: info.and_then(|setup| nonempty(setup.doc_url)),
-                can_install: can_install(id).then_some(true),
-                managed: is_managed.then_some(true),
-            }
-        })
-        .collect();
+    let out = probe_all(probe, true);
     set_cache(out.clone());
     out
 }
@@ -446,28 +495,90 @@ fn nonempty(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-fn cache() -> &'static Mutex<Option<(Instant, Vec<ProviderInfo>)>> {
-    #[allow(clippy::type_complexity)] // one process-wide detection snapshot
-    static CACHE: OnceLock<Mutex<Option<(Instant, Vec<ProviderInfo>)>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(None))
+#[derive(Default)]
+struct DetectCache {
+    snapshot: Option<(Instant, Vec<ProviderInfo>)>,
+    in_flight: bool,
 }
 
-fn cached_detection() -> Option<Vec<ProviderInfo>> {
-    let guard = cache().lock().unwrap_or_else(|error| error.into_inner());
-    match guard.as_ref() {
+fn cache() -> &'static (Mutex<DetectCache>, Condvar) {
+    static CACHE: OnceLock<(Mutex<DetectCache>, Condvar)> = OnceLock::new();
+    CACHE.get_or_init(|| (Mutex::new(DetectCache::default()), Condvar::new()))
+}
+
+fn fresh_cached_detection() -> Option<Vec<ProviderInfo>> {
+    let (lock, _) = cache();
+    let guard = lock.lock().unwrap_or_else(|error| error.into_inner());
+    match guard.snapshot.as_ref() {
         Some((at, info)) if at.elapsed() < Duration::from_secs(60) => Some(info.clone()),
         _ => None,
     }
 }
 
 fn set_cache(info: Vec<ProviderInfo>) {
-    let mut guard = cache().lock().unwrap_or_else(|error| error.into_inner());
-    *guard = Some((Instant::now(), info));
+    let (lock, cvar) = cache();
+    let mut guard = lock.lock().unwrap_or_else(|error| error.into_inner());
+    guard.snapshot = Some((Instant::now(), info));
+    guard.in_flight = false;
+    cvar.notify_all();
 }
 
-/// Go's `Detect`: a one-minute cache; `force` re-probes every CLI.
+fn finish_real_refresh() -> Vec<ProviderInfo> {
+    let out = probe_all(&RealProbe, true);
+    set_cache(out.clone());
+    out
+}
+
+fn spawn_background_refresh() {
+    let _ = std::thread::Builder::new()
+        .name("carrel-detect-providers".into())
+        .spawn(|| {
+            let _ = finish_real_refresh();
+        });
+}
+
+/// Go's `Detect` + non-blocking cold snapshot:
+/// - `force = false`: returns cached providers immediately (refreshing in the
+///   background when > 60 s old). While the cold startup warm-up is still in
+///   flight, returns a millisecond filesystem-only check (accurate `available`,
+///   versions filled in once the background probe completes) so `/api/app`
+///   never stalls initial page load.
+/// - `force = true`: single-flight parallel re-probe across all provider CLIs.
 pub fn detect(force: bool) -> Vec<ProviderInfo> {
-    detect_probed(force, &RealProbe)
+    let (lock, cvar) = cache();
+    let mut guard = lock.lock().unwrap_or_else(|error| error.into_inner());
+    if !force {
+        if let Some((at, info)) = guard.snapshot.as_ref() {
+            let info = info.clone();
+            let stale = at.elapsed() >= Duration::from_secs(60);
+            if stale && !guard.in_flight {
+                guard.in_flight = true;
+                drop(guard);
+                spawn_background_refresh();
+            }
+            return info;
+        }
+        if !guard.in_flight {
+            guard.in_flight = true;
+            drop(guard);
+            spawn_background_refresh();
+        } else {
+            drop(guard);
+        }
+        return probe_all(&RealProbe, false);
+    }
+
+    if guard.in_flight {
+        while guard.in_flight {
+            guard = cvar.wait(guard).unwrap_or_else(|error| error.into_inner());
+        }
+        if let Some((_, info)) = guard.snapshot.as_ref() {
+            return info.clone();
+        }
+    }
+    guard.in_flight = true;
+    drop(guard);
+    finish_real_refresh()
 }
 
 /// Interactive provider sign-in handoff; tests leave this absent for 204-only checks.

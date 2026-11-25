@@ -23,6 +23,13 @@ pub struct AppQuery {
     refresh: Option<String>,
 }
 
+async fn load_info(state: AppState, refresh: bool) -> crate::model::AppInfo {
+    let fallback = state.clone();
+    tokio::task::spawn_blocking(move || state.info(refresh))
+        .await
+        .unwrap_or_else(|_| fallback.info(false))
+}
+
 pub async fn info(
     State(state): State<AppState>,
     Extension(remote): Extension<Arc<RemoteState>>,
@@ -40,13 +47,13 @@ pub async fn info(
         (trust.client_ip.as_str(), trust.secure)
     });
     let Some(cookie) = http_util::cookie_value(&headers, DEVICE_COOKIE) else {
-        return Json(state.info(refresh)).into_response();
+        return Json(load_info(state, refresh).await).into_response();
     };
     let Some(device) = remote.authenticate(&cookie, client_ip) else {
-        return Json(state.info(refresh)).into_response();
+        return Json(load_info(state, refresh).await).into_response();
     };
 
-    let mut info = state.info(false);
+    let mut info = load_info(state, false).await;
     if let Some(library) = &mut info.library {
         library.path.clear();
     }
@@ -99,5 +106,5 @@ pub async fn put_settings(
     body: Bytes,
 ) -> Result<Json<crate::model::AppInfo>, crate::api::ApiError> {
     Config::update_settings(&body).map_err(|e| crate::api::ApiError::BadRequest(e.to_string()))?;
-    Ok(Json(state.info(false)))
+    Ok(Json(load_info(state, false).await))
 }

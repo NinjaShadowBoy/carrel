@@ -57,7 +57,10 @@ agents parse. Use `tracing` events with structured fields everywhere.
 
 1. **Current shape.** `main` installs a `tracing_subscriber` registry combining
    the fmt layer with `TraceRingLayer`; events use `tracing::{info, warn}` with
-   fields. `api_headers` generates a
+   fields. The fmt layer colours only when `fsutil::enable_ansi_console` agrees:
+   stdout must be a console, `NO_COLOR` must be unset, and Windows must accept
+   `ENABLE_VIRTUAL_TERMINAL_PROCESSING` — a console opened by a double-click
+   starts without VT, and emitting escapes into it would print them literally. `api_headers` generates a
    `req-<hex>` ID (atomic + timestamp), echoes it in `X-Request-Id` and accepts
    a validated inbound one.
 2. **Request correlation.** `api_headers` wraps request handling in an
@@ -165,6 +168,10 @@ From the current Tokio docs:
   rewrite whenever the destination is an existing regular file; warn logs carry
   a `stage` field. This fallback is not crash-atomic. Job work dirs prefer
   `<config-dir>/runtime/jobs` and fall back to the OS temp dir (and vice versa).
+  `config_dir` probes the OS config folder with a real file create at first use:
+  when creation is denied (sandboxed or application-controlled binaries), it
+  falls back to a portable `<exe dir>/carrel-data` and copies an existing
+  `config.json` into it so settings survive; `CARREL_CONFIG_DIR` always wins.
   fsync is still open on the normal path. The API router applies Go's 32 MiB
   `maxBody` as the default JSON body limit; route-specific multipart caps
   override it. Never
@@ -343,7 +350,12 @@ From the current Tokio docs:
    validation failure. `carrel-rs version` and its `--version`/`-v` aliases
    print the crate version. `serve --library` is optional: an explicit path
    wins, otherwise the first recent library that opens; when neither exists,
-   `serve` boots with no library. `GET /api/app` returns `library: null` and
+   `serve` boots with no library. Launching also opens the app page in the
+    default browser (`ShellExecuteW`, falling back to `cmd /c start` and
+    `rundll32`; `--no-browser` keeps it closed), and when the port already
+    serves the Carrel shell a second launch opens that instance and exits
+    instead of dying on "address already in use". `GET /api/app` returns
+    `library: null` and
    library-dependent routes answer `409 {"error":"no library open"}` until
    `POST /api/app/library` opens a root. Clap's argument diagnostics replace
    Go's interleaved flag parser and bad-argument text; that exact text is a gap.

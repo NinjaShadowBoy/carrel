@@ -10,7 +10,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tracing::warn;
+use tracing::{info, warn};
 use tracing_subscriber::prelude::*;
 
 #[derive(Parser)]
@@ -34,6 +34,7 @@ enum Commands {
         port: u16,
         #[arg(long)]
         web_dir: Option<PathBuf>,
+        /// Do not open the app page in the browser
         #[arg(long)]
         no_browser: bool,
         #[arg(long)]
@@ -357,6 +358,61 @@ fn normalize_cli_args(mut args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsStri
     args
 }
 
+/// Open the app page unless `--no-browser` was passed. On failure the URL is
+/// logged so it can still be opened by hand.
+fn open_app_browser(url: &str, no_browser: bool) {
+    if no_browser {
+        return;
+    }
+    info!(%url, "opening the app in your browser");
+    if let Err(error) = fsutil::open_browser_url(url) {
+        warn!(%url, error = %error, "failed to open the browser; open this URL by hand");
+    }
+}
+
+/// True when a Carrel answers on `port`, so a second launch reuses the running
+/// instance instead of failing to bind. Asks for the SPA shell rather than
+/// `/api/app`, whose first call can spend seconds probing provider CLIs.
+async fn carrel_answering(port: u16) -> bool {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let connect = tokio::time::timeout(
+        Duration::from_millis(500),
+        tokio::net::TcpStream::connect(("127.0.0.1", port)),
+    )
+    .await;
+    let Ok(Ok(mut stream)) = connect else {
+        return false;
+    };
+    let request = format!("GET / HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    if tokio::time::timeout(
+        Duration::from_millis(500),
+        stream.write_all(request.as_bytes()),
+    )
+    .await
+    .is_err()
+    {
+        return false;
+    }
+    let mut response = Vec::new();
+    let mut chunk = [0u8; 2048];
+    for _ in 0..4 {
+        let read = tokio::time::timeout(Duration::from_secs(1), stream.read(&mut chunk)).await;
+        let Ok(Ok(read)) = read else {
+            break;
+        };
+        if read == 0 {
+            break;
+        }
+        response.extend_from_slice(&chunk[..read]);
+        if String::from_utf8_lossy(&response).contains("<title>Carrel</title>") {
+            break;
+        }
+    }
+    let response = String::from_utf8_lossy(&response);
+    (response.starts_with("HTTP/1.1 200") || response.starts_with("HTTP/1.0 200"))
+        && response.contains("<title>Carrel</title>")
+}
+
 /// Production executor: real provider CLIs, bounded by `max_parallel_jobs`.
 struct AsyncJobExecutor(Arc<jobexec::JobRuntime>);
 
@@ -368,7 +424,7 @@ impl api::jobs::JobExecutor for AsyncJobExecutor {
 
 fn provider_detector() -> app::InfoDetector {
     Arc::new(|force| {
-        let providers = agent::detect::detect_probed(force, &agent::detect::RealProbe);
+        let providers = agent::detect::detect(force);
         serde_json::to_value(providers).unwrap_or_else(|_| serde_json::json!([]))
     })
 }
@@ -382,9 +438,21 @@ fn plantuml_detector() -> app::InfoDetector {
 
 fn tools_detector() -> app::InfoDetector {
     Arc::new(|force| {
+        let (d2, pdf) = if force {
+            std::thread::scope(|scope| {
+                let d2 = scope.spawn(|| visual::detect_d2(true));
+                let pdf = scope.spawn(|| pdf::detect_pdf_tool(true));
+                (
+                    d2.join().unwrap_or_default(),
+                    pdf.join().unwrap_or_default(),
+                )
+            })
+        } else {
+            (visual::detect_d2(false), pdf::detect_pdf_tool(false))
+        };
         serde_json::json!({
-            "d2": visual::detect_d2(force),
-            "pdf": pdf::detect_pdf_tool(force),
+            "d2": d2,
+            "pdf": pdf,
         })
     })
 }
@@ -688,10 +756,12 @@ fn web_dir(explicit: Option<PathBuf>) -> PathBuf {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // No ANSI colors: the console created by double-clicking the exe does
-    // not process them, so they would print as literal escape codes.
+    // Colour comes back once the console has VT processing switched on: the
+    // one a double-click creates starts without it, so asking first keeps the
+    // escape codes off the screen instead of printing them literally.
+    let ansi = fsutil::enable_ansi_console();
     let subscriber = tracing_subscriber::registry()
-        .with(tracing_subscriber::fmt::layer().with_ansi(false))
+        .with(tracing_subscriber::fmt::layer().with_ansi(ansi))
         .with(api::system_routes::system::TraceRingLayer::new(
             api::system_routes::system::process_ring(),
         ));
@@ -714,6 +784,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             lan_port,
             lan_bind,
         } => {
+            if fsutil::is_low_integrity_process() {
+                warn!(
+                    "running at Windows Low Integrity Level (inherited from a sandboxed folder); browser launch and writes outside the folder may be blocked — run `icacls <exe> /setintegritylevel Medium` or rebuild via scripts/build.ps1"
+                );
+            }
             let library_root =
                 choose_library_root_opt(library, &config::Config::load().recent_libraries);
             let state = match &library_root {
@@ -722,6 +797,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             .with_detectors(provider_detector(), plantuml_detector())
             .with_tools_detector(tools_detector());
+            state.warm_up();
             let web = web_dir(explicit_web_dir);
             if !web.as_os_str().is_empty() && !web.join("index.html").is_file() {
                 warn!(path = %web.display(), "web UI not built: no index.html");
@@ -729,7 +805,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             telemetry::init_default();
             analytics::init_default();
-            let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+            let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+                Ok(listener) => listener,
+                // A second double-click should bring the running app up
+                // instead of dying on "address already in use".
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::AddrInUse
+                        && carrel_answering(port).await =>
+                {
+                    let url = format!("http://127.0.0.1:{port}/");
+                    info!(%url, "carrel is already running; opening it");
+                    open_app_browser(&url, no_browser);
+                    return Ok(());
+                }
+                Err(error) => return Err(error.into()),
+            };
             tracing::info!("listening on {}", listener.local_addr()?);
 
             let saved = remote::load_saved_runtime();
@@ -839,12 +929,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             });
-            if !no_browser {
-                let local_url = format!("http://{}/", listener.local_addr()?);
-                if let Err(error) = fsutil::open_browser_url(&local_url) {
-                    warn!(error = %error, "failed to open browser");
-                }
-            }
+            // Opening runs off-thread so a slow shell hand-off (or a modal
+            // "how do you want to open this?" dialog) cannot delay the server.
+            let local_url = format!("http://{}/", listener.local_addr()?);
+            tokio::task::spawn_blocking(move || open_app_browser(&local_url, no_browser));
             axum::serve(
                 listener,
                 owner.into_make_service_with_connect_info::<SocketAddr>(),

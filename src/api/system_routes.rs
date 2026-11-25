@@ -50,7 +50,11 @@ async fn set_library(
     state
         .set_library(&body.path, body.create)
         .map_err(|error| ApiError::BadRequest(error.to_string()))?;
-    Ok(Json(state.info(false)))
+    let info_state = state.clone();
+    let info = tokio::task::spawn_blocking(move || info_state.info(false))
+        .await
+        .unwrap_or_else(|_| state.info(false));
+    Ok(Json(info))
 }
 
 async fn fs_dirs(Query(query): Query<DirQuery>) -> Result<Json<DirList>, ApiError> {
