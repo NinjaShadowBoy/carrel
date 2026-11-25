@@ -160,8 +160,14 @@ From the current Tokio docs:
   attempts (`study/exam/attempts/*.json`); a per-directory lock guards attempt
   writes. New persistent writes must use the same pattern (temp file in the same
   directory, then rename, with a lock so concurrent requests cannot interleave).
-  fsync is still open. The API router applies Go's 32 MiB `maxBody` as the
-  default JSON body limit; route-specific multipart caps override it. Never
+  `fsutil::write_atomic` retries a transient Windows `PermissionDenied` at every
+  stage (temp-file creation, write, rename) and falls back to an in-place
+  rewrite whenever the destination is an existing regular file; warn logs carry
+  a `stage` field. This fallback is not crash-atomic. Job work dirs prefer
+  `<config-dir>/runtime/jobs` and fall back to the OS temp dir (and vice versa).
+  fsync is still open on the normal path. The API router applies Go's 32 MiB
+  `maxBody` as the default JSON body limit; route-specific multipart caps
+  override it. Never
   write `progress.json`, `threads.json`, `materials.json`, `digest/index.json`
   or `study/exam/attempts/` by hand — the app owns them.
 

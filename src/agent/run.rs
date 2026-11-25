@@ -452,6 +452,29 @@ pub(crate) fn kill_tree(pid: u32) {
     }
 }
 
+/// Job workdirs live under the writable config dir so a hostile OS temp root
+/// (e.g. an unwritable `%TEMP%`) cannot break provider runs. If the config
+/// root is denied too, fall back to the OS temp dir instead of failing.
+fn job_temp_dir() -> std::io::Result<tempfile::TempDir> {
+    let root = crate::config::config_dir().join("runtime").join("jobs");
+    let in_config = fs::create_dir_all(&root).and_then(|()| {
+        tempfile::Builder::new()
+            .prefix("carrel-job-")
+            .tempdir_in(&root)
+    });
+    match in_config {
+        Ok(dir) => Ok(dir),
+        Err(error) => {
+            tracing::warn!(
+                root = %root.display(),
+                error = %error,
+                "config scratch dir unusable; falling back to the OS temp dir"
+            );
+            tempfile::Builder::new().prefix("carrel-job-").tempdir()
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct RealRunner;
 
@@ -461,12 +484,7 @@ impl Runner for RealRunner {
             return Err(format!("{} CLI not found", spec.provider));
         }
         let _temp_work = if spec.work_dir.as_os_str().is_empty() {
-            Some(
-                tempfile::Builder::new()
-                    .prefix("carrel-job-")
-                    .tempdir()
-                    .map_err(|error| format!("creating work dir: {error}"))?,
-            )
+            Some(job_temp_dir().map_err(|error| format!("creating work dir: {error}"))?)
         } else {
             None
         };
@@ -625,7 +643,43 @@ impl Runner for RealRunner {
 #[cfg(test)]
 mod tests {
     use super::{Spec, command_line};
-    use std::path::PathBuf;
+    use std::{
+        ffi::OsString,
+        fs,
+        path::{Path, PathBuf},
+        sync::{Mutex, MutexGuard},
+    };
+
+    static CONFIG_ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    struct ConfigEnv {
+        _guard: MutexGuard<'static, ()>,
+        previous: Option<OsString>,
+    }
+
+    impl ConfigEnv {
+        fn set(path: &Path) -> Self {
+            let guard = CONFIG_ENV_LOCK
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let previous = std::env::var_os("CARREL_CONFIG_DIR");
+            // SAFETY: the lock above serialises every writer in this test binary.
+            unsafe { std::env::set_var("CARREL_CONFIG_DIR", path) };
+            Self {
+                _guard: guard,
+                previous,
+            }
+        }
+    }
+
+    impl Drop for ConfigEnv {
+        fn drop(&mut self) {
+            match &self.previous {
+                Some(value) => unsafe { std::env::set_var("CARREL_CONFIG_DIR", value) },
+                None => unsafe { std::env::remove_var("CARREL_CONFIG_DIR") },
+            }
+        }
+    }
 
     fn spec(provider: &str) -> Spec {
         Spec {
@@ -678,5 +732,29 @@ mod tests {
         let cline = command_line(&spec("cline"), tmp.path()).unwrap().args;
         assert!(cline.contains(&"-m".to_owned()));
         assert!(!cline.contains(&"--model".to_owned()));
+    }
+
+    #[test]
+    fn job_temp_dir_sits_under_config_runtime_jobs() {
+        // Keep the test independent of the flaky OS temp root under test here.
+        let scratch_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        fs::create_dir_all(&scratch_root).unwrap();
+        let root = tempfile::Builder::new()
+            .prefix("config-root-")
+            .tempdir_in(scratch_root)
+            .unwrap();
+        let _env = ConfigEnv::set(root.path());
+        let work = super::job_temp_dir().unwrap();
+        let jobs = root.path().join("runtime").join("jobs");
+        assert!(jobs.is_dir());
+        assert!(work.path().is_dir());
+        assert!(work.path().starts_with(&jobs));
+        assert!(
+            work.path()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("carrel-job-")
+        );
     }
 }

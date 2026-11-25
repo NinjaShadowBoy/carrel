@@ -8,6 +8,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 #[derive(Debug)]
 pub enum FsError {
@@ -128,6 +129,29 @@ pub fn with_path_lock<T>(path: &Path, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Windows can report `PermissionDenied` while an antivirus or the Search
+/// Indexer still holds a handle; retry briefly before giving up.
+const PERMISSION_RETRIES: u8 = 3;
+
+fn permission_backoff(attempt: u8) {
+    std::thread::sleep(Duration::from_millis(10u64 << attempt));
+}
+
+/// Rewrite an existing file in place. Not crash-atomic; only used when the
+/// temp-file route is denied and the destination is an existing regular file.
+/// `write(true)` without `create(true)` never creates a file and never
+/// succeeds on a directory.
+fn write_in_place(path: &Path, bytes: &[u8]) -> Result<(), FsError> {
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.flush()?;
+    file.sync_all()?;
+    Ok(())
+}
+
 /// Atomic same-directory temp-file write + persist. Callers hold any logical locks.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), FsError> {
     let parent = path
@@ -139,14 +163,98 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), FsError> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .ok_or_else(|| FsError::Invalid("file has no name".into()))?;
-    let mut tmp = tempfile::Builder::new()
-        .prefix(&format!(".{name}."))
-        .suffix(".tmp")
-        .tempfile_in(parent)?;
-    tmp.write_all(bytes)?;
-    tmp.flush()?;
-    tmp.persist(path).map_err(|err| FsError::Io(err.error))?;
-    Ok(())
+    let prefix = format!(".{name}.");
+
+    // The temp file itself can be denied even when the destination is fine
+    // (antivirus, Search Indexer, protected-folder policy). Retry briefly, then
+    // degrade to an in-place rewrite of an existing regular file.
+    let mut create_attempt = 0u8;
+    let mut tmp = loop {
+        match tempfile::Builder::new()
+            .prefix(&prefix)
+            .suffix(".tmp")
+            .tempfile_in(parent)
+        {
+            Ok(tmp) => break tmp,
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                if create_attempt < PERMISSION_RETRIES {
+                    tracing::warn!(
+                        path = %path.display(),
+                        stage = "create temp",
+                        attempt = create_attempt,
+                        error = %error,
+                        "temporary file denied; retrying"
+                    );
+                    permission_backoff(create_attempt);
+                    create_attempt += 1;
+                    continue;
+                }
+                if path.is_file() {
+                    tracing::warn!(
+                        path = %path.display(),
+                        stage = "create temp",
+                        error = %error,
+                        "temporary file denied; falling back to in-place write"
+                    );
+                    return write_in_place(path, bytes);
+                }
+                return Err(FsError::Io(error));
+            }
+            Err(error) => return Err(FsError::Io(error)),
+        }
+    };
+
+    if let Err(error) = tmp.write_all(bytes).and_then(|()| tmp.flush()) {
+        drop(tmp);
+        if error.kind() == io::ErrorKind::PermissionDenied && path.is_file() {
+            tracing::warn!(
+                path = %path.display(),
+                stage = "write temp",
+                error = %error,
+                "temporary file write denied; falling back to in-place write"
+            );
+            return write_in_place(path, bytes);
+        }
+        return Err(FsError::Io(error));
+    }
+
+    // On Windows a rename over an existing file can transiently fail while an
+    // antivirus/Indexer holds a lock. Rename temp file back and retry briefly.
+    let mut pending = tmp.persist(path);
+    let mut persist_attempt = 0u8;
+    loop {
+        match pending {
+            Ok(_) => return Ok(()),
+            Err(err) => {
+                let error = err.error;
+                // Only retry a transient permission denial on an existing regular file.
+                let retryable = error.kind() == io::ErrorKind::PermissionDenied && path.is_file();
+                if retryable && persist_attempt < PERMISSION_RETRIES {
+                    tracing::warn!(
+                        path = %path.display(),
+                        stage = "persist temp",
+                        attempt = persist_attempt,
+                        error = %error,
+                        "atomic persist denied; retrying"
+                    );
+                    permission_backoff(persist_attempt);
+                    pending = err.file.persist(path);
+                    persist_attempt += 1;
+                    continue;
+                }
+                if retryable {
+                    tracing::warn!(
+                        path = %path.display(),
+                        stage = "persist temp",
+                        error = %error,
+                        "atomic persist still denied; falling back to in-place write"
+                    );
+                    return write_in_place(path, bytes);
+                }
+                return Err(FsError::Io(error));
+            }
+        }
+    }
 }
 
 pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), FsError> {
@@ -372,5 +480,27 @@ mod tests {
         assert!(safe_join(root.path(), "link/secret.txt").is_err());
         assert!(safe_join(root.path(), "link").is_err());
         assert!(safe_join(root.path(), "study/course.json").is_ok());
+    }
+
+    #[test]
+    fn write_atomic_rejects_directory_and_leaves_no_temp_files() {
+        let root = tempfile::tempdir().unwrap();
+
+        // A directory destination must fail: neither retry nor fallback may create a file.
+        let as_dir = root.path().join("config.json");
+        fs::create_dir(&as_dir).unwrap();
+        assert!(write_atomic(&as_dir, b"{}").is_err());
+        assert!(as_dir.is_dir());
+
+        // A normal write succeeds and leaves no temp files behind.
+        let dest = root.path().join("settings.json");
+        write_atomic(&dest, b"{\"ok\":true}").unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"{\"ok\":true}");
+        let leftovers: Vec<_> = fs::read_dir(root.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 }
