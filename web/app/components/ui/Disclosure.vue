@@ -1,15 +1,17 @@
 <script setup lang="ts">
-// Show-more section: a quiet trigger with a chevron, and a panel that opens
-// with a height animation. coss ui Collapsible (MIT, cosscom/ui) on Nuxt
-// UI's UCollapsible (Reka UI). Like <details open>, `open` can open or close
-// it from outside while the learner still toggles it freely.
+// Show-more section backed by @ui-sdk/vue/collapsible with hidden="until-found"
+// so drafts stay mounted and browser Find-in-Page opens closed sections cleanly.
 import { ref, watch } from 'vue'
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/vue/collapsible'
 
-const props = withDefaults(defineProps<{ label?: string; open?: boolean; tone?: 'muted' | 'primary' | 'strong'; block?: boolean }>(), {
-  label: undefined,
-  open: undefined,
-  tone: 'muted',
-})
+const props = withDefaults(
+  defineProps<{ label?: string; open?: boolean; tone?: 'muted' | 'primary' | 'strong'; block?: boolean }>(),
+  {
+    label: undefined,
+    open: undefined,
+    tone: 'muted',
+  },
+)
 const emit = defineEmits<{ 'update:open': [open: boolean] }>()
 
 const state = ref(!!props.open)
@@ -32,26 +34,40 @@ const tones = {
 </script>
 
 <template>
-  <!-- The panel stays mounted when closed (hidden="until-found"), so a draft
-       typed inside survives and find-in-page still opens it. -->
-  <UCollapsible :open="state" :unmount-on-hide="false" @update:open="set">
-    <button
-      type="button"
-      class="group -mx-1 flex max-w-full cursor-pointer items-center gap-1.5 rounded-[6px] px-1 py-1 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary pointer-coarse:min-h-10"
+  <Collapsible :open="state" @open-change="set">
+    <CollapsibleTrigger
+      class="disc-trig -mx-1 flex max-w-full cursor-pointer items-center gap-1.5 rounded-[6px] px-1 py-1 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary pointer-coarse:min-h-10"
       :class="[tones[tone], block && 'w-full justify-between']"
     >
       <slot name="label">{{ label }}</slot>
-      <UIcon name="i-lucide-chevron-down" class="size-4 shrink-0 transition-transform duration-200 group-data-[state=open]:rotate-180 motion-reduce:transition-none" />
-    </button>
-    <template #content>
-      <div class="disclosure-grid" :class="{ 'is-open': state }"><div class="disclosure-content"><div class="pt-2"><slot /></div></div></div>
-    </template>
-  </UCollapsible>
+      <UIcon name="i-lucide-chevron-down" class="disc-chev size-4 shrink-0" aria-hidden="true" />
+    </CollapsibleTrigger>
+    <CollapsiblePanel hidden-until-found class="disc-panel">
+      <div class="pt-2"><slot /></div>
+    </CollapsiblePanel>
+  </Collapsible>
 </template>
 
 <style scoped>
-.disclosure-grid { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 220ms ease, opacity 180ms ease; }
-.disclosure-grid.is-open { grid-template-rows: 1fr; opacity: 1; }
-.disclosure-content { min-height: 0; overflow: hidden; }
-@media (prefers-reduced-motion: reduce) { .disclosure-grid { transition: none; } }
+.disc-chev {
+  transition: transform 200ms var(--ease);
+}
+.disc-trig[data-open] .disc-chev {
+  transform: rotate(180deg);
+}
+.disc-panel {
+  height: var(--collapsible-panel-height);
+  overflow: hidden;
+  transition: height 200ms var(--ease);
+}
+.disc-panel[data-starting-style],
+.disc-panel[data-ending-style] {
+  height: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .disc-chev,
+  .disc-panel {
+    transition: none;
+  }
+}
 </style>

@@ -9,6 +9,7 @@ import { useI18n } from 'vue-i18n'
 import type { FallbackStep, ProviderId, Settings, Tier } from '../api/types'
 import { app, saveSettings } from '../stores/app'
 import ProviderIcon from './ProviderIcon.vue'
+import CarrelSegmented from './ui/CarrelSegmented.vue'
 import { reportError } from '../stores/toasts'
 
 const { t } = useI18n()
@@ -77,7 +78,13 @@ function add() {
 <template>
   <div class="fb">
     <div class="fb-head">
-      <UTabs v-model="tier" :items="tierItems" :content="false" size="xs" :aria-label="$t('settings.fallback.size')" />
+      <CarrelSegmented
+        :model-value="tier"
+        :items="tierItems"
+        size="xs"
+        :aria-label="$t('settings.fallback.size')"
+        @update:model-value="tier = $event as Tier"
+      />
       <UBadge v-if="!custom" color="neutral" variant="soft" size="sm">{{ $t('settings.fallback.automatic') }}</UBadge>
       <UButton v-else size="xs" variant="ghost" icon="i-lucide-rotate-ccw" @click="reset">{{ $t('settings.fallback.reset') }}</UButton>
     </div>

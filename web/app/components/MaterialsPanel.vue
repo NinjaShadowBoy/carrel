@@ -5,6 +5,14 @@
 // sorting pass and the guesses.
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import {
+  Accordion,
+  AccordionHeader,
+  AccordionItem,
+  AccordionPanel,
+  AccordionTrigger,
+} from '@ui-sdk/vue/accordion'
+import { Collapsible, CollapsiblePanel } from '@ui-sdk/vue/collapsible'
 import Icon from './Icon.vue'
 import JobButton from './JobButton.vue'
 import LoadingState from './ui/LoadingState.vue'
@@ -90,6 +98,7 @@ async function prepare() {
 }
 const byLabel = (f: MaterialFile) => t(`files.by.${f.by}`)
 const roleItems = computed(() => ROLES.map((r) => ({ label: t(`files.role.${r}`), value: r })))
+const defaultOpenRoles = ROLES.filter((r) => r !== 'ignore')
 </script>
 
 <template>
@@ -132,56 +141,60 @@ const roleItems = computed(() => ROLES.map((r) => ({ label: t(`files.role.${r}`)
       </template>
     </UAlert>
 
-    <!-- coss Collapsible (UCollapsible): one group per role, then folders -->
-    <UCollapsible v-for="g in groups" :key="g.role" class="role" :default-open="g.role !== 'ignore'" :unmount-on-hide="false">
-      <button type="button" class="role-head group">
-        <UIcon name="i-lucide-chevron-right" class="chev group-data-[state=open]:rotate-90" />
-        <span class="role-name">{{ t(`files.role.${g.role}`) }}</span>
-        <span class="small muted num">{{ g.count }}</span>
-        <span class="small muted role-desc">{{ t(`files.roleHint.${g.role}`) }}</span>
-      </button>
-      <template #content>
-      <ul class="rows">
-        <li v-for="fd in g.folders" :key="fd.dir" class="folder">
-          <!-- the role select sits beside the toggle, not inside it -->
-          <div class="row">
-            <button type="button" class="folder-toggle" :aria-expanded="!!openDirs[fd.dir]" @click="openDirs[fd.dir] = !openDirs[fd.dir]">
-              <span class="st"><Icon name="folder" /></span>
-              <span class="name mono">{{ fd.dir }}</span>
-              <span class="small muted num">{{ t('files.nFiles', fd.files.length) }}</span>
-            </button>
-            <USelect :model-value="g.role" :items="roleItems" size="sm" class="w-36" :disabled="saving === fd.dir" :aria-label="t('files.roleOf', { path: fd.dir })" @update:model-value="(v: unknown) => setRole(fd.dir, v as MaterialRole)" />
-          </div>
-          <UCollapsible :open="!!openDirs[fd.dir]" :unmount-on-hide="false">
-            <template #content>
-            <ul class="rows inner">
-              <li v-for="f in fd.files" :key="f.path" class="row">
-                <span class="st"></span>
-                <span class="name mono" :title="f.path">{{ f.path.slice(fd.dir.length) }}</span>
-                <span class="small muted by" :title="f.why">{{ byLabel(f) }}</span>
-                <USelect :model-value="f.role" :items="roleItems" size="sm" class="w-36" :disabled="saving === f.path" :aria-label="t('files.roleOf', { path: f.path })" @update:model-value="(v: unknown) => setRole(f.path, v as MaterialRole)" />
-              </li>
-            </ul>
-            </template>
-          </UCollapsible>
-        </li>
-        <li v-for="f in g.singles" :key="f.path" class="row">
-          <span class="st" :class="busy(f) ? 'busy' : f.digest" :title="f.digest ? t(`sources.state.${busy(f) ? 'busy' : f.digest}`) : undefined">
-            <span v-if="busy(f)" class="spin"></span>
-            <Icon v-else-if="f.digest" :name="f.digest === 'ready' ? 'done' : f.digest === 'stale' ? 'refresh' : 'planned'" />
-            <Icon v-else name="lesson" />
-          </span>
-          <span class="name mono" :title="f.path">
-            {{ f.path }}
-            <UBadge v-if="unplanned.has(f.path)" color="primary" class="flex-none">{{ t('files.new') }}</UBadge>
-          </span>
-          <span class="small muted by" :title="f.why">{{ f.pages ? t('sources.pages', f.pages) + ' · ' : '' }}{{ byLabel(f) }}</span>
-          <USelect :model-value="f.role" :items="roleItems" size="sm" class="w-36" :disabled="saving === f.path" :aria-label="t('files.roleOf', { path: f.path })" @update:model-value="(v: unknown) => setRole(f.path, v as MaterialRole)" />
-        </li>
-      </ul>
-      </template>
-    </UCollapsible>
-    <p v-if="!groups.length" class="small muted empty-files">{{ t('files.none') }}</p>
+    <!-- @ui-sdk/vue Accordion: one expandable group per role, with hidden="until-found" -->
+    <Accordion v-if="groups.length" multiple hidden-until-found :default-value="defaultOpenRoles">
+      <AccordionItem v-for="g in groups" :key="g.role" :value="g.role" class="role">
+        <AccordionHeader class="role-hdr">
+          <AccordionTrigger class="role-head">
+            <UIcon name="i-lucide-chevron-right" class="chev" aria-hidden="true" />
+            <span class="role-name">{{ t(`files.role.${g.role}`) }}</span>
+            <span class="small muted num">{{ g.count }}</span>
+            <span class="small muted role-desc">{{ t(`files.roleHint.${g.role}`) }}</span>
+          </AccordionTrigger>
+        </AccordionHeader>
+        <AccordionPanel class="role-panel">
+          <ul class="rows">
+            <li v-for="fd in g.folders" :key="fd.dir" class="folder">
+              <!-- the role select sits beside the toggle, not inside it -->
+              <div class="row">
+                <button type="button" class="folder-toggle" :aria-expanded="!!openDirs[fd.dir]" @click="openDirs[fd.dir] = !openDirs[fd.dir]">
+                  <span class="st"><Icon name="folder" /></span>
+                  <span class="name mono">{{ fd.dir }}</span>
+                  <span class="small muted num">{{ t('files.nFiles', fd.files.length) }}</span>
+                </button>
+                <USelect :model-value="g.role" :items="roleItems" size="sm" class="w-36" :disabled="saving === fd.dir" :aria-label="t('files.roleOf', { path: fd.dir })" @update:model-value="(v: unknown) => setRole(fd.dir, v as MaterialRole)" />
+              </div>
+              <Collapsible :open="!!openDirs[fd.dir]" @open-change="(v) => (openDirs[fd.dir] = v)">
+                <CollapsiblePanel hidden-until-found>
+                  <ul class="rows inner">
+                    <li v-for="f in fd.files" :key="f.path" class="row">
+                      <span class="st"></span>
+                      <span class="name mono" :title="f.path">{{ f.path.slice(fd.dir.length) }}</span>
+                      <span class="small muted by" :title="f.why">{{ byLabel(f) }}</span>
+                      <USelect :model-value="f.role" :items="roleItems" size="sm" class="w-36" :disabled="saving === f.path" :aria-label="t('files.roleOf', { path: f.path })" @update:model-value="(v: unknown) => setRole(f.path, v as MaterialRole)" />
+                    </li>
+                  </ul>
+                </CollapsiblePanel>
+              </Collapsible>
+            </li>
+            <li v-for="f in g.singles" :key="f.path" class="row">
+              <span class="st" :class="busy(f) ? 'busy' : f.digest" :title="f.digest ? t(`sources.state.${busy(f) ? 'busy' : f.digest}`) : undefined">
+                <span v-if="busy(f)" class="spin"></span>
+                <Icon v-else-if="f.digest" :name="f.digest === 'ready' ? 'done' : f.digest === 'stale' ? 'refresh' : 'planned'" />
+                <Icon v-else name="lesson" />
+              </span>
+              <span class="name mono" :title="f.path">
+                {{ f.path }}
+                <UBadge v-if="unplanned.has(f.path)" color="primary" class="flex-none">{{ t('files.new') }}</UBadge>
+              </span>
+              <span class="small muted by" :title="f.why">{{ f.pages ? t('sources.pages', f.pages) + ' · ' : '' }}{{ byLabel(f) }}</span>
+              <USelect :model-value="f.role" :items="roleItems" size="sm" class="w-36" :disabled="saving === f.path" :aria-label="t('files.roleOf', { path: f.path })" @update:model-value="(v: unknown) => setRole(f.path, v as MaterialRole)" />
+            </li>
+          </ul>
+        </AccordionPanel>
+      </AccordionItem>
+    </Accordion>
+    <p v-else class="small muted empty-files">{{ t('files.none') }}</p>
   </section>
 </template>
 
@@ -194,10 +207,14 @@ const roleItems = computed(() => ROLES.map((r) => ({ label: t(`files.role.${r}`)
 .f-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .new-banner { margin: 0 16px 12px; width: auto; }
 .role { border-top: 1px solid var(--rule); }
-.role-head { display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 10px 16px; cursor: pointer; flex-wrap: wrap; text-align: left; background: none; border: 0; }
+.role-hdr { margin: 0; font: inherit; }
+.role-head { display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 10px 16px; cursor: pointer; flex-wrap: wrap; text-align: left; background: none; border: 0; color: inherit; }
 .role-head:hover { background: var(--surface-2); }
 .role-head:focus-visible { outline-offset: -2px; }
 .chev { width: 14px; height: 14px; flex: none; align-self: center; color: var(--faint); transition: transform var(--t-fast); }
+.role-head[data-open] .chev { transform: rotate(90deg); }
+.role-panel { height: var(--accordion-panel-height); overflow: hidden; transition: height 180ms var(--ease); }
+.role-panel[data-starting-style], .role-panel[data-ending-style] { height: 0; }
 .role-name { font-weight: 600; font-size: var(--fs-ui); }
 .role-desc { flex: 1 1 260px; }
 .rows { list-style: none; margin: 0; padding: 0 16px 8px 34px; }

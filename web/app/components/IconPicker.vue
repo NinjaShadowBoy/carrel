@@ -23,6 +23,7 @@ import {
   simpleIconsReady,
 } from '../lib/iconLoader'
 import IconGlyph from './IconGlyph.vue'
+import CarrelSegmented from './ui/CarrelSegmented.vue'
 
 const props = defineProps<{ modelValue: string; title: string; short?: string; courseId?: string }>()
 const emit = defineEmits<{ 'update:modelValue': [v: string] }>()
@@ -351,10 +352,9 @@ function toggleGenerate() {
     <!-- Full library browser (Icons + Real Logos) -->
     <div v-if="expanded" class="flex flex-col gap-2.5 rounded-[10px] border border-(--ui-border) bg-default p-3">
       <div class="flex flex-wrap items-center gap-2">
-        <UTabs
+        <CarrelSegmented
           :model-value="tab"
           :items="tabItems"
-          :content="false"
           size="xs"
           :aria-label="$t('courseIcon.browse')"
           @update:model-value="tab = $event as 'icons' | 'logos'"

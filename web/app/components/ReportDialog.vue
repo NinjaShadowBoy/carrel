@@ -11,6 +11,7 @@ import { api } from '../api/client'
 import { reportJob, reportOpen } from '../stores/report'
 import { reportError } from '../stores/toasts'
 import Disclosure from './ui/Disclosure.vue'
+import CarrelSegmented from './ui/CarrelSegmented.vue'
 
 const { t } = useI18n()
 type Kind = 'bug' | 'idea' | 'critique' | 'change'
@@ -85,7 +86,13 @@ const ready = computed(() => text.value.trim().length > 0 && !!to.value)
   <UModal v-model:open="open" :title="$t('report.title')" :description="$t('report.intro')" :ui="{ content: 'max-w-xl', title: 'pe-8' }">
     <template #body>
       <div class="report">
-        <UTabs v-model="kind" :items="kindItems" :content="false" size="xs" :ui="{ trigger: 'px-1.5 sm:px-2' }" :aria-label="$t('report.kindLabel')" />
+        <CarrelSegmented
+          :model-value="kind"
+          :items="kindItems"
+          size="xs"
+          :aria-label="$t('report.kindLabel')"
+          @update:model-value="kind = $event as Kind"
+        />
         <div class="field">
           <div class="label-row"><label class="label" for="report-message">{{ $t(`report.ask.${kind}`) }}</label><PolishButton v-model="text" kind="report" size="xs" /></div>
           <UTextarea id="report-message" v-model="text" :rows="5" autoresize class="w-full" :placeholder="$t(`report.ph.${kind}`)" />

@@ -7,6 +7,7 @@ import Icon from '~/components/Icon.vue'
 import CourseIcon from '~/components/CourseIcon.vue'
 import IconPicker from '~/components/IconPicker.vue'
 import ColorSwatchPicker from '~/components/ColorSwatchPicker.vue'
+import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
 import PolishButton from '~/components/ui/PolishButton.vue'
 import { pickColor } from '~/lib/courseIcon'
 import { api } from '~/api/client'
@@ -246,10 +247,9 @@ async function create() {
           <URadioGroup v-model="f.langs" variant="card" :items="langItems" class="lang-group" :ui="{ fieldset: 'grid gap-2.5 sm:grid-cols-3' }" />
           <fieldset v-if="f.langs === 'both'" class="field" style="margin-top: 20px">
             <legend class="label">{{ $t('wizard.language.primary') }}</legend>
-            <UTabs
+            <CarrelSegmented
               :model-value="f.primary"
               :items="primaryItems"
-              :content="false"
               size="xs"
               :aria-label="$t('wizard.language.primary')"
               @update:model-value="f.primary = $event as Lang"

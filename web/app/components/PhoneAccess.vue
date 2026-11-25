@@ -12,6 +12,7 @@ import { reportError, toast } from '../stores/toasts'
 import { app, saveSettings } from '../stores/app'
 import LoadingState from './ui/LoadingState.vue'
 import Disclosure from './ui/Disclosure.vue'
+import CarrelSegmented from './ui/CarrelSegmented.vue'
 import PhonePairingCard from './phone/PhonePairingCard.vue'
 import PairedDevicesList from './phone/PairedDevicesList.vue'
 import TailscaleSetupSection from './phone/TailscaleSetupSection.vue'
@@ -317,7 +318,13 @@ const readOnly = computed({
         <template v-else>
           <!-- Mode switcher + active status -->
           <div v-if="!justPaired" class="top-bar">
-            <UTabs v-model="kindTab" :items="kindItems" :content="false" size="sm" />
+            <CarrelSegmented
+              :model-value="String(kindTab)"
+              :items="kindItems"
+              size="sm"
+              :aria-label="$t('phone.title')"
+              @update:model-value="kindTab = $event"
+            />
             <span v-if="via" class="via-pill" :class="{ secure: https || viaFunnel }">
               <UIcon :name="viaFunnel ? 'i-lucide-globe' : https ? 'i-lucide-lock' : 'i-lucide-wifi'" class="w-3.5 h-3.5 shrink-0" />
               <span class="truncate">{{ viaFunnel ? $t('phone.funnelOn').replace(/:$/, '') : https ? 'Tailscale' : 'Wi-Fi' }}</span>

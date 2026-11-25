@@ -4,6 +4,14 @@
 // Settings. A first run only records the version: a new learner has no
 // "before" to compare with.
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import {
+  Timeline,
+  TimelineConnector,
+  TimelineDescription,
+  TimelineItem,
+  TimelineMarker,
+  TimelineTitle,
+} from '@ui-sdk/vue/timeline'
 import { api } from '../api/client'
 import { app, onDevice, saveSettings } from '../stores/app'
 import { whatsNewOpen } from '../stores/whatsnew'
@@ -12,6 +20,26 @@ const CarrelMarkdown = defineAsyncComponent(() => import('./CarrelMarkdown.vue')
 
 const md = ref('')
 const open = computed({ get: () => whatsNewOpen.value, set: (v: boolean) => (whatsNewOpen.value = v) })
+
+interface ReleaseEntry {
+  id: string
+  title: string
+  body: string
+}
+
+const releases = computed<ReleaseEntry[]>(() => {
+  const src = md.value.trim()
+  if (!src.startsWith('## ')) return []
+  return src
+    .split(/\n(?=## )/)
+    .map((chunk, idx) => {
+      const nl = chunk.indexOf('\n')
+      const heading = (nl >= 0 ? chunk.slice(0, nl) : chunk).replace(/^##\s+/, '').trim()
+      const body = nl >= 0 ? chunk.slice(nl + 1).trim() : ''
+      return { id: `${idx}-${heading}`, title: heading, body }
+    })
+    .filter((r) => r.title)
+})
 
 watch(
   () => app.info,
@@ -63,7 +91,84 @@ async function markSeen() {
         <USkeleton class="h-4 w-full" />
         <USkeleton class="h-4 w-5/6" />
       </div>
+      <Timeline
+        v-else-if="releases.length"
+        :aria-label="$t('whatsNew.link')"
+        class="wn-timeline min-h-0"
+      >
+        <TimelineItem
+          v-for="(rel, i) in releases"
+          :key="rel.id"
+          :value="rel.id"
+          :status="i === 0 ? 'current' : 'complete'"
+          class="wn-item"
+        >
+          <TimelineMarker class="wn-marker" />
+          <TimelineConnector class="wn-connector" />
+          <TimelineTitle class="wn-title">
+            <template #render="{ props }">
+              <h3 v-bind="props">{{ rel.title }}</h3>
+            </template>
+          </TimelineTitle>
+          <TimelineDescription v-if="rel.body" class="wn-desc">
+            <CarrelMarkdown :source="rel.body" course="" compact />
+          </TimelineDescription>
+        </TimelineItem>
+      </Timeline>
       <div v-else class="min-h-0"><CarrelMarkdown :source="md" course="" compact /></div>
     </template>
   </UModal>
 </template>
+
+<style scoped>
+.wn-timeline { display: grid; gap: 4px; }
+.wn-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  column-gap: 12px;
+  padding-bottom: 18px;
+  outline: none;
+}
+.wn-item:focus-visible { outline: 2px solid var(--primary); outline-offset: 4px; border-radius: 6px; }
+.wn-item[data-last], .wn-item:last-child { padding-bottom: 4px; }
+.wn-marker {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: center;
+  justify-self: center;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--rule-strong);
+  border: 2px solid var(--surface);
+  box-shadow: 0 0 0 1px var(--rule-strong);
+  z-index: 1;
+}
+.wn-item[data-current] .wn-marker {
+  background: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-soft);
+}
+.wn-connector {
+  position: absolute;
+  left: 8px;
+  top: 16px;
+  bottom: 0;
+  width: 1px;
+  background: var(--rule);
+}
+.wn-item[data-last] .wn-connector,
+.wn-item:last-child .wn-connector { display: none; }
+.wn-title {
+  grid-column: 2;
+  grid-row: 1;
+  margin: 0 0 6px;
+  font: 600 0.95rem/1.35 var(--sans);
+  color: var(--ink);
+}
+.wn-desc {
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+}
+</style>

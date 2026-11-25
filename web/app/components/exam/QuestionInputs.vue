@@ -3,6 +3,7 @@
 // and emits `change` so the runner can save the draft.
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { Toggle, ToggleGroup } from '@ui-sdk/vue/toggle'
 import Tx from '../Tx.vue'
 import CarrelSegmented from '../ui/CarrelSegmented.vue'
 import type { AttemptLang, ItemAnswer, ParsonsLine, Question } from '../../api/types'
@@ -225,20 +226,24 @@ function onText(v: string) {
         <span class="hotspot-sel-val mono">{{ hotspotSelected }}</span>
         <UButton size="xs" color="neutral" variant="ghost" @click="setChoice(null)">{{ $t('exam.clearSelection') }}</UButton>
       </div>
-      <div v-if="hotspotTargets.length" class="hotspot-pills" role="group" :aria-label="$t('exam.hotspotHint')">
-        <button
+      <ToggleGroup
+        v-if="hotspotTargets.length"
+        :value="hotspotSelected ? [hotspotSelected] : []"
+        :aria-label="$t('exam.hotspotHint')"
+        class="hotspot-pills"
+        @value-change="(vals) => setChoice(vals[0] ?? null)"
+      >
+        <Toggle
           v-for="(tid, i) in hotspotTargets"
           :key="tid"
-          type="button"
+          :value="tid"
           class="hotspot-pill"
           :class="{ sel: hotspotSelected === tid }"
-          :aria-pressed="hotspotSelected === tid"
-          @click="setChoice(tid)"
         >
           <span class="l">{{ LETTERS[i] ?? String(i + 1) }}</span>
           <span class="mono">{{ tid }}</span>
-        </button>
-      </div>
+        </Toggle>
+      </ToggleGroup>
     </div>
 
     <div v-else-if="q.format === 'code_trace'" class="code-trace">
