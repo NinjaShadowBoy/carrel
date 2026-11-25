@@ -1,0 +1,49 @@
+// Generates dist/sw.js from pwa/sw.js after `nuxt generate` so paired phones
+// precache the exact shell assets emitted into dist/.
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const web = dirname(dirname(fileURLToPath(import.meta.url)))
+const dist = join(web, 'dist')
+const templatePath = join(web, 'pwa', 'sw.js')
+
+if (!existsSync(dist) || !existsSync(templatePath)) {
+  console.error('FAIL [sw] dist/ or pwa/sw.js is missing')
+  process.exit(1)
+}
+
+const files = new Set<string>(['./'])
+function walk(dir: string) {
+  for (const name of readdirSync(dir)) {
+    if (name.startsWith('.') || name === 'sw.js') continue
+    const p = join(dir, name)
+    if (statSync(p).isDirectory()) {
+      walk(p)
+      continue
+    }
+    const rel = relative(dist, p).replaceAll('\\', '/')
+    if (
+      rel === 'index.html' ||
+      rel === '200.html' ||
+      rel === '404.html' ||
+      /\.(map|ttf|woff)$/.test(rel) ||
+      /(lucide-all|simple-icons)/.test(rel)
+    ) {
+      continue
+    }
+    files.add(rel)
+  }
+}
+
+walk(dist)
+const list = [...files].sort()
+const template = readFileSync(templatePath, 'utf8')
+const version = createHash('sha256').update(list.join('\n')).update(template).digest('hex').slice(0, 12)
+const source = template
+  .replace("'__VERSION__'", JSON.stringify(version))
+  .replace('__PRECACHE__', JSON.stringify(list))
+
+writeFileSync(join(dist, 'sw.js'), source)
+console.log(`SW generated dist/sw.js (v=${version}, ${list.length} precached assets)`)

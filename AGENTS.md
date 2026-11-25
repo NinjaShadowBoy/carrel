@@ -30,7 +30,7 @@ exams target the slides and TPs.
   and real AI execution are still unported.
 - **Reference:** sibling `_carrel/` (Go app) defines behaviour; match it and
   `docs/api.md` on any unclear status or shape. Never edit `_carrel/`.
-- **Frontend:** the Vue 3 + TypeScript client is reused unchanged; use Bun.
+- **Frontend:** Nuxt 4 static SPA (`ssr: false`, hash mode, Pinia, Nuxt UI v4, `@ui-sdk/vue`) in `_carrel-rs/web/`, embedded from `web/dist` into the Rust binary; use Bun.
 
 ## Restricted Folders
 
@@ -50,7 +50,7 @@ sets the GNU linker. This host has no MSVC linker — do not switch targets or
 cargo run -- serve --library <DIR> [--port N] [--web-dir DIR]
 ```
 
-All Cargo builds embed sibling assets from `../_carrel/{web/dist,agent,docs,internal/visual/atlases}`; ensure that checkout exists and run `bun run build` in `../_carrel/web` to create `web/dist/index.html`. `build.rs` checks these directories before compiling and panics with the missing path if one is absent.
+All Cargo builds embed `web/dist` (built via `bun run build` in `_carrel-rs/web`) and sibling assets from `../_carrel/{agent,docs,internal/visual/atlases}`. `build.rs` checks these directories before compiling and panics with the missing path if one is absent.
 
 The script checks that the sibling SPA build exists, then runs the format check,
 `cargo check`, tests, strict clippy and `bun run typecheck` in order, stopping at

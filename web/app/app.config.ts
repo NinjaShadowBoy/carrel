@@ -1,0 +1,127 @@
+export default defineAppConfig({
+  ui: {
+    colors: {
+      primary: 'blue',
+      neutral: 'zinc',
+    },
+    select: {
+      slots: {
+        base: 'rounded-[8px] shadow-xs',
+        content: 'rounded-[10px] shadow-lg/5',
+        viewport: 'divide-y-0',
+        group: 'p-1',
+        item: 'relative rounded-[6px] before:rounded-[6px]',
+        itemTrailing: 'absolute start-2 top-1/2 -translate-y-1/2 ms-0',
+      },
+      variants: {
+        size: {
+          xs: { item: 'ps-6 pe-2 py-1 text-xs', itemTrailingIcon: 'size-3.5' },
+          sm: { item: 'ps-7 pe-2 py-1 text-sm', itemTrailingIcon: 'size-4' },
+          md: { item: 'ps-7 pe-2 py-1.5 text-sm', itemTrailingIcon: 'size-4' },
+        },
+      },
+      defaultVariants: { color: 'neutral', variant: 'outline' },
+    },
+    button: {
+      slots: {
+        base: 'rounded-[8px] font-medium transition-[background-color,box-shadow,color,transform] active:translate-y-px pointer-coarse:min-h-10 pointer-coarse:min-w-10',
+      },
+      variants: {
+        size: {
+          xs: { base: 'rounded-[6px]' },
+          sm: { base: 'rounded-[7px]' },
+        },
+      },
+      compoundVariants: [
+        { color: 'primary', variant: 'solid', class: 'shadow-xs shadow-primary/24 inset-shadow-[0_1px_rgb(255_255_255/0.16)]' },
+        { color: 'neutral', variant: 'outline', class: 'shadow-xs/5 bg-default hover:bg-elevated' },
+      ],
+      defaultVariants: { color: 'neutral', variant: 'outline', size: 'sm' },
+    },
+    input: {
+      slots: { base: 'rounded-[8px] shadow-xs/5 pointer-coarse:text-base pointer-coarse:min-h-10' },
+      defaultVariants: { color: 'neutral', variant: 'outline', size: 'md' },
+    },
+    inputNumber: {
+      slots: { base: 'pointer-coarse:text-base pointer-coarse:min-h-10' },
+    },
+    textarea: {
+      slots: { base: 'rounded-[8px] shadow-xs/5 pointer-coarse:text-base' },
+      defaultVariants: { color: 'neutral', variant: 'outline', size: 'md' },
+    },
+    badge: {
+      slots: { base: 'rounded-[4px] font-medium' },
+      defaultVariants: { color: 'neutral', variant: 'soft', size: 'sm' },
+    },
+    tabs: {
+      slots: {
+        list: 'rounded-[9px] p-0.5 bg-muted',
+        indicator: 'rounded-[7px] shadow-xs/5',
+        trigger: 'rounded-[7px] font-medium text-muted hover:text-highlighted pointer-coarse:min-h-10 pointer-coarse:px-3',
+      },
+      compoundVariants: [
+        { color: 'primary', variant: 'pill', class: { indicator: 'bg-default ring ring-default', trigger: 'data-[state=active]:text-highlighted' } },
+        { color: 'neutral', variant: 'pill', class: { indicator: 'bg-default ring ring-default', trigger: 'data-[state=active]:text-highlighted' } },
+      ],
+    },
+    checkbox: { slots: { base: 'rounded-[4px]' } },
+    radioGroup: { slots: { item: 'rounded-[10px]' } },
+    modal: {
+      slots: {
+        overlay: 'bg-black/40',
+        content: 'rounded-[12px] shadow-lg/10 ring ring-default divide-y-0',
+        header: 'pb-0',
+        footer: 'justify-end gap-2',
+      },
+    },
+    slideover: {
+      slots: { overlay: 'bg-black/30', content: 'shadow-lg/10 ring ring-default divide-y-0' },
+    },
+    toast: {
+      slots: { root: 'rounded-[10px] shadow-lg/10 ring ring-default', title: 'font-medium' },
+    },
+    table: {
+      slots: {
+        th: 'px-3 py-2 text-xs font-medium text-muted normal-case',
+        td: 'px-3 py-2 text-sm text-default tabular-nums',
+        base: 'border-separate border-spacing-0',
+      },
+    },
+    alert: {
+      slots: {
+        root: 'rounded-[12px] gap-2 px-3.5 py-3 text-sm',
+        icon: 'size-4 mt-0.5',
+        title: 'font-medium',
+        description: 'text-muted',
+        actions: 'gap-1',
+      },
+      compoundVariants: [
+        { color: 'neutral', variant: 'subtle', class: { root: 'bg-default ring-default text-default', icon: 'text-muted' } },
+        { color: 'primary', variant: 'subtle', class: { root: 'bg-primary/4 ring-primary/32 text-default', icon: 'text-primary' } },
+        { color: 'info', variant: 'subtle', class: { root: 'bg-info/4 ring-info/32 text-default', icon: 'text-info' } },
+        { color: 'success', variant: 'subtle', class: { root: 'bg-success/4 ring-success/32 text-default', icon: 'text-success' } },
+        { color: 'warning', variant: 'subtle', class: { root: 'bg-warning/4 ring-warning/32 text-default', icon: 'text-warning' } },
+        { color: 'error', variant: 'subtle', class: { root: 'bg-error/4 ring-error/32 text-default', icon: 'text-error' } },
+      ],
+      defaultVariants: { color: 'neutral', variant: 'subtle' },
+    },
+    empty: {
+      slots: {
+        root: 'gap-6 px-6 py-12 md:py-16 text-balance',
+        header: 'isolate gap-0',
+        avatar:
+          'relative mb-6 size-9 overflow-visible rounded-[8px] bg-default ring ring-default shadow-sm/5 text-highlighted ' +
+          'before:absolute before:inset-0 before:-z-10 before:rounded-[8px] before:bg-default before:ring before:ring-default before:origin-bottom-left before:-translate-x-0.5 before:-rotate-10 before:scale-84 ' +
+          'after:absolute after:inset-0 after:-z-10 after:rounded-[8px] after:bg-default after:ring after:ring-default after:origin-bottom-right after:translate-x-0.5 after:rotate-10 after:scale-84',
+        title: 'font-semibold text-lg text-highlighted',
+        description: 'mt-1 text-sm text-muted',
+        body: 'gap-4 text-sm',
+      },
+      variants: { size: { md: { avatar: 'size-9 text-lg', title: 'text-lg', description: 'text-sm' } } },
+      defaultVariants: { variant: 'naked', size: 'md' },
+    },
+    progress: {
+      slots: { base: 'bg-accented', indicator: 'transition-transform duration-500' },
+    },
+  },
+})

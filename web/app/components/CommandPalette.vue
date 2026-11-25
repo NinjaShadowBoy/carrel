@@ -1,0 +1,254 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandGroupLabel,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+} from '@ui-sdk/vue/command'
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogContent,
+  DialogTitle,
+} from '@ui-sdk/vue/dialog'
+import { registerShortcut } from '@ui-sdk/core/shortcuts'
+import { onBeforeUnmount, onMounted } from 'vue'
+import { useAppStore } from '~/stores/app'
+import { useJobsStore } from '~/stores/jobs'
+import { useLibraryStore } from '~/stores/library'
+import { useUiStore } from '~/stores/ui'
+
+const { t } = useI18n()
+const router = useRouter()
+const appStore = useAppStore()
+const libStore = useLibraryStore()
+const jobsStore = useJobsStore()
+const uiStore = useUiStore()
+
+let offShortcut: (() => void) | null = null
+onMounted(() => {
+  offShortcut = registerShortcut('mod+k', () => {
+    uiStore.commandPaletteOpen = !uiStore.commandPaletteOpen
+  })
+})
+onBeforeUnmount(() => {
+  offShortcut?.()
+})
+
+const open = computed({
+  get: () => uiStore.commandPaletteOpen,
+  set: (v: boolean) => {
+    uiStore.commandPaletteOpen = v
+  },
+})
+
+function run(value: string) {
+  open.value = false
+  if (value === 'nav:home') {
+    void router.push({ name: 'home' })
+  } else if (value === 'nav:new') {
+    void router.push({ name: 'new-course' })
+  } else if (value === 'nav:analytics') {
+    void router.push({ name: 'analytics' })
+  } else if (value === 'nav:settings') {
+    void router.push({ name: 'settings' })
+  } else if (value === 'act:tasks') {
+    jobsStore.openDrawer()
+  } else if (value === 'act:theme') {
+    void appStore.saveSettings({ theme: appStore.dark ? 'light' : 'dark' })
+  } else if (value === 'act:mascot') {
+    uiStore.setMascotEnabled(!uiStore.mascotEnabled)
+  } else if (value.startsWith('course:')) {
+    const id = value.slice('course:'.length)
+    void router.push({ name: 'learn', params: { id } })
+  }
+}
+</script>
+
+<template>
+  <Dialog v-model:open="open">
+    <DialogBackdrop class="cmd-backdrop" />
+    <DialogContent class="cmd-content">
+      <DialogTitle class="sr-only">{{ t('command.title') }}</DialogTitle>
+      <Command class="cmd-root" @action="run">
+        <div class="cmd-input-row">
+          <UIcon name="i-lucide-search" class="size-4 text-muted shrink-0" aria-hidden="true" />
+          <CommandInput
+            class="cmd-input"
+            :aria-label="t('command.title')"
+            :placeholder="t('command.placeholder')"
+          />
+          <kbd class="cmd-kbd">Esc</kbd>
+        </div>
+        <CommandEmpty class="cmd-empty">{{ t('command.empty') }}</CommandEmpty>
+        <CommandList class="cmd-list">
+          <CommandGroup v-if="libStore.cards.length" class="cmd-group">
+            <CommandGroupLabel class="cmd-group-label">{{ t('command.courses') }}</CommandGroupLabel>
+            <CommandItem
+              v-for="c in libStore.cards"
+              :key="c.id"
+              :value="`course:${c.id}`"
+              :keywords="[c.short, c.id]"
+              class="cmd-item"
+            >
+              <span class="dot" :style="{ '--course-deco': c.color }"></span>
+              <span class="cmd-item-label">{{ c.title }}</span>
+              <span v-if="c.short" class="cmd-item-meta mono">{{ c.short }}</span>
+            </CommandItem>
+          </CommandGroup>
+          <CommandSeparator v-if="libStore.cards.length" class="cmd-sep" />
+          <CommandGroup class="cmd-group">
+            <CommandGroupLabel class="cmd-group-label">{{ t('command.navigation') }}</CommandGroupLabel>
+            <CommandItem value="nav:home" class="cmd-item">
+              <UIcon name="i-lucide-library" class="size-4 text-muted shrink-0" aria-hidden="true" />
+              <span class="cmd-item-label">{{ t('command.home') }}</span>
+            </CommandItem>
+            <CommandItem v-if="!appStore.onDevice" value="nav:new" class="cmd-item">
+              <UIcon name="i-lucide-plus" class="size-4 text-muted shrink-0" aria-hidden="true" />
+              <span class="cmd-item-label">{{ t('command.newCourse') }}</span>
+            </CommandItem>
+            <CommandItem v-if="!appStore.onDevice" value="nav:analytics" class="cmd-item">
+              <UIcon name="i-lucide-bar-chart-2" class="size-4 text-muted shrink-0" aria-hidden="true" />
+              <span class="cmd-item-label">{{ t('command.analytics') }}</span>
+            </CommandItem>
+            <CommandItem v-if="!appStore.onDevice" value="nav:settings" class="cmd-item">
+              <UIcon name="i-lucide-settings" class="size-4 text-muted shrink-0" aria-hidden="true" />
+              <span class="cmd-item-label">{{ t('command.settings') }}</span>
+            </CommandItem>
+          </CommandGroup>
+          <CommandSeparator class="cmd-sep" />
+          <CommandGroup class="cmd-group">
+            <CommandGroupLabel class="cmd-group-label">{{ t('command.actions') }}</CommandGroupLabel>
+            <CommandItem value="act:tasks" class="cmd-item">
+              <UIcon name="i-lucide-activity" class="size-4 text-muted shrink-0" aria-hidden="true" />
+              <span class="cmd-item-label">{{ t('command.tasks') }}</span>
+            </CommandItem>
+            <CommandItem value="act:theme" class="cmd-item">
+              <UIcon :name="appStore.dark ? 'i-lucide-sun' : 'i-lucide-moon'" class="size-4 text-muted shrink-0" aria-hidden="true" />
+              <span class="cmd-item-label">{{ t('command.toggleTheme') }}</span>
+            </CommandItem>
+            <CommandItem value="act:mascot" class="cmd-item">
+              <UIcon name="i-lucide-sparkles" class="size-4 text-muted shrink-0" aria-hidden="true" />
+              <span class="cmd-item-label">{{ t('command.toggleMascot') }}</span>
+            </CommandItem>
+          </CommandGroup>
+        </CommandList>
+      </Command>
+    </DialogContent>
+  </Dialog>
+</template>
+
+<style scoped>
+.cmd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  background: var(--scrim);
+}
+.cmd-content {
+  position: fixed;
+  top: min(16vh, 120px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 960;
+  width: min(560px, calc(100vw - 24px));
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid var(--rule-strong);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+}
+.cmd-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  padding: 0;
+  gap: 0;
+}
+.cmd-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+.cmd-input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 400 0.9375rem/1.4 var(--sans);
+  outline: none;
+}
+.cmd-input::placeholder { color: var(--muted); }
+.cmd-kbd {
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--rule);
+  background: var(--surface-2);
+  color: var(--muted);
+  font: 500 11px/1.3 var(--mono);
+}
+.cmd-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.cmd-list {
+  width: 100%;
+  max-width: none;
+  max-height: min(55vh, 380px);
+  overflow-y: auto;
+  padding: 6px;
+}
+.cmd-group-label {
+  padding: 6px 10px 4px;
+  font: 600 var(--fs-xs)/1.3 var(--sans);
+  color: var(--muted);
+}
+.cmd-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  font: 450 var(--fs-ui)/1.35 var(--sans);
+  color: var(--ink);
+}
+.cmd-item[data-highlighted],
+.cmd-item:hover {
+  background: var(--surface-2);
+}
+.cmd-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmd-item-meta {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.cmd-sep {
+  height: 1px;
+  background: var(--rule);
+  margin: 6px 4px;
+}
+</style>

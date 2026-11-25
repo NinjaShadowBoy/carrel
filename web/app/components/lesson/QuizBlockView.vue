@@ -1,0 +1,251 @@
+<script setup lang="ts">
+// Inline retrieval practice (```quiz blocks). Instant feedback for closed
+// formats; reveal + self-rating for short answers.
+import { computed, ref } from 'vue'
+import { Radio, RadioGroup } from '@ui-sdk/vue/radio'
+import type { QuizBlock } from '../../api/types'
+import { renderInline } from '../../lib/markdown'
+import { isCorrect, type QuizCtx } from './quiz'
+
+const props = defineProps<{ quiz: QuizBlock; ctx: QuizCtx | null; course: string }>()
+const LETTERS = 'ABCDEFGH'
+
+const saved = computed(() => props.ctx?.progress[props.quiz.id] ?? null)
+const retrying = ref(false)
+const answered = computed(() => !retrying.value && !!saved.value)
+
+// local state
+const pick = ref<number | null>(null)
+const picks = ref<Set<number>>(new Set())
+const text = ref('')
+const revealed = ref(false)
+const asked = ref(false)
+
+const current = computed<unknown>(() => (answered.value ? saved.value?.answer : null))
+const correct = computed(() => (answered.value ? saved.value?.correct ?? null : null))
+const uid = `q-${Math.random().toString(36).slice(2, 8)}`
+
+const md = (s?: string) => renderInline(s ?? '', props.course)
+
+function answer(a: unknown) {
+  retrying.value = false
+  props.ctx?.save(props.quiz.id, a, isCorrect(props.quiz, a))
+}
+function chooseMcq(v: string | null) {
+  if (answered.value || v === null) return
+  const i = Number(v)
+  if (!Number.isInteger(i)) return
+  pick.value = i
+  answer(i)
+}
+function chooseTf(v: string | null) {
+  if (answered.value || v === null) return
+  answer(v === 'true')
+}
+const mcqValue = computed(() =>
+  answered.value
+    ? typeof current.value === 'number'
+      ? String(current.value)
+      : null
+    : pick.value !== null
+      ? String(pick.value)
+      : null,
+)
+const tfValue = computed(() =>
+  answered.value && typeof current.value === 'boolean' ? String(current.value) : null,
+)
+function checkMulti() {
+  answer([...picks.value].sort((a, b) => a - b))
+}
+function toggleMulti(i: number) {
+  const s = new Set(picks.value)
+  if (s.has(i)) s.delete(i)
+  else s.add(i)
+  picks.value = s
+}
+function rate(ok: boolean) {
+  retrying.value = false
+  props.ctx?.save(props.quiz.id, text.value, ok)
+}
+function retry() {
+  retrying.value = true
+  pick.value = null
+  picks.value = new Set()
+  revealed.value = false
+}
+function askTutor() {
+  props.ctx?.askCheck?.(props.quiz, text.value)
+  asked.value = true
+}
+
+const optState = (i: number) => {
+  if (!answered.value) return ''
+  const q = props.quiz
+  if (q.format === 'mcq') {
+    if (i === q.key) return 'right'
+    if (i === current.value) return 'wrong'
+  }
+  if (q.format === 'multi') {
+    const key = Array.isArray(q.key) ? (q.key as number[]) : []
+    const mine = Array.isArray(current.value) ? (current.value as number[]) : []
+    if (key.includes(i)) return mine.includes(i) ? 'right' : 'missed'
+    if (mine.includes(i)) return 'wrong'
+  }
+  return ''
+}
+const isMine = (i: number) =>
+  answered.value && (current.value === i || (Array.isArray(current.value) && (current.value as number[]).includes(i)))
+</script>
+
+<template>
+  <section class="quiz no-anchor" :class="{ answered, ok: correct === true, ko: correct === false }" :aria-labelledby="uid">
+    <header class="qh">
+      <span class="eyebrow">{{ $t(`quiz.format.${quiz.format}`) }}</span>
+      <UBadge v-if="answered && correct !== null" :color="correct ? 'success' : 'error'">
+        {{ correct ? $t('quiz.correct') : $t('quiz.incorrect') }}
+      </UBadge>
+    </header>
+    <div :id="uid" class="prompt" v-html="md(quiz.prompt)"></div>
+
+    <!-- mcq -->
+    <RadioGroup
+      v-if="quiz.format === 'mcq'"
+      :value="mcqValue"
+      :read-only="answered"
+      :aria-labelledby="uid"
+      class="opts"
+      @value-change="chooseMcq"
+    >
+      <Radio v-for="(o, i) in quiz.options ?? []" :key="i" :value="String(i)">
+        <template #render="{ props: radioProps }">
+          <button v-bind="radioProps" type="button" class="opt" :class="optState(i)">
+            <span class="l">{{ LETTERS[i] }}</span>
+            <span class="o" v-html="md(o)"></span>
+            <UBadge v-if="answered && isMine(i)" class="shrink-0">{{ $t('quiz.yourAnswer') }}</UBadge>
+          </button>
+        </template>
+      </Radio>
+    </RadioGroup>
+
+    <!-- multi -->
+    <template v-else-if="quiz.format === 'multi'">
+      <div class="opts" role="group" :aria-labelledby="uid">
+        <label v-for="(o, i) in quiz.options ?? []" :key="i" class="opt" :class="optState(i)">
+          <input
+            type="checkbox"
+            :checked="answered ? isMine(i) : picks.has(i)"
+            :disabled="answered"
+            @change="toggleMulti(i)"
+          />
+          <span class="l">{{ LETTERS[i] }}</span>
+          <span class="o" v-html="md(o)"></span>
+          <UBadge v-if="optState(i) === 'missed'" color="warning" class="shrink-0">{{ $t('quiz.missed') }}</UBadge>
+        </label>
+      </div>
+      <div v-if="!answered" class="row">
+        <UButton color="primary" variant="solid" size="xs" :disabled="!picks.size" @click="checkMulti">{{ $t('quiz.check') }}</UButton>
+      </div>
+    </template>
+
+    <!-- true / false -->
+    <RadioGroup
+      v-else-if="quiz.format === 'truefalse'"
+      :value="tfValue"
+      :read-only="answered"
+      :aria-labelledby="uid"
+      class="tf"
+      @value-change="chooseTf"
+    >
+      <Radio v-for="v in [true, false]" :key="String(v)" :value="String(v)">
+        <template #render="{ props: radioProps }">
+          <UButton
+            v-bind="radioProps"
+            :color="answered && v === quiz.key ? 'success' : answered && current === v ? 'error' : 'neutral'"
+            :variant="answered && (v === quiz.key || current === v) ? 'soft' : 'outline'"
+            class="tf-choice disabled:opacity-100"
+          >
+            {{ v ? $t('quiz.true') : $t('quiz.false') }}
+          </UButton>
+        </template>
+      </Radio>
+    </RadioGroup>
+
+    <!-- short -->
+    <template v-else-if="quiz.format === 'short'">
+      <template v-if="!answered">
+        <label class="sr-only" :for="uid + '-a'">{{ $t('quiz.yourAnswer') }}</label>
+        <UTextarea :id="uid + '-a'" v-model="text" class="mb-2 w-full" :rows="3" autoresize :placeholder="$t('quiz.shortPlaceholder')" />
+        <div class="flex flex-wrap gap-1.5">
+          <UButton v-if="!revealed" color="primary" variant="solid" size="xs" @click="revealed = true">{{ $t('quiz.reveal') }}</UButton>
+          <UButton v-if="ctx?.askCheck && text.trim()" size="xs" :disabled="asked" @click="askTutor">
+            {{ asked ? $t('quiz.askedTutor') : $t('quiz.askTutor') }}
+          </UButton>
+        </div>
+        <div v-if="revealed" class="model">
+          <p class="eyebrow">{{ $t('quiz.modelAnswer') }}</p>
+          <div v-html="md(quiz.model_answer)"></div>
+          <p class="rate-q">{{ $t('quiz.selfRate') }}</p>
+          <div class="flex flex-wrap gap-1.5">
+            <UButton size="xs" icon="i-lucide-check" @click="rate(true)">{{ $t('quiz.gotIt') }}</UButton>
+            <UButton size="xs" icon="i-lucide-x" @click="rate(false)">{{ $t('quiz.notQuite') }}</UButton>
+          </div>
+        </div>
+      </template>
+      <template v-else>
+        <p v-if="typeof current === 'string' && current" class="mine">{{ current }}</p>
+        <div class="model">
+          <p class="eyebrow">{{ $t('quiz.modelAnswer') }}</p>
+          <div v-html="md(quiz.model_answer)"></div>
+        </div>
+      </template>
+    </template>
+
+    <div v-if="answered && quiz.explanation" class="explain">
+      <p class="eyebrow">{{ $t('quiz.why') }}</p>
+      <div v-html="md(quiz.explanation)"></div>
+    </div>
+    <div v-if="answered" class="mt-1.5 flex justify-end">
+      <UButton size="xs" variant="ghost" icon="i-lucide-rotate-ccw" @click="retry">{{ $t('quiz.again') }}</UButton>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.quiz {
+  font-family: var(--sans);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 14px 18px 16px;
+  transition: border-color var(--t);
+}
+.quiz.ok { border-color: color-mix(in srgb, var(--ok) 40%, var(--rule)); }
+.quiz.ko { border-color: color-mix(in srgb, var(--bad) 40%, var(--rule)); }
+.qh { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.qh .eyebrow { margin: 0; }
+.prompt { font: 400 1.06rem/1.5 var(--serif); margin: 8px 0 12px; }
+.prompt :deep(p) { margin: 0; }
+.opts { display: grid; gap: 6px; margin-bottom: 10px; }
+.opt {
+  display: flex; gap: 10px; align-items: flex-start; text-align: left; width: 100%; height: auto;
+  padding: 9px 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--bg);
+  cursor: pointer; color: var(--ink); font: 400 1rem/1.45 var(--serif);
+}
+.opt:hover:not(:disabled):not([data-readonly]) { border-color: var(--primary-line); background: var(--primary-soft); }
+.opt:disabled, .opt[data-readonly] { cursor: default; }
+.opt input { margin-top: 4px; accent-color: var(--primary); }
+.opt .l { font: 600 var(--fs-sm)/1.6 var(--sans); color: var(--muted); min-width: 14px; flex: none; }
+.opt .o { flex: 1; min-width: 0; }
+.opt .o :deep(p) { margin: 0; }
+.opt.right { border-color: var(--ok); background: var(--ok-soft); }
+.opt.wrong { border-color: var(--bad); background: var(--bad-soft); }
+.opt.missed { border-color: var(--warn); border-style: dashed; }
+.tf { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.tf-choice { justify-content: center; min-height: 46px; transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease; }
+.tf-choice:focus-visible, .opt:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.model, .explain { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--rule); font: 400 1rem/1.5 var(--serif); }
+.model .eyebrow, .explain .eyebrow { margin-bottom: 4px; }
+.model :deep(p), .explain :deep(p) { margin: 0 0 .5em; }
+.rate-q { font: 500 var(--fs-sm) var(--sans); margin: 10px 0 6px; }
+.mine { font: italic 1rem/1.5 var(--serif); background: var(--surface-2); padding: 8px 10px; border-radius: var(--radius-s); white-space: pre-wrap; }
+</style>

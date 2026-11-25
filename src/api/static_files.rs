@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use tower_http::services::{ServeDir, ServeFile};
 
 #[derive(RustEmbed)]
-#[folder = "../_carrel/web/dist"]
+#[folder = "web/dist"]
 struct EmbeddedWeb;
 
 pub fn service(web_dir: PathBuf) -> Router {
@@ -83,7 +83,8 @@ async fn static_headers(request: Request<Body>, next: Next) -> Response {
         return (StatusCode::METHOD_NOT_ALLOWED, "method not allowed").into_response();
     }
 
-    let immutable = request.uri().path().starts_with("/assets/");
+    let immutable =
+        request.uri().path().starts_with("/assets/") || request.uri().path().starts_with("/_nuxt/");
     let mut response = next.run(request).await;
     response.headers_mut().insert(
         header::CACHE_CONTROL,

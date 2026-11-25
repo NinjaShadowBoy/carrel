@@ -1,7 +1,7 @@
 use std::env;
 
 const REQUIRED_ASSET_DIRS: [(&str, bool); 4] = [
-    ("../_carrel/web/dist", true),
+    ("web/dist", true),
     ("../_carrel/agent", false),
     ("../_carrel/docs", false),
     ("../_carrel/internal/visual/atlases", false),
@@ -9,13 +9,13 @@ const REQUIRED_ASSET_DIRS: [(&str, bool); 4] = [
 
 fn missing_asset(path: &str) -> ! {
     panic!(
-        "missing required sibling asset path: {path}. The Rust crate needs the sibling ../_carrel checkout; for ../_carrel/web/dist (and index.html), run `bun run build` in ../_carrel/web."
+        "missing required asset path: {path}. For web/dist (and index.html), run `bun run build` in _carrel-rs/web; sibling ../_carrel is still needed for agent/docs/atlases."
     );
 }
 
 fn main() {
     let manifest_dir = env::var_os("CARGO_MANIFEST_DIR")
-        .map(|path| std::path::PathBuf::from(path))
+        .map(std::path::PathBuf::from)
         .unwrap_or_else(|| panic!("CARGO_MANIFEST_DIR is not set"));
 
     for (relative_dir, needs_index) in REQUIRED_ASSET_DIRS {
@@ -25,7 +25,7 @@ fn main() {
             missing_asset(relative_dir);
         }
         if needs_index && !path.join("index.html").is_file() {
-            missing_asset("../_carrel/web/dist/index.html");
+            missing_asset("web/dist/index.html");
         }
     }
 }

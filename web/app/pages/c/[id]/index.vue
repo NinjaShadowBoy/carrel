@@ -1,0 +1,472 @@
+<script setup lang="ts">
+definePageMeta({ name: 'learn', tab: true })
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import CarrelMarkdown from '~/components/CarrelMarkdown.vue'
+import Icon from '~/components/Icon.vue'
+import JobButton from '~/components/JobButton.vue'
+import { canStart, canStudy, isGuest } from '~/stores/app'
+import JobLog from '~/components/JobLog.vue'
+import LoadingState from '~/components/ui/LoadingState.vue'
+import Disclosure from '~/components/ui/Disclosure.vue'
+import Tx from '~/components/Tx.vue'
+import AttachPanel from '~/components/AttachPanel.vue'
+import { api } from '~/api/client'
+import type { ExamSummary, LearningRecord, LessonStatus, SyllabusLesson } from '~/api/types'
+import { reportError, toast } from '~/stores/toasts'
+import { confirmDialog } from '~/stores/confirm'
+import { useCourse } from '~/stores/course'
+import { findActiveJob, findJob, isActive, jobList, onChanged, startJob } from '~/stores/jobs'
+import { fmtDate } from '~/lib/format'
+
+const { t } = useI18n()
+const router = useRouter()
+const ctx = useCourse()
+const course = computed(() => ctx.course.value!)
+const id = computed(() => ctx.id.value)
+
+const modules = computed(() => course.value.syllabus?.modules ?? [])
+const planJob = findJob('course.plan', id.value)
+const lastPlanJob = findJob('course.plan', id.value, {}, false)
+const topic = ref('')
+const records = ref<LearningRecord[]>([])
+
+const next = computed(() => {
+  const n = course.value.next_lesson
+  if (!n) return null
+  for (const m of modules.value) {
+    const l = m.lessons.find((x) => x.id === n.id)
+    if (l) return { ...l, module: m }
+  }
+  return { id: n.id, title: n.title, status: n.status, summary: undefined, concepts: [], langs: [], module: null }
+})
+
+const lessonJob = (lid: string) =>
+  findActiveJob('lesson.create', id.value, (j) => j.params?.lesson === lid)
+const topicJobs = computed(() =>
+  jobList.value.filter((j) => j.type === 'lesson.create' && j.course === id.value && isActive(j) && !j.params?.lesson),
+)
+
+async function createLesson(lid: string) {
+  await startJob('lesson.create', id.value, ctx.withAttach({ lesson: lid }))
+}
+async function addTopic() {
+  const tp = topic.value.trim()
+  if (!tp) return
+  if (await startJob('lesson.create', id.value, ctx.withAttach({ topic: tp }))) topic.value = ''
+}
+async function plan() {
+  await startJob('course.plan', id.value, ctx.withAttach())
+}
+function open(l: SyllabusLesson) {
+  void router.push({ name: 'lesson', params: { id: id.value, lid: l.id } })
+}
+
+// ------------------------------------------------ skipped parts
+// The learner can skip lessons (one, or a whole module): Carrel does not
+// write them, and a placement test on the module checks those concepts
+// instead, with questions written from the course files.
+type Mod = (typeof modules.value)[number]
+async function setSkipped(ids: string[], skip: boolean, askConfirm = false) {
+  if (!ids.length) return
+  if (skip && askConfirm) {
+    const ok = await confirmDialog({
+      title: t('ux.confirmSkipPart'),
+      confirmLabel: t('ux.skip'),
+    })
+    if (!ok) return
+  }
+  try {
+    await api.setSkipped(id.value, ids, skip)
+    if (skip) {
+      toast({
+        kind: 'info',
+        title: t('learn.skippedInfo', ids.length),
+        link: {
+          label: t('ux.undo'),
+          action: () => void setSkipped(ids, false),
+        },
+      })
+    }
+  } catch (e) {
+    reportError(e)
+  }
+}
+const skippable = (m: Mod) => m.lessons.filter((l) => l.status !== 'done')
+const skippedIn = (m: Mod) => m.lessons.filter((l) => l.skipped)
+const allSkipped = (m: Mod) => skippable(m).length > 0 && skippable(m).every((l) => l.skipped)
+
+// Daily study target: derived from the course card, no extra request.
+const dt = computed(() => course.value.daily_target)
+const sprinting = ref(false)
+type BadgeColor = 'success' | 'warning' | 'neutral'
+const paceBadge = computed<BadgeColor>(() => {
+  const s = dt.value?.status
+  if (s === 'on_track' || s === 'complete') return 'success'
+  if (s === 'tight' || s === 'exam_day') return 'warning'
+  return 'neutral'
+})
+const dtCountdown = computed(() => {
+  const d = dt.value
+  if (!d) return ''
+  return d.days_left < 0
+    ? t('pacing.examPast', { date: fmtDate(d.exam_date, 'date') })
+    : t('pacing.daysLeft', d.days_left)
+})
+const dtPlan = computed(() => {
+  const d = dt.value
+  if (!d) return ''
+  const parts: string[] = []
+  if (d.lessons_today > 0) parts.push(t('pacing.todayLessons', d.lessons_today))
+  if (d.reviews_today > 0) parts.push(t('pacing.todayReviews', d.reviews_today))
+  return t('pacing.todayPlan', { plan: parts.join(' + '), min: d.minutes_today })
+})
+async function startSprint() {
+  sprinting.value = true
+  try {
+    const a = await api.createAttempt(id.value, { kind: 'sprint', count: 5, minutes: 5, mode: 'screen' })
+    await router.push({ name: 'attempt', params: { id: id.value, aid: a.id } })
+  } catch (e) {
+    reportError(e, t('practice.createFailed'))
+  } finally {
+    sprinting.value = false
+  }
+}
+
+const summary = ref<ExamSummary | null>(null)
+async function loadSummary() {
+  try {
+    summary.value = await api.examSummary(id.value)
+  } catch {
+    summary.value = null
+  }
+}
+onMounted(loadSummary)
+onChanged((e) => {
+  if (e.course === id.value && (e.what === 'exam' || e.what === 'syllabus')) void loadSummary()
+})
+/** The module's concepts that the exam bank has no questions for yet. */
+function missingConcepts(m: Mod) {
+  const have = new Set((summary.value?.concepts ?? []).filter((c) => c.variants > 0).map((c) => c.id))
+  const want = new Set(m.lessons.flatMap((l) => l.concepts))
+  return [...want].filter((c) => !have.has(c))
+}
+const conceptCount = (m: Mod) => new Set(m.lessons.flatMap((l) => l.concepts)).size
+const bankJob = (m: Mod) =>
+  findActiveJob('bank.build', id.value, (j) => j.params?.module === m.id)
+async function prepareTest(m: Mod) {
+  await startJob('bank.build', id.value, ctx.withAttach({ module: m.id }))
+}
+const testing = ref('')
+async function takeTest(m: Mod) {
+  testing.value = m.id
+  try {
+    // Thorough: every concept of the part once (up to 20 questions).
+    const a = await api.createAttempt(id.value, {
+      count: Math.min(Math.max(conceptCount(m), 1), 20),
+      mode: 'screen',
+      topics: [m.id],
+      kind: 'exam',
+    })
+    await router.push({ name: 'attempt', params: { id: id.value, aid: a.id } })
+  } catch (e) {
+    reportError(e, t('practice.createFailed'))
+  } finally {
+    testing.value = ''
+  }
+}
+
+const statusLabel = (s: LessonStatus) => t(`lessonStatus.${s}`)
+const doneCount = (ls: SyllabusLesson[]) => ls.filter((l) => l.status === 'done').length
+
+async function loadRecords() {
+  // The records are the owner's own progress: a guest answers 403 here.
+  if (isGuest()) return
+  try {
+    records.value = await api.records(id.value)
+  } catch {
+    records.value = []
+  }
+}
+onMounted(loadRecords)
+onChanged((e) => {
+  if (e.course === id.value && e.what === 'course') void loadRecords()
+})
+const numbered = computed(() => {
+  const map = new Map<string, number>()
+  for (const m of modules.value) for (const l of m.lessons) map.set(l.id, map.size + 1)
+  return map
+})
+</script>
+
+<template>
+  <div class="learn">
+    <AttachPanel v-if="course.restricted || ctx.attach.value.length" />
+
+    <!-- not planned yet -->
+    <UEmpty v-if="!modules.length" as="section" icon="i-lucide-list-tree" :title="$t('learn.noPlanTitle')" :description="$t('learn.noPlanBody')">
+      <template v-if="canStart('course.plan')" #actions>
+        <JobButton :job="planJob" :label="$t('learn.planNow')" :running-label="$t('learn.planning')" icon="sparkle" variant="primary big" @start="plan" />
+      </template>
+      <template v-if="planJob || lastPlanJob?.status === 'failed'" #footer>
+        <div v-if="planJob" class="plan-log"><JobLog :job="planJob" compact :tail="6" /></div>
+        <p v-else class="small text-error">{{ lastPlanJob!.error }}</p>
+      </template>
+    </UEmpty>
+
+    <template v-else>
+      <!-- new material since the last plan -->
+      <UAlert
+        v-if="course.new_materials && canStart('course.plan')"
+        color="primary"
+        icon="i-lucide-sparkles"
+        orientation="horizontal"
+        class="mb-3.5"
+        :title="$t('files.newTitle', course.new_materials)"
+      >
+        <template #actions>
+          <UButton :to="{ name: 'sources', params: { id } }" variant="ghost" size="xs">{{ $t('tabs.sources') }}</UButton>
+          <JobButton :job="planJob" :label="$t('files.updatePlan')" :running-label="$t('files.updating')" icon="refresh" variant="primary small" @start="startJob('course.plan', id, { update: true })" />
+        </template>
+      </UAlert>
+
+      <!-- unified study hero: daily pacing + next lesson -->
+      <section v-if="dt || next" class="next-card" :aria-label="next ? $t('learn.nextUp') : $t('pacing.title')">
+        <div v-if="dt" class="pace-strip">
+          <UBadge :color="paceBadge" variant="soft" size="xs">{{ $t(`pacing.badge.${dt.status}`) }}</UBadge>
+          <span class="small muted">
+            {{ dtCountdown }} · {{ $t('pacing.lessonsLeft', dt.lessons_left) }} · {{ $t('pacing.dueToday', dt.due_today) }}
+          </span>
+          <span v-if="dt.status !== 'complete' && dt.status !== 'past'" class="small pace-target">{{ dtPlan }}</span>
+          <span v-else-if="dt.status === 'complete'" class="small muted">{{ $t('pacing.complete') }}</span>
+          <UButton
+            v-if="dt.due_today > 0 && canStudy() && (summary?.closed_concepts ?? 0) > 0"
+            size="xs"
+            variant="outline"
+            icon="i-lucide-zap"
+            class="ms-auto"
+            :loading="sprinting"
+            @click="startSprint"
+          >
+            {{ $t('pacing.startSprint') }}
+          </UButton>
+        </div>
+
+        <div v-if="next" class="next-body" :class="{ 'has-pace': !!dt }">
+          <div class="next-text">
+            <p v-if="next.module" class="small muted mod"><Tx :t="next.module.title" /></p>
+            <h2 class="next-title serif"><Tx :t="next.title" /></h2>
+            <p v-if="next.summary" class="next-sum"><Tx :t="next.summary" /></p>
+          </div>
+          <div class="next-cta">
+            <UButton
+              v-if="next.status !== 'planned'"
+              color="primary"
+              variant="solid"
+              size="md"
+              icon="i-lucide-book-open"
+              :to="{ name: 'lesson', params: { id, lid: next.id } }"
+            >
+              {{ next.status === 'reading' ? $t('learn.continue') : $t('learn.startReading') }}
+            </UButton>
+            <JobButton
+              v-else-if="canStart('lesson.create')"
+              :job="lessonJob(next.id)"
+              :label="$t('learn.writeNext')"
+              :running-label="$t('learn.writing')"
+              icon="pen"
+              variant="primary big"
+              @start="createLesson(next.id)"
+            />
+            <p v-if="next.status === 'planned' && !lessonJob(next.id) && canStart('lesson.create')" class="small muted">{{ $t('learn.writeHint') }}</p>
+          </div>
+        </div>
+        <div v-if="next && lessonJob(next.id)" class="next-log"><JobLog :job="lessonJob(next.id)!" compact :tail="4" /></div>
+      </section>
+
+      <!-- syllabus -->
+      <section class="syllabus" aria-labelledby="syl-h">
+        <div class="section-head">
+          <h2 id="syl-h">{{ $t('learn.syllabus') }}</h2>
+          <JobButton v-if="canStart('course.plan')" :job="planJob" :label="$t('learn.replan')" :running-label="$t('learn.planning')" variant="quiet small" icon="refresh" @start="plan" />
+        </div>
+
+        <div v-for="m in modules" :key="m.id" class="module">
+          <header class="mod-head">
+            <h3><Tx :t="m.title" /></h3>
+            <template v-if="m.lessons.length">
+              <UProgress :model-value="doneCount(m.lessons)" :max="m.lessons.length" size="sm" class="mod-bar" aria-hidden="true" :ui="{ indicator: 'bg-(--course-deco)' }" />
+              <span class="small muted num">{{ $t('learn.moduleProgress', { done: doneCount(m.lessons), total: m.lessons.length }) }}</span>
+            </template>
+            <span v-else class="small muted">{{ $t('learn.moduleEmpty') }}</span>
+            <UButton
+              v-if="canStart('lesson.create') && skippable(m).length && !allSkipped(m)"
+              variant="ghost"
+              size="xs"
+              icon="i-lucide-skip-forward"
+              :title="$t('learn.skipPartHint')"
+              data-agent-confirm
+              @click="setSkipped(skippable(m).filter((l) => !l.skipped).map((l) => l.id), true, true)"
+            >
+              {{ $t('learn.skipPart') }}
+            </UButton>
+          </header>
+          <div v-if="skippedIn(m).length" class="skip-bar">
+            <span class="grow small">{{ $t('learn.skippedInfo', skippedIn(m).length) }}</span>
+            <template v-if="canStart('bank.build')">
+              <JobButton
+                v-if="missingConcepts(m).length"
+                :job="bankJob(m)"
+                :label="$t('learn.prepareTest')"
+                :running-label="$t('learn.preparingTest')"
+                icon="sparkle"
+                variant="small"
+                @start="prepareTest(m)"
+              />
+              <UButton v-else size="xs" color="primary" icon="i-lucide-clipboard-check" :loading="testing === m.id" @click="takeTest(m)">
+                {{ $t('learn.takeTest', conceptCount(m)) }}
+              </UButton>
+            </template>
+            <UButton variant="ghost" size="xs" @click="setSkipped(skippedIn(m).map((l) => l.id), false)">{{ $t('learn.unskipPart') }}</UButton>
+          </div>
+          <ol v-if="m.lessons.length" class="lessons">
+            <li v-for="l in m.lessons" :key="l.id" class="lesson" :class="[l.status, { skipped: l.skipped }]">
+              <span class="st" :title="statusLabel(l.status)" aria-hidden="true">
+                <Icon :name="l.status === 'done' ? 'done' : l.status === 'reading' ? 'reading' : l.status === 'planned' ? 'planned' : 'todo'" />
+              </span>
+              <div class="l-main">
+                <p class="l-title">
+                  <span class="l-n num">{{ numbered.get(l.id) }}.</span>
+                  <RouterLink v-if="l.status !== 'planned'" :to="{ name: 'lesson', params: { id, lid: l.id } }"><Tx :t="l.title" /></RouterLink>
+                  <span v-else><Tx :t="l.title" /></span>
+                </p>
+                <p v-if="l.summary" class="l-sum"><Tx :t="l.summary" /></p>
+                <p class="l-meta small muted">
+                  <span class="sr-only">{{ statusLabel(l.status) }} · </span>
+                  <span v-if="l.skipped" class="skip-tag">{{ $t('learn.skipped') }} · </span>
+                  <span>{{ $t('learn.concepts', l.concepts.length) }}</span>
+                  <span v-if="l.langs.length && ctx.bilingual.value"> · {{ l.langs.join(' + ').toUpperCase() }}</span>
+                  <span v-if="l.sources?.length" class="srcs"> · {{ l.sources.join(' · ') }}</span>
+                </p>
+              </div>
+              <div class="l-act">
+                <UButton
+                  v-if="canStart('lesson.create') && (l.status === 'planned' || l.skipped)"
+                  variant="ghost"
+                  size="xs"
+                  color="neutral"
+                  :icon="l.skipped ? 'i-lucide-undo-2' : 'i-lucide-skip-forward'"
+                  :aria-label="l.skipped ? $t('learn.unskip') : $t('learn.skip')"
+                  :title="l.skipped ? $t('learn.unskip') : $t('learn.skip')"
+                  @click="setSkipped([l.id], !l.skipped)"
+                />
+                <JobButton
+                  v-if="l.status === 'planned' && !l.skipped && canStart('lesson.create')"
+                  :job="lessonJob(l.id)"
+                  :label="$t('learn.create')"
+                  :running-label="$t('learn.writing')"
+                  variant="small"
+                  @start="createLesson(l.id)"
+                />
+                <UButton v-else-if="l.status !== 'planned'" variant="ghost" size="xs" @click="open(l)">
+                  {{ l.status === 'done' ? $t('learn.review') : l.status === 'reading' ? $t('learn.continue') : $t('learn.read') }}
+                </UButton>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- custom topic -->
+      <section class="add-topic" aria-labelledby="topic-h">
+        <h3 id="topic-h">{{ $t('learn.addTopic') }}</h3>
+        <p class="small muted">{{ $t('learn.addTopicHint') }}</p>
+        <form v-if="canStart('lesson.create')" class="row" @submit.prevent="addTopic">
+          <label class="sr-only" for="topic-in">{{ $t('learn.topic') }}</label>
+          <UInput id="topic-in" v-model="topic" class="flex-1 min-w-50" :placeholder="$t('learn.topicPh')" />
+          <UButton type="submit" icon="i-lucide-plus" :disabled="!topic.trim()">{{ $t('learn.addTopicBtn') }}</UButton>
+        </form>
+        <ul v-if="topicJobs.length" class="topic-jobs">
+          <li v-for="j in topicJobs" :key="j.id"><LoadingState :label="j.title" :since="j.started ?? j.created" /></li>
+        </ul>
+      </section>
+
+      <!-- records -->
+      <section v-if="records.length" class="records" aria-labelledby="rec-h">
+        <div class="section-head"><h2 id="rec-h">{{ $t('learn.records') }}</h2></div>
+        <Disclosure v-for="r in records" :key="r.id" class="record" tone="strong" block>
+          <template #label><span class="grow">{{ r.title }}</span> <span class="small muted font-normal">{{ fmtDate(r.date, 'date') }}</span></template>
+          <CarrelMarkdown :source="r.markdown" :course="id" compact />
+        </Disclosure>
+      </section>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.learn { max-width: 860px; }
+.plan-log { max-width: 520px; margin: 16px auto 0; text-align: left; }
+.pace-strip {
+  display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap;
+}
+.pace-target { font-weight: 500; color: var(--ink-2); }
+.next-card {
+  border: 1px solid var(--rule); background: var(--surface); border-radius: var(--radius-l);
+  padding: 18px 20px;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+.next-card:hover { border-color: var(--rule-strong); }
+.next-body { display: flex; gap: 20px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.next-body.has-pace { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.next-text { flex: 1 1 340px; min-width: 0; }
+.mod { margin: 0; }
+.next-title { margin: 4px 0 6px; font-size: 1.25rem; }
+.next-sum { margin: 0; font-size: var(--fs-ui); line-height: 1.5; color: var(--muted); }
+.next-cta { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.next-cta p { margin: 0; max-width: 260px; }
+.next-log { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.module { margin-bottom: 6px; border: 1px solid var(--rule); border-radius: var(--radius-l); background: var(--surface); }
+.module { transition: border-color 150ms ease; }
+.module:hover { border-color: var(--rule-strong); }
+.module + .module { margin-top: 10px; }
+.mod-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+.mod-head h3 { margin: 0; flex: 1; font-size: .975rem; }
+.skip-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 16px 8px; padding: 8px 12px; border-radius: 8px; background: var(--surface-2); }
+.lesson.skipped .l-title, .lesson.skipped .l-sum { color: var(--muted); }
+.skip-tag { font-weight: 600; }
+.mod-bar { width: 72px; min-width: 0; }
+.lessons { list-style: none; margin: 0; padding: 0 16px; border-top: 1px solid var(--rule); }
+.lesson { display: grid; grid-template-columns: 20px 1fr auto; gap: 12px; align-items: start; padding: 12px 0; }
+.lesson + .lesson { border-top: 1px solid var(--rule); }
+.lesson { transition: background-color 140ms ease; }
+.lesson:hover { background: color-mix(in srgb, var(--surface-2) 45%, transparent); }
+.st { width: 18px; height: 18px; margin-top: 1px; color: var(--faint); display: grid; place-items: center; }
+.st .ico { width: 18px; height: 18px; }
+.ready .st, .reading .st { color: var(--primary); }
+.done .st { color: var(--ok); }
+.l-main { min-width: 0; }
+.l-title { margin: 0; font-weight: 500; font-size: .95rem; line-height: 1.4; }
+.l-n { color: var(--muted); margin-right: 6px; }
+.l-title a { color: var(--ink); text-decoration: none; }
+.l-title a:hover { color: var(--primary); }
+.planned .l-title { color: var(--muted); }
+.l-sum { margin: 2px 0 0; font-size: var(--fs-sm); line-height: 1.45; color: var(--muted); }
+.l-meta { margin: 4px 0 0; color: var(--muted); }
+.srcs { font-family: var(--mono); font-size: 11px; }
+.add-topic { margin-top: 28px; padding: 16px 18px; border: 1px dashed var(--rule-strong); border-radius: var(--radius-l); }
+.add-topic h3 { margin: 0 0 4px; font-size: .975rem; }
+.topic-jobs { list-style: none; padding: 0; margin: 12px 0 0; }
+.topic-jobs li + li { margin-top: 6px; }
+.record { border-bottom: 1px solid var(--rule); padding: 10px 0; }
+.record .grow { flex: 1; min-width: 0; }
+@media (max-width: 560px) {
+  .mod-head { flex-wrap: wrap; gap: 8px; }
+  .mod-head h3 { flex-basis: 100%; }
+  .next-card { padding: 16px; }
+  .next-cta { width: 100%; }
+  .lesson { grid-template-columns: 22px 1fr; }
+  .l-act { grid-column: 2; }
+}
+@media (prefers-reduced-motion: reduce) { .next-card, .module, .lesson { transition: none; } }
+</style>

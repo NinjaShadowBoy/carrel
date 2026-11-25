@@ -1,0 +1,242 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import ExamTimer from './ExamTimer.vue'
+import QuestionInputs from './QuestionInputs.vue'
+import DiagramFigure from '~/components/lesson/DiagramFigure.vue'
+import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
+import Tx from '~/components/Tx.vue'
+import { api } from '~/api/client'
+import type { Attempt, Confidence, ItemAnswer } from '~/api/types'
+import { CONFIDENCE, isAnswered, txProps } from './common'
+import { confirmDialog } from '~/stores/confirm'
+import { useCourse } from '~/stores/course'
+import { reportError } from '~/stores/toasts'
+import { store } from '~/lib/storage'
+
+const props = defineProps<{ attempt: Attempt }>()
+const emit = defineEmits<{ update: [a: Attempt] }>()
+const { t } = useI18n()
+const ctx = useCourse()
+
+interface Draft {
+  answers: Record<number, ItemAnswer>
+  times: Record<number, number>
+  cur: number
+}
+const key = `carrel-exam-draft-${ctx.id.value}-${props.attempt.id}`
+const saved = store.get<Draft>(key)
+const draft = reactive<Draft>(saved ?? { answers: {}, times: {}, cur: 0 })
+const items = computed(() => props.attempt.items)
+const cur = ref(items.value.length ? Math.max(0, Math.min(draft.cur || 0, items.value.length - 1)) : 0)
+let shownAt = Date.now()
+const submitting = ref(false)
+const draftSavedAt = ref(false)
+let savedBadgeTimer: ReturnType<typeof setTimeout> | null = null
+const tp = computed(() => txProps(props.attempt.lang))
+
+function save() {
+  store.set(key, draft)
+  draftSavedAt.value = true
+  if (savedBadgeTimer) clearTimeout(savedBadgeTimer)
+  savedBadgeTimer = setTimeout(() => {
+    draftSavedAt.value = false
+  }, 1800)
+}
+
+const confidenceItems = computed(() => CONFIDENCE.map((c) => ({ label: t(`confidence.${c}`), value: c })))
+const ans = (n: number): ItemAnswer => (draft.answers[n] ??= {})
+const it = computed(() => items.value[cur.value] ?? null)
+const x = computed<ItemAnswer>(() => (it.value ? ans(it.value.n) : {}))
+
+function flushTime() {
+  if (!it.value) return
+  const n = it.value.n
+  if (!document.hidden) draft.times[n] = (draft.times[n] ?? 0) + (Date.now() - shownAt)
+  shownAt = Date.now()
+  store.set(key, draft)
+}
+
+const onVis = () => {
+  if (document.hidden) flushTime()
+  else shownAt = Date.now()
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.altKey && e.key === 'ArrowLeft') {
+    e.preventDefault()
+    go(cur.value - 1)
+  } else if (e.altKey && e.key === 'ArrowRight') {
+    e.preventDefault()
+    go(cur.value + 1)
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', onVis)
+  window.addEventListener('keydown', onKeydown)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onVis)
+  window.removeEventListener('keydown', onKeydown)
+  if (savedBadgeTimer) clearTimeout(savedBadgeTimer)
+  if (!submitting.value) flushTime()
+})
+
+onBeforeRouteLeave(async () => {
+  if (submitting.value || !items.value.length || props.attempt.status !== 'in_progress') return true
+  flushTime()
+  return confirmDialog({
+    title: t('ux.confirmLeaveExam'),
+    confirmLabel: t('ux.leaveAnyway'),
+    cancelLabel: t('ux.stay'),
+  })
+})
+
+function go(i: number) {
+  if (i < 0 || i >= items.value.length) return
+  flushTime()
+  cur.value = i
+  draft.cur = i
+  save()
+  window.scrollTo(0, 0)
+  void nextTick(() => {
+    const q = items.value[i]
+    if (q) document.getElementById(`qh-${q.n}`)?.focus({ preventScroll: true })
+  })
+}
+
+function setConf(c: Confidence) {
+  x.value.confidence = c
+  save()
+}
+
+async function submit(auto: boolean) {
+  flushTime()
+  if (!auto) {
+    const missing = items.value.filter((i) => !isAnswered(i, draft.answers[i.n])).map((i) => i.n)
+    const msg = missing.length ? t('exam.confirmIncomplete', { list: missing.join(', ') }) : t('exam.confirmSubmit')
+    if (!(await confirmDialog({ title: msg, confirmLabel: t('exam.submit') }))) return
+  }
+  submitting.value = true
+  try {
+    const body = {
+      items: items.value.map((i) => ({
+        n: i.n,
+        answer: { ...(draft.answers[i.n] ?? {}), time_ms: Math.round(draft.times[i.n] ?? 0) },
+      })),
+    }
+    const a = await api.submitAttempt(ctx.id.value, props.attempt.id, body)
+    store.del(key)
+    emit('update', a)
+  } catch (e) {
+    submitting.value = false
+    reportError(e, t('exam.submitFailed'))
+  }
+}
+</script>
+
+<template>
+  <div class="runner">
+    <UAlert v-if="!it" color="warning" icon="i-lucide-circle-alert" :description="$t('ux.examEmpty')" />
+
+    <template v-else>
+      <div class="runner-top">
+        <ExamTimer :started="attempt.started!" :limit-min="attempt.limit_min" @expire="submit(true)" />
+        <span class="draft-status small muted" role="status" aria-live="polite">
+          <template v-if="draftSavedAt">
+            <UIcon name="i-lucide-check" class="size-3.5 text-success" aria-hidden="true" />
+            {{ $t('ux.draftSaved') }}
+          </template>
+        </span>
+      </div>
+
+      <nav class="qnav" :aria-label="$t('exam.questions')">
+        <button
+          v-for="(o, i) in items"
+          :key="o.n"
+          type="button"
+          class="num"
+          :class="{ done: isAnswered(o, draft.answers[o.n]), cur: i === cur }"
+          :aria-current="i === cur ? 'step' : undefined"
+          :aria-label="$t('exam.goTo', { n: o.n }) + (isAnswered(o, draft.answers[o.n]) ? ' ✓' : '')"
+          @click="go(i)"
+        >
+          <span>{{ o.n }}</span>
+          <UIcon
+            v-if="isAnswered(o, draft.answers[o.n])"
+            name="i-lucide-check"
+            class="q-check"
+            aria-hidden="true"
+          />
+        </button>
+      </nav>
+
+      <article class="q sheet" :aria-labelledby="`qh-${it.n}`">
+        <header :id="`qh-${it.n}`" class="qhead" tabindex="-1">
+          <span>{{ $t('exam.questionOf', { n: it.n, total: items.length }) }} · {{ $t(`exam.format.${it.q.format}`) }}</span>
+          <span class="num">{{ $t('exam.points', it.points) }} · {{ $t('exam.about', { min: it.q.minutes || 3 }) }}</span>
+        </header>
+        <DiagramFigure
+          v-if="it.q.diagram"
+          :diagram-ref="it.q.diagram"
+          :course="ctx.id.value"
+          :lang="attempt.lang === 'both' ? undefined : attempt.lang"
+          exam-mode
+          :hotspot-targets="it.q.format === 'hotspot' ? it.q.targets : undefined"
+          :selected-region="it.q.format === 'hotspot' && typeof x.choice === 'string' ? x.choice : null"
+          class="mb-4"
+          @select-region="(regionId: string) => { if (it!.q.format === 'hotspot') { x.choice = regionId; save() } }"
+        />
+        <p class="prompt"><Tx :t="it.q.prompt" v-bind="tp" /></p>
+        <QuestionInputs :key="it.n" :q="it.q" :answer="x" :lang="attempt.lang" :n="it.n" @change="save" />
+        <div class="conf">
+          <span id="conf-l" class="label">{{ $t('exam.confidence') }}</span>
+          <CarrelSegmented
+            :model-value="x.confidence ?? ''"
+            :items="confidenceItems"
+            size="xs"
+            aria-labelledby="conf-l"
+            @update:model-value="(v) => setConf(v as Confidence)"
+          />
+        </div>
+      </article>
+
+      <div class="nav row">
+        <UButton icon="i-lucide-arrow-left" :disabled="cur === 0" @click="go(cur - 1)">{{ $t('common.previous') }}</UButton>
+        <UButton trailing-icon="i-lucide-arrow-right" :disabled="cur === items.length - 1" @click="go(cur + 1)">{{ $t('common.next') }}</UButton>
+        <span class="spacer"></span>
+        <UButton color="primary" variant="solid" :loading="submitting" data-agent-confirm @click="submit(false)">
+          {{ $t('exam.submit') }}
+        </UButton>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.runner { max-width: 760px; margin: 8px auto 0; min-width: 0; }
+.runner-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.draft-status { display: inline-flex; align-items: center; gap: 4px; min-height: 20px; }
+.qnav { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 18px; }
+.qnav button {
+  position: relative;
+  display: inline-flex; align-items: center; justify-content: center; gap: 2px;
+  min-width: 38px; height: 36px; padding: 0 6px; border-radius: var(--radius); border: 1px solid var(--rule-strong);
+  background: var(--surface); cursor: pointer; font: 500 var(--fs-sm) var(--sans); color: var(--ink-2);
+}
+.qnav button.done { background: var(--primary-soft); border-color: var(--primary-line); color: var(--primary); }
+.qnav button.cur { outline: 2px solid var(--primary); outline-offset: 1px; color: var(--ink); font-weight: 700; }
+.q-check { width: 12px; height: 12px; flex: none; }
+@media (pointer: coarse) { .qnav { gap: 8px; } .qnav button { min-width: 44px; height: 44px; } }
+.q { padding: 22px clamp(16px, 4vw, 30px); }
+.qhead { display: flex; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; font-size: var(--fs-sm); color: var(--muted); margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--rule); font-variant-numeric: tabular-nums; }
+.qhead:focus { outline: none; }
+.prompt { font: 400 1.18rem/1.62 var(--serif); white-space: pre-wrap; margin: 0 0 18px; }
+.conf { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.conf .label { margin: 0; }
+.nav { margin-top: 18px; }
+@media (max-width: 480px) { .q { padding: 16px 14px; } .nav { flex-wrap: wrap; gap: 8px; } .nav .spacer { display: none; } .nav > :last-child { margin-left: auto; } }
+</style>

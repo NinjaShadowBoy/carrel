@@ -1,0 +1,118 @@
+/* Style entry. Layer order: ui-sdk's own rules < Tailwind's reset (base) <
+   Carrel's own styles (carrel) < Nuxt UI component classes (utilities). Scoped
+   styles in .vue files stay unlayered and win over all of them. */
+@layer ui-sdk;
+@layer theme, base, carrel, components, utilities;
+
+@import "tailwindcss";
+@import "@nuxt/ui";
+@import "./tokens.css" layer(carrel);
+@import "./base.css" layer(carrel);
+@import "./prose.css" layer(carrel);
+
+@layer ui-sdk {
+  :where([data-slot][hidden]:not([hidden="until-found"])) {
+    display: none !important;
+  }
+}
+
+:root {
+  --ui-primary: var(--primary);
+  --ui-bg: var(--surface);
+  --ui-bg-muted: var(--surface-2);
+  --ui-bg-elevated: var(--surface-2);
+  --ui-bg-accented: var(--surface-3);
+  --ui-bg-inverted: var(--ink);
+  --ui-border: var(--rule);
+  --ui-border-muted: var(--rule);
+  --ui-border-accented: var(--rule-strong);
+  --ui-border-inverted: var(--ink);
+  --ui-text: var(--ink-2);
+  --ui-text-dimmed: var(--faint);
+  --ui-text-muted: var(--muted);
+  --ui-text-toned: var(--ink-2);
+  --ui-text-highlighted: var(--ink);
+  --ui-text-inverted: var(--bg);
+  --ui-radius: 0.375rem;
+  --ui-success: var(--ok);
+  --ui-info: var(--info);
+  --ui-warning: var(--warn);
+  --ui-error: var(--bad);
+}
+
+.dark {
+  --ui-primary: var(--primary);
+  --ui-bg: var(--surface);
+  --ui-bg-muted: var(--surface-2);
+  --ui-bg-elevated: var(--surface-2);
+  --ui-bg-accented: var(--surface-3);
+  --ui-bg-inverted: var(--ink);
+  --ui-border: var(--rule);
+  --ui-border-muted: var(--rule);
+  --ui-border-accented: var(--rule-strong);
+  --ui-border-inverted: var(--ink);
+  --ui-text: var(--ink-2);
+  --ui-text-dimmed: var(--faint);
+  --ui-text-muted: var(--muted);
+  --ui-text-toned: var(--ink-2);
+  --ui-text-highlighted: var(--ink);
+  --ui-text-inverted: var(--bg);
+  --ui-success: var(--ok);
+  --ui-info: var(--info);
+  --ui-warning: var(--warn);
+  --ui-error: var(--bad);
+}
+
+/* Shared @ui-sdk/vue visual skin matching Carrel's Nuxt UI v4 aesthetic */
+@layer carrel {
+  .carrel-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 9px;
+    background: var(--surface-2);
+    border: 1px solid var(--rule);
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .carrel-seg-item {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font: 500 var(--fs-sm)/1.25 var(--sans);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color var(--t-fast), color var(--t-fast), border-color var(--t-fast), box-shadow var(--t-fast);
+  }
+  .carrel-seg-item:hover:not([data-disabled]) { color: var(--ink); }
+  .carrel-seg-item[data-state="checked"],
+  .carrel-seg-item[aria-checked="true"] {
+    background: var(--surface);
+    color: var(--ink);
+    border-color: var(--rule);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+  }
+  .carrel-seg-item[data-disabled] { opacity: .45; cursor: not-allowed; }
+  .carrel-seg-xs .carrel-seg-item { padding: 3px 8px; font-size: var(--fs-xs); }
+  @media (pointer: coarse) {
+    .carrel-seg-item { min-height: 36px; padding: 6px 12px; }
+  }
+
+  .carrel-tooltip-content {
+    z-index: 90;
+    max-width: 280px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--ink);
+    color: var(--bg);
+    font: 500 var(--fs-xs)/1.4 var(--sans);
+    box-shadow: var(--shadow-pop);
+  }
+}

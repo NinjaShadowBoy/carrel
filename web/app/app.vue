@@ -1,0 +1,122 @@
+<script setup lang="ts">
+import { computed, onMounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import AppHeader from '~/components/AppHeader.vue'
+import CommandPalette from '~/components/CommandPalette.vue'
+import ConfirmHost from '~/components/ConfirmHost.vue'
+import JobsDrawer from '~/components/JobsDrawer.vue'
+import ToastHost from '~/components/ToastHost.vue'
+import WhatsNew from '~/components/WhatsNew.vue'
+import Mascot from '~/components/ui/Mascot.vue'
+import { net } from '~/api/client'
+import { useAppStore } from '~/stores/app'
+import { useLibraryStore } from '~/stores/library'
+import { useUiStore } from '~/stores/ui'
+import { store } from '~/lib/storage'
+import { installApp, pwa, wasPairedDevice } from '~/lib/pwa'
+
+const { t } = useI18n()
+const appStore = useAppStore()
+const libraryStore = useLibraryStore()
+const uiStore = useUiStore()
+const pairedBefore = wasPairedDevice()
+const retrying = ref(false)
+
+async function retry() {
+  retrying.value = true
+  try {
+    await appStore.loadApp()
+  } finally {
+    retrying.value = false
+  }
+}
+
+watch(
+  () => appStore.info?.library?.path,
+  (p) => {
+    if (p) void libraryStore.loadCourses()
+  },
+  { immediate: true },
+)
+
+const INSTALL_DISMISSED = 'carrel.install_dismissed'
+const installDismissed = ref(store.get<boolean>(INSTALL_DISMISSED) === true)
+const showInstall = computed(
+  () => appStore.onDevice && !pwa.standalone && !installDismissed.value && (!!pwa.prompt || (pwa.ios && pwa.secure)),
+)
+function dismissInstall() {
+  installDismissed.value = true
+  store.set(INSTALL_DISMISSED, true)
+}
+
+onMounted(() => {
+  void appStore.loadApp()
+})
+</script>
+
+<template>
+  <UApp :toaster="{ position: 'bottom-right', duration: 0 }">
+    <a href="#main" class="skip-link">{{ t('app.skip') }}</a>
+    <AppHeader />
+    <div v-if="net.offline" class="offline-bar noprint" role="status">
+      <UIcon name="i-lucide-wifi-off" class="size-4 flex-none" />
+      <span>{{ t('offline.bar') }}</span>
+    </div>
+    <div v-if="showInstall" class="install-bar noprint" role="region" :aria-label="t('phone.installTitle')">
+      <UIcon name="i-lucide-smartphone" class="size-4 flex-none" />
+      <span class="install-text">{{ pwa.prompt ? t('phone.installHint') : t('phone.installIos') }}</span>
+      <UButton v-if="pwa.prompt" size="xs" color="primary" variant="solid" @click="installApp">
+        {{ t('phone.installBtn') }}
+      </UButton>
+      <UButton
+        size="xs"
+        variant="ghost"
+        color="neutral"
+        square
+        icon="i-lucide-x"
+        :aria-label="t('common.close')"
+        @click="dismissInstall"
+      />
+    </div>
+    <main id="main" tabindex="-1">
+      <div v-if="appStore.error && !appStore.info" class="page narrow">
+        <UAlert
+          v-if="pairedBefore"
+          color="warning"
+          icon="i-lucide-wifi-off"
+          :title="t('phone.pcOfflineTitle')"
+          :description="t('phone.pcOfflineBody')"
+        >
+          <template #actions>
+            <UButton size="xs" color="primary" variant="solid" :loading="retrying" @click="retry">
+              {{ t('phone.retry') }}
+            </UButton>
+          </template>
+        </UAlert>
+        <UAlert v-else color="error" icon="i-lucide-circle-alert" :title="t('app.unreachable')" :description="appStore.error" />
+      </div>
+      <NuxtPage v-else />
+    </main>
+    <CommandPalette />
+    <JobsDrawer />
+    <WhatsNew />
+    <ConfirmHost />
+    <ToastHost />
+    <Mascot />
+  </UApp>
+</template>
+
+<style scoped>
+.offline-bar,
+.install-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px var(--gutter);
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--fs-sm);
+}
+.offline-bar { background: var(--warn-soft); color: var(--warn); }
+.install-bar { background: var(--surface-2); color: var(--ink-2); }
+.install-text { flex: 1; min-width: 0; }
+</style>

@@ -6,17 +6,19 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$webRoot = (Resolve-Path (Join-Path $root "..\_carrel\web")).Path
+$webRoot = (Resolve-Path (Join-Path $root "web")).Path
 
 function Get-WebStamp {
     $inputs = @()
-    foreach ($rel in @("package.json", "vite.config.ts", "tsconfig.json", "tsconfig.app.json", "tsconfig.node.json", "index.html")) {
+    foreach ($rel in @("package.json", "nuxt.config.ts", "tsconfig.json")) {
         $p = Join-Path $webRoot $rel
         if (Test-Path $p) { $inputs += @(Get-Item $p) }
     }
     $inputs += @(Get-ChildItem (Join-Path $webRoot "bun.lock*") -File -ErrorAction SilentlyContinue)
-    $src = Join-Path $webRoot "src"
-    if (Test-Path $src) { $inputs += @(Get-ChildItem $src -Recurse -File) }
+    foreach ($dir in @("app", "public", "pwa", "scripts")) {
+        $sub = Join-Path $webRoot $dir
+        if (Test-Path $sub) { $inputs += @(Get-ChildItem $sub -Recurse -File) }
+    }
     $lines = foreach ($f in ($inputs | Sort-Object FullName)) {
         $rel = $f.FullName.Substring($webRoot.Length).TrimStart('\', '/')
         "$rel=$((Get-FileHash $f.FullName -Algorithm SHA256).Hash)"
@@ -66,5 +68,10 @@ $distDir = Join-Path $root "dist"
 New-Item -ItemType Directory -Force $distDir | Out-Null
 $outPath = Join-Path $distDir "carrel-windows-amd64.exe"
 Copy-Item -Path $built -Destination $outPath -Force
+# Ensure the release binary does not inherit Low Mandatory Level from a
+# sandboxed ancestor folder, which would block browser launch and %APPDATA% writes.
+if (Get-Command icacls -ErrorAction SilentlyContinue) {
+    icacls $outPath /setintegritylevel Medium | Out-Null
+}
 $sizeMb = [math]::Round((Get-Item $outPath).Length / 1MB, 2)
 Write-Host "Built $outPath ($sizeMb MB)"

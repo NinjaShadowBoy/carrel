@@ -1,0 +1,311 @@
+<script setup lang="ts">
+// Review (port of v1 reviewView): score, confident errors, relearn, items with
+// marking scheme, contest. Adds live grading state, "Grade now" and scan upload.
+import { computed, onBeforeUnmount, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import ItemReview from '~/components/exam/ItemReview.vue'
+import Icon from '~/components/Icon.vue'
+import JobButton from '~/components/JobButton.vue'
+import JobLog from '~/components/JobLog.vue'
+import LoadingState from '~/components/ui/LoadingState.vue'
+import { api } from '~/api/client'
+import type { Attempt, Job } from '~/api/types'
+import { itemDone, itemRatio } from '~/components/exam/common'
+import { useCourse } from '~/stores/course'
+import { findActiveJob, jobList, trackJob } from '~/stores/jobs'
+import { app, aiGone } from '~/stores/app'
+import { reportError, toast } from '~/stores/toasts'
+import { fmtDate, fmtNumber } from '~/lib/format'
+import { shrinkImage } from '~/lib/image'
+
+const props = defineProps<{ attempt: Attempt }>()
+const emit = defineEmits<{ update: [a: Attempt]; reload: [] }>()
+const { t } = useI18n()
+const router = useRouter()
+const ctx = useCourse()
+const id = computed(() => ctx.id.value)
+const a = computed(() => props.attempt)
+
+const sc = computed(() => a.value.score ?? { pts: 0, max: 0, on20: 0, pending_items: 0 })
+const dur = computed(() =>
+  a.value.started && a.value.finished ? Math.round((new Date(a.value.finished).getTime() - new Date(a.value.started).getTime()) / 60000) : null,
+)
+const weak = computed(() => a.value.items.filter((it) => itemDone(it) && itemRatio(it) < 0.8))
+const confErr = computed(() => a.value.items.filter((it) => itemDone(it) && itemRatio(it) < 0.5 && it.answer?.confidence === 'sure'))
+const gradeErrors = computed(() => a.value.items.filter((it) => it.grading?.status === 'error'))
+const gradeJob = computed<Job | undefined>(() =>
+  findActiveJob('exam.grade', id.value, (j) => j.params?.attempt === a.value.id),
+)
+const lastGradeJob = computed<Job | undefined>(() =>
+  jobList.value.find((j) => j.type === 'exam.grade' && j.course === id.value && j.params?.attempt === a.value.id),
+)
+
+async function grade() {
+  try {
+    trackJob(await api.grade(id.value, a.value.id))
+  } catch (e) {
+    reportError(e)
+  }
+}
+
+const relearning = ref(false)
+async function relearn() {
+  relearning.value = true
+  try {
+    const r = await api.createAttempt(id.value, { kind: 'relearn', from: a.value.id, lang: a.value.lang })
+    await router.push({ name: 'attempt', params: { id: id.value, aid: r.id } })
+  } catch (e) {
+    reportError(e)
+  } finally {
+    relearning.value = false
+  }
+}
+
+async function contest(n: number, note: string) {
+  try {
+    emit('update', await api.contest(id.value, a.value.id, n, note))
+    toast({ kind: 'info', title: t('exam.contestSent') })
+  } catch (e) {
+    reportError(e)
+  }
+}
+
+// scans: pages in answer order. On a phone, "Take a photo" adds one page
+// per shot (the camera input returns a single photo); "Add files" picks
+// several from the gallery. Photos are shrunk before upload (lib/image.ts).
+interface Page {
+  key: number
+  file: File
+  /** object URL of the thumbnail; '' for a PDF */
+  thumb: string
+}
+const pages = ref<Page[]>([])
+const files = computed(() => pages.value.map((p) => p.file))
+const preparing = ref(0)
+const uploaded = ref<string[]>([])
+const uploading = ref(false)
+const dragging = ref(false)
+let pageKey = 0
+
+async function addFiles(list: File[]) {
+  const ok = list.filter((f) => /^image\//.test(f.type) || f.type === 'application/pdf')
+  preparing.value += ok.length
+  for (const f of ok) {
+    const file = await shrinkImage(f)
+    pages.value.push({ key: ++pageKey, file, thumb: file.type.startsWith('image/') ? URL.createObjectURL(file) : '' })
+    preparing.value--
+  }
+}
+function pick(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  void addFiles(Array.from(input.files ?? []))
+  input.value = ''
+}
+function drop(ev: DragEvent) {
+  dragging.value = false
+  void addFiles(Array.from(ev.dataTransfer?.files ?? []))
+}
+function removePage(i: number) {
+  const [p] = pages.value.splice(i, 1)
+  if (p?.thumb) URL.revokeObjectURL(p.thumb)
+}
+function movePage(i: number, d: number) {
+  const j = i + d
+  if (j < 0 || j >= pages.value.length) return
+  const list = pages.value
+  ;[list[i], list[j]] = [list[j], list[i]]
+}
+onBeforeUnmount(() => pages.value.forEach((p) => p.thumb && URL.revokeObjectURL(p.thumb)))
+
+async function upload() {
+  if (!pages.value.length) return
+  uploading.value = true
+  try {
+    // page-01, page-02... after the pages sent earlier: the grader reads
+    // the scans in name order.
+    const start = uploaded.value.length
+    const named = pages.value.map((p, i) => {
+      const ext = (p.file.name.match(/\.[^.]+$/)?.[0] ?? (p.file.type === 'application/pdf' ? '.pdf' : '.jpg')).toLowerCase()
+      return new File([p.file], `page-${String(start + i + 1).padStart(2, '0')}${ext}`, { type: p.file.type })
+    })
+    const r = await api.uploadScans(id.value, a.value.id, named)
+    uploaded.value = [...uploaded.value, ...r.files]
+    pages.value.forEach((p) => p.thumb && URL.revokeObjectURL(p.thumb))
+    pages.value = []
+    toast({ kind: 'ok', title: t('exam.scansUploaded', r.files.length) })
+  } catch (e) {
+    reportError(e, t('exam.uploadFailed'))
+  } finally {
+    uploading.value = false
+  }
+}
+const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'practice', params: { id: id.value } }))
+</script>
+
+<template>
+  <div class="review">
+    <header class="r-head">
+      <h1 class="score num" :class="{ pending: a.status !== 'graded' && sc.pts === 0 }">
+        <template v-if="a.status === 'graded'">{{ fmtNumber(sc.on20, 1) }}<span class="over">/20</span></template>
+        <template v-else-if="sc.pts === 0">{{ $t('ux.gradingInProgress') }}</template>
+        <template v-else>{{ $t('exam.soFar', { pts: fmtNumber(sc.pts, 1), max: fmtNumber(sc.max, 1) }) }}</template>
+      </h1>
+      <p class="muted">
+        {{ fmtDate(a.created) }} · {{ $t('exam.questionsCount', a.items.length) }} ·
+        {{ $t('exam.duration', { used: dur ?? '?', limit: a.limit_min }) }}
+      </p>
+    </header>
+
+    <!-- grading state -->
+    <UAlert
+      v-if="a.status === 'submitted'"
+      :color="gradeJob ? 'info' : 'warning'"
+      :icon="gradeJob ? undefined : 'i-lucide-hourglass'"
+      orientation="horizontal"
+      class="my-3.5"
+    >
+      <template #description>
+        <template v-if="gradeJob">
+          <LoadingState class="gstate" :label="gradeJob.status === 'queued' ? $t('exam.gradeQueued') : $t('exam.gradingLive')" :since="gradeJob.started ?? gradeJob.created" />
+          <JobLog :job="gradeJob" compact :tail="5" />
+        </template>
+        <template v-else>
+          <p class="m-0 text-default">
+            {{ $t('exam.pendingItems', sc.pending_items ?? 0) }}
+            <template v-if="a.needs_transcription"> {{ $t('exam.needsTranscription') }}</template>
+          </p>
+          <p v-if="lastGradeJob?.status === 'failed'" class="small mt-1.5 mb-0 text-error">{{ $t('exam.lastGradeFailed') }} {{ lastGradeJob.error }}</p>
+          <p v-else-if="!app.info?.settings.auto_grade" class="small muted mt-1.5 mb-0">{{ $t('exam.autoGradeOff') }}</p>
+        </template>
+      </template>
+      <template v-if="!gradeJob" #actions>
+        <JobButton :job="null" :label="$t('exam.gradeNow')" variant="primary" icon="check" :disabled="aiGone()" @start="grade" />
+      </template>
+    </UAlert>
+
+    <!-- paper scans -->
+    <section v-if="a.mode === 'paper' && a.needs_transcription" class="scans sheet noprint" aria-labelledby="scans-h">
+      <h2 id="scans-h">{{ $t('exam.scansTitle') }}</h2>
+      <p class="small muted">{{ $t('exam.scansHint') }}</p>
+      <!-- touch: camera (one page per shot) and gallery; mouse: drop zone -->
+      <div class="pick-row">
+        <label class="pick primary">
+          <UIcon name="i-lucide-camera" />
+          <span>{{ pages.length ? $t('exam.takeAnotherPhoto') : $t('exam.takePhoto') }}</span>
+          <input type="file" accept="image/*" capture="environment" class="sr-only" @change="pick" />
+        </label>
+        <label class="pick">
+          <UIcon name="i-lucide-images" />
+          <span>{{ $t('exam.addFiles') }}</span>
+          <input type="file" accept="image/*,application/pdf" multiple class="sr-only" @change="pick" />
+        </label>
+      </div>
+      <label
+        class="drop"
+        :class="{ over: dragging }"
+        @dragover.prevent="dragging = true"
+        @dragleave="dragging = false"
+        @drop.prevent="drop"
+      >
+        <Icon name="upload" />
+        <span>{{ $t('exam.dropScans') }}</span>
+        <input type="file" accept="image/*,application/pdf" multiple class="sr-only" @change="pick" />
+      </label>
+      <p v-if="preparing" class="small muted" role="status">{{ $t('exam.preparingPages', preparing) }}</p>
+      <ol v-if="pages.length" class="pages" :aria-label="$t('exam.pagesToSend')">
+        <li v-for="(p, i) in pages" :key="p.key">
+          <img v-if="p.thumb" :src="p.thumb" :alt="$t('exam.pageN', { n: i + 1 })" />
+          <span v-else class="pdf"><UIcon name="i-lucide-file-text" />PDF</span>
+          <span class="pno num">{{ i + 1 }}</span>
+          <span class="pact">
+            <UButton color="neutral" variant="ghost" square size="xs" icon="i-lucide-chevron-left" :disabled="i === 0" :aria-label="$t('exam.moveUp')" @click="movePage(i, -1)" />
+            <UButton color="neutral" variant="ghost" square size="xs" icon="i-lucide-x" :aria-label="$t('common.remove')" @click="removePage(i)" />
+            <UButton color="neutral" variant="ghost" square size="xs" icon="i-lucide-chevron-right" :disabled="i === pages.length - 1" :aria-label="$t('exam.moveDown')" @click="movePage(i, 1)" />
+          </span>
+        </li>
+      </ol>
+      <p v-if="uploaded.length" class="small ok-line"><Icon name="check" style="width: 14px; height: 14px" /> {{ $t('exam.scansUploaded', uploaded.length) }}</p>
+      <div class="row">
+        <UButton
+          :color="pages.length ? 'primary' : 'neutral'"
+          :variant="pages.length ? 'solid' : 'outline'"
+          :disabled="!files.length || preparing > 0"
+          :loading="uploading"
+          @click="upload"
+        >
+          {{ pages.length ? $t('exam.uploadPages', pages.length) : $t('exam.upload') }}
+        </UButton>
+        <JobButton :job="gradeJob" :label="$t('exam.gradeNow')" :running-label="$t('exam.grading')" variant="primary" :disabled="files.length > 0 || aiGone()" @start="grade" />
+      </div>
+    </section>
+
+    <UAlert
+      v-if="gradeErrors.length"
+      color="error"
+      icon="i-lucide-circle-alert"
+      orientation="horizontal"
+      class="my-3.5"
+      :description="$t('exam.gradeErrors', { list: gradeErrors.map((i) => i.n).join(', ') }, gradeErrors.length)"
+    >
+      <template #actions>
+        <JobButton :job="gradeJob" :label="$t('exam.regrade')" :running-label="$t('exam.grading')" variant="small" :disabled="aiGone()" @start="grade" />
+      </template>
+    </UAlert>
+    <UAlert
+      v-if="confErr.length"
+      color="error"
+      icon="i-lucide-circle-alert"
+      class="my-3.5"
+      :description="$t('exam.confidentErrors', { n: confErr.length, list: confErr.map((i) => i.n).join(', ') }, confErr.length)"
+    />
+    <div v-if="weak.length" class="row noprint relearn">
+      <UButton size="md" color="primary" variant="solid" icon="i-lucide-refresh-cw" :loading="relearning" @click="relearn">
+        {{ $t('exam.relearn', weak.length) }}
+      </UButton>
+    </div>
+
+    <ItemReview v-for="it in a.items" :key="it.n" :it="it" :lang="a.lang" :course="id" :contestable="a.status !== 'in_progress'" @contest="contest" />
+
+    <p class="noprint back">
+      <UButton v-if="backTo" :to="backTo" variant="ghost" size="xs" icon="i-lucide-chevron-left" class="-ms-2">{{ $t('exam.backToPractice') }}</UButton>
+      <RouterLink v-else :to="{ name: 'learn', params: { id } }">{{ $t('lesson.backToCourse') }}</RouterLink>
+    </p>
+  </div>
+</template>
+
+<style scoped>
+.review { max-width: 780px; margin: 0 auto; }
+.r-head { margin: 10px 0 18px; }
+.score { font-size: clamp(2.6rem, 2rem + 3vw, 4rem); margin: 0; font-weight: 400; }
+.score.pending { font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2rem); font-weight: 600; }
+.over { font-size: .45em; color: var(--muted); margin-left: 4px; }
+.gstate { margin: 0 0 6px; }
+.relearn { margin: 14px 0 8px; }
+.scans { padding: 18px 22px; margin: 14px 0; }
+.scans h2 { margin: 0 0 4px; font-size: 1.2rem; }
+.drop {
+  display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 26px;
+  border: 1.5px dashed var(--rule-strong); border-radius: var(--radius); cursor: pointer; color: var(--muted); margin: 10px 0;
+}
+.drop.over, .drop:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.drop:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+.drop .ico { width: 26px; height: 26px; }
+.pick-row { display: none; gap: 10px; margin: 12px 0; flex-wrap: wrap; }
+.pick {
+  flex: 1; min-width: 140px; min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 8px;
+  border: 1px solid var(--rule-strong); border-radius: var(--radius); background: var(--surface); font-weight: 500; cursor: pointer;
+}
+.pick.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); }
+.pick:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* Touch screens get the camera and gallery buttons instead of a drop zone. */
+@media (pointer: coarse) { .pick-row { display: flex; } .drop { display: none; } }
+.pages { list-style: none; padding: 0; margin: 4px 0 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+.pages li { position: relative; border: 1px solid var(--rule); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
+.pages img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; }
+.pages .pdf { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; aspect-ratio: 3 / 4; color: var(--muted); font: 600 12px var(--sans); }
+.pno { position: absolute; top: 6px; left: 6px; min-width: 22px; padding: 0 6px; border-radius: 999px; background: var(--ink); color: var(--bg); font: 600 12px/22px var(--sans); text-align: center; }
+.pact { display: flex; justify-content: space-between; border-top: 1px solid var(--rule); }
+.ok-line { display: flex; align-items: center; gap: 6px; color: var(--ok); }
+.back { margin-top: 26px; }
+</style>

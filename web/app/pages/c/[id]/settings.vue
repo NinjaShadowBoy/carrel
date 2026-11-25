@@ -1,0 +1,244 @@
+<script setup lang="ts">
+definePageMeta({ name: 'course-settings', tab: true })
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
+import { confirmDialog } from '~/stores/confirm'
+import JobButton from '~/components/JobButton.vue'
+import MaterialsBrowser from '~/components/MaterialsBrowser.vue'
+import { api } from '~/api/client'
+import type { Course, Lang } from '~/api/types'
+import { useCourse } from '~/stores/course'
+import { findJob, startJob } from '~/stores/jobs'
+import { rememberCourse } from '~/stores/library'
+import { reportError, toast } from '~/stores/toasts'
+import { applyAccent, parseHex } from '~/lib/color'
+import ColorSwatchPicker from '~/components/ColorSwatchPicker.vue'
+import { buildLangItems, buildModeItems, langChoiceFromList, parseMaterialGlobs, resolveLanguages, type LangChoice } from '~/lib/courseForm'
+import IconPicker from '~/components/IconPicker.vue'
+import PolishButton from '~/components/ui/PolishButton.vue'
+
+const { t } = useI18n()
+const ctx = useCourse()
+const id = computed(() => ctx.id.value)
+
+const f = reactive({
+  title: '',
+  short: '',
+  color: '',
+  icon: '',
+  langs: 'en' as LangChoice,
+  primary: 'en' as Lang,
+  mode: 'materials' as Course['mode'],
+  materials: '',
+  level: '',
+  exam_date: '',
+  mission: '',
+})
+const saving = ref(false)
+const instructions = ref('')
+const showBrowser = ref(false)
+const planJob = findJob('course.plan', id.value)
+
+function fill() {
+  const c = ctx.course.value!
+  f.title = c.title
+  f.short = c.short
+  f.color = c.color
+  f.icon = c.icon ?? ''
+  f.langs = langChoiceFromList(c.languages)
+  f.primary = c.primary_language
+  f.mode = c.mode
+  f.materials = c.materials.join('\n')
+  f.level = c.level ?? ''
+  f.exam_date = c.exam_date ?? ''
+  f.mission = c.mission
+}
+watch(() => ctx.course.value?.id, fill, { immediate: true })
+// preview the colour across the course while editing
+watch(
+  () => f.color,
+  (c) => {
+    if (parseHex(c)) applyAccent(c)
+  },
+)
+onBeforeUnmount(() => applyAccent(ctx.course.value?.color ?? null))
+
+const languages = computed<Lang[]>(() => resolveLanguages(f.langs, f.primary))
+const globs = computed(() => parseMaterialGlobs(f.materials))
+
+const langItems = computed(() => buildLangItems(t).map(({ label, value }) => ({ label, value })))
+const primaryItems = computed(() => (['fr', 'en'] as const).map((l) => ({ label: t(`lang.${l}`), value: l })))
+const modeItems = computed(() => buildModeItems(t))
+function setLangs(l: LangChoice) {
+  f.langs = l
+  if (l !== 'both') f.primary = l
+}
+
+const patch = computed(() => {
+  const c = ctx.course.value!
+  const p: Partial<Course> & { mission?: string } = {}
+  if (f.title.trim() !== c.title) p.title = f.title.trim()
+  if (f.short.trim() !== c.short) p.short = f.short.trim()
+  if (f.color !== c.color && parseHex(f.color)) p.color = f.color
+  if (f.icon !== (c.icon ?? '')) p.icon = f.icon
+  if (languages.value.join() !== c.languages.join()) p.languages = languages.value
+  if (f.primary !== c.primary_language) p.primary_language = f.primary
+  if (f.mode !== c.mode) p.mode = f.mode
+  if (globs.value.join('\n') !== c.materials.join('\n')) p.materials = globs.value
+  if (f.level.trim() !== (c.level ?? '')) p.level = f.level.trim()
+  if (f.exam_date !== (c.exam_date ?? '')) p.exam_date = f.exam_date
+  if (f.mission !== c.mission) p.mission = f.mission
+  return p
+})
+const dirty = computed(() => Object.keys(patch.value).length > 0)
+
+onBeforeRouteLeave(async () => {
+  if (!dirty.value || saving.value) return true
+  return confirmDialog({
+    title: t('ux.confirmLeaveUnsaved'),
+    confirmLabel: t('ux.leaveAnyway'),
+    cancelLabel: t('ux.stay'),
+  })
+})
+
+async function save() {
+  saving.value = true
+  try {
+    const c = await api.updateCourse(id.value, patch.value)
+    ctx.course.value = c
+    rememberCourse(c)
+    fill()
+    toast({ kind: 'ok', title: t('courseSettings.saved') })
+  } catch (e) {
+    reportError(e, t('courseSettings.saveFailed'))
+  } finally {
+    saving.value = false
+  }
+}
+function addGlob(path: string) {
+  if (!globs.value.includes(path)) f.materials = [...globs.value, path].join('\n')
+}
+async function replan() {
+  const p: Record<string, unknown> = {}
+  if (instructions.value.trim()) p.instructions = instructions.value.trim()
+  if (await startJob('course.plan', id.value, ctx.withAttach(p))) instructions.value = ''
+}
+</script>
+
+<template>
+  <form class="cs" @submit.prevent="save">
+    <section class="grp">
+      <h2 class="h">{{ $t('courseSettings.identity') }}</h2>
+      <div class="two-col">
+        <label class="field"><span class="label">{{ $t('wizard.identity.name') }}</span><UInput v-model="f.title" class="w-full" required /></label>
+        <label class="field"><span class="label">{{ $t('wizard.identity.short') }}</span><UInput v-model="f.short" class="w-full" maxlength="12" /></label>
+      </div>
+      <ColorSwatchPicker v-model="f.color" :label="$t('wizard.identity.color')" :custom-label="$t('wizard.identity.custom')" name="course-settings-color" show-value />
+      <fieldset class="field">
+        <legend class="label">{{ $t('courseIcon.label') }}</legend>
+        <IconPicker v-model="f.icon" :title="f.title" :short="f.short" :course-id="id" />
+      </fieldset>
+      <div class="two-col">
+        <label class="field"><span class="label">{{ $t('wizard.mission.level') }}</span><UInput v-model="f.level" class="w-full" /></label>
+        <label class="field"><span class="label">{{ $t('wizard.mission.examDate') }}</span><UInput v-model="f.exam_date" type="date" class="w-full" /></label>
+      </div>
+    </section>
+
+    <section class="grp">
+      <h2 class="h">{{ $t('wizard.steps.language') }}</h2>
+      <CarrelSegmented
+        :model-value="f.langs"
+        :items="langItems"
+        size="xs"
+        :aria-label="$t('wizard.steps.language')"
+        @update:model-value="setLangs($event as LangChoice)"
+      />
+      <fieldset v-if="f.langs === 'both'" class="field" style="margin-top: 14px">
+        <legend class="label">{{ $t('wizard.language.primary') }}</legend>
+        <CarrelSegmented
+          :model-value="f.primary"
+          :items="primaryItems"
+          size="xs"
+          :aria-label="$t('wizard.language.primary')"
+          @update:model-value="f.primary = $event as Lang"
+        />
+      </fieldset>
+    </section>
+
+    <section class="grp">
+      <h2 class="h">{{ $t('wizard.steps.sources') }}</h2>
+      <URadioGroup v-model="f.mode" variant="card" :items="modeItems" class="mode-grid" :ui="{ fieldset: 'grid gap-2.5 sm:grid-cols-3' }" />
+      <template v-if="f.mode !== 'sources'">
+        <label class="field" style="margin-top: 16px">
+          <span class="label">{{ $t('wizard.sources.globs') }}</span>
+          <UTextarea v-model="f.materials" autoresize :rows="3" class="w-full globs" :placeholder="$t('wizard.sources.globsPh')" />
+          <span class="hint">{{ $t('wizard.sources.globsHint') }}</span>
+        </label>
+        <UButton type="button" variant="ghost" size="xs" icon="i-lucide-folder" :aria-expanded="showBrowser" @click="showBrowser = !showBrowser">
+          {{ $t('courseSettings.browse') }}
+        </UButton>
+        <div v-if="showBrowser" class="browser">
+          <p class="small muted">{{ $t('courseSettings.browseHint') }}</p>
+          <MaterialsBrowser :course="id" @pick="(p) => addGlob(p)" />
+        </div>
+      </template>
+      <div class="field ro">
+        <span class="label">{{ $t('courseSettings.restricted') }}</span>
+        <p class="small">
+          <UBadge :color="ctx.course.value!.restricted ? 'warning' : 'neutral'">{{ ctx.course.value!.restricted ? $t('common.yes') : $t('common.no') }}</UBadge>
+          <span class="muted"> {{ $t('courseSettings.restrictedHint') }}</span>
+        </p>
+      </div>
+    </section>
+
+    <section class="grp">
+      <div class="section-title"><h2 class="h">{{ $t('courseSettings.mission') }}</h2><PolishButton v-model="f.mission" kind="mission" :course-id="id" /></div>
+      <p class="small muted">{{ $t('courseSettings.missionHint') }}</p>
+      <label class="sr-only" for="mission">{{ $t('courseSettings.mission') }}</label>
+      <UTextarea id="mission" v-model="f.mission" :rows="12" class="w-full mono-ish" />
+    </section>
+
+    <div class="savebar" :class="{ dirty }">
+      <span class="small muted">{{ dirty ? $t('courseSettings.unsaved') : $t('courseSettings.upToDate') }}</span>
+      <span class="spacer"></span>
+      <UButton type="button" variant="ghost" :disabled="!dirty" @click="fill">{{ $t('common.reset') }}</UButton>
+      <UButton type="submit" color="primary" :disabled="!dirty || saving" :loading="saving">{{ $t('common.save') }}</UButton>
+    </div>
+
+    <section class="grp danger-zone">
+      <h2 class="h">{{ $t('courseSettings.replan') }}</h2>
+      <p class="small muted">{{ $t('courseSettings.replanHint') }}</p>
+      <label class="field">
+        <span class="label-row"><span class="label">{{ $t('courseSettings.instructions') }}</span><PolishButton v-model="instructions" kind="instructions" :course-id="id" /></span>
+        <UTextarea v-model="instructions" :rows="3" class="w-full" :placeholder="$t('courseSettings.instructionsPh')" />
+      </label>
+      <JobButton :job="planJob" :label="$t('courseSettings.replanBtn')" :running-label="$t('learn.planning')" icon="refresh" @start="replan" />
+    </section>
+  </form>
+</template>
+
+<style scoped>
+.cs { max-width: 760px; }
+.grp { padding: 4px 0 22px; border-bottom: 1px solid var(--rule); margin-bottom: 22px; }
+.h { font-size: 1.25rem; margin: 0 0 14px; }
+.section-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.section-title .h { margin-bottom: 10px; }
+.label-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.mode-grid :deep([data-slot="item"]) { min-width: 0; align-items: flex-start; height: 100%; }
+.mode-grid :deep([data-slot="description"]) { line-height: 1.4; white-space: normal; }
+.two-col { display: grid; gap: 0 18px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+fieldset.field { border: 0; padding: 0; }
+.globs :deep(textarea) { font-family: var(--mono); font-size: var(--fs-sm); min-height: 80px; }
+.browser { margin-top: 10px; }
+.ro { margin-top: 18px; }
+.ro p { margin: 0; }
+.mono-ish :deep(textarea) { font: 400 .95rem/1.55 var(--mono); }
+.savebar {
+  position: sticky; bottom: 0; z-index: 5; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  padding: 12px 0; margin: -10px 0 26px; background: var(--bg); border-top: 1px solid transparent;
+}
+.savebar.dirty { border-top-color: var(--primary-line); }
+.danger-zone { border-bottom: 0; }
+</style>

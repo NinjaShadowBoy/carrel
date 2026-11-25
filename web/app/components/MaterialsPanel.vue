@@ -1,0 +1,222 @@
+<script setup lang="ts">
+// Course files by role (course, exercise, notes, work, ignore), with what
+// is new since the last plan and the state of each PDF's one-time digest.
+// Changing a role writes a learner rule (file or folder) that beats the
+// sorting pass and the guesses.
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import Icon from './Icon.vue'
+import JobButton from './JobButton.vue'
+import LoadingState from './ui/LoadingState.vue'
+import { api } from '../api/client'
+import type { MaterialFile, MaterialRole, MaterialsOverview } from '../api/types'
+import { findJob, isActive, jobList, onChanged, onJob, startJob, trackJob } from '../stores/jobs'
+import { reportError } from '../stores/toasts'
+
+const props = defineProps<{ course: string }>()
+const { t } = useI18n()
+const ROLES: MaterialRole[] = ['course', 'exercise', 'notes', 'work', 'ignore']
+const FOLD = 6
+
+const ov = ref<MaterialsOverview | null>(null)
+async function load() {
+  try {
+    ov.value = await api.files(props.course)
+  } catch (e) {
+    reportError(e)
+  }
+}
+onMounted(load)
+onChanged((e) => {
+  if (e.course === props.course && (e.what === 'materials' || e.what === 'syllabus')) void load()
+})
+onJob((j, prev) => {
+  if (j.course === props.course && j.type.startsWith('materials.') && prev && isActive(prev) && !isActive(j)) void load()
+})
+
+const active = (type: string) => jobList.value.filter((j) => j.course === props.course && j.type === type && isActive(j))
+const digesting = computed(() => active('materials.digest'))
+const sorting = computed(() => active('materials.classify')[0])
+const planJob = findJob('course.plan', props.course)
+const busy = (f: MaterialFile) => digesting.value.some((j) => j.params?.file === f.path)
+
+interface Folder {
+  dir: string
+  files: MaterialFile[]
+}
+const groups = computed(() =>
+  ROLES.map((role) => {
+    const files = (ov.value?.files ?? []).filter((f) => f.role === role)
+    const byDir = new Map<string, MaterialFile[]>()
+    for (const f of files) {
+      const i = f.path.lastIndexOf('/')
+      const d = i < 0 ? '' : f.path.slice(0, i + 1)
+      byDir.set(d, [...(byDir.get(d) ?? []), f])
+    }
+    const singles: MaterialFile[] = []
+    const folders: Folder[] = []
+    for (const [dir, fs] of [...byDir.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+      if (dir && fs.length > FOLD) folders.push({ dir, files: fs })
+      else singles.push(...fs)
+    }
+    return { role, count: files.length, singles, folders }
+  }).filter((g) => g.count > 0),
+)
+
+const truthPdfs = computed(() => (ov.value?.files ?? []).filter((f) => f.digest))
+const readyPdfs = computed(() => truthPdfs.value.filter((f) => f.digest === 'ready').length)
+const unplanned = computed(() => new Set(ov.value?.unplanned ?? []))
+
+const saving = ref('')
+// folders shown open in the file tree
+const openDirs = reactive<Record<string, boolean>>({})
+async function setRole(path: string, role: MaterialRole | '') {
+  saving.value = path
+  try {
+    ov.value = await api.setFileRole(props.course, path, role)
+  } catch (e) {
+    reportError(e)
+  } finally {
+    saving.value = ''
+  }
+}
+async function prepare() {
+  try {
+    await api.prepareDigests(props.course)
+    for (const j of await api.jobs(props.course)) trackJob(j)
+  } catch (e) {
+    reportError(e)
+  }
+}
+const byLabel = (f: MaterialFile) => t(`files.by.${f.by}`)
+const roleItems = computed(() => ROLES.map((r) => ({ label: t(`files.role.${r}`), value: r })))
+</script>
+
+<template>
+  <section v-if="ov" class="files">
+    <header class="f-head">
+      <div class="f-title">
+        <h2>{{ t('files.title') }}</h2>
+        <p class="small muted">{{ ov.restricted ? t('files.restrictedHint') : t('files.hint') }}</p>
+      </div>
+      <div class="f-actions">
+        <LoadingState v-if="sorting" :label="t('files.sorting')" :since="sorting.started ?? sorting.created" />
+        <JobButton
+          v-else-if="ov.pending && !ov.restricted"
+          :job="undefined"
+          :label="t('files.sort', ov.pending)"
+          running-label=""
+          icon="sparkle"
+          variant="small"
+          @start="startJob('materials.classify', course, {})"
+        />
+        <LoadingState v-if="digesting.length" :label="t('files.digesting', { n: digesting.length })" :since="digesting[0].started ?? digesting[0].created" />
+        <UButton v-else-if="readyPdfs < truthPdfs.length && !ov.restricted" size="xs" icon="i-lucide-book-check" @click="prepare">
+          {{ t('files.prepare', { n: truthPdfs.length - readyPdfs }) }}
+        </UButton>
+      </div>
+    </header>
+
+    <UAlert
+      v-if="ov.unplanned.length"
+      color="primary"
+      icon="i-lucide-sparkles"
+      orientation="horizontal"
+      class="new-banner"
+      :title="t('files.newTitle', ov.unplanned.length)"
+      :ui="{ description: 'font-mono text-xs truncate' }"
+      :description="ov.unplanned.slice(0, 4).join(', ') + (ov.unplanned.length > 4 ? ' …' : '')"
+    >
+      <template #actions>
+        <JobButton :job="planJob" :label="t('files.updatePlan')" :running-label="t('files.updating')" icon="refresh" variant="primary small" @start="startJob('course.plan', course, { update: true })" />
+      </template>
+    </UAlert>
+
+    <!-- coss Collapsible (UCollapsible): one group per role, then folders -->
+    <UCollapsible v-for="g in groups" :key="g.role" class="role" :default-open="g.role !== 'ignore'" :unmount-on-hide="false">
+      <button type="button" class="role-head group">
+        <UIcon name="i-lucide-chevron-right" class="chev group-data-[state=open]:rotate-90" />
+        <span class="role-name">{{ t(`files.role.${g.role}`) }}</span>
+        <span class="small muted num">{{ g.count }}</span>
+        <span class="small muted role-desc">{{ t(`files.roleHint.${g.role}`) }}</span>
+      </button>
+      <template #content>
+      <ul class="rows">
+        <li v-for="fd in g.folders" :key="fd.dir" class="folder">
+          <!-- the role select sits beside the toggle, not inside it -->
+          <div class="row">
+            <button type="button" class="folder-toggle" :aria-expanded="!!openDirs[fd.dir]" @click="openDirs[fd.dir] = !openDirs[fd.dir]">
+              <span class="st"><Icon name="folder" /></span>
+              <span class="name mono">{{ fd.dir }}</span>
+              <span class="small muted num">{{ t('files.nFiles', fd.files.length) }}</span>
+            </button>
+            <USelect :model-value="g.role" :items="roleItems" size="sm" class="w-36" :disabled="saving === fd.dir" :aria-label="t('files.roleOf', { path: fd.dir })" @update:model-value="(v: unknown) => setRole(fd.dir, v as MaterialRole)" />
+          </div>
+          <UCollapsible :open="!!openDirs[fd.dir]" :unmount-on-hide="false">
+            <template #content>
+            <ul class="rows inner">
+              <li v-for="f in fd.files" :key="f.path" class="row">
+                <span class="st"></span>
+                <span class="name mono" :title="f.path">{{ f.path.slice(fd.dir.length) }}</span>
+                <span class="small muted by" :title="f.why">{{ byLabel(f) }}</span>
+                <USelect :model-value="f.role" :items="roleItems" size="sm" class="w-36" :disabled="saving === f.path" :aria-label="t('files.roleOf', { path: f.path })" @update:model-value="(v: unknown) => setRole(f.path, v as MaterialRole)" />
+              </li>
+            </ul>
+            </template>
+          </UCollapsible>
+        </li>
+        <li v-for="f in g.singles" :key="f.path" class="row">
+          <span class="st" :class="busy(f) ? 'busy' : f.digest" :title="f.digest ? t(`sources.state.${busy(f) ? 'busy' : f.digest}`) : undefined">
+            <span v-if="busy(f)" class="spin"></span>
+            <Icon v-else-if="f.digest" :name="f.digest === 'ready' ? 'done' : f.digest === 'stale' ? 'refresh' : 'planned'" />
+            <Icon v-else name="lesson" />
+          </span>
+          <span class="name mono" :title="f.path">
+            {{ f.path }}
+            <UBadge v-if="unplanned.has(f.path)" color="primary" class="flex-none">{{ t('files.new') }}</UBadge>
+          </span>
+          <span class="small muted by" :title="f.why">{{ f.pages ? t('sources.pages', f.pages) + ' · ' : '' }}{{ byLabel(f) }}</span>
+          <USelect :model-value="f.role" :items="roleItems" size="sm" class="w-36" :disabled="saving === f.path" :aria-label="t('files.roleOf', { path: f.path })" @update:model-value="(v: unknown) => setRole(f.path, v as MaterialRole)" />
+        </li>
+      </ul>
+      </template>
+    </UCollapsible>
+    <p v-if="!groups.length" class="small muted empty-files">{{ t('files.none') }}</p>
+  </section>
+</template>
+
+<style scoped>
+.files { margin: 0 0 24px; border: 1px solid var(--rule); border-radius: var(--radius-l); background: var(--surface); }
+.f-head { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; padding: 14px 16px; }
+.f-title { flex: 1 1 300px; }
+.f-title h2 { font-size: .975rem; margin: 0 0 2px; }
+.f-title p { margin: 0; max-width: 62ch; }
+.f-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.new-banner { margin: 0 16px 12px; width: auto; }
+.role { border-top: 1px solid var(--rule); }
+.role-head { display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 10px 16px; cursor: pointer; flex-wrap: wrap; text-align: left; background: none; border: 0; }
+.role-head:hover { background: var(--surface-2); }
+.role-head:focus-visible { outline-offset: -2px; }
+.chev { width: 14px; height: 14px; flex: none; align-self: center; color: var(--faint); transition: transform var(--t-fast); }
+.role-name { font-weight: 600; font-size: var(--fs-ui); }
+.role-desc { flex: 1 1 260px; }
+.rows { list-style: none; margin: 0; padding: 0 16px 8px 34px; }
+.rows.inner { padding: 0 0 4px 20px; }
+.row { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 5px 0; }
+.folder-toggle { grid-column: 1 / 4; display: grid; grid-template-columns: subgrid; gap: 10px; align-items: center; padding: 0; text-align: left; background: none; border: 0; cursor: pointer; border-radius: 4px; }
+.folder-toggle:hover .name { color: var(--ink); text-decoration: underline; }
+.st { display: grid; place-items: center; color: var(--faint); }
+.st .ico { width: 15px; height: 15px; }
+.st.ready { color: var(--ok); }
+.st.stale { color: var(--warn); }
+.st.busy { color: var(--primary); }
+.name { font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; gap: 6px; align-items: center; min-width: 0; }
+.by { white-space: nowrap; }
+.empty-files { padding: 0 16px 14px; margin: 0; }
+@media (max-width: 560px) {
+  .row { grid-template-columns: 18px minmax(0, 1fr) auto; }
+  .folder-toggle { grid-column: 1 / 3; }
+  .folder-toggle .num { display: none; }
+  .by { display: none; }
+}
+</style>

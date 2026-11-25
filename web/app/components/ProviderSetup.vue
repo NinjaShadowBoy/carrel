@@ -1,0 +1,111 @@
+<script setup lang="ts">
+// Every AI provider with its state and the action that gets it working:
+// OpenCode and Kilo are installed by Carrel (free models); the others are installed
+// with their own command, then signed in from a terminal Carrel opens.
+// With v-model, each row is also the radio that picks the provider Carrel
+// uses; a provider that is not installed cannot be picked.
+import { computed } from 'vue'
+import AgentCommandsChoice from './AgentCommandsChoice.vue'
+import ProviderIcon from './ProviderIcon.vue'
+import CopyButton from './ui/CopyButton.vue'
+import type { ProviderId, ProviderInfo } from '../api/types'
+import { app } from '../stores/app'
+import { installErrorFor, installFree, installStepFor, installingFor, signIn, testProvider, testing, tests, type FreeProvider } from '../stores/aiSetup'
+
+const props = defineProps<{ modelValue?: ProviderId }>()
+const emit = defineEmits<{ 'update:modelValue': [ProviderId] }>()
+const pick = computed(() => props.modelValue !== undefined)
+const providers = computed(() => app.info?.providers ?? [])
+const free = (p: ProviderInfo) => p.id as FreeProvider
+const state = (p: ProviderInfo) => (tests[p.id]?.ok ? 'works' : p.available ? 'installed' : 'missing')
+</script>
+
+<template>
+  <ul class="prov-list" :role="pick ? 'radiogroup' : undefined" :aria-label="pick ? $t('settings.ai') : undefined">
+    <li v-for="p in providers" :key="p.id" class="prov" :class="{ pick, on: pick && modelValue === p.id }">
+      <input
+        v-if="pick"
+        :id="`prov-${p.id}`"
+        class="prov-radio"
+        type="radio"
+        name="provider"
+        :value="p.id"
+        :checked="modelValue === p.id"
+        :disabled="!p.available"
+        @change="emit('update:modelValue', p.id as ProviderId)"
+      />
+      <div class="prov-main">
+        <p class="prov-name">
+          <ProviderIcon :provider="p.id" :size="18" />
+          <label v-if="pick" :for="`prov-${p.id}`">{{ p.name }}</label>
+          <template v-else>{{ p.name }}</template>
+          <UBadge :color="state(p) === 'works' ? 'success' : state(p) === 'installed' ? 'neutral' : 'warning'" variant="soft" size="sm">
+            {{ $t(`aiSetup.state.${state(p)}`) }}<template v-if="p.available && p.version"> · {{ p.version }}</template>
+          </UBadge>
+        </p>
+        <p class="small muted">{{ $t(`aiSetup.about.${p.id}`) }}</p>
+        <p v-if="p.managed" class="small muted">{{ $t('aiSetup.managed') }}</p>
+        <div v-if="!p.available && p.install_cmd" class="cmd">
+          <code>{{ p.install_cmd }}</code>
+          <CopyButton :text="p.install_cmd" :label="$t('aiSetup.copy')" size="xs" />
+        </div>
+        <template v-if="p.can_install">
+          <p v-if="installingFor(free(p))" class="small muted" role="status">{{ installStepFor(free(p)) || $t('aiSetup.starting') }}</p>
+          <p v-if="installErrorFor(free(p))" class="small text-error" role="alert">{{ installErrorFor(free(p)) }}</p>
+        </template>
+        <p v-if="tests[p.id]" class="small" :class="tests[p.id].ok ? 'text-success' : 'text-error'" role="status">
+          <template v-if="tests[p.id].ok">{{ $t('aiSetup.works', { model: tests[p.id].model || p.name, s: Math.round(tests[p.id].seconds) }) }}</template>
+          <template v-else>{{ tests[p.id].message }}</template>
+        </p>
+      </div>
+      <div class="prov-actions">
+        <UButton
+          v-if="p.can_install && !p.available"
+          color="primary"
+          size="sm"
+          icon="i-lucide-download"
+          :loading="installingFor(free(p))"
+          @click="installFree(free(p))"
+        >
+          {{ $t('aiSetup.installFree') }}
+        </UButton>
+        <UButton v-if="!p.available && p.doc_url && !p.can_install" size="sm" variant="ghost" :to="p.doc_url" target="_blank" trailing-icon="i-lucide-external-link">
+          {{ $t('aiSetup.guide') }}
+        </UButton>
+        <UButton v-if="p.available && p.login_cmd" size="sm" icon="i-lucide-log-in" @click="signIn(p.id)">{{ $t('aiSetup.signIn') }}</UButton>
+        <UButton v-if="p.available" size="sm" icon="i-lucide-activity" :loading="testing[p.id]" @click="testProvider(p.id)">
+          {{ $t('aiSetup.test') }}
+        </UButton>
+      </div>
+    </li>
+  </ul>
+  <!-- Claude Code checks each command: the learner's one answer about it. -->
+  <div v-if="pick && modelValue === 'claude'" class="cmds">
+    <AgentCommandsChoice variant="inline" />
+  </div>
+</template>
+
+<style scoped>
+.prov-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.prov { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-start; justify-content: space-between; padding: 12px 0; border-top: 1px solid var(--rule); }
+.prov:last-child { border-bottom: 1px solid var(--rule); }
+/* picker rows: radio, then the text; the chosen one is tinted */
+.prov.pick { flex-wrap: nowrap; gap: 12px; padding: 12px; margin: 0 -12px; border-radius: var(--radius); transition: background-color var(--t) var(--ease); }
+.prov.pick + .prov.pick { border-top-color: var(--rule); }
+.prov.on { background: var(--surface-2); border-top-color: transparent; }
+.prov.on + .prov { border-top-color: transparent; }
+.prov.pick .prov-main { display: flex; flex-direction: column; }
+.prov.pick .prov-actions { margin-left: auto; }
+.prov-radio { flex: none; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--primary); cursor: pointer; }
+.prov-radio:disabled { cursor: not-allowed; }
+.prov-name label { cursor: pointer; }
+.prov-radio:disabled ~ .prov-main .prov-name label { cursor: default; }
+@media (max-width: 640px) { .prov.pick { flex-wrap: wrap; } .prov.pick .prov-actions { margin-left: 28px; } }
+.prov-main { flex: 1 1 280px; min-width: 0; }
+.prov-main p { margin: 0 0 2px; }
+.prov-name { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.prov-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.cmds { margin-top: 14px; }
+.cmd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 0 0; min-width: 0; }
+.cmd code { min-width: 0; max-width: 100%; font: var(--fs-sm) var(--mono); background: var(--surface-2); border-radius: 6px; padding: 3px 8px; overflow-wrap: anywhere; }
+</style>
