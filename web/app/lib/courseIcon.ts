@@ -2,7 +2,7 @@
 // Stored in course.json as:
 //   - ""              -> automatic from title
 //   - "database"      -> Lucide icon (i-lucide-database)
-//   - "si:python"     -> Simple Icons real logo (i-simple-icons-python)
+//   - "si:python"     -> Simple Icons real logo (i-si-python, served as .i-si:python)
 //   - "svg:<svg...>"  -> custom AI-generated 24x24 monochrome SVG
 // Lucide names here are written as "i-lucide-…" so vite.config.ts includes
 // the core subject set in virtual:lucide-subset for instant boot rendering.

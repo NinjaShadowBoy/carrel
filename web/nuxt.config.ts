@@ -57,12 +57,14 @@ function iconCollections(): Plugin {
     })
   }
 
+  // Emit under assets/: a file written at the client build root is dropped by
+  // the Nitro static copy, and the bundle asks for /assets/<file>.json.
   const registerJsonAsset = (key: string, baseName: string, builder: () => string) => {
     let entry = emitted.get(key)
     if (!entry) {
       const source = builder()
       const hash = createHash('sha256').update(source).digest('hex').slice(0, 8)
-      entry = { fileName: `${baseName}-${hash}.json`, source }
+      entry = { fileName: `assets/${baseName}-${hash}.json`, source }
       emitted.set(key, entry)
     }
     return entry
@@ -113,12 +115,12 @@ function iconCollections(): Plugin {
       if (id === '\0' + ALL_URL) {
         if (!isBuild) return 'export default "/@carrel-icons/lucide-all.json"'
         const entry = registerJsonAsset(ALL_URL, 'lucide-all', buildLucideAllJson)
-        return `export default ${JSON.stringify('/assets/' + entry.fileName)}`
+        return `export default ${JSON.stringify('/' + entry.fileName)}`
       }
       if (id === '\0' + SIMPLE_URL) {
         if (!isBuild) return 'export default "/@carrel-icons/simple-icons.json"'
         const entry = registerJsonAsset(SIMPLE_URL, 'simple-icons', buildSimpleIconsJson)
-        return `export default ${JSON.stringify('/assets/' + entry.fileName)}`
+        return `export default ${JSON.stringify('/' + entry.fileName)}`
       }
       return undefined
     },

@@ -14,6 +14,11 @@ const subsetNames = new Set<string>([
 
 export const lucideAllReady = ref(false)
 export const simpleIconsReady = ref(false)
+// A collection that cannot load stays unavailable for the session: the SPA
+// fallback answers a missing asset with index.html, which parses as neither
+// JSON nor icons, so retrying on every icon would refetch the same wrong body.
+export const lucideAllFailed = ref(false)
+export const simpleIconsFailed = ref(false)
 export const lucideAllNames = shallowRef<string[]>([])
 export const simpleIconNames = shallowRef<string[]>([])
 
@@ -26,30 +31,52 @@ export function hasCoreLucide(name: string): boolean {
 
 async function fetchCollection(url: string): Promise<IconifyJSON> {
   const res = await fetch(url)
-  if (!res.ok) throw new Error(`Failed to load icon collection (${res.status})`)
-  return (await res.json()) as IconifyJSON
+  if (!res.ok) throw new Error(`failed to load icon collection (${res.status})`)
+  const body = await res.text()
+  let collection: IconifyJSON
+  try {
+    collection = JSON.parse(body) as IconifyJSON
+  } catch {
+    throw new Error(`${url} served ${res.headers.get('content-type') ?? 'unknown'}, not JSON`)
+  }
+  if (!collection.icons) throw new Error(`${url} is not an icon collection`)
+  return collection
 }
 
 export function ensureLucideAll(): Promise<void> {
-  if (lucideAllReady.value) return Promise.resolve()
+  if (lucideAllReady.value || lucideAllFailed.value) return Promise.resolve()
   if (!lucidePromise) {
-    lucidePromise = fetchCollection(lucideAllUrl).then((col) => {
-      addCollection(col)
-      lucideAllNames.value = Object.keys(col.icons ?? {}).sort()
-      lucideAllReady.value = true
-    })
+    lucidePromise = fetchCollection(lucideAllUrl)
+      .then((col) => {
+        addCollection(col)
+        lucideAllNames.value = Object.keys(col.icons ?? {}).sort()
+        lucideAllReady.value = true
+      })
+      .catch((error: unknown) => {
+        lucideAllFailed.value = true
+        console.warn(`lucide icons unavailable: ${describe(error)}`)
+      })
   }
   return lucidePromise
 }
 
 export function ensureSimpleIcons(): Promise<void> {
-  if (simpleIconsReady.value) return Promise.resolve()
+  if (simpleIconsReady.value || simpleIconsFailed.value) return Promise.resolve()
   if (!simplePromise) {
-    simplePromise = fetchCollection(simpleIconsUrl).then((col) => {
-      addCollection(col)
-      simpleIconNames.value = Object.keys(col.icons ?? {}).sort()
-      simpleIconsReady.value = true
-    })
+    simplePromise = fetchCollection(simpleIconsUrl)
+      .then((col) => {
+        addCollection(col)
+        simpleIconNames.value = Object.keys(col.icons ?? {}).sort()
+        simpleIconsReady.value = true
+      })
+      .catch((error: unknown) => {
+        simpleIconsFailed.value = true
+        console.warn(`brand logos unavailable: ${describe(error)}`)
+      })
   }
   return simplePromise
+}
+
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
