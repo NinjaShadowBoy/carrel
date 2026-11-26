@@ -969,9 +969,21 @@ fn detect_pdf_tool_live(tools_dir: &Path) -> PdfToolInfo {
 pub fn detect_pdf_tool(force: bool) -> PdfToolInfo {
     let tools = crate::config::config_dir().join("tools");
     if !force {
+        let fast = detect_backend_fast_in(&tools);
+        let fast_name = match &fast {
+            PdfBackend::Pdfium(_) => "pdfium",
+            PdfBackend::Poppler | PdfBackend::PopplerDir(_) => "poppler",
+            PdfBackend::Mutool => "mutool",
+            PdfBackend::Unavailable => "none",
+        };
+        let fast_managed = matches!(fast, PdfBackend::PopplerDir(_));
         let cache = PDF_CACHE.get_or_init(|| std::sync::Mutex::new(None));
         if let Some(cached) = cache.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-            return cached;
+            if cached.backend == fast_name && cached.managed == fast_managed {
+                return cached;
+            }
+            // Tool was moved, uninstalled, or newly installed externally: refresh immediately.
+            *cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
         if PDF_REFRESHING
             .compare_exchange(

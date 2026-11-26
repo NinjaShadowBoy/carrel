@@ -115,3 +115,49 @@ pub fn check_executable(base: &Path, name: &str, shim: &mut Option<PathBuf>) -> 
         candidate.is_file().then_some(candidate)
     }
 }
+
+/// Build an outbound HTTP agent with explicit connect and global timeouts.
+pub fn http_agent(timeout_secs: u64) -> ureq::Agent {
+    let config = ureq::Agent::config_builder()
+        .timeout_connect(Some(std::time::Duration::from_secs(10)))
+        .timeout_global(Some(std::time::Duration::from_secs(timeout_secs.max(5))))
+        .build();
+    ureq::Agent::new_with_config(config)
+}
+
+/// Perform an outbound HTTP GET with explicit timeouts and bounded retries with
+/// backoff on transient network or 5xx errors (never retrying 4xx).
+pub fn http_get_retry(
+    url: &str,
+    accept: Option<&str>,
+    timeout_secs: u64,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    let agent = http_agent(timeout_secs);
+    let backoffs_ms = [250_u64, 750_u64];
+    let mut attempt = 0usize;
+    loop {
+        let mut req = agent.get(url).header("User-Agent", "carrel");
+        if let Some(a) = accept {
+            req = req.header("Accept", a);
+        }
+        match req.call() {
+            Ok(resp) => return Ok(resp),
+            Err(err) => {
+                let retryable = match &err {
+                    ureq::Error::StatusCode(code) => *code >= 500 || *code == 429,
+                    ureq::Error::Timeout(_)
+                    | ureq::Error::Io(_)
+                    | ureq::Error::HostNotFound
+                    | ureq::Error::ConnectionFailed => true,
+                    _ => false,
+                };
+                if retryable && attempt < backoffs_ms.len() {
+                    std::thread::sleep(std::time::Duration::from_millis(backoffs_ms[attempt]));
+                    attempt += 1;
+                    continue;
+                }
+                return Err(err);
+            }
+        }
+    }
+}

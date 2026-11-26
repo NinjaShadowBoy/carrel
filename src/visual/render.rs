@@ -112,9 +112,16 @@ fn fast_d2_in(tools_dir: &Path) -> D2Info {
     }
 }
 
+fn d2_cache_valid(cached: &D2Info) -> bool {
+    !cached.installed || cached.path.is_empty() || Path::new(&cached.path).is_file()
+}
+
 pub fn detect_d2_in(tools_dir: &Path, force: bool) -> D2Info {
     let cache = D2_CACHE.get_or_init(|| Mutex::new(None));
-    if !force && let Some(cached) = cache.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+    if !force
+        && let Some(cached) = cache.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        && d2_cache_valid(&cached)
+    {
         return cached;
     }
     let found = find_d2_in(tools_dir);
@@ -151,7 +158,10 @@ pub fn detect_d2(force: bool) -> D2Info {
     if !force {
         let cache = D2_CACHE.get_or_init(|| Mutex::new(None));
         if let Some(cached) = cache.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-            return cached;
+            if d2_cache_valid(&cached) {
+                return cached;
+            }
+            *cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
         if D2_REFRESHING
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -514,7 +524,10 @@ pub fn detect_plantuml(force: bool) -> PlantUmlInfo {
             .unwrap_or_else(|error| error.into_inner())
             .clone()
         {
-            return cached;
+            if !cached.jar || SystemToolProbe.jar().is_some() {
+                return cached;
+            }
+            *cache.lock().unwrap_or_else(|error| error.into_inner()) = None;
         }
         if PLANT_REFRESHING
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -542,12 +555,7 @@ pub struct HttpDownloader;
 
 impl Downloader for HttpDownloader {
     fn get(&self, url: &str, accept: Option<&str>) -> Result<Vec<u8>, VisualError> {
-        let mut request = ureq::get(url).header("User-Agent", "carrel");
-        if let Some(accept) = accept {
-            request = request.header("Accept", accept);
-        }
-        let mut response = request
-            .call()
+        let mut response = crate::procutil::http_get_retry(url, accept, 120)
             .map_err(|error| VisualError::Invalid(format!("HTTP request failed: {error}")))?;
         response
             .body_mut()

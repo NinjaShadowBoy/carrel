@@ -714,11 +714,31 @@ fn cache() -> &'static (Mutex<DetectCache>, Condvar) {
     CACHE.get_or_init(|| (Mutex::new(DetectCache::default()), Condvar::new()))
 }
 
+fn providers_cache_valid(info: &[ProviderInfo]) -> bool {
+    info.iter().all(|p| {
+        !p.available
+            || p.path
+                .as_deref()
+                .is_none_or(|path| path.is_empty() || Path::new(path).is_file())
+    })
+}
+
+/// Clear the provider detection cache so the next call re-probes binaries.
+pub fn invalidate_cache() {
+    let (lock, _) = cache();
+    let mut guard = lock.lock().unwrap_or_else(|error| error.into_inner());
+    guard.snapshot = None;
+}
+
 fn fresh_cached_detection() -> Option<Vec<ProviderInfo>> {
     let (lock, _) = cache();
     let guard = lock.lock().unwrap_or_else(|error| error.into_inner());
     match guard.snapshot.as_ref() {
-        Some((at, info)) if at.elapsed() < Duration::from_secs(60) => Some(info.clone()),
+        Some((at, info))
+            if at.elapsed() < Duration::from_secs(60) && providers_cache_valid(info) =>
+        {
+            Some(info.clone())
+        }
         _ => None,
     }
 }
@@ -758,14 +778,18 @@ pub fn detect(force: bool) -> Vec<ProviderInfo> {
     let mut guard = lock.lock().unwrap_or_else(|error| error.into_inner());
     if !force {
         if let Some((at, info)) = guard.snapshot.as_ref() {
-            let info = info.clone();
-            let stale = at.elapsed() >= Duration::from_secs(60);
-            if stale && !guard.in_flight {
-                guard.in_flight = true;
-                drop(guard);
-                spawn_background_refresh();
+            if !providers_cache_valid(info) {
+                guard.snapshot = None;
+            } else {
+                let info = info.clone();
+                let stale = at.elapsed() >= Duration::from_secs(60);
+                if stale && !guard.in_flight {
+                    guard.in_flight = true;
+                    drop(guard);
+                    spawn_background_refresh();
+                }
+                return info;
             }
-            return info;
         }
         if !guard.in_flight {
             guard.in_flight = true;

@@ -1,7 +1,7 @@
 use axum::{Router, middleware};
 use carrel_rs::{
-    agent, analytics, api, app, config, digest, doctor, exam, fsutil, jobexec, library, model, pdf,
-    remote, search, telemetry, visual,
+    agent, analytics, api, app, config, digest, doctor, exam, fsutil, jobexec, library, lock,
+    model, pdf, remote, search, telemetry, trash, visual,
 };
 use clap::{Parser, Subcommand};
 use std::{
@@ -754,6 +754,41 @@ fn web_dir(explicit: Option<PathBuf>) -> PathBuf {
     explicit.unwrap_or_default()
 }
 
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(windows)]
+    let terminate = async {
+        if let Ok(mut sig) = tokio::signal::windows::ctrl_break() {
+            sig.recv().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(not(any(unix, windows)))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
+    }
+    info!("shutdown signal received; draining in-flight requests");
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Colour comes back once the console has VT processing switched on: the
@@ -788,14 +823,61 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "running at Windows Low Integrity Level (inherited from a sandboxed folder); browser launch and writes outside the folder may be blocked — run `icacls <exe> /setintegritylevel Medium` or rebuild via scripts/build.ps1"
                 );
             }
+            let cfg_dir = config::config_dir();
+            let cleaned_cfg = fsutil::cleanup_stale_temps(&cfg_dir);
+            let cfg_reconcile = trash::reconcile(&cfg_dir, true);
+            if cleaned_cfg > 0 || cfg_reconcile.rolled_back > 0 || cfg_reconcile.finalized > 0 {
+                info!(
+                    stale_temps = cleaned_cfg,
+                    rolled_back = cfg_reconcile.rolled_back,
+                    finalized = cfg_reconcile.finalized,
+                    "startup config recovery complete"
+                );
+            }
+
+            let explicit_library = library.is_some();
             let library_root =
                 choose_library_root_opt(library, &config::Config::load().recent_libraries);
+            if let Some(root) = &library_root {
+                let cleaned_lib = fsutil::cleanup_stale_temps(root);
+                let lib_reconcile = trash::reconcile(root, true);
+                if cleaned_lib > 0 || lib_reconcile.rolled_back > 0 || lib_reconcile.finalized > 0 {
+                    info!(
+                        library = %root.display(),
+                        stale_temps = cleaned_lib,
+                        rolled_back = lib_reconcile.rolled_back,
+                        finalized = lib_reconcile.finalized,
+                        "startup library recovery complete"
+                    );
+                }
+            }
             let state = match &library_root {
                 Some(root) => app::AppState::new(root, env!("CARGO_PKG_VERSION"))?,
                 None => app::AppState::new_without_library(env!("CARGO_PKG_VERSION")),
             }
             .with_detectors(provider_detector(), plantuml_detector())
             .with_tools_detector(tools_detector());
+            if let Err(err) = state.enable_instance_lock(port) {
+                if let Some(root) = &library_root
+                    && let lock::LockStatus::Locked(Some(holder)) =
+                        lock::LibraryLock::inspect(root)
+                {
+                    let url = if holder.url.is_empty() {
+                        format!("http://127.0.0.1:{port}/")
+                    } else {
+                        holder.url
+                    };
+                    info!(
+                        pid = holder.pid,
+                        %url,
+                        library = %root.display(),
+                        "carrel is already open for this library; opening existing instance"
+                    );
+                    open_app_browser(&url, no_browser);
+                    return Ok(());
+                }
+                return Err(err.into());
+            }
             state.warm_up();
             let web = web_dir(explicit_web_dir);
             if !web.as_os_str().is_empty() && !web.join("index.html").is_file() {
@@ -804,22 +886,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             telemetry::init_default();
             analytics::init_default();
-            let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
-                Ok(listener) => listener,
-                // A second double-click should bring the running app up
-                // instead of dying on "address already in use".
+            let (listener, actual_port) = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+                Ok(listener) => {
+                    let bound = listener.local_addr()?.port();
+                    (listener, bound)
+                }
                 Err(error)
                     if error.kind() == std::io::ErrorKind::AddrInUse
+                        && !explicit_library
                         && carrel_answering(port).await =>
                 {
+                    state.release_lock();
                     let url = format!("http://127.0.0.1:{port}/");
                     info!(%url, "carrel is already running; opening it");
                     open_app_browser(&url, no_browser);
                     return Ok(());
                 }
-                Err(error) => return Err(error.into()),
+                Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                    let (listener, chosen) = api::listener::bind_loopback_with_fallback(port).await?;
+                    warn!(
+                        requested_port = port,
+                        chosen_port = chosen,
+                        url = %format!("http://127.0.0.1:{chosen}/"),
+                        "requested port was in use; switched to fallback port"
+                    );
+                    (listener, chosen)
+                }
+                Err(error) => {
+                    state.release_lock();
+                    return Err(error.into());
+                }
             };
-            tracing::info!("listening on {}", listener.local_addr()?);
+            state.update_lock_port(actual_port);
+            let local_url = format!("http://127.0.0.1:{actual_port}/");
+            tracing::info!(url = %local_url, "listening on http://127.0.0.1:{actual_port}/");
 
             let saved = remote::load_saved_runtime();
             let start_lan = saved.enabled || lan;
@@ -842,7 +942,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             let events = Arc::new(api::event_hub::EventHub::default());
             events.clone().spawn_heartbeat(Duration::from_secs(20));
-            let store = api::jobs::JobStore::default();
+            let store = api::jobs::JobStore::open(config::config_dir().join("jobs").join("store.json"));
             let analytics_store = analytics::AnalyticsStore::new(config::config_dir().join("jobs"));
             if let Err(error) = analytics::startup_backfill(&analytics_store, &store.list()) {
                 tracing::warn!(error = %error, "analytics backfill failed");
@@ -906,37 +1006,78 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
                 remote.sync_controller(Some(true));
             }
-            let watch_state = state;
+
+            let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+            let watch_state = state.clone();
             let watch_store = store;
             let watch_exec = executor;
             let watch_events = events;
+            let mut watch_shutdown = shutdown_rx.clone();
             tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(250)).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_millis(250)) => {}
+                    _ = watch_shutdown.changed() => return,
+                }
                 let mut interval = tokio::time::interval(Duration::from_secs(60));
                 loop {
-                    interval.tick().await;
-                    let s = watch_state.clone();
-                    let st = watch_store.clone();
-                    let ex = watch_exec.clone();
-                    let ev = watch_events.clone();
-                    if let Err(error) = tokio::task::spawn_blocking(move || {
-                        api::content_routes::course::scan_library_once(&s, &st, ex.as_ref(), &ev);
-                    })
-                    .await
-                    {
-                        warn!(error = %error, "library rescan task failed");
+                    tokio::select! {
+                        _ = interval.tick() => {
+                            let s = watch_state.clone();
+                            let st = watch_store.clone();
+                            let ex = watch_exec.clone();
+                            let ev = watch_events.clone();
+                            if let Err(error) = tokio::task::spawn_blocking(move || {
+                                api::content_routes::course::scan_library_once(&s, &st, ex.as_ref(), &ev);
+                            })
+                            .await
+                            {
+                                warn!(error = %error, "library rescan task failed");
+                            }
+                        }
+                        _ = watch_shutdown.changed() => break,
                     }
                 }
             });
+
+            // Reap expired server-side staged deletes every 5 seconds.
+            let reaper_state = state.clone();
+            let mut reaper_shutdown = shutdown_rx;
+            tokio::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_secs(5));
+                loop {
+                    tokio::select! {
+                        _ = interval.tick() => {
+                            let s = reaper_state.clone();
+                            let _ = tokio::task::spawn_blocking(move || {
+                                let _ = trash::reconcile(&config::config_dir(), false);
+                                if s.has_library() {
+                                    let root = s.library_root_display();
+                                    if !root.is_empty() {
+                                        let _ = trash::reconcile(Path::new(&root), false);
+                                    }
+                                }
+                            }).await;
+                        }
+                        _ = reaper_shutdown.changed() => break,
+                    }
+                }
+            });
+
             // Opening runs off-thread so a slow shell hand-off (or a modal
             // "how do you want to open this?" dialog) cannot delay the server.
-            let local_url = format!("http://{}/", listener.local_addr()?);
-            tokio::task::spawn_blocking(move || open_app_browser(&local_url, no_browser));
+            let browser_url = local_url.clone();
+            tokio::task::spawn_blocking(move || open_app_browser(&browser_url, no_browser));
             axum::serve(
                 listener,
                 owner.into_make_service_with_connect_info::<SocketAddr>(),
             )
+            .with_graceful_shutdown(shutdown_signal())
             .await?;
+
+            let _ = shutdown_tx.send(true);
+            remote.sync_controller(Some(false));
+            state.release_lock();
+            info!("carrel shut down cleanly");
             Ok(())
         }
         Commands::Render {

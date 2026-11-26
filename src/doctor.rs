@@ -23,9 +23,34 @@ pub fn command() -> i32 {
     0 // config_dir() cannot fail here, unlike Go's config.Dir().
 }
 
-/// Renders the live machine diagnostics (`d2`, `plantuml`, `pdf`, AI CLIs, logs).
+/// Renders the live machine diagnostics (`d2`, `plantuml`, `pdf`, AI CLIs,
+/// schema health, library lock, staged deletes, backups, and logs).
 pub fn render_live(
     config_dir: &Path,
+    log_file: &str,
+    version: &str,
+    os: &str,
+    arch: &str,
+) -> String {
+    let library_root = crate::config::Config::load()
+        .recent_libraries
+        .into_iter()
+        .map(std::path::PathBuf::from)
+        .find(|p| p.is_dir());
+    render_live_for(
+        config_dir,
+        library_root.as_deref(),
+        log_file,
+        version,
+        os,
+        arch,
+    )
+}
+
+/// Live diagnostics for an explicit `config_dir` and optional `library_root`.
+pub fn render_live_for(
+    config_dir: &Path,
+    library_root: Option<&Path>,
     log_file: &str,
     version: &str,
     os: &str,
@@ -109,6 +134,66 @@ pub fn render_live(
     let _ = writeln!(out, "  {:<12} {pdf_line}", "PDF tools:");
 
     let _ = writeln!(out, "  {:<12} {}", "AI CLIs:", ready_clis(&RealProbe));
+
+    // Storage health: schemas, instance lock, staged deletes, and backups.
+    let mut schema_items = Vec::new();
+    for (label, path) in [
+        ("config.json", config_dir.join("config.json")),
+        ("devices.json", config_dir.join("devices.json")),
+        ("jobs/store.json", config_dir.join("jobs").join("store.json")),
+    ] {
+        if path.is_file() {
+            schema_items.push(format!("{label}={}", format_schema(&path)));
+        }
+    }
+    if let Some(root) = library_root {
+        let lib_cfg = root.join("carrel.json");
+        if lib_cfg.is_file() {
+            schema_items.push(format!("carrel.json={}", format_schema(&lib_cfg)));
+        }
+    }
+    let schema_line = if schema_items.is_empty() {
+        format!("OK (v{}, no files yet)", crate::schema::CURRENT_SCHEMA_VERSION)
+    } else {
+        schema_items.join(", ")
+    };
+    let _ = writeln!(out, "  {:<12} {schema_line}", "Schemas:");
+
+    if let Some(root) = library_root {
+        let lock_line = match crate::lock::LibraryLock::inspect(root) {
+            crate::lock::LockStatus::Free => format!("free ({})", root.display()),
+            crate::lock::LockStatus::Locked(Some(meta)) => {
+                format!("LOCKED by PID {} ({})", meta.pid, meta.url)
+            }
+            crate::lock::LockStatus::Locked(None) => {
+                format!("LOCKED ({})", root.display())
+            }
+            crate::lock::LockStatus::StaleMetadata(meta) => {
+                format!("free (stale metadata from PID {})", meta.pid)
+            }
+            crate::lock::LockStatus::Unavailable(reason) => {
+                format!("UNAVAILABLE ({reason})")
+            }
+        };
+        let _ = writeln!(out, "  {:<12} {lock_line}", "Lock:");
+    }
+
+    let pending_staged = crate::trash::count_pending(config_dir)
+        + library_root.map_or(0, crate::trash::count_pending);
+    let staged_line = if pending_staged == 0 {
+        "none".to_owned()
+    } else {
+        format!("{pending_staged} pending undo item(s)")
+    };
+    let _ = writeln!(out, "  {:<12} {staged_line}", "Staged:");
+
+    let backups = count_backups(config_dir) + library_root.map_or(0, count_backups);
+    let backups_line = if backups == 0 {
+        "none".to_owned()
+    } else {
+        format!("{backups} backup file(s) in .carrel-backups/")
+    };
+    let _ = writeln!(out, "  {:<12} {backups_line}", "Backups:");
 
     let issues = recent_issues(Path::new(log_file), ISSUE_LIMIT);
     if issues.is_empty() {
@@ -297,6 +382,32 @@ fn scrub(raw: &str) -> String {
         .take(200)
         .collect();
     telemetry::clean(&flat, &crate::fsutil::home_dir_string())
+}
+
+fn format_schema(path: &Path) -> String {
+    match crate::schema::inspect_file_schema(path) {
+        crate::schema::SchemaCheck::Missing => "missing".to_owned(),
+        crate::schema::SchemaCheck::Current(v) => format!("v{v}"),
+        crate::schema::SchemaCheck::Legacy(v) => {
+            format!("v{v}->v{}", crate::schema::CURRENT_SCHEMA_VERSION)
+        }
+        crate::schema::SchemaCheck::TooNew { found, supported } => {
+            format!("TOO_NEW(v{found}>v{supported})")
+        }
+        crate::schema::SchemaCheck::Corrupt(_) => "CORRUPT".to_owned(),
+    }
+}
+
+fn count_backups(root: &Path) -> usize {
+    let dir = root.join(".carrel-backups");
+    std::fs::read_dir(&dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                .count()
+        })
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

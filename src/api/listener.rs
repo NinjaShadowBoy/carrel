@@ -513,3 +513,35 @@ fn json_error(status: StatusCode, message: &str) -> Response {
     );
     response
 }
+
+/// Bind `127.0.0.1:<preferred>`, falling back across the next 20 ports and then
+/// an OS ephemeral port if `<preferred>` is already in use.
+pub async fn bind_loopback_with_fallback(
+    preferred: u16,
+) -> std::io::Result<(tokio::net::TcpListener, u16)> {
+    match tokio::net::TcpListener::bind(("127.0.0.1", preferred)).await {
+        Ok(listener) => {
+            let port = listener.local_addr()?.port();
+            return Ok((listener, port));
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::AddrInUse && preferred != 0 => {
+            tracing::warn!(
+                preferred_port = preferred,
+                "port already in use; trying next free loopback port"
+            );
+        }
+        Err(err) => return Err(err),
+    }
+    for offset in 1..=20_u16 {
+        let Some(candidate) = preferred.checked_add(offset) else {
+            break;
+        };
+        if let Ok(listener) = tokio::net::TcpListener::bind(("127.0.0.1", candidate)).await {
+            let port = listener.local_addr()?.port();
+            return Ok((listener, port));
+        }
+    }
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+    let port = listener.local_addr()?.port();
+    Ok((listener, port))
+}

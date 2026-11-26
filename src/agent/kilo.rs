@@ -154,9 +154,7 @@ fn kilo_package() -> Result<String, String> {
 
 fn kilo_tarball(pkg: &str) -> Result<(String, String), String> {
     let url = format!("https://registry.npmjs.org/{pkg}/latest");
-    let mut response = ureq::get(&url)
-        .header("User-Agent", "carrel")
-        .call()
+    let mut response = crate::procutil::http_get_retry(&url, None, 30)
         .map_err(|e| format!("cannot reach the npm registry: {e}"))?;
     let meta: serde_json::Value = response
         .body_mut()

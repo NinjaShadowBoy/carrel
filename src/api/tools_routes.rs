@@ -188,6 +188,7 @@ async fn uninstall_tool(
                 fsutil::remove_dir_all_retry(&dir)?;
                 removed = true;
             }
+            crate::agent::detect::invalidate_cache();
         }
         "kilo" => {
             let dir = tools.join("kilo");
@@ -195,6 +196,7 @@ async fn uninstall_tool(
                 fsutil::remove_dir_all_retry(&dir)?;
                 removed = true;
             }
+            crate::agent::detect::invalidate_cache();
         }
         other => {
             return Err(ApiError::BadRequest(format!("unknown managed tool {other}")));

@@ -406,9 +406,7 @@ pub(crate) fn download_streaming(
 ) -> Result<(), String> {
     use std::io::{Read, Write};
 
-    let response = ureq::get(url)
-        .header("User-Agent", "carrel")
-        .call()
+    let response = crate::procutil::http_get_retry(url, None, 180)
         .map_err(|error| format!("cannot download {name}: {error}"))?;
     let total: Option<u64> = response
         .headers()

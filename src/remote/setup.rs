@@ -413,9 +413,7 @@ fn download_and_run_windows_installer(log: &dyn Fn(&str)) -> Result<(), String> 
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let exe = dir.join("tailscale-setup.exe");
     log("Downloading Tailscale");
-    let response = ureq::get(TAILSCALE_WINDOWS_INSTALLER)
-        .header("User-Agent", "carrel")
-        .call()
+    let response = crate::procutil::http_get_retry(TAILSCALE_WINDOWS_INSTALLER, None, 180)
         .map_err(|e| format!("cannot reach tailscale.com: {e}"))?;
     let mut file = std::fs::File::create(&exe).map_err(|e| e.to_string())?;
     let mut reader = response.into_body().into_reader().take(200 * 1024 * 1024);
