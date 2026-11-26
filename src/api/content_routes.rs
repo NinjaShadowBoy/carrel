@@ -64,7 +64,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/courses/{id}/lessons/{lid}/threads/{tid}",
-            delete(interactions::delete_thread),
+            put(interactions::put_thread).delete(interactions::delete_thread),
         )
         .route(
             "/courses/{id}/lessons/{lid}/tutor",

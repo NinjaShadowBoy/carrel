@@ -33,6 +33,13 @@ pub fn now_iso() -> String {
     format_utc_datetime(now_utc())
 }
 
+pub fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 /// `(YYYY-MM-DDTHH:MM:SSZ, YYYYMMDD, HHMM)` from a single UTC clock read.
 pub fn now_compact_parts() -> (String, String, String) {
     let utc = now_utc();

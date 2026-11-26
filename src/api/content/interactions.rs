@@ -3,9 +3,10 @@
 use super::support;
 use crate::{
     api::{
-        ApiError,
+        ApiError, check_if_match,
         event_hub::EventHub,
         jobs::{GUEST_AI_LIMIT_MESSAGE, Job, JobExecutor, JobStore, check_guest_ai},
+        json_with_etag,
         lessons::learner_from_request,
         listener::RequestTrust,
     },
@@ -14,12 +15,14 @@ use crate::{
     fsutil::{self, FsError},
     model::TutorSession,
     remote::{RemoteState, valid_learner},
+    trash::StagingTx,
     tutor,
 };
 use axum::{
     Json,
     extract::{Extension, Path, State},
     http::HeaderMap,
+    response::Response,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -722,8 +725,78 @@ fn enqueue_or_fail_thread(
     Ok(Json(thread))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct UpdateThreadBody {
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    message_index: Option<usize>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn put_thread(
+    State(state): State<AppState>,
+    Extension(events): Extension<Arc<EventHub>>,
+    Extension(remote): Extension<Arc<RemoteState>>,
+    headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
+    Path((id, lid, tid)): Path<(String, String, String)>,
+    Json(body): Json<UpdateThreadBody>,
+) -> Result<Response, ApiError> {
+    let client_ip = trust
+        .as_ref()
+        .map_or("", |Extension(trust)| trust.client_ip.as_str());
+    let learner = learner_from_request(&headers, &remote, client_ip);
+    let text = body.text.trim();
+    if text.is_empty() {
+        return Err(ApiError::BadRequest("text is required".into()));
+    }
+    if !fsutil::valid_name(&tid) {
+        return Err(ApiError::BadRequest("invalid thread id".into()));
+    }
+    let path = threads_path(&state, &id, &lid, &learner)?;
+    check_if_match(&headers, &fsutil::etag_for_files(&[&path]))?;
+    let updated = fsutil::with_path_lock(&path, || -> Result<Thread, ApiError> {
+        let mut file = load_threads(&path)?;
+        let Some(thread) = file.threads.iter_mut().find(|thread| thread.id == tid) else {
+            return Err(ApiError::NotFound("thread not found"));
+        };
+        let target_idx = match body.message_index {
+            Some(idx) if idx < thread.messages.len() => idx,
+            Some(_) => return Err(ApiError::BadRequest("invalid message_index".into())),
+            None => thread
+                .messages
+                .iter()
+                .rposition(|m| m.role == "learner")
+                .unwrap_or(0),
+        };
+        if let Some(msg) = thread.messages.get_mut(target_idx) {
+            msg.text = text.to_owned();
+            msg.at = support::now_utc();
+        } else {
+            thread.messages.push(Message {
+                role: "learner".into(),
+                text: text.to_owned(),
+                at: support::now_utc(),
+                job: None,
+            });
+        }
+        let cloned = thread.clone();
+        fsutil::write_json_atomic(&path, &file)?;
+        Ok(cloned)
+    })?;
+    events.publish(json!({
+        "type": "changed",
+        "course": id,
+        "what": "threads",
+        "id": lid,
+    }));
+    Ok(json_with_etag(updated, &fsutil::etag_for_files(&[&path])))
+}
+
 pub async fn delete_thread(
     State(state): State<AppState>,
+    Extension(events): Extension<Arc<EventHub>>,
     Extension(remote): Extension<Arc<RemoteState>>,
     headers: HeaderMap,
     trust: Option<Extension<RequestTrust>>,
@@ -737,15 +810,48 @@ pub async fn delete_thread(
         return Err(ApiError::BadRequest("invalid thread id".into()));
     }
     let path = threads_path(&state, &id, &lid, &learner)?;
-    fsutil::with_path_lock(&path, || {
-        let mut file = load_threads(&path)?;
-        let Some(index) = file.threads.iter().position(|thread| thread.id == tid) else {
-            return Err(ApiError::NotFound("thread not found"));
-        };
-        file.threads.remove(index);
-        Ok(fsutil::write_json_atomic(&path, &file)?)
-    })?;
-    Ok(Json(json!({ "ok": true })))
+    let (root, scope, rel_path) = if learner.is_empty() {
+        (
+            std::path::PathBuf::from(state.library_root_display()),
+            "library",
+            format!("{id}/study/lessons/{lid}/threads.json"),
+        )
+    } else {
+        (
+            config_dir(),
+            "config",
+            format!("guests/{learner}/{id}/lessons/{lid}/threads.json"),
+        )
+    };
+    let staged =
+        fsutil::with_path_lock(&path, || -> Result<crate::trash::UndoManifest, ApiError> {
+            let mut file = load_threads(&path)?;
+            let Some(index) = file.threads.iter().position(|thread| thread.id == tid) else {
+                return Err(ApiError::NotFound("thread not found"));
+            };
+            let mut tx = StagingTx::begin(&root, scope, "thread", &id, &tid, "Lesson thread")?;
+            tx.add_changed_event(json!({
+                "type": "changed",
+                "course": id,
+                "what": "threads",
+                "id": lid,
+            }));
+            tx.snapshot_file(&rel_path)?;
+            file.threads.remove(index);
+            fsutil::write_json_atomic(&path, &file)?;
+            Ok(tx.commit()?)
+        })?;
+    events.publish(json!({
+        "type": "changed",
+        "course": id,
+        "what": "threads",
+        "id": lid,
+    }));
+    Ok(Json(json!({
+        "ok": true,
+        "undo_token": staged.token,
+        "expires_at": staged.expires_at,
+    })))
 }
 
 pub async fn delete_tutor(

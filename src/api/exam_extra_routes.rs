@@ -7,6 +7,7 @@ use super::event_hub::EventHub;
 use super::exam::store_for;
 use super::jobs::{Job, JobExecutor, JobResult, JobStore, check_guest_ai};
 use super::lessons::learner_from_request;
+use super::lifecycle_routes::DeleteResponse;
 use super::listener::RequestTrust;
 use super::upload::{
     PartData, SpillBudget, UploadSpill, from_extension, read_part_with_budget, scan_multipart_error,
@@ -15,15 +16,17 @@ use crate::app::AppState;
 use crate::exam::{ExamExport, sanitize_scan_name};
 use crate::fsutil::{self, FsError};
 use crate::remote::RemoteState;
+use crate::trash::StagingTx;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Extension, FromRequest, Multipart, Path, Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Go caps scan uploads with `MaxBytesReader(..., 200<<20)`.
@@ -35,13 +38,17 @@ pub fn router() -> Router<AppState> {
     let scans = Router::new()
         .route(
             "/courses/{id}/exam/attempts/{aid}/scans",
-            post(upload_scans),
+            get(list_scans).post(upload_scans),
         )
         .layer(DefaultBodyLimit::max(MAX_SCAN_BODY));
     Router::new()
         .route("/courses/{id}/exam/asset", get(asset))
         .route("/courses/{id}/exam/attempts/{aid}/contest", post(contest))
         .route("/courses/{id}/exam/attempts/{aid}/grade", post(grade))
+        .route(
+            "/courses/{id}/exam/attempts/{aid}/scans/{file}",
+            delete(delete_scan),
+        )
         .route("/courses/{id}/exam/export", get(export))
         .route("/courses/{id}/exam/import", post(import))
         .merge(scans)
@@ -342,4 +349,48 @@ pub async fn upload_scans(
     tracing::info!(course = %id, attempt_id = %aid, files = saved.len(), "exam scans uploaded");
     hub.publish(json!({ "type": "changed", "course": id, "what": "exam" }));
     Ok(Json(json!({ "files": saved })).into_response())
+}
+
+pub async fn list_scans(
+    State(state): State<AppState>,
+    Path((id, aid)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let store = store_for(&state, &id)?;
+    let files = store.list_scans(&aid).map_err(domain_error)?;
+    Ok(Json(json!({ "files": files })))
+}
+
+pub async fn delete_scan(
+    State(state): State<AppState>,
+    Extension(hub): Extension<Arc<EventHub>>,
+    Path((id, aid, file)): Path<(String, String, String)>,
+) -> Result<Json<DeleteResponse>, ApiError> {
+    let store = store_for(&state, &id)?;
+    let path = store.scan_path(&aid, &file).map_err(domain_error)?;
+    if !path.is_file() {
+        return Ok(Json(DeleteResponse::idempotent()));
+    }
+    let root = PathBuf::from(state.library_root_display());
+    let scans_dir = store.dir.join("scans").join(&aid);
+    let scan_rel = format!("{id}/study/exam/scans/{aid}/{file}");
+    let staged =
+        fsutil::with_path_lock(&scans_dir, || -> Result<crate::trash::UndoManifest, ApiError> {
+            let mut tx = StagingTx::begin(
+                &root,
+                "library",
+                "scan",
+                &id,
+                &format!("{aid}/{file}"),
+                &file,
+            )?;
+            tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "exam" }));
+            tx.move_path(&scan_rel)?;
+            Ok(tx.commit()?)
+        })?;
+    hub.publish(json!({ "type": "changed", "course": id, "what": "exam" }));
+    Ok(Json(DeleteResponse::staged(
+        staged.token,
+        staged.expires_at,
+        None,
+    )))
 }

@@ -233,11 +233,62 @@ impl Store {
         })
     }
 
-    fn attempt_path(&self, id: &str) -> Result<PathBuf, FsError> {
+    pub fn attempt_path(&self, id: &str) -> Result<PathBuf, FsError> {
         if !valid_attempt_id(id) {
             return Err(FsError::Invalid("bad attempt id".into()));
         }
         Ok(self.attempts_dir().join(format!("{id}.json")))
+    }
+
+    pub fn list_scans(&self, aid: &str) -> Result<Vec<String>, FsError> {
+        if !valid_attempt_id(aid) {
+            return Err(FsError::Invalid("bad attempt id".into()));
+        }
+        let dir = self.dir.join("scans").join(aid);
+        let mut files = Vec::new();
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                if entry.file_type().is_ok_and(|t| t.is_file()) {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if !name.starts_with('.') {
+                        files.push(name);
+                    }
+                }
+            }
+        }
+        files.sort();
+        Ok(files)
+    }
+
+    pub fn scan_path(&self, aid: &str, file: &str) -> Result<PathBuf, FsError> {
+        if !valid_attempt_id(aid) || !fsutil::valid_name(file) || file.starts_with('.') {
+            return Err(FsError::Invalid("bad scan name".into()));
+        }
+        fsutil::safe_join(&self.dir, &format!("scans/{aid}/{file}"))
+    }
+
+    /// Save draft answers for an in-progress attempt without submitting.
+    pub fn update_draft(&self, id: &str, body: SubmitBody) -> Result<Attempt, FsError> {
+        self.with_attempts_lock(|| {
+            let mut a = self.load_attempt(id)?;
+            if a.status != "in_progress" {
+                return Err(FsError::Invalid("attempt already submitted".into()));
+            }
+            let mut answers = std::collections::BTreeMap::new();
+            for x in &body.items {
+                answers.insert(x.n, x.answer.clone());
+            }
+            for it in &mut a.items {
+                if let Some(ans) = answers.get(&it.n) {
+                    it.answer = ans.clone();
+                }
+            }
+            if !body.started.is_empty() && a.started.is_none() {
+                a.started = Some(body.started.clone());
+            }
+            self.save_attempt_locked(&a)?;
+            Ok(a)
+        })
     }
 
     pub fn load_attempt(&self, id: &str) -> Result<Attempt, FsError> {

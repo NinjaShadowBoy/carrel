@@ -40,7 +40,10 @@ fn owner_router() -> Router<AppState> {
         .route("/remote/pairing", post(post_pairing).delete(delete_pairing))
         .route("/remote/invites", post(post_invite))
         .route("/remote/invites/{iid}", delete(delete_invite))
-        .route("/remote/devices/{did}", delete(delete_device))
+        .route(
+            "/remote/devices/{did}",
+            axum::routing::put(put_device).delete(delete_device),
+        )
         .route("/remote/tailscale/setup", post(post_tailscale_setup))
         .route("/remote/tailscale/funnel", post(post_tailscale_funnel))
         .route("/remote/guests", get(get_guests))
@@ -202,6 +205,31 @@ async fn delete_invite(
     match remote.revoke_invite(&iid) {
         Ok(true) => Json(remote.status()).into_response(),
         Ok(false) => error_response(StatusCode::NOT_FOUND, "unknown invite"),
+        Err(error) => mapped(error),
+    }
+}
+
+#[derive(serde::Deserialize, Default)]
+struct RenameDeviceBody {
+    #[serde(default)]
+    name: String,
+}
+
+async fn put_device(
+    Path(did): Path<String>,
+    Extension(remote): Extension<Arc<RemoteState>>,
+    Extension(events): Extension<Arc<EventHub>>,
+    Json(body): Json<RenameDeviceBody>,
+) -> Response {
+    if body.name.trim().is_empty() {
+        return error_response(StatusCode::BAD_REQUEST, "device name is required");
+    }
+    match remote.rename_device(&did, &body.name) {
+        Ok(Some(_)) => {
+            events.publish(json!({"type": "changed", "what": "devices", "id": did}));
+            Json(remote.status()).into_response()
+        }
+        Ok(None) => error_response(StatusCode::NOT_FOUND, "unknown device"),
         Err(error) => mapped(error),
     }
 }

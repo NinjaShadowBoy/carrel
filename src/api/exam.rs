@@ -1,18 +1,22 @@
-use crate::api::ApiError;
 use crate::api::event_hub::EventHub;
 use crate::api::jobs::{Job, JobExecutor, JobStore, check_guest_ai};
+use crate::api::lifecycle_routes::{DeleteQuery, DeleteResponse};
 use crate::api::listener::RequestTrust;
+use crate::api::{ApiError, DependentRef, check_if_match, json_with_etag};
 use crate::app::AppState;
 use crate::exam::store::Store;
 use crate::exam::types::{NewOpts, SubmitBody};
 use crate::fsutil::{self, FsError};
 use crate::remote::RemoteState;
+use crate::trash::StagingTx;
 use axum::{
     Json,
-    extract::{Extension, Path, State},
+    extract::{Extension, Path, Query, State},
     http::{HeaderMap, StatusCode},
+    response::Response,
 };
 use serde_json::{Map, Value, json};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub(crate) fn store_for(state: &AppState, id: &str) -> Result<Store, ApiError> {
@@ -48,10 +52,110 @@ pub async fn new_attempt(
 pub async fn get_attempt(
     State(state): State<AppState>,
     Path((id, aid)): Path<(String, String)>,
-) -> Result<impl axum::response::IntoResponse, ApiError> {
+) -> Result<Response, ApiError> {
     let store = store_for(&state, &id)?;
     let attempt = store.load_attempt(&aid).map_err(ApiError::from)?;
-    Ok(Json(crate::exam::public_attempt(&attempt)))
+    let etag = fsutil::etag_for_files(&[&store.attempt_path(&aid)?]);
+    Ok(json_with_etag(crate::exam::public_attempt(&attempt), &etag))
+}
+
+pub async fn update_attempt(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, aid)): Path<(String, String)>,
+    body: String,
+) -> Result<Response, ApiError> {
+    let parsed: SubmitBody = serde_json::from_str(&body)
+        .map_err(|e| ApiError::BadRequest(format!("invalid JSON body: {e}")))?;
+    let store = store_for(&state, &id)?;
+    let path = store.attempt_path(&aid)?;
+    if !path.is_file() {
+        return Err(ApiError::NotFound("attempt does not exist"));
+    }
+    check_if_match(&headers, &fsutil::etag_for_files(&[&path]))?;
+    let attempt = store.update_draft(&aid, parsed).map_err(|e| match e {
+        FsError::Invalid(msg) if !msg.contains("does not exist") => ApiError::BadRequest(msg),
+        other => ApiError::from(other),
+    })?;
+    let etag = fsutil::etag_for_files(&[&path]);
+    Ok(json_with_etag(crate::exam::public_attempt(&attempt), &etag))
+}
+
+pub async fn delete_attempt(
+    State(state): State<AppState>,
+    Extension(jobs): Extension<JobStore>,
+    Extension(hub): Extension<Arc<EventHub>>,
+    headers: HeaderMap,
+    Path((id, aid)): Path<(String, String)>,
+    Query(q): Query<DeleteQuery>,
+) -> Result<Json<DeleteResponse>, ApiError> {
+    let store = store_for(&state, &id)?;
+    let path = store
+        .attempt_path(&aid)
+        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    if !path.is_file() {
+        return Ok(Json(DeleteResponse::idempotent()));
+    }
+    check_if_match(&headers, &fsutil::etag_for_files(&[&path]))?;
+
+    let active_jobs: Vec<Job> = jobs
+        .active_for_course(&id)
+        .into_iter()
+        .filter(|j| {
+            j.kind == "exam.grade"
+                && j.params.get("attempt").and_then(Value::as_str) == Some(aid.as_str())
+        })
+        .collect();
+    if !active_jobs.is_empty() && !q.force {
+        return Err(ApiError::HasDependents {
+            message: format!(
+                "Attempt \"{aid}\" is currently being graded ({} active job(s)). Confirm to cancel and delete.",
+                active_jobs.len()
+            ),
+            dependents: active_jobs
+                .into_iter()
+                .map(|j| DependentRef {
+                    kind: "job".into(),
+                    id: j.id,
+                    label: j.title,
+                })
+                .collect(),
+        });
+    }
+    for j in &active_jobs {
+        jobs.cancel_by_id(&j.id, &hub);
+    }
+
+    let root = PathBuf::from(state.library_root_display());
+    let scans_dir = store.dir.join("scans").join(&aid);
+    let attempt_rel = format!("{id}/study/exam/attempts/{aid}.json");
+    let scans_rel = format!("{id}/study/exam/scans/{aid}");
+    let progress_rel = format!("{id}/study/exam/progress.json");
+    let staged =
+        store.with_attempts_lock(|| -> Result<crate::trash::UndoManifest, ApiError> {
+            let mut tx = StagingTx::begin(
+                &root,
+                "library",
+                "attempt",
+                &id,
+                &aid,
+                &format!("Exam attempt {aid}"),
+            )?;
+            tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "exam" }));
+            tx.move_path(&attempt_rel)?;
+            if scans_dir.is_dir() {
+                tx.move_path(&scans_rel)?;
+            }
+            tx.snapshot_file(&progress_rel)?;
+            let _ = store.recompute();
+            Ok(tx.commit()?)
+        })?;
+    hub.publish(json!({ "type": "changed", "course": id, "what": "exam" }));
+    Ok(Json(DeleteResponse::staged(
+        staged.token,
+        staged.expires_at,
+        (!active_jobs.is_empty()).then_some(active_jobs.len()),
+    )))
 }
 
 pub async fn start_attempt(

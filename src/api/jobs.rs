@@ -1,16 +1,19 @@
 //! Job queue routes. This slice queues jobs in-process; no provider CLI runs.
 
 use crate::api::event_hub::EventHub;
+use crate::api::lifecycle_routes::{DeleteQuery, DeleteResponse};
 use crate::api::listener::RequestTrust;
 use crate::api::remote_routes::guest_daily_ai;
 use crate::app::AppState;
-use crate::config::Config;
-use crate::fsutil::valid_name;
+use crate::config::{self, Config};
+use crate::fsutil::{self, valid_name};
 use crate::model::{
     AGENT_JOB_TYPES, JOB_TYPES, codex_effort_for, default_model_for, default_tier_for,
     valid_provider,
 };
 use crate::remote::{RemoteState, valid_learner};
+use crate::schema;
+use crate::trash::StagingTx;
 use axum::{
     Json,
     extract::rejection::JsonRejection,
@@ -20,12 +23,13 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
 };
 
-use super::ApiError;
+use super::{ApiError, DependentRef};
 use super::lessons::learner_from_request;
 
 pub(crate) const GUEST_AI_LIMIT_MESSAGE: &str =
@@ -101,20 +105,23 @@ pub struct JobRequest {
     pub params: Map<String, Value>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct JobResult {
     pub summary: String,
     pub changed: Vec<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct JobLogEntry {
     pub t: String,
     pub kind: String,
     pub text: String,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct JobUsage {
     pub input_tokens: i64,
     pub output_tokens: i64,
@@ -177,7 +184,8 @@ impl JobUsage {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct Job {
     pub id: String,
     #[serde(rename = "type")]
@@ -254,12 +262,103 @@ pub trait JobExecutor: Send + Sync {
 #[derive(Clone, Default)]
 pub struct JobStore {
     jobs: Arc<Mutex<Vec<Job>>>,
+    store_path: Arc<Option<PathBuf>>,
+}
+
+const MAX_PERSISTED_JOBS: usize = 500;
+
+#[derive(Deserialize, Serialize)]
+struct PersistedJobs {
+    schema_version: u32,
+    jobs: Vec<Job>,
 }
 
 impl JobStore {
+    /// Open a persistent job store on disk, checking schema version, backing up
+    /// corrupted JSON, and marking leftover active jobs as failed ("app restarted").
+    pub fn open(path: impl Into<PathBuf>) -> Self {
+        let path = path.into();
+        let mut loaded: Vec<Job> = Vec::new();
+        let mut writable = true;
+        if path.is_file() {
+            match schema::load_checked_json(&path, true) {
+                Ok(Some(doc)) => {
+                    if let Some(arr) = doc.get("jobs").and_then(Value::as_array) {
+                        for item in arr {
+                            if let Ok(job) = serde_json::from_value::<Job>(item.clone()) {
+                                loaded.push(job);
+                            }
+                        }
+                    }
+                }
+                Ok(None) => {}
+                Err(fsutil::FsError::NewerSchema { found, supported, .. }) => {
+                    tracing::warn!(
+                        path = %path.display(),
+                        found,
+                        supported,
+                        "jobs store schema is newer than supported; leaving untouched"
+                    );
+                    writable = false;
+                }
+                Err(err) => {
+                    let backup = fsutil::backup_corrupt_file(&path);
+                    tracing::warn!(
+                        path = %path.display(),
+                        error = %err,
+                        backup = ?backup,
+                        "jobs store corrupted; backed up and starting clean"
+                    );
+                }
+            }
+        }
+        let now = now_iso();
+        let mut recovered = 0usize;
+        for job in &mut loaded {
+            if matches!(job.status.as_str(), "queued" | "running") {
+                job.status = "failed".to_owned();
+                job.finished = Some(now.clone());
+                job.error = Some("app restarted".to_owned());
+                recovered += 1;
+            }
+        }
+        let store = Self {
+            jobs: Arc::new(Mutex::new(loaded)),
+            store_path: Arc::new(writable.then_some(path)),
+        };
+        if recovered > 0 {
+            tracing::info!(recovered, "marked interrupted jobs after restart");
+            let snapshot = store
+                .jobs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            store.persist_snapshot(&snapshot);
+        }
+        store
+    }
+
+    fn persist_snapshot(&self, jobs: &[Job]) {
+        let Some(path) = self.store_path.as_ref() else {
+            return;
+        };
+        let slice: Vec<Job> = jobs.iter().take(MAX_PERSISTED_JOBS).cloned().collect();
+        let payload = PersistedJobs {
+            schema_version: schema::CURRENT_SCHEMA_VERSION,
+            jobs: slice,
+        };
+        if let Err(err) = fsutil::write_json_atomic(path, &payload) {
+            tracing::warn!(path = %path.display(), error = %err, "failed to persist jobs store");
+        }
+    }
+
     pub fn insert(&self, job: Job) {
-        let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        jobs.insert(0, job);
+        let snapshot = {
+            let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            jobs.insert(0, job);
+            jobs.clone()
+        };
+        self.persist_snapshot(&snapshot);
     }
 
     pub fn list(&self) -> Vec<Job> {
@@ -270,6 +369,94 @@ impl JobStore {
             .take(100)
             .cloned()
             .collect()
+    }
+
+    /// Active (`queued` or `running`) jobs belonging to `course`.
+    pub fn active_for_course(&self, course: &str) -> Vec<Job> {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|job| {
+                job.course == course && matches!(job.status.as_str(), "queued" | "running")
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Every active (`queued` or `running`) job across the store.
+    pub fn active_all(&self) -> Vec<Job> {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|job| matches!(job.status.as_str(), "queued" | "running"))
+            .cloned()
+            .collect()
+    }
+
+    /// Cancel one job by id and broadcast a `job` SSE snapshot.
+    pub fn cancel_by_id(&self, id: &str, hub: &EventHub) -> Option<Job> {
+        let mut job = self.update(id, |job| {
+            if matches!(job.status.as_str(), "queued" | "running") {
+                job.status = "cancelled".to_owned();
+                job.finished = Some(now_iso());
+                job.error = Some("cancelled".to_owned());
+            }
+        })?;
+        job.log = None;
+        hub.publish(json!({ "type": "job", "job": job }));
+        Some(job)
+    }
+
+    /// Cancel every active job for `course` and broadcast SSE updates.
+    pub fn cancel_for_course(&self, course: &str, hub: &EventHub) -> usize {
+        let active: Vec<String> = self
+            .active_for_course(course)
+            .into_iter()
+            .map(|j| j.id)
+            .collect();
+        let count = active.len();
+        for id in active {
+            self.cancel_by_id(&id, hub);
+        }
+        count
+    }
+
+    /// Cancel every active job in the store and broadcast SSE updates.
+    pub fn cancel_all(&self, hub: &EventHub) -> usize {
+        let active: Vec<String> = self.active_all().into_iter().map(|j| j.id).collect();
+        let count = active.len();
+        for id in active {
+            self.cancel_by_id(&id, hub);
+        }
+        count
+    }
+
+    /// Remove a job by id from the store, returning it if it existed.
+    pub fn remove(&self, id: &str) -> Option<Job> {
+        let (removed, snapshot) = {
+            let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            let idx = jobs.iter().position(|job| job.id == id)?;
+            let removed = jobs.remove(idx);
+            (removed, jobs.clone())
+        };
+        self.persist_snapshot(&snapshot);
+        Some(removed)
+    }
+
+    /// Remove all non-active (`done`, `failed`, `cancelled`) jobs.
+    pub fn clear_finished(&self) -> usize {
+        let (removed, snapshot) = {
+            let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            let before = jobs.len();
+            jobs.retain(|job| matches!(job.status.as_str(), "queued" | "running"));
+            (before - jobs.len(), jobs.clone())
+        };
+        if removed > 0 {
+            self.persist_snapshot(&snapshot);
+        }
+        removed
     }
 
     /// First job matching `predicate`, without the 100-job cap on `list()`.
@@ -303,10 +490,14 @@ impl JobStore {
     }
 
     pub fn update(&self, id: &str, change: impl FnOnce(&mut Job)) -> Option<Job> {
-        let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        let job = jobs.iter_mut().find(|job| job.id == id)?;
-        change(job);
-        Some(job.clone())
+        let (updated, snapshot) = {
+            let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            let job = jobs.iter_mut().find(|job| job.id == id)?;
+            change(job);
+            (job.clone(), jobs.clone())
+        };
+        self.persist_snapshot(&snapshot);
+        Some(updated)
     }
 
     /// Jobs started today for one guest profile (`params.learner`).
@@ -844,4 +1035,62 @@ pub async fn resume(
     }
     let queued = executor.enqueue(next);
     Ok(Json(queued))
+}
+
+pub async fn delete_one(
+    axum::extract::Extension(store): axum::extract::Extension<JobStore>,
+    axum::extract::Extension(hub): axum::extract::Extension<Arc<EventHub>>,
+    Path(id): Path<String>,
+    Query(q): Query<DeleteQuery>,
+) -> Result<Json<DeleteResponse>, ApiError> {
+    if !valid_name(&id) {
+        return Err(ApiError::BadRequest("invalid job id".into()));
+    }
+    let Some(existing) = store.get(&id) else {
+        return Ok(Json(DeleteResponse::idempotent()));
+    };
+    if matches!(existing.status.as_str(), "queued" | "running") {
+        if !q.force {
+            return Err(ApiError::HasDependents {
+                message: format!("Task \"{}\" is still active. Confirm to cancel and remove it.", existing.title),
+                dependents: vec![DependentRef {
+                    kind: "job".into(),
+                    id: existing.id.clone(),
+                    label: existing.title.clone(),
+                }],
+            });
+        }
+        store.cancel_by_id(&id, &hub);
+    }
+    let Some(removed) = store.remove(&id) else {
+        return Ok(Json(DeleteResponse::idempotent()));
+    };
+    let mut tx = StagingTx::begin(
+        &config::config_dir(),
+        "config",
+        "job",
+        &removed.course,
+        &removed.id,
+        &removed.title,
+    )?;
+    if let Ok(job_val) = serde_json::to_value(&removed) {
+        tx.add_restore_job(job_val)?;
+    }
+    tx.add_changed_event(json!({ "type": "changed", "what": "jobs" }));
+    let staged = tx.commit()?;
+    hub.publish(json!({ "type": "changed", "what": "jobs" }));
+    Ok(Json(DeleteResponse::staged(
+        staged.token,
+        staged.expires_at,
+        None,
+    )))
+}
+
+pub async fn clear_finished_jobs(
+    axum::extract::Extension(store): axum::extract::Extension<JobStore>,
+    axum::extract::Extension(hub): axum::extract::Extension<Arc<EventHub>>,
+) -> Result<Json<Value>, ApiError> {
+    let removed = store.clear_finished();
+    hub.publish(json!({ "type": "changed", "what": "jobs" }));
+    Ok(Json(json!({ "ok": true, "removed": removed })))
 }

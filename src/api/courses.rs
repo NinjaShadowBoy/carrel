@@ -31,13 +31,18 @@ pub async fn detail(
     State(state): State<AppState>,
     Extension(store): Extension<JobStore>,
     Path(id): Path<String>,
-) -> Result<impl IntoResponse, ApiError> {
+) -> Result<Response, ApiError> {
     let Some(mut detail) = state.course_detail(&id)? else {
         return Err(ApiError::NotFound("unknown course"));
     };
     course_cards::enrich_card(&state, &mut detail.card, &store);
     detail.weak_concepts = course_cards::weak_concepts_for(&state, &id);
-    Ok(Json(detail))
+    let root_display = state.library_root_display();
+    let dir = fsutil::safe_join(std::path::Path::new(&root_display), &id)?;
+    Ok(super::json_with_etag(
+        detail,
+        &super::lifecycle_routes::course_etag(&dir),
+    ))
 }
 
 pub async fn file(

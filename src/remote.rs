@@ -142,6 +142,7 @@ struct SavedInvite {
 
 #[derive(Debug, Default, Serialize)]
 struct SavedFile {
+    schema_version: u32,
     devices: Vec<SavedDevice>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     invites: Vec<SavedInvite>,
@@ -878,6 +879,25 @@ impl RemoteState {
         Ok(true)
     }
 
+    pub fn rename_device(&self, id: &str, name: &str) -> Result<Option<DeviceInfo>, RemoteError> {
+        let trimmed: String = name.trim().chars().take(60).collect();
+        if trimmed.is_empty() {
+            return Err(RemoteError::InvalidLearner);
+        }
+        let mut inner = self.lock();
+        Self::store_ok(&inner)?;
+        let Some(index) = inner.devices.iter().position(|device| device.id == id) else {
+            return Ok(None);
+        };
+        let previous = inner.devices[index].name.clone();
+        inner.devices[index].name = trimmed;
+        if let Err(error) = save(&inner) {
+            inner.devices[index].name = previous;
+            return Err(error);
+        }
+        Ok(Some(inner.devices[index].public()))
+    }
+
     /// Stream cutoff check: a revoked device disappears within one tick.
     pub fn has_device(&self, id: &str) -> bool {
         self.lock().devices.iter().any(|device| device.id == id)
@@ -1551,6 +1571,7 @@ fn save(inner: &RemoteInner) -> Result<(), RemoteError> {
         return Ok(());
     };
     let file = SavedFile {
+        schema_version: crate::schema::CURRENT_SCHEMA_VERSION,
         devices: inner.devices.iter().map(SavedDevice::from).collect(),
         invites: inner.invites.iter().map(SavedInvite::from).collect(),
     };
@@ -1572,6 +1593,9 @@ fn parse_saved_file(bytes: &[u8]) -> Result<(Vec<Device>, Vec<Invite>), String> 
     let bytes = fsutil::strip_bom(bytes);
     let document: Value =
         serde_json::from_slice(bytes).map_err(|e| format!("devices.json: {e}"))?;
+    if let Err(err) = crate::schema::check_schema_version(Path::new("devices.json"), &document) {
+        return Err(err.to_string());
+    }
     let object = document
         .as_object()
         .ok_or("devices.json: expected a JSON object")?;

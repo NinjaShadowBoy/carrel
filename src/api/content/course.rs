@@ -83,6 +83,8 @@ pub struct FilesOverview {
     pending: usize,
     restricted: bool,
     scanned: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    missing_files: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -521,34 +523,47 @@ pub async fn files(
         .filter(|row| matches!(row.role.as_str(), "course" | "exercise") && !row.planned)
         .map(|row| row.path.clone())
         .collect();
+    let missing_files = if is_restricted {
+        Vec::new()
+    } else {
+        crate::api::lifecycle_routes::missing_course_files(&course)
+    };
     Ok(Json(FilesOverview {
         files: rows,
         unplanned,
         pending,
         restricted: is_restricted,
         scanned: materials.scanned,
+        missing_files,
     }))
 }
 
 pub async fn glossary(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
     let course = support::course_dir(&state, &id)?;
     let path = course.join("study/glossary.json");
     let value: Value = fsutil::read_json(&path)
         .map_err(|_| ApiError::from(FsError::Invalid("glossary.json is not valid JSON".into())))?
         .unwrap_or_else(|| json!({"terms": []}));
-    Ok(Json(value))
+    Ok(crate::api::json_with_etag(
+        value,
+        &fsutil::etag_for_files(&[&path]),
+    ))
 }
 
 pub async fn resources(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
     let course = support::course_dir(&state, &id)?;
-    let markdown = support::read_text(&course.join("study/resources.md"));
-    Ok(Json(json!({ "markdown": markdown })))
+    let path = course.join("study/resources.md");
+    let markdown = support::read_text(&path);
+    Ok(crate::api::json_with_etag(
+        json!({ "markdown": markdown }),
+        &fsutil::etag_for_files(&[&path]),
+    ))
 }
 
 pub async fn records(
@@ -633,11 +648,14 @@ pub async fn reference(
         }
         let path = fsutil::safe_join(&course.join("study/reference"), &file)?;
         if path.is_file() {
-            return Ok(Json(ReferenceDoc {
-                slug,
-                lang: lang.to_owned(),
-                markdown: support::read_text(&path),
-            }));
+            return Ok(crate::api::json_with_etag(
+                ReferenceDoc {
+                    slug,
+                    lang: lang.to_owned(),
+                    markdown: support::read_text(&path),
+                },
+                &fsutil::etag_for_files(&[&path]),
+            ));
         }
     }
     Err(ApiError::NotFound("reference not found"))

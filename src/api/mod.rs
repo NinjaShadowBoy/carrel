@@ -13,6 +13,7 @@ pub mod http_util;
 pub mod jobs;
 pub mod lesson_detail;
 pub mod lessons;
+pub mod lifecycle_routes;
 pub mod listener;
 pub mod package_routes;
 pub mod remote_routes;
@@ -113,13 +114,21 @@ pub fn app_with_shared_parts(
 ) -> Router {
     let api = Router::new()
         .route("/app", get(app::info))
-        .route("/app/settings", put(app::put_settings))
+        .route(
+            "/app/settings",
+            put(app::put_settings).delete(app::delete_settings),
+        )
         .route("/courses", get(courses::list))
         .route("/courses/{id}", get(courses::detail))
         .route("/courses/{id}/file", get(courses::file))
         .route("/courses/{id}/lessons/{lid}", get(lessons::detail))
         .route("/courses/{id}/exam/attempts", post(exam::new_attempt))
-        .route("/courses/{id}/exam/attempts/{aid}", get(exam::get_attempt))
+        .route(
+            "/courses/{id}/exam/attempts/{aid}",
+            get(exam::get_attempt)
+                .put(exam::update_attempt)
+                .delete(exam::delete_attempt),
+        )
         .route(
             "/courses/{id}/exam/attempts/{aid}/start",
             post(exam::start_attempt),
@@ -133,8 +142,13 @@ pub fn app_with_shared_parts(
             post(exam::abandon_attempt),
         )
         .route("/courses/{id}/exam/summary", get(exam::summary))
-        .route("/jobs", get(jobs::list).post(jobs::create))
-        .route("/jobs/{id}", get(jobs::get))
+        .route(
+            "/jobs",
+            get(jobs::list)
+                .post(jobs::create)
+                .delete(jobs::clear_finished_jobs),
+        )
+        .route("/jobs/{id}", get(jobs::get).delete(jobs::delete_one))
         .route("/jobs/{id}/cancel", post(jobs::cancel))
         .route("/jobs/{id}/resume", post(jobs::resume))
         .route("/usage", get(usage::summary))
@@ -146,6 +160,7 @@ pub fn app_with_shared_parts(
         .merge(package_routes::router())
         .merge(system_routes::router())
         .merge(authoring_routes::router())
+        .merge(lifecycle_routes::router())
         .merge(remote_routes::router())
         .merge(tools_routes::router())
         .fallback(api_not_found)

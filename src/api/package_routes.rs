@@ -3,9 +3,12 @@
 use super::{
     ApiError,
     event_hub::EventHub,
+    lifecycle_routes::DeleteResponse,
     upload::{UploadSpill, from_extension, package_multipart_error, read_part},
 };
 use crate::app::AppState;
+use crate::fsutil;
+use crate::trash::StagingTx;
 use axum::{
     Json, Router,
     body::Body,
@@ -14,7 +17,9 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use serde::Deserialize;
 use serde_json::json;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 #[path = "packages/mod.rs"]
@@ -32,7 +37,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/courses/{id}/offline", get(offline))
         .route("/courses/{id}/export", get(export))
-        .route("/imports/pending", get(pending))
+        .route("/imports/pending", get(pending).delete(delete_pending))
         .route("/imports/pending/import", post(import_pending))
         .merge(imports)
 }
@@ -227,4 +232,47 @@ pub async fn import_pending(
     let result = packages::import_pending(&state, input).map_err(ApiError::from)?;
     publish_import(&hub, &result);
     Ok(Json(result).into_response())
+}
+
+#[derive(Deserialize, Default)]
+pub struct DeletePendingQuery {
+    #[serde(default)]
+    path: String,
+}
+
+pub async fn delete_pending(
+    State(state): State<AppState>,
+    Extension(hub): Extension<Arc<EventHub>>,
+    Query(q): Query<DeletePendingQuery>,
+) -> Result<Json<DeleteResponse>, ApiError> {
+    let rel = q.path.trim();
+    if rel.is_empty() || !rel.to_ascii_lowercase().ends_with(".carrel") {
+        return Err(ApiError::BadRequest(
+            "path must point to a .carrel package".into(),
+        ));
+    }
+    let clean = rel.replace('\\', "/");
+    fsutil::check_rel(&clean)?;
+    let root = PathBuf::from(state.library_root_display());
+    let first = clean.split('/').next().unwrap_or("");
+    let restricted = packages::util::restricted_folders(&root);
+    if restricted.contains(&first.to_ascii_lowercase()) || packages::util::skip_dir(first) {
+        return Err(ApiError::BadRequest(
+            "the package is in a restricted folder".into(),
+        ));
+    }
+    let target = fsutil::safe_join(&root, &clean)?;
+    if !target.is_file() {
+        return Ok(Json(DeleteResponse::idempotent()));
+    }
+    let mut tx = StagingTx::begin(&root, "library", "package", "", &clean, &clean)?;
+    tx.add_changed_event(json!({ "type": "changed", "what": "course" }));
+    tx.move_path(&clean)?;
+    let staged = tx.commit()?;
+    hub.publish(json!({ "type": "changed", "what": "course" }));
+    Ok(Json(DeleteResponse::staged(
+        staged.token,
+        staged.expires_at,
+        None,
+    )))
 }

@@ -320,8 +320,11 @@ fn course_scope(method: &Method, path: &str) -> Scope {
         ("GET", [_, "lessons", _] | [_, "lessons", _, "asset"]) => Scope::LearnRead,
         ("GET", [_, "lessons", _, "diagrams", _, "variants"]) => Scope::LearnRead,
         ("GET", [_, "exam", "summary" | "asset"]) => Scope::LearnRead,
-        ("GET", [_, "exam", "attempts", _]) => Scope::LearnRead,
+        ("GET", [_, "exam", "attempts", _] | [_, "exam", "attempts", _, "scans"]) => {
+            Scope::LearnRead
+        }
         ("POST", [_, "exam", "attempts"]) => Scope::Learn,
+        ("PUT", [_, "exam", "attempts", _]) => Scope::Learn,
         (
             "POST",
             [
@@ -337,6 +340,7 @@ fn course_scope(method: &Method, path: &str) -> Scope {
             Scope::Learn
         }
         ("PUT", [_, "lessons", _, "progress"])
+        | ("PUT", [_, "lessons", _, "threads", _])
         | ("PUT", [_, "lessons", _, "diagrams", _, "active"]) => Scope::Learn,
         ("PUT", [_, "diagrams", "cache"] | [_, "skipped"]) => Scope::Study,
         (

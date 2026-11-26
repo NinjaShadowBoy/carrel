@@ -11,6 +11,8 @@ use crate::{
 use axum::{
     Json,
     extract::{Extension, Path, State, rejection::JsonRejection},
+    http::HeaderMap,
+    response::Response,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -210,9 +212,10 @@ pub async fn post(
 
     fsutil::with_path_lock(&course_path, || -> Result<(), ApiError> {
         if course_path.is_file() {
-            return Err(ApiError::BadRequest(format!(
-                "{folder} is already a course"
-            )));
+            return Err(ApiError::BadRequest(format!("{folder} is already a course")));
+        }
+        if fsutil::has_case_collision(root, folder, None) {
+            return Err(ApiError::Fs(FsError::CaseCollision(folder.to_owned())));
         }
         let mut languages = body.languages.clone();
         if languages.is_empty() {
@@ -320,12 +323,19 @@ pub async fn put(
     State(state): State<AppState>,
     Extension(store): Extension<JobStore>,
     Extension(events): Extension<Arc<EventHub>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     payload: Result<Json<Value>, JsonRejection>,
-) -> Result<Json<CourseDetail>, ApiError> {
+) -> Result<Response, ApiError> {
     if !fsutil::valid_name(&id) || state.library().course(&id)?.is_none() {
         return Err(ApiError::NotFound("unknown course"));
     }
+    let root_display = state.library_root_display();
+    let root = StdPath::new(&root_display);
+    let mut active_id = id.clone();
+    let mut dir = fsutil::safe_join(root, &id)?;
+    crate::api::check_if_match(&headers, &crate::api::lifecycle_routes::course_etag(&dir))?;
+
     let Json(body) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
     let fields = body
         .as_object()
@@ -340,21 +350,53 @@ pub async fn put(
             ));
         }
     }
+
+    // Optional course folder rename (keeps IDs, caches, and carrel.json consistent).
+    if let Some(new_folder) = fields
+        .get("folder")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != id)
+    {
+        if !fsutil::valid_name(new_folder) || new_folder.starts_with('.') {
+            return Err(ApiError::BadRequest("bad folder name".into()));
+        }
+        let active_jobs = store.active_for_course(&id);
+        if !active_jobs.is_empty() {
+            return Err(ApiError::HasDependents {
+                message: format!(
+                    "Cannot rename \"{id}\" while {} task(s) are running.",
+                    active_jobs.len()
+                ),
+                dependents: active_jobs
+                    .into_iter()
+                    .map(|j| crate::api::DependentRef {
+                        kind: "job".into(),
+                        id: j.id,
+                        label: j.title,
+                    })
+                    .collect(),
+            });
+        }
+        if fsutil::has_case_collision(root, new_folder, Some(&id)) {
+            return Err(ApiError::Fs(FsError::CaseCollision(new_folder.to_owned())));
+        }
+        let target = fsutil::safe_join(root, new_folder)?;
+        fsutil::rename_retry(&dir, &target)?;
+        crate::search::invalidate(&dir);
+        dir = target;
+        active_id = new_folder.to_owned();
+    }
+
     if let Some(mission) = fields.get("mission") {
         let mission = mission
             .as_str()
             .ok_or_else(|| ApiError::BadRequest("mission must be a string".into()))?;
-        let root_display = state.library_root_display();
-        let root = StdPath::new(&root_display);
-        let dir = fsutil::safe_join(root, &id)?;
         let path = fsutil::safe_join(&dir, "study/mission.md")?;
         let stamped = stamp_markdown(mission, &jobs::now_iso());
         fsutil::with_path_lock(&path, || fsutil::write_atomic(&path, stamped.as_bytes()))?;
     }
 
-    let root_display = state.library_root_display();
-    let root = StdPath::new(&root_display);
-    let dir = fsutil::safe_join(root, &id)?;
     let path = fsutil::safe_join(&dir, "study/course.json")?;
     let now = jobs::now_iso();
     let allowed = [
@@ -377,13 +419,24 @@ pub async fn put(
                 doc.insert(key.clone(), value.clone());
             }
         }
+        doc.insert(
+            "schema_version".into(),
+            json!(crate::schema::CURRENT_SCHEMA_VERSION),
+        );
         doc.insert("updated".into(), Value::String(now.clone()));
         // Go validates the merged document before writing it.
         let _: Course = serde_json::from_value(Value::Object(doc.clone()))
             .map_err(|e| ApiError::BadRequest(format!("invalid course fields: {e}")))?;
         Ok(fsutil::write_json_atomic(&path, &doc)?)
     })?;
-    let detail = detail(&state, &store, &id);
-    events.publish(json!({ "type": "changed", "course": id, "what": "course" }));
-    detail
+    crate::search::invalidate(&dir);
+    let Json(detail) = detail(&state, &store, &active_id)?;
+    events.publish(json!({ "type": "changed", "course": active_id, "what": "course" }));
+    if active_id != id {
+        events.publish(json!({ "type": "changed", "course": id, "what": "course" }));
+    }
+    Ok(crate::api::json_with_etag(
+        detail,
+        &crate::api::lifecycle_routes::course_etag(&dir),
+    ))
 }

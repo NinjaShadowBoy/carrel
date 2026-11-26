@@ -5,12 +5,20 @@ use crate::agent::detect::{
     DetectProbe, OfflineProbe, SignInLauncher, TestOutcome, valid_provider,
 };
 use crate::app::AppState;
+use crate::config::config_dir;
+use crate::fsutil;
 use crate::visual::render::PLANTUML_VERSION;
-use axum::{Extension, Json, Router, extract::Path, http::StatusCode, routing::post};
-use serde_json::{Map, Value};
+use axum::{
+    Extension, Json, Router,
+    extract::Path,
+    http::StatusCode,
+    routing::{delete, post},
+};
+use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 use super::ApiError;
+use super::event_hub::EventHub;
 use super::jobs::{Job, JobExecutor};
 
 pub fn router() -> Router<AppState> {
@@ -20,6 +28,7 @@ pub fn router() -> Router<AppState> {
         .route("/tools/pdf/install", post(install_pdf_route))
         .route("/tools/opencode/install", post(install_opencode))
         .route("/tools/kilo/install", post(install_kilo))
+        .route("/tools/{name}", delete(uninstall_tool))
         .route("/providers/{id}/test", post(test_provider))
         .route("/providers/{id}/signin", post(signin))
 }
@@ -135,4 +144,67 @@ async fn signin(
             .map_err(ApiError::BadRequest)?;
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn uninstall_tool(
+    Path(name): Path<String>,
+    Extension(hub): Extension<Arc<EventHub>>,
+) -> Result<Json<Value>, ApiError> {
+    let tools = config_dir().join("tools");
+    let mut removed = false;
+    match name.as_str() {
+        "d2" => {
+            let dir = tools.join("d2");
+            if dir.exists() {
+                fsutil::remove_dir_all_retry(&dir)?;
+                removed = true;
+            }
+            let _ = tokio::task::spawn_blocking(|| crate::visual::render::detect_d2(true)).await;
+        }
+        "plantuml" => {
+            if let Ok(entries) = std::fs::read_dir(&tools) {
+                for entry in entries.flatten() {
+                    let fname = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                    if fname.starts_with("plantuml") && fname.ends_with(".jar") {
+                        fsutil::remove_file_retry(&entry.path())?;
+                        removed = true;
+                    }
+                }
+            }
+            let _ =
+                tokio::task::spawn_blocking(|| crate::visual::render::detect_plantuml(true)).await;
+        }
+        "pdf" => {
+            let dir = tools.join("poppler");
+            if dir.exists() {
+                fsutil::remove_dir_all_retry(&dir)?;
+                removed = true;
+            }
+            let _ = tokio::task::spawn_blocking(|| crate::pdf::detect_pdf_tool(true)).await;
+        }
+        "opencode" => {
+            let dir = tools.join("opencode");
+            if dir.exists() {
+                fsutil::remove_dir_all_retry(&dir)?;
+                removed = true;
+            }
+        }
+        "kilo" => {
+            let dir = tools.join("kilo");
+            if dir.exists() {
+                fsutil::remove_dir_all_retry(&dir)?;
+                removed = true;
+            }
+        }
+        other => {
+            return Err(ApiError::BadRequest(format!("unknown managed tool {other}")));
+        }
+    }
+    hub.publish(json!({ "type": "changed", "what": "settings" }));
+    Ok(Json(json!({
+        "ok": true,
+        "tool": name,
+        "removed": removed,
+        "already_deleted": !removed,
+    })))
 }

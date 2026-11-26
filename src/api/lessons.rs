@@ -10,10 +10,9 @@ use crate::{
     remote::RemoteState,
 };
 use axum::{
-    Json,
     extract::{Extension, Path, State},
     http::HeaderMap,
-    response::IntoResponse,
+    response::Response,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -39,7 +38,7 @@ pub async fn detail(
     headers: HeaderMap,
     trust: Option<Extension<RequestTrust>>,
     Path((id, lid)): Path<(String, String)>,
-) -> Result<impl IntoResponse, ApiError> {
+) -> Result<Response, ApiError> {
     let client_ip = trust
         .as_ref()
         .map_or("", |Extension(trust)| trust.client_ip.as_str());
@@ -74,5 +73,9 @@ pub async fn detail(
     } else {
         "planned".into()
     };
-    Ok(Json(detail))
+    let lesson_dir = fsutil::safe_join(&course_dir.join("study").join("lessons"), &lid)?;
+    Ok(super::json_with_etag(
+        detail,
+        &super::lifecycle_routes::lesson_etag(&lesson_dir),
+    ))
 }
