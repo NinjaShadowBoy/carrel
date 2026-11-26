@@ -1,8 +1,32 @@
 # HTTP API
 
 Base: `http://127.0.0.1:<port>/api`. JSON in and out, UTF-8. Errors return
-`{"error": "message"}` with a 4xx/5xx status. `:id` is the course id (folder
-name, URL-encoded). Types use the shared types from `formats.md`.
+`{"error": "message", "code": "MACHINE_CODE", "message": "message", "hint": "actionable hint"}`
+with a 4xx/5xx status (`error` is kept as a backward-compatible alias of
+`message`; `409 STALE_VERSION` also includes `current_etag`, and
+`409 HAS_DEPENDENTS` includes `dependents: DependentRef[]` and `count`). `:id`
+is the course id (folder name, URL-encoded). Types use the shared types from
+`formats.md`.
+
+Optimistic concurrency & staged undo:
+
+- Mutable reads (`GET /app`, `GET /courses/:id`, `GET /courses/:id/lessons/:lid`,
+  `GET /courses/:id/glossary`, `GET /courses/:id/resources`,
+  `GET /courses/:id/records`, `GET /courses/:id/reference/:slug`,
+  `GET /courses/:id/exam/attempts/:aid`) emit a strong quoted `ETag` header.
+- Clients send `If-Match: <etag>` on `PUT`/`DELETE` mutations; when the file
+  changed elsewhere, the server responds `409 STALE_VERSION` with `current_etag`
+  without overwriting data. Omitting `If-Match` remains accepted for backward
+  compatibility.
+- Reversible deletes stage affected files/snapshots in `<root>/.carrel-staged/<token>/`
+  and return `{ok: true, undo_token, expires_at}`. Calling `POST /undo/:token`
+  restores the exact prior state and emits `changed` events; `DELETE /undo/:token`
+  finalizes early. Unrestored entries are finalized automatically after the undo
+  window (15 s) or on the next startup.
+- Deleting an entity that other items reference returns `409 HAS_DEPENDENTS` with
+  `dependents: [{kind, id, label}]` and `count` unless `?force=true` is passed.
+- New `DELETE` routes are idempotent and return `200 {ok: true, already_deleted: true}`
+  when the target is already absent.
 
 The frontend keeps all types in `web/src/api/types.ts`; the backend mirrors
 them in `internal/model`. When the two disagree, this file wins.
@@ -90,13 +114,19 @@ interface ProviderInfo {
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| GET | `/app` | | `AppInfo` |
-| PUT | `/app/settings` | `Partial<Settings>` | `AppInfo` |
-| POST | `/app/library` | `{path: string, create?: boolean}` | `AppInfo` |
+| GET | `/app` | | `AppInfo` (includes `library_status: "ok" \| "none" \| "unavailable"`, emits `ETag`) |
+| PUT | `/app/settings` | `Partial<Settings>` (`If-Match` supported) | `AppInfo` |
+| DELETE | `/app/settings` | | `DeleteResponse & {settings: Settings}` (resets settings to defaults; staged undo) |
+| POST | `/app/library` | `{path: string, create?: boolean, force?: boolean}` | `AppInfo` (`409 HAS_DEPENDENTS` if jobs are running unless `force: true`; acquires single-instance lock atomically) |
+| DELETE | `/app/library?force=` | | `{ok: true}` (closes open library and releases lock; `409 HAS_DEPENDENTS` if jobs active unless `force=true`) |
+| DELETE | `/app/library/recent?path=` | | `{ok: true, removed: boolean, recent_libraries: string[]}` |
+| POST | `/undo/:token` | | `{ok: true, restored: {kind, course, id, label}}` |
+| DELETE | `/undo/:token` | | `{ok: true}` (finalizes a staged delete immediately) |
 | GET | `/fs/dirs?path=` | | `{path, parent, dirs: string[], files: number}` (folder picker; empty path = home and drives; `files` counts the files directly inside) |
 | POST | `/tools/plantuml/install` | | `Job` (downloads the pinned plantuml.jar; `type: "tools.plantuml"`, `course: ""`) |
 | POST | `/tools/opencode/install` | | `Job` (downloads OpenCode, checks a free model; `type: "tools.opencode"`) |
 | POST | `/tools/kilo/install` | | `Job` (downloads Kilo from the npm registry, checks a free model; `type: "tools.kilo"`) |
+| DELETE | `/tools/:name` | | `{ok: true, tool: string, removed: boolean}` (uninstalls Carrel-managed tool `plantuml`, `d2`, `pdf`, `opencode`, or `kilo`) |
 | POST | `/providers/:id/test` | | `{ok, message, model?, seconds}` (one short prompt on the fast model) |
 | POST | `/providers/:id/signin` | | `null` (opens a terminal with the CLI's sign-in command) |
 | GET | `/debug/logs?limit=` | | `{records: LogRecord[]}` (owner scope; recent structured server/client log records from the in-memory ring buffer, scrubbed of PII) |
@@ -266,6 +296,7 @@ interface InviteInfo { id: string; scope: "read" | "study" | "guest"; learner?: 
 | DELETE | `/remote/pairing` | owner | | `204` (cancels the active code) |
 | POST | `/remote/invites` | owner | `{scope, learner?}` | `InviteInfo & {code}` (the only time the code shows; `409` while the listener is off or with 20 links waiting) |
 | DELETE | `/remote/invites/:iid` | owner | | `RemoteStatus` |
+| PUT | `/remote/devices/:did` | owner | `{name}` | `RemoteStatus` (renames a paired device) |
 | DELETE | `/remote/devices/:did` | owner | | `RemoteStatus` |
 | POST | `/remote/tailscale/setup` | owner | | `Job` (`tools.tailscale`; the running one if any) |
 | POST | `/remote/tailscale/funnel` | owner | `{on}` | `on: true`: `Job` (`tools.funnel`; the running Tailscale job if any). `on: false`: `RemoteStatus` |
@@ -358,19 +389,33 @@ interface NewCourse {
 | GET | `/courses` | | `CourseCard[]` |
 | GET | `/courses/candidates` | | `{folder: string, has_files: boolean, restricted: boolean}[]` (library subfolders without a course) |
 | POST | `/courses` | `NewCourse` | `CourseDetail` (+ starts `course.plan` if `plan_now`) |
-| GET | `/courses/:id` | | `CourseDetail` |
-| PUT | `/courses/:id` | `Partial<Course>` and/or `{mission: string}` | `CourseDetail` |
+| GET | `/courses/:id` | | `CourseDetail` (emits `ETag`) |
+| PUT | `/courses/:id` | `Partial<Course>` and/or `{mission?: string, folder?: string}` (`If-Match` supported) | `CourseDetail` (`folder` renames the course folder, updates caches, rejects case-insensitive collisions with `409`) |
+| DELETE | `/courses/:id?force=&delete_folder=` | | `DeleteResponse` (removes `study/`, guest data, and search cache; deletes the folder too if empty or `delete_folder=true`; `409 HAS_DEPENDENTS` unless `force=true`; idempotent) |
+| POST | `/courses/:id/repair` | | `{ok: true, removed_digests: string[], removed_materials: string[]}` (cleans up tracked files/digests missing on disk) |
 | GET | `/courses/:id/materials?path=` | | `{path, entries: {name, dir: boolean, size, ext}[]}` (skips `study/`, `.git`, `node_modules`, `target`, `_build`, `deps`, `.venv`) |
 | GET | `/courses/:id/digests` | | `{path, pages, size, state, digest}[]` (state: `ready`, `stale` or `missing`; one-time PDF transcriptions; `[]` for restricted courses) |
 | POST | `/courses/:id/digests` | | `{jobs: string[]}` (queues `materials.digest` for each PDF not ready, or returns the id of an active per-file job) |
-| GET | `/courses/:id/files` | | `{files: {path, size, role, by, why?, rule?, first_seen, planned, digest?, pages?}[], unplanned: string[], pending, restricted, scanned}` (rescans first; roles in formats.md, materials.json) |
+| DELETE | `/courses/:id/digests?path=` | | `DeleteResponse` (removes one PDF's digest markdown and index entry; staged undo; idempotent) |
+| GET | `/courses/:id/files` | | `{files: {path, size, role, by, why?, rule?, first_seen, planned, digest?, pages?}[], unplanned: string[], missing_files: string[], pending, restricted, scanned}` (rescans first; `missing_files` reports tracked files absent on disk) |
 | PUT | `/courses/:id/files/role` | `{path, role}` | same as GET (learner rule on a file or a `folder/`; role "" removes it) |
 | GET | `/courses/:id/file?path=` | | the file, with its content type (PDF opens in the browser viewer) |
-| GET | `/courses/:id/glossary` | | `Glossary` |
-| GET | `/courses/:id/resources` | | `{markdown: string}` |
-| GET | `/courses/:id/records` | | `{id, title, date, markdown}[]` |
+| GET | `/courses/:id/glossary` | | `Glossary` (emits `ETag`) |
+| POST | `/courses/:id/glossary/terms` | `{id?, term, definition, lessons?, source?}` | `GlossaryTerm` |
+| PUT | `/courses/:id/glossary/terms/:tid` | `Partial<GlossaryTermInput>` (`If-Match` supported) | `GlossaryTerm` |
+| DELETE | `/courses/:id/glossary/terms/:tid` | | `DeleteResponse` (staged undo; idempotent) |
+| GET | `/courses/:id/resources` | | `{markdown: string}` (emits `ETag`) |
+| PUT | `/courses/:id/resources` | `{markdown}` (`If-Match` supported) | `{markdown: string}` |
+| DELETE | `/courses/:id/resources` | | `DeleteResponse` (staged undo; idempotent) |
+| GET | `/courses/:id/records` | | `{id, title, date, markdown}[]` (emits `ETag`) |
+| POST | `/courses/:id/records` | `{id?, title?, date?, markdown}` | `LearningRecord` |
+| PUT | `/courses/:id/records/:rid` | `{title?, date?, markdown}` (`If-Match` supported) | `LearningRecord` |
+| DELETE | `/courses/:id/records/:rid` | | `DeleteResponse` (staged undo; idempotent) |
 | GET | `/courses/:id/reference` | | `{slug, title, langs: Lang[]}[]` |
-| GET | `/courses/:id/reference/:slug?lang=` | | `{slug, lang, markdown}` |
+| POST | `/courses/:id/reference` | `{slug?, title?, lang?, markdown}` | `{slug, lang, markdown}` |
+| GET | `/courses/:id/reference/:slug?lang=` | | `{slug, lang, markdown}` (emits `ETag`) |
+| PUT | `/courses/:id/reference/:slug` | `{new_slug?, title?, lang?, markdown}` (`If-Match` supported) | `{slug, lang, markdown}` |
+| DELETE | `/courses/:id/reference/:slug?lang=` | | `DeleteResponse` (staged undo; idempotent) |
 | GET | `/courses/:id/offline` | | `{langs, lessons: {id, assets: string[]}[], references}` (what a phone saves to read the course offline: written lessons and their image files, reference sheets) |
 
 Field notes:
@@ -433,7 +478,12 @@ interface LessonProgress { status: "new" | "reading" | "done"; opened?: ISO; com
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| GET | `/courses/:id/lessons/:lid` | | `LessonDetail` (marks `opened`; progress `new` becomes `reading`) |
+| POST | `/courses/:id/lessons` | `{id?, title, module?, module_title?, summary?, markdown?, lang?, concepts?, minutes?}` | `LessonDetail` (creates a lesson directly and registers it in `syllabus.json`) |
+| GET | `/courses/:id/lessons/:lid` | | `LessonDetail` (marks `opened`; progress `new` becomes `reading`; emits `ETag`) |
+| PUT | `/courses/:id/lessons/:lid` | `{new_id?, title?, module?, summary?, markdown?, lang?, content?, concepts?, minutes?}` (`If-Match` supported) | `LessonDetail` (`new_id` renames the folder and rewrites references in `syllabus.json`, `skipped.json`, `glossary.json`, `bank.json`) |
+| DELETE | `/courses/:id/lessons/:lid?force=` | | `DeleteResponse` (staged undo; `409 HAS_DEPENDENTS` if referenced by glossary/bank/threads unless `force=true`; idempotent) |
+| PUT | `/courses/:id/syllabus/modules/:mid` | `{title}` | `CourseDetail` |
+| DELETE | `/courses/:id/syllabus/modules/:mid?force=` | | `DeleteResponse` (staged undo; `409 HAS_DEPENDENTS` if module contains lessons unless `force=true`; idempotent) |
 | GET | `/courses/:id/lessons/:lid/asset?path=` | | file under the lesson folder (`diagrams/x.svg`) |
 | GET | `/courses/:id/lessons/:lid/diagrams/:name/variants` | | `{active: string, variants: DiagramVariant[]}` (from `<name>.variants.json`, or a single `original` entry when absent) |
 | POST | `/courses/:id/lessons/:lid/diagrams/:name/redraw` | `{preset: "simplify"\|"redraw_clean"\|"step_by_step"\|"custom", note?: string, lang?: Lang}` | `Job` (`diagram.redraw`; `learn` scope) |
@@ -444,8 +494,9 @@ interface LessonProgress { status: "new" | "reading" | "done"; opened?: ISO; com
 | PUT | `/courses/:id/lessons/:lid/progress` | `{status?, quiz?: {qid: {answer, correct}}}` | `LessonProgress` |
 | PUT | `/courses/:id/skipped` | `{lessons: string[], skip: boolean}` | `{skipped: string[]}` (syllabus lesson ids; unknown ids are a 400) |
 | POST | `/courses/:id/lessons/:lid/threads` | `{kind, lang, anchor, text}` | `Thread` (status `pending`; starts `thread.answer`) |
+| PUT | `/courses/:id/lessons/:lid/threads/:tid` | `{text, message_index?}` | `Thread` (edits a learner message in place) |
 | POST | `/courses/:id/lessons/:lid/threads/:tid/messages` | `{text}` | `Thread` (starts `thread.answer`) |
-| DELETE | `/courses/:id/lessons/:lid/threads/:tid` | | `{ok: true}` |
+| DELETE | `/courses/:id/lessons/:lid/threads/:tid` | | `DeleteResponse` (`{ok: true, undo_token, expires_at}`; staged undo) |
 | DELETE | `/courses/:id/lessons/:lid/tutor` | | `{ok: true}` (forgets the tutor session; threads stay) |
 
 Rust port status: sessions persist in `<config>/tutor-sessions.json`, are shown
@@ -509,12 +560,16 @@ Same behaviour as the v1 exam app (`_exam/exam.py`), under
 | GET | `/courses/:id/exam/summary` | | `ExamSummary` (v1 `summary` + concept `lessons`) |
 | GET | `/courses/:id/exam/asset?path=` | | file under `study/exam/diagrams/` (`learn-read` scope; e.g. `path=diagrams/x.svg`) |
 | POST | `/courses/:id/exam/attempts` | `{count?, minutes?, topics?, concepts?, mode?: "screen"\|"paper", kind?: "exam"\|"relearn"\|"lesson", from?, lang?: "fr"\|"en"\|"both"}` | `Attempt` (public view) |
-| GET | `/courses/:id/exam/attempts/:aid` | | `Attempt` (keys hidden while `in_progress`) |
+| GET | `/courses/:id/exam/attempts/:aid` | | `Attempt` (keys hidden while `in_progress`; emits `ETag`) |
+| PUT | `/courses/:id/exam/attempts/:aid` | `{items: {n, answer}[]}` (`If-Match` supported) | `Attempt` (saves in-progress draft answers server-side) |
+| DELETE | `/courses/:id/exam/attempts/:aid?force=` | | `DeleteResponse` (removes attempt + scans + recomputes progress; staged undo; `409 HAS_DEPENDENTS` if grading active unless `force=true`; idempotent) |
 | POST | `.../attempts/:aid/start` | | `Attempt` |
 | POST | `.../attempts/:aid/submit` | `{items: {n, answer}[]}` | `Attempt` (+ `exam.grade` job if pending and `auto_grade`) |
 | POST | `.../attempts/:aid/abandon` | | `{ok}` |
 | POST | `.../attempts/:aid/contest` | `{n, note}` | `Attempt` (+ `exam.grade` job) |
+| GET | `.../attempts/:aid/scans` | | `{files: string[]}` |
 | POST | `.../attempts/:aid/scans` | multipart `files[]` | `{files: string[]}` |
+| DELETE | `.../attempts/:aid/scans/:file` | | `DeleteResponse` (staged undo; idempotent) |
 | POST | `.../attempts/:aid/grade` | | `Job` |
 | GET | `/courses/:id/exam/export` | | export bundle (excludes `in_progress` attempts) |
 | POST | `/courses/:id/exam/import` | export bundle | `{added}` |
@@ -647,7 +702,9 @@ counters are filled from the renderer, including renders done by an AI.
 |---|---|---|---|
 | POST | `/jobs` | `{type, course, params}` | `Job` |
 | GET | `/jobs?course=` | | `Job[]` (newest first, last 100) |
+| DELETE | `/jobs` | | `{ok: true, removed: number}` (clears all finished jobs; active jobs stay) |
 | GET | `/jobs/:jid` | | `Job` with `log` |
+| DELETE | `/jobs/:jid?force=` | | `DeleteResponse` (staged undo; `409 HAS_DEPENDENTS` if active unless `force=true`; idempotent) |
 | POST | `/jobs/:jid/cancel` | | `Job` |
 | POST | `/jobs/:jid/resume` | `{provider?, model?}` | `Job` (a new job; see below) |
 | GET | `/usage?course=` | | `{total, by_course, by_provider, by_type}`: `JobUsage` sums over every job in the app's job list that has `usage` (the jobs kept on disk and those run since start); `course` limits it to one course. `by_course`, `by_provider` and `by_type` map a course id, an AI id and a job type to a `JobUsage`. A job that ran on two AIs counts once in each. `jobs` on each entry is the number of jobs counted |
@@ -700,7 +757,7 @@ can be resumed.
 type Event =
   | { type: "job"; job: Job }                                   // created or status changed
   | { type: "job.log"; id: string; entry: JobLogEntry }
-  | { type: "changed"; course: string; what: "course" | "syllabus" | "lesson" | "threads" | "exam" | "glossary" | "devices"; id?: string };
+  | { type: "changed"; course?: string; what: "course" | "syllabus" | "lesson" | "threads" | "exam" | "glossary" | "devices" | "materials" | "library" | "settings" | "jobs"; id?: string };
 ```
 
 The frontend refetches the affected view on `changed`. A heartbeat comment is
@@ -724,6 +781,7 @@ only. Other content types get `415`.
 | POST | `/import?target=&name=&overwrite=` | the file as the raw body, or as multipart field `file`. With multipart, the form fields `target`, `name` and `overwrite` also work | `ImportResult` |
 | GET | `/imports/pending` | | `PendingPackage[]` |
 | POST | `/imports/pending/import` | `{path, target?, name?, overwrite?}` | `ImportResult` with `marked` |
+| DELETE | `/imports/pending?path=` | | `DeleteResponse` (removes a pending `.carrel` file; staged undo; idempotent) |
 
 `target` is `new` (a new course folder) or the folder name of a course.
 `overwrite` is `1` or `true`. An upload is limited to 300 MB. Raw bodies are

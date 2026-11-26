@@ -110,7 +110,8 @@ impl AppState {
     /// placeholder snapshot until `set_library` installs the real one.
     pub fn new_without_library(version: &str) -> Self {
         let root = std::env::temp_dir();
-        let library = Arc::new(Library::open(&root).unwrap_or_else(|_| Library::empty(root.clone())));
+        let library =
+            Arc::new(Library::open(&root).unwrap_or_else(|_| Library::empty(root.clone())));
         let display = root.to_string_lossy().into_owned();
         Self {
             current: Arc::new(RwLock::new(LibrarySnapshot {
@@ -261,9 +262,14 @@ impl AppState {
                 Err(LibraryLockError::AlreadyLocked { holder }) => {
                     let detail = match holder {
                         Some(m) if !m.url.is_empty() => {
-                            format!("already open in another Carrel instance (PID {}, {})", m.pid, m.url)
+                            format!(
+                                "already open in another Carrel instance (PID {}, {})",
+                                m.pid, m.url
+                            )
                         }
-                        Some(m) => format!("already open in another Carrel instance (PID {})", m.pid),
+                        Some(m) => {
+                            format!("already open in another Carrel instance (PID {})", m.pid)
+                        }
                         None => "already open in another Carrel instance".to_owned(),
                     };
                     return Err(FsError::Locked {

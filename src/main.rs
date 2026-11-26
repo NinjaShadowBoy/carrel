@@ -859,8 +859,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_tools_detector(tools_detector());
             if let Err(err) = state.enable_instance_lock(port) {
                 if let Some(root) = &library_root
-                    && let lock::LockStatus::Locked(Some(holder)) =
-                        lock::LibraryLock::inspect(root)
+                    && let lock::LockStatus::Locked(Some(holder)) = lock::LibraryLock::inspect(root)
                 {
                     let url = if holder.url.is_empty() {
                         format!("http://127.0.0.1:{port}/")
@@ -886,37 +885,39 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             telemetry::init_default();
             analytics::init_default();
-            let (listener, actual_port) = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
-                Ok(listener) => {
-                    let bound = listener.local_addr()?.port();
-                    (listener, bound)
-                }
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::AddrInUse
-                        && !explicit_library
-                        && carrel_answering(port).await =>
-                {
-                    state.release_lock();
-                    let url = format!("http://127.0.0.1:{port}/");
-                    info!(%url, "carrel is already running; opening it");
-                    open_app_browser(&url, no_browser);
-                    return Ok(());
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-                    let (listener, chosen) = api::listener::bind_loopback_with_fallback(port).await?;
-                    warn!(
-                        requested_port = port,
-                        chosen_port = chosen,
-                        url = %format!("http://127.0.0.1:{chosen}/"),
-                        "requested port was in use; switched to fallback port"
-                    );
-                    (listener, chosen)
-                }
-                Err(error) => {
-                    state.release_lock();
-                    return Err(error.into());
-                }
-            };
+            let (listener, actual_port) =
+                match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+                    Ok(listener) => {
+                        let bound = listener.local_addr()?.port();
+                        (listener, bound)
+                    }
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::AddrInUse
+                            && !explicit_library
+                            && carrel_answering(port).await =>
+                    {
+                        state.release_lock();
+                        let url = format!("http://127.0.0.1:{port}/");
+                        info!(%url, "carrel is already running; opening it");
+                        open_app_browser(&url, no_browser);
+                        return Ok(());
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                        let (listener, chosen) =
+                            api::listener::bind_loopback_with_fallback(port).await?;
+                        warn!(
+                            requested_port = port,
+                            chosen_port = chosen,
+                            url = %format!("http://127.0.0.1:{chosen}/"),
+                            "requested port was in use; switched to fallback port"
+                        );
+                        (listener, chosen)
+                    }
+                    Err(error) => {
+                        state.release_lock();
+                        return Err(error.into());
+                    }
+                };
             state.update_lock_port(actual_port);
             let local_url = format!("http://127.0.0.1:{actual_port}/");
             tracing::info!(url = %local_url, "listening on http://127.0.0.1:{actual_port}/");
@@ -942,7 +943,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             let events = Arc::new(api::event_hub::EventHub::default());
             events.clone().spawn_heartbeat(Duration::from_secs(20));
-            let store = api::jobs::JobStore::open(config::config_dir().join("jobs").join("store.json"));
+            let store =
+                api::jobs::JobStore::open(config::config_dir().join("jobs").join("store.json"));
             let analytics_store = analytics::AnalyticsStore::new(config::config_dir().join("jobs"));
             if let Err(error) = analytics::startup_backfill(&analytics_store, &store.list()) {
                 tracing::warn!(error = %error, "analytics backfill failed");

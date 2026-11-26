@@ -131,25 +131,24 @@ pub async fn delete_attempt(
     let attempt_rel = format!("{id}/study/exam/attempts/{aid}.json");
     let scans_rel = format!("{id}/study/exam/scans/{aid}");
     let progress_rel = format!("{id}/study/exam/progress.json");
-    let staged =
-        store.with_attempts_lock(|| -> Result<crate::trash::UndoManifest, ApiError> {
-            let mut tx = StagingTx::begin(
-                &root,
-                "library",
-                "attempt",
-                &id,
-                &aid,
-                &format!("Exam attempt {aid}"),
-            )?;
-            tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "exam" }));
-            tx.move_path(&attempt_rel)?;
-            if scans_dir.is_dir() {
-                tx.move_path(&scans_rel)?;
-            }
-            tx.snapshot_file(&progress_rel)?;
-            let _ = store.recompute();
-            Ok(tx.commit()?)
-        })?;
+    let staged = store.with_attempts_lock(|| -> Result<crate::trash::UndoManifest, ApiError> {
+        let mut tx = StagingTx::begin(
+            &root,
+            "library",
+            "attempt",
+            &id,
+            &aid,
+            &format!("Exam attempt {aid}"),
+        )?;
+        tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "exam" }));
+        tx.move_path(&attempt_rel)?;
+        if scans_dir.is_dir() {
+            tx.move_path(&scans_rel)?;
+        }
+        tx.snapshot_file(&progress_rel)?;
+        let _ = store.recompute();
+        Ok(tx.commit()?)
+    })?;
     hub.publish(json!({ "type": "changed", "course": id, "what": "exam" }));
     Ok(Json(DeleteResponse::staged(
         staged.token,

@@ -360,7 +360,9 @@ impl Config {
             cfg.settings = Value::Object(defaults());
         }
         let Some(settings) = cfg.settings.as_object_mut() else {
-            return Err(FsError::Invalid("settings must be a JSON object".to_string()));
+            return Err(FsError::Invalid(
+                "settings must be a JSON object".to_string(),
+            ));
         };
 
         // Capture prev provider/model for model-drop rule.

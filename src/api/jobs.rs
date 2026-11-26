@@ -29,8 +29,8 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use super::{ApiError, DependentRef};
 use super::lessons::learner_from_request;
+use super::{ApiError, DependentRef};
 
 pub(crate) const GUEST_AI_LIMIT_MESSAGE: &str =
     "today's AI questions for guests are used up; they come back tomorrow";
@@ -292,7 +292,9 @@ impl JobStore {
                     }
                 }
                 Ok(None) => {}
-                Err(fsutil::FsError::NewerSchema { found, supported, .. }) => {
+                Err(fsutil::FsError::NewerSchema {
+                    found, supported, ..
+                }) => {
                     tracing::warn!(
                         path = %path.display(),
                         found,
@@ -328,11 +330,7 @@ impl JobStore {
         };
         if recovered > 0 {
             tracing::info!(recovered, "marked interrupted jobs after restart");
-            let snapshot = store
-                .jobs
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone();
+            let snapshot = store.jobs.lock().unwrap_or_else(|e| e.into_inner()).clone();
             store.persist_snapshot(&snapshot);
         }
         store
@@ -1052,7 +1050,10 @@ pub async fn delete_one(
     if matches!(existing.status.as_str(), "queued" | "running") {
         if !q.force {
             return Err(ApiError::HasDependents {
-                message: format!("Task \"{}\" is still active. Confirm to cancel and remove it.", existing.title),
+                message: format!(
+                    "Task \"{}\" is still active. Confirm to cancel and remove it.",
+                    existing.title
+                ),
                 dependents: vec![DependentRef {
                     kind: "job".into(),
                     id: existing.id.clone(),

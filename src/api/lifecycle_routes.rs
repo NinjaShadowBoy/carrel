@@ -195,7 +195,9 @@ async fn post_undo(
     Path(token): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let cfg_root = config::config_dir();
-    let lib_root = state.has_library().then(|| PathBuf::from(state.library_root_display()));
+    let lib_root = state
+        .has_library()
+        .then(|| PathBuf::from(state.library_root_display()));
 
     let restored = if let Some(ref root) = lib_root {
         match trash::restore(root, &token)? {
@@ -276,11 +278,7 @@ async fn delete_undo(
 
 // ------------------------------------------------------------------ Courses
 
-fn course_dependents(
-    course_dir: &StdPath,
-    course_id: &str,
-    store: &JobStore,
-) -> Vec<DependentRef> {
+fn course_dependents(course_dir: &StdPath, course_id: &str, store: &JobStore) -> Vec<DependentRef> {
     let mut deps = Vec::new();
     for job in store.active_for_course(course_id) {
         deps.push(DependentRef {
@@ -679,7 +677,11 @@ async fn update_lesson(
 
     fsutil::with_path_lock(&syl_path, || -> Result<(), ApiError> {
         // Optional rename first so subsequent writes hit the new path cleanly.
-        if let Some(raw_new) = body.new_id.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        if let Some(raw_new) = body
+            .new_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
             && raw_new != lid
         {
             if !fsutil::valid_name(raw_new) || raw_new.starts_with('.') {
@@ -698,7 +700,10 @@ async fn update_lesson(
         // Update lesson.json
         let meta_path = lesson_dir.join("lesson.json");
         let mut meta: Map<String, Value> = fsutil::read_json(&meta_path)?.unwrap_or_default();
-        meta.insert("schema_version".into(), json!(schema::CURRENT_SCHEMA_VERSION));
+        meta.insert(
+            "schema_version".into(),
+            json!(schema::CURRENT_SCHEMA_VERSION),
+        );
         meta.insert("id".into(), Value::String(final_id.clone()));
         if let Some(title) = &body.title {
             if text_str(title).is_empty() {
@@ -931,7 +936,8 @@ fn lesson_dependents(
         }
     }
     let study = course_dir.join("study");
-    if let Ok(Some(doc)) = fsutil::read_json::<Value>(&study.join("lessons").join(lid).join("threads.json"))
+    if let Ok(Some(doc)) =
+        fsutil::read_json::<Value>(&study.join("lessons").join(lid).join("threads.json"))
         && let Some(threads) = doc.get("threads").and_then(Value::as_array)
         && !threads.is_empty()
     {
@@ -953,7 +959,10 @@ fn lesson_dependents(
                 deps.push(DependentRef {
                     kind: "glossary_term".into(),
                     id: tid.clone(),
-                    label: format!("Glossary term: {}", text_str(t.get("term").unwrap_or(&Value::Null))),
+                    label: format!(
+                        "Glossary term: {}",
+                        text_str(t.get("term").unwrap_or(&Value::Null))
+                    ),
                 });
             }
         }
@@ -970,7 +979,10 @@ fn lesson_dependents(
                 deps.push(DependentRef {
                     kind: "concept".into(),
                     id: cid.clone(),
-                    label: format!("Exam concept: {}", text_str(c.get("title").unwrap_or(&Value::Null))),
+                    label: format!(
+                        "Exam concept: {}",
+                        text_str(c.get("title").unwrap_or(&Value::Null))
+                    ),
                 });
             }
         }
@@ -1024,19 +1036,22 @@ async fn delete_lesson(
     }
 
     let syl_path = dir.join("study").join("syllabus.json");
-    let manifest = fsutil::with_path_lock(&syl_path, || -> Result<trash::UndoManifest, ApiError> {
-        let mut tx = StagingTx::begin(&root, "library", "lesson", &id, &lid, &lid)?;
-        tx.snapshot_file(&format!("{id}/study/syllabus.json"))?;
-        tx.snapshot_file(&format!("{id}/study/skipped.json"))?;
-        tx.snapshot_file(&format!("{id}/study/glossary.json"))?;
-        tx.snapshot_file(&format!("{id}/study/exam/bank.json"))?;
-        tx.move_path(&format!("{id}/study/lessons/{lid}"))?;
-        rewrite_lesson_references(&dir, &lid, None)?;
-        tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "syllabus" }));
-        tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "lesson", "id": lid }));
-        tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "glossary" }));
-        Ok(tx.commit()?)
-    })?;
+    let manifest =
+        fsutil::with_path_lock(&syl_path, || -> Result<trash::UndoManifest, ApiError> {
+            let mut tx = StagingTx::begin(&root, "library", "lesson", &id, &lid, &lid)?;
+            tx.snapshot_file(&format!("{id}/study/syllabus.json"))?;
+            tx.snapshot_file(&format!("{id}/study/skipped.json"))?;
+            tx.snapshot_file(&format!("{id}/study/glossary.json"))?;
+            tx.snapshot_file(&format!("{id}/study/exam/bank.json"))?;
+            tx.move_path(&format!("{id}/study/lessons/{lid}"))?;
+            rewrite_lesson_references(&dir, &lid, None)?;
+            tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "syllabus" }));
+            tx.add_changed_event(
+                json!({ "type": "changed", "course": id, "what": "lesson", "id": lid }),
+            );
+            tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "glossary" }));
+            Ok(tx.commit()?)
+        })?;
 
     let _ = tutor::delete(&tutor::key(&dir, &lid, ""));
     search::invalidate(&dir);
@@ -1107,11 +1122,10 @@ async fn delete_module(
     let Some(doc) = fsutil::read_json::<Value>(&syl_path)? else {
         return Ok(Json(DeleteResponse::idempotent()));
     };
-    let Some(module) = doc
-        .get("modules")
-        .and_then(Value::as_array)
-        .and_then(|ms| ms.iter().find(|m| m.get("id").and_then(Value::as_str) == Some(mid.as_str())))
-    else {
+    let Some(module) = doc.get("modules").and_then(Value::as_array).and_then(|ms| {
+        ms.iter()
+            .find(|m| m.get("id").and_then(Value::as_str) == Some(mid.as_str()))
+    }) else {
         return Ok(Json(DeleteResponse::idempotent()));
     };
     let lesson_ids: Vec<String> = module
@@ -1141,26 +1155,28 @@ async fn delete_module(
         });
     }
 
-    let manifest = fsutil::with_path_lock(&syl_path, || -> Result<trash::UndoManifest, ApiError> {
-        let mut tx = StagingTx::begin(&root, "library", "module", &id, &mid, &mid)?;
-        tx.snapshot_file(&format!("{id}/study/syllabus.json"))?;
-        tx.snapshot_file(&format!("{id}/study/skipped.json"))?;
-        tx.snapshot_file(&format!("{id}/study/glossary.json"))?;
-        tx.snapshot_file(&format!("{id}/study/exam/bank.json"))?;
-        for lid in &lesson_ids {
-            tx.move_path(&format!("{id}/study/lessons/{lid}"))?;
-            rewrite_lesson_references(&dir, lid, None)?;
-        }
-        let mut cur = fsutil::read_json::<Value>(&syl_path)?.unwrap_or_else(|| json!({"modules": []}));
-        if let Some(modules) = cur.get_mut("modules").and_then(Value::as_array_mut) {
-            modules.retain(|m| m.get("id").and_then(Value::as_str) != Some(mid.as_str()));
-        }
-        cur["updated"] = Value::String(timeutil::now_iso());
-        schema::stamp_schema(&mut cur);
-        fsutil::write_json_atomic(&syl_path, &cur)?;
-        tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "syllabus" }));
-        Ok(tx.commit()?)
-    })?;
+    let manifest =
+        fsutil::with_path_lock(&syl_path, || -> Result<trash::UndoManifest, ApiError> {
+            let mut tx = StagingTx::begin(&root, "library", "module", &id, &mid, &mid)?;
+            tx.snapshot_file(&format!("{id}/study/syllabus.json"))?;
+            tx.snapshot_file(&format!("{id}/study/skipped.json"))?;
+            tx.snapshot_file(&format!("{id}/study/glossary.json"))?;
+            tx.snapshot_file(&format!("{id}/study/exam/bank.json"))?;
+            for lid in &lesson_ids {
+                tx.move_path(&format!("{id}/study/lessons/{lid}"))?;
+                rewrite_lesson_references(&dir, lid, None)?;
+            }
+            let mut cur =
+                fsutil::read_json::<Value>(&syl_path)?.unwrap_or_else(|| json!({"modules": []}));
+            if let Some(modules) = cur.get_mut("modules").and_then(Value::as_array_mut) {
+                modules.retain(|m| m.get("id").and_then(Value::as_str) != Some(mid.as_str()));
+            }
+            cur["updated"] = Value::String(timeutil::now_iso());
+            schema::stamp_schema(&mut cur);
+            fsutil::write_json_atomic(&syl_path, &cur)?;
+            tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "syllabus" }));
+            Ok(tx.commit()?)
+        })?;
 
     search::invalidate(&dir);
     hub.publish(json!({ "type": "changed", "course": id, "what": "syllabus" }));
@@ -1232,7 +1248,9 @@ async fn create_glossary_term(
                 .and_then(Value::as_str)
                 .is_some_and(|existing| existing.eq_ignore_ascii_case(&tid))
         }) {
-            return Err(ApiError::Conflict(format!("glossary term \"{tid}\" already exists")));
+            return Err(ApiError::Conflict(format!(
+                "glossary term \"{tid}\" already exists"
+            )));
         }
         let mut entry = json!({
             "id": tid,
@@ -1242,7 +1260,12 @@ async fn create_glossary_term(
             "created": now,
             "updated": now,
         });
-        if let Some(src) = body.source.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(src) = body
+            .source
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             entry["source"] = Value::String(src.to_owned());
         }
         terms.push(entry.clone());
@@ -1335,29 +1358,32 @@ async fn delete_glossary_term(
     }
     check_if_match(&headers, &fsutil::etag_for_files(&[&path]))?;
 
-    let staged = fsutil::with_path_lock(&path, || -> Result<Option<trash::UndoManifest>, ApiError> {
-        let Some(mut doc) = fsutil::read_json::<Value>(&path)? else {
-            return Ok(None);
-        };
-        let Some(terms) = doc.get_mut("terms").and_then(Value::as_array_mut) else {
-            return Ok(None);
-        };
-        let Some(pos) = terms
-            .iter()
-            .position(|t| t.get("id").and_then(Value::as_str) == Some(tid.as_str()))
-        else {
-            return Ok(None);
-        };
-        let label = text_str(terms[pos].get("term").unwrap_or(&Value::Null));
-        let mut tx = StagingTx::begin(&root, "library", "glossary_term", &id, &tid, &label)?;
-        tx.snapshot_file(&format!("{id}/study/glossary.json"))?;
-        terms.remove(pos);
-        doc["updated"] = Value::String(timeutil::now_iso());
-        schema::stamp_schema(&mut doc);
-        fsutil::write_json_atomic(&path, &doc)?;
-        tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "glossary" }));
-        Ok(Some(tx.commit()?))
-    })?;
+    let staged = fsutil::with_path_lock(
+        &path,
+        || -> Result<Option<trash::UndoManifest>, ApiError> {
+            let Some(mut doc) = fsutil::read_json::<Value>(&path)? else {
+                return Ok(None);
+            };
+            let Some(terms) = doc.get_mut("terms").and_then(Value::as_array_mut) else {
+                return Ok(None);
+            };
+            let Some(pos) = terms
+                .iter()
+                .position(|t| t.get("id").and_then(Value::as_str) == Some(tid.as_str()))
+            else {
+                return Ok(None);
+            };
+            let label = text_str(terms[pos].get("term").unwrap_or(&Value::Null));
+            let mut tx = StagingTx::begin(&root, "library", "glossary_term", &id, &tid, &label)?;
+            tx.snapshot_file(&format!("{id}/study/glossary.json"))?;
+            terms.remove(pos);
+            doc["updated"] = Value::String(timeutil::now_iso());
+            schema::stamp_schema(&mut doc);
+            fsutil::write_json_atomic(&path, &doc)?;
+            tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "glossary" }));
+            Ok(Some(tx.commit()?))
+        },
+    )?;
 
     let Some(manifest) = staged else {
         return Ok(Json(DeleteResponse::idempotent()));
@@ -1410,7 +1436,8 @@ async fn delete_resources(
         return Ok(Json(DeleteResponse::idempotent()));
     }
     let manifest = fsutil::with_path_lock(&path, || -> Result<trash::UndoManifest, ApiError> {
-        let mut tx = StagingTx::begin(&root, "library", "resources", &id, "resources", "Resources")?;
+        let mut tx =
+            StagingTx::begin(&root, "library", "resources", &id, "resources", "Resources")?;
         tx.move_path(&format!("{id}/study/resources.md"))?;
         tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "course" }));
         Ok(tx.commit()?)
@@ -1443,7 +1470,9 @@ async fn create_record(
     let Json(body) = payload.map_err(|e| ApiError::BadRequest(e.body_text()))?;
     let title = body.title.trim();
     if title.is_empty() && body.markdown.trim().is_empty() {
-        return Err(ApiError::BadRequest("record title or content is required".into()));
+        return Err(ApiError::BadRequest(
+            "record title or content is required".into(),
+        ));
     }
     let records_dir = dir.join("study").join("records");
     fs::create_dir_all(&records_dir).map_err(|e| FsError::from_io(Some(&records_dir), e))?;
@@ -1459,11 +1488,7 @@ async fn create_record(
             }
         }
     }
-    let slug_src = if !title.is_empty() {
-        title
-    } else {
-        "note"
-    };
+    let slug_src = if !title.is_empty() { title } else { "note" };
     let slug = slugify(slug_src);
     let rid = format!(
         "{next_num:04}-{}",
@@ -1478,10 +1503,7 @@ async fn create_record(
     let content = if body.markdown.trim().starts_with("# ") {
         body.markdown.clone()
     } else {
-        format!(
-            "# {title}\nDate: {date}\n\n{}\n",
-            body.markdown.trim()
-        )
+        format!("# {title}\nDate: {date}\n\n{}\n", body.markdown.trim())
     };
     let stamped = stamp_markdown(&content, &timeutil::now_iso());
     fsutil::write_atomic(&path, stamped.as_bytes())?;
@@ -1519,7 +1541,11 @@ async fn update_record(
         } else {
             body.date.trim().to_owned()
         };
-        format!("# {}\nDate: {date}\n\n{}\n", body.title.trim(), body.markdown.trim())
+        format!(
+            "# {}\nDate: {date}\n\n{}\n",
+            body.title.trim(),
+            body.markdown.trim()
+        )
     } else {
         body.markdown.clone()
     };
@@ -1600,7 +1626,9 @@ async fn create_reference(
         slugify(&first_heading(&body.markdown))
     };
     if slug.is_empty() || !fsutil::valid_name(&slug) {
-        return Err(ApiError::BadRequest("valid reference slug or title is required".into()));
+        return Err(ApiError::BadRequest(
+            "valid reference slug or title is required".into(),
+        ));
     }
     let ref_dir = dir.join("study").join("reference");
     fs::create_dir_all(&ref_dir).map_err(|e| FsError::from_io(Some(&ref_dir), e))?;
@@ -1653,7 +1681,12 @@ async fn update_reference(
     check_if_match(&headers, &fsutil::etag_for_files(&[&path]))?;
     let mut final_slug = slug.clone();
 
-    if let Some(raw_new) = body.new_slug.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(raw_new) = body
+        .new_slug
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let next = slugify(raw_new);
         if next.is_empty() || !fsutil::valid_name(&next) {
             return Err(ApiError::BadRequest("invalid new reference slug".into()));
@@ -1676,7 +1709,9 @@ async fn update_reference(
         }
     }
 
-    fsutil::with_path_lock(&path, || fsutil::write_atomic(&path, body.markdown.as_bytes()))?;
+    fsutil::with_path_lock(&path, || {
+        fsutil::write_atomic(&path, body.markdown.as_bytes())
+    })?;
     hub.publish(json!({ "type": "changed", "course": id, "what": "course" }));
     Ok(json_with_etag(
         json!({ "slug": final_slug, "lang": lang, "markdown": body.markdown }),
@@ -1713,14 +1748,15 @@ async fn delete_reference(
     if existing.is_empty() {
         return Ok(Json(DeleteResponse::idempotent()));
     }
-    let manifest = fsutil::with_path_lock(&ref_dir, || -> Result<trash::UndoManifest, ApiError> {
-        let mut tx = StagingTx::begin(&root, "library", "reference", &id, &slug, &slug)?;
-        for rel in &existing {
-            tx.move_path(rel)?;
-        }
-        tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "course" }));
-        Ok(tx.commit()?)
-    })?;
+    let manifest =
+        fsutil::with_path_lock(&ref_dir, || -> Result<trash::UndoManifest, ApiError> {
+            let mut tx = StagingTx::begin(&root, "library", "reference", &id, &slug, &slug)?;
+            for rel in &existing {
+                tx.move_path(rel)?;
+            }
+            tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "course" }));
+            Ok(tx.commit()?)
+        })?;
     hub.publish(json!({ "type": "changed", "course": id, "what": "course" }));
     Ok(Json(DeleteResponse::staged(
         manifest.token,
@@ -1740,35 +1776,41 @@ async fn delete_digest(
     let (root, dir) = course_dir(&state, &id)?;
     let rel = q.path.trim().replace('\\', "/");
     if rel.is_empty() {
-        return Err(ApiError::BadRequest("path query parameter is required".into()));
+        return Err(ApiError::BadRequest(
+            "path query parameter is required".into(),
+        ));
     }
     fsutil::check_rel(&rel)?;
     let index_path = dir.join("study").join("digest").join("index.json");
     let md_rel = format!("{id}/study/digest/{rel}.md");
     let md_path = fsutil::safe_join(&root, &md_rel)?;
 
-    let staged = fsutil::with_path_lock(&index_path, || -> Result<Option<trash::UndoManifest>, ApiError> {
-        let mut index = fsutil::read_json::<Value>(&index_path)?.unwrap_or_else(|| json!({"files": {}}));
-        let had_entry = index
-            .get("files")
-            .and_then(Value::as_object)
-            .is_some_and(|m| m.contains_key(&rel));
-        if !had_entry && !md_path.is_file() {
-            return Ok(None);
-        }
-        let mut tx = StagingTx::begin(&root, "library", "digest", &id, &rel, &rel)?;
-        tx.snapshot_file(&format!("{id}/study/digest/index.json"))?;
-        if md_path.is_file() {
-            tx.move_path(&md_rel)?;
-        }
-        if let Some(files) = index.get_mut("files").and_then(Value::as_object_mut) {
-            files.remove(&rel);
-            schema::stamp_schema(&mut index);
-            fsutil::write_json_atomic(&index_path, &index)?;
-        }
-        tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "materials" }));
-        Ok(Some(tx.commit()?))
-    })?;
+    let staged = fsutil::with_path_lock(
+        &index_path,
+        || -> Result<Option<trash::UndoManifest>, ApiError> {
+            let mut index =
+                fsutil::read_json::<Value>(&index_path)?.unwrap_or_else(|| json!({"files": {}}));
+            let had_entry = index
+                .get("files")
+                .and_then(Value::as_object)
+                .is_some_and(|m| m.contains_key(&rel));
+            if !had_entry && !md_path.is_file() {
+                return Ok(None);
+            }
+            let mut tx = StagingTx::begin(&root, "library", "digest", &id, &rel, &rel)?;
+            tx.snapshot_file(&format!("{id}/study/digest/index.json"))?;
+            if md_path.is_file() {
+                tx.move_path(&md_rel)?;
+            }
+            if let Some(files) = index.get_mut("files").and_then(Value::as_object_mut) {
+                files.remove(&rel);
+                schema::stamp_schema(&mut index);
+                fsutil::write_json_atomic(&index_path, &index)?;
+            }
+            tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "materials" }));
+            Ok(Some(tx.commit()?))
+        },
+    )?;
 
     let Some(manifest) = staged else {
         return Ok(Json(DeleteResponse::idempotent()));

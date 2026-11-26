@@ -373,8 +373,9 @@ pub async fn delete_scan(
     let root = PathBuf::from(state.library_root_display());
     let scans_dir = store.dir.join("scans").join(&aid);
     let scan_rel = format!("{id}/study/exam/scans/{aid}/{file}");
-    let staged =
-        fsutil::with_path_lock(&scans_dir, || -> Result<crate::trash::UndoManifest, ApiError> {
+    let staged = fsutil::with_path_lock(
+        &scans_dir,
+        || -> Result<crate::trash::UndoManifest, ApiError> {
             let mut tx = StagingTx::begin(
                 &root,
                 "library",
@@ -386,7 +387,8 @@ pub async fn delete_scan(
             tx.add_changed_event(json!({ "type": "changed", "course": id, "what": "exam" }));
             tx.move_path(&scan_rel)?;
             Ok(tx.commit()?)
-        })?;
+        },
+    )?;
     hub.publish(json!({ "type": "changed", "course": id, "what": "exam" }));
     Ok(Json(DeleteResponse::staged(
         staged.token,

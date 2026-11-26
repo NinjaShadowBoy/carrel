@@ -51,10 +51,7 @@ pub fn check_schema_version(path: &Path, doc: &Value) -> Result<u32, FsError> {
 /// Stamp `schema_version` onto a JSON object before persisting it.
 pub fn stamp_schema(doc: &mut Value) {
     if let Some(obj) = doc.as_object_mut() {
-        obj.insert(
-            "schema_version".to_owned(),
-            json!(CURRENT_SCHEMA_VERSION),
-        );
+        obj.insert("schema_version".to_owned(), json!(CURRENT_SCHEMA_VERSION));
     }
 }
 
@@ -104,10 +101,7 @@ pub fn migrate_json_value(path: &Path, doc: &mut Value) -> Result<bool, FsError>
 /// Read, validate schema version, and optionally migrate a JSON file on disk.
 /// If `persist_migration` is true, v0 files are backed up and atomically upgraded to v1.
 /// Newer schema versions are rejected untouched with `FsError::NewerSchema`.
-pub fn load_checked_json(
-    path: &Path,
-    persist_migration: bool,
-) -> Result<Option<Value>, FsError> {
+pub fn load_checked_json(path: &Path, persist_migration: bool) -> Result<Option<Value>, FsError> {
     let Some(mut doc) = fsutil::read_json_recover::<Value>(path)? else {
         return Ok(None);
     };

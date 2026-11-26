@@ -277,6 +277,12 @@ fn apply_restore_ops(root: &Path, payload_dir: &Path, ops: &[RestoreOp]) -> Resu
 /// Restore a staged delete by token. Returns the restored manifest (including
 /// `RestoreSettings` / `RestoreJob` ops and `changed_events` for the caller).
 pub fn restore(root: &Path, token: &str) -> Result<Option<UndoManifest>, FsError> {
+    if !fsutil::valid_name(token) || !token.starts_with("u-") {
+        return Err(FsError::UnsafePath);
+    }
+    if !staged_root(root).is_dir() {
+        return Ok(None);
+    }
     let dir = entry_dir(root, token)?;
     let meta_path = dir.join("meta.json");
     if !meta_path.is_file() {
@@ -299,6 +305,12 @@ pub fn restore(root: &Path, token: &str) -> Result<Option<UndoManifest>, FsError
 
 /// Finalize (permanently discard) a staged delete by token. Idempotent.
 pub fn finalize(root: &Path, token: &str) -> Result<bool, FsError> {
+    if !fsutil::valid_name(token) || !token.starts_with("u-") {
+        return Err(FsError::UnsafePath);
+    }
+    if !staged_root(root).is_dir() {
+        return Ok(false);
+    }
     let dir = entry_dir(root, token)?;
     if !dir.exists() {
         return Ok(false);

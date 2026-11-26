@@ -494,7 +494,10 @@ pub fn etags_match(if_match: &str, current: &str) -> bool {
     }
     fn normalize(tag: &str) -> &str {
         let t = tag.trim();
-        let t = t.strip_prefix("W/").or_else(|| t.strip_prefix("w/")).unwrap_or(t);
+        let t = t
+            .strip_prefix("W/")
+            .or_else(|| t.strip_prefix("w/"))
+            .unwrap_or(t);
         t.trim_matches('"')
     }
     let cur = normalize(current);

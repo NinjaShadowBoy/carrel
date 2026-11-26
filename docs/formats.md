@@ -18,6 +18,40 @@ Resolving a `Text` for language `L`: if string, return it; else `t[L]`, else
 `t[primary_language]`, else the first value. The UI marks text shown in a
 fallback language with a small language tag.
 
+### Schema version & compatibility
+
+Persisted JSON files written by Carrel (`config.json`, `devices.json`,
+`jobs/store.json`, `study/course.json`, `study/syllabus.json`,
+`study/glossary.json`, `study/skipped.json`, `study/lessons/<id>/lesson.json`,
+`study/digest/index.json`, `study/exam/attempts/<id>.json`) carry an optional
+integer `"schema_version": 1`:
+
+- **Absent (`0`)**: legacy/Go-compatible file. Read transparently; when Carrel
+  writes or migrates it, a timestamped backup is saved under
+  `<dir>/.carrel-backups/` before stamping `"schema_version": 1`.
+- **Current (`1`)**: read and written normally.
+- **Newer (`> 1`)**: rejected with `409 SCHEMA_TOO_NEW` and left untouched on
+  disk so an older binary never corrupts newer data.
+- **Corrupt JSON**: backed up to `<dir>/.carrel-backups/<name>.corrupt-<ts>.bak`
+  and recovered cleanly without panicking.
+
+### Runtime state & safety files
+
+Carrel keeps transient crash-safety state in hidden dotfiles that are excluded
+from course scans and `.carrel` exports:
+
+- `<library>/.carrel.lock` + `<library>/.carrel.instance.json`: OS advisory
+  single-instance lock held while a library is open, plus `{pid, port, url, version, started}`
+  metadata so a second launch redirects to the running instance.
+- `<library>/.carrel-staged/<token>/` (and `<config>/.carrel-staged/<token>/`):
+  short-lived server-side Undo staging area (`meta.json` + `payload/`). Entries
+  expire after 15 s or on next startup; entries left in `"state": "staging"` by
+  a crash mid-delete are automatically rolled back on startup.
+- `<dir>/.carrel-backups/`: automatic pre-migration and corrupt-file backups.
+- `<config>/jobs/store.json`: persisted background job history (`schema_version: 1`).
+  Any job still `queued` or `running` on restart is marked `failed` with
+  `"app restarted"`.
+
 ### Timestamps
 
 Carrel stamps the files it writes with `created` and `updated` RFC 3339 UTC

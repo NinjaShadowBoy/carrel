@@ -121,7 +121,10 @@ pub async fn put_settings(
         other => ApiError::BadRequest(other.to_string()),
     })?;
     hub.publish(json!({ "type": "changed", "what": "settings" }));
-    Ok(json_with_etag(load_info(state, false).await, &Config::etag()))
+    Ok(json_with_etag(
+        load_info(state, false).await,
+        &Config::etag(),
+    ))
 }
 
 pub async fn delete_settings(
@@ -130,8 +133,7 @@ pub async fn delete_settings(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     check_if_match(&headers, &Config::etag())?;
-    let previous = Config::load().settings;
-    let defaults = Config::reset_settings()?;
+    let (previous, defaults) = Config::reset_settings()?;
     let mut tx = StagingTx::begin(
         &config::config_dir(),
         "config",

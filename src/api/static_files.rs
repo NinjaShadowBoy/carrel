@@ -68,7 +68,9 @@ async fn reject_missing_files(
 
 /// A hash-route fallback has no extension; a file request does.
 fn looks_like_file(rel: &str) -> bool {
-    rel.rsplit('/').next().is_some_and(|last| last.contains('.'))
+    rel.rsplit('/')
+        .next()
+        .is_some_and(|last| last.contains('.'))
 }
 
 async fn serve_embedded(request: Request<Body>) -> Response {
@@ -252,7 +254,6 @@ mod tests {
             .unwrap();
         assert_eq!(post_res.status(), StatusCode::METHOD_NOT_ALLOWED);
     }
-
 
     #[tokio::test]
     async fn explicit_web_dir_rejects_missing_files_and_keeps_routes() {

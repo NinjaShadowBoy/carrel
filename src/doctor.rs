@@ -140,7 +140,10 @@ pub fn render_live_for(
     for (label, path) in [
         ("config.json", config_dir.join("config.json")),
         ("devices.json", config_dir.join("devices.json")),
-        ("jobs/store.json", config_dir.join("jobs").join("store.json")),
+        (
+            "jobs/store.json",
+            config_dir.join("jobs").join("store.json"),
+        ),
     ] {
         if path.is_file() {
             schema_items.push(format!("{label}={}", format_schema(&path)));
@@ -153,7 +156,10 @@ pub fn render_live_for(
         }
     }
     let schema_line = if schema_items.is_empty() {
-        format!("OK (v{}, no files yet)", crate::schema::CURRENT_SCHEMA_VERSION)
+        format!(
+            "OK (v{}, no files yet)",
+            crate::schema::CURRENT_SCHEMA_VERSION
+        )
     } else {
         schema_items.join(", ")
     };

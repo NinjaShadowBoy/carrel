@@ -150,7 +150,10 @@ impl LibraryLock {
         let lock_path = library_root.join(LOCK_FILE);
         let instance_path = library_root.join(INSTANCE_FILE);
         if !lock_path.exists() {
-            return match fsutil::read_json::<LockMetadata>(&instance_path).ok().flatten() {
+            return match fsutil::read_json::<LockMetadata>(&instance_path)
+                .ok()
+                .flatten()
+            {
                 Some(stale) => LockStatus::StaleMetadata(stale),
                 None => LockStatus::Free,
             };
@@ -164,7 +167,10 @@ impl LibraryLock {
         match file.try_lock() {
             Ok(()) => {
                 let _ = file.unlock();
-                match fsutil::read_json::<LockMetadata>(&instance_path).ok().flatten() {
+                match fsutil::read_json::<LockMetadata>(&instance_path)
+                    .ok()
+                    .flatten()
+                {
                     Some(stale) => LockStatus::StaleMetadata(stale),
                     None => LockStatus::Free,
                 }

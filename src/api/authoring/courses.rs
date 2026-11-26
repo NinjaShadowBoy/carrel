@@ -211,11 +211,13 @@ pub async fn post(
     let now = jobs::now_iso();
 
     fsutil::with_path_lock(&course_path, || -> Result<(), ApiError> {
-        if course_path.is_file() {
-            return Err(ApiError::BadRequest(format!("{folder} is already a course")));
-        }
-        if fsutil::has_case_collision(root, folder, None) {
+        if fsutil::has_case_collision(root, folder, Some(folder)) {
             return Err(ApiError::Fs(FsError::CaseCollision(folder.to_owned())));
+        }
+        if course_path.is_file() {
+            return Err(ApiError::BadRequest(format!(
+                "{folder} is already a course"
+            )));
         }
         let mut languages = body.languages.clone();
         if languages.is_empty() {

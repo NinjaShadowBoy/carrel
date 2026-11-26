@@ -37,8 +37,8 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
-use serde::Serialize;
 use listener::ListenerMode;
+use serde::Serialize;
 use serde_json::json;
 use std::sync::Arc;
 use std::{

@@ -199,7 +199,9 @@ async fn uninstall_tool(
             crate::agent::detect::invalidate_cache();
         }
         other => {
-            return Err(ApiError::BadRequest(format!("unknown managed tool {other}")));
+            return Err(ApiError::BadRequest(format!(
+                "unknown managed tool {other}"
+            )));
         }
     }
     hub.publish(json!({ "type": "changed", "what": "settings" }));

@@ -20,10 +20,10 @@ use std::sync::Arc;
 #[path = "system/mod.rs"]
 pub mod system;
 
-use super::{ApiError, DependentRef};
 use super::event_hub::EventHub;
 use super::jobs::JobStore;
 use super::lifecycle_routes::DeleteQuery;
+use super::{ApiError, DependentRef};
 use system::{
     ClientError, DebugLogRing, DirList, DirQuery, JobQuery, LogQuery, LogResponse, Report,
 };
@@ -84,10 +84,12 @@ async fn set_library(
     if !active.is_empty() && body.force {
         store.cancel_all(&hub);
     }
-    state.set_library(&body.path, body.create).map_err(|error| match error {
-        FsError::Locked { .. } => ApiError::from(error),
-        other => ApiError::BadRequest(other.to_string()),
-    })?;
+    state
+        .set_library(&body.path, body.create)
+        .map_err(|error| match error {
+            FsError::Locked { .. } => ApiError::from(error),
+            other => ApiError::BadRequest(other.to_string()),
+        })?;
     let root = state.library_root_display();
     if !root.is_empty() {
         let _ = crate::trash::reconcile(Path::new(&root), true);
