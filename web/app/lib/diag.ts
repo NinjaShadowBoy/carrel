@@ -1,7 +1,7 @@
 import type { App } from 'vue'
 
 export interface ClientErrorPayload {
-  kind: 'vue' | 'window' | 'unhandledrejection' | 'api' | 'diagram'
+  kind: 'vue' | 'window' | 'unhandledrejection' | 'api' | 'diagram' | 'pwa'
   message: string
   url?: string
   stack?: string

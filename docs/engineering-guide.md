@@ -488,6 +488,7 @@ contracts independent of whichever engine runs.
 | `serde_json::json!` for a documented shape | Drift from `docs/api.md` and the Vue client | Add a typed struct in `src/model.rs` |
 | Ignoring `Err` from write/close/parse | Silent corruption | Propagate with `?`; only best-effort cleanup may be ignored |
 | Embedding the SPA before the contract is stable | Freezes a stale client into the binary | Serve `web/dist` via `--web-dir` / fallback until routes settle |
+| Answering the SPA shell for a missing asset | The browser parses HTML as JSON/JS, the caller swallows it and a feature silently disappears | 404 extension-bearing paths the build did not emit; keep the shell for hash routes |
 | Copying a Go doc verbatim as if it described Rust | Invented modules and commands | State the Go path as reference; describe what this crate has |
 | Hardcoded light colors or untranslated UI strings | Breaks dark mode and French parity | CSS tokens; both i18n locales in the same change |
 | `v-html` without DOMPurify, or exposing exam secrets | Stored XSS / answer leaks | Sanitize; keep server-side secret-field stripping |

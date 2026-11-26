@@ -4,6 +4,7 @@
 // through Tailscale); the PC never registers it.
 import { reactive } from 'vue'
 import { store } from './storage'
+import { reportClientError } from './diag'
 import { forgetAll } from '../stores/offline'
 
 const PAIRED_KEY = 'carrel.paired_device'
@@ -50,8 +51,13 @@ export function onPairedDevice() {
   store.set(PAIRED_KEY, true)
   if (registered || !import.meta.env.PROD || !('serviceWorker' in navigator) || !window.isSecureContext) return
   registered = true
-  navigator.serviceWorker.register('./sw.js').catch(() => {
+  navigator.serviceWorker.register('./sw.js').catch((err: unknown) => {
     registered = false
+    // A missing or broken sw.js leaves the phone without its offline shell.
+    reportClientError({
+      kind: 'pwa',
+      message: `sw register: ${err instanceof Error ? err.message : String(err)}`,
+    })
   })
 }
 

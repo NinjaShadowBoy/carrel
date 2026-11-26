@@ -1,6 +1,7 @@
 use axum::{
     Router,
     body::Body,
+    extract::State,
     http::{HeaderValue, Method, Request, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -14,13 +15,60 @@ use tower_http::services::{ServeDir, ServeFile};
 struct EmbeddedWeb;
 
 pub fn service(web_dir: PathBuf) -> Router {
-    let base = if !web_dir.as_os_str().is_empty() {
-        let index = web_dir.join("index.html");
-        Router::new().fallback_service(ServeDir::new(&web_dir).fallback(ServeFile::new(index)))
-    } else {
-        Router::new().fallback(serve_embedded)
+    let root = (!web_dir.as_os_str().is_empty()).then(|| web_dir.clone());
+    let base = match &root {
+        Some(dir) => {
+            let index = dir.join("index.html");
+            Router::new().fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)))
+        }
+        None => Router::new().fallback(serve_embedded),
     };
-    base.layer(middleware::from_fn(static_headers))
+    base.layer(middleware::from_fn_with_state(
+        WebRoot(root),
+        reject_missing_files,
+    ))
+    .layer(middleware::from_fn(static_headers))
+}
+
+/// Where the SPA is served from: an explicit --web-dir, else the binary.
+#[derive(Clone)]
+struct WebRoot(Option<PathBuf>);
+
+/// A request for a file the build did not emit (say /assets/app-1a2b.js) answers
+/// 404. Answering the shell instead hands the browser an HTML document under a
+/// JSON or JS URL: the parse error is swallowed by the caller and the feature
+/// silently disappears, which is how the missing icon collections hid.
+async fn reject_missing_files(
+    State(root): State<WebRoot>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    let path = request.uri().path();
+    let rel = percent_encoding::percent_decode_str(path.trim_start_matches('/'))
+        .decode_utf8()
+        .ok();
+    if let Some(rel) = rel
+        && looks_like_file(&rel)
+    {
+        let present = match &root.0 {
+            Some(dir) => !rel.contains("..") && dir.join(&*rel).is_file(),
+            None => EmbeddedWeb::get(&rel).is_some(),
+        };
+        if !present {
+            tracing::warn!(path, "static file missing from the build");
+            let mut response = (StatusCode::NOT_FOUND, "not found").into_response();
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            return response;
+        }
+    }
+    next.run(request).await
+}
+
+/// A hash-route fallback has no extension; a file request does.
+fn looks_like_file(rel: &str) -> bool {
+    rel.rsplit('/').next().is_some_and(|last| last.contains('.'))
 }
 
 async fn serve_embedded(request: Request<Body>) -> Response {
@@ -86,14 +134,17 @@ async fn static_headers(request: Request<Body>, next: Next) -> Response {
     let immutable =
         request.uri().path().starts_with("/assets/") || request.uri().path().starts_with("/_nuxt/");
     let mut response = next.run(request).await;
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static(if immutable {
-            "public, max-age=31536000, immutable"
-        } else {
-            "no-cache"
-        }),
-    );
+    // Never let an error inherit the asset folder's one-year immutable rule.
+    let cache = if !response.status().is_success() {
+        "no-store"
+    } else if immutable {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     response
 }
 
@@ -157,6 +208,19 @@ mod tests {
             );
         }
 
+        let missing_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/assets/missing-0000.json")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing_res.status(), StatusCode::NOT_FOUND);
+        assert_eq!(missing_res.headers()[header::CACHE_CONTROL], "no-store");
+
         let head_res = app
             .clone()
             .oneshot(
@@ -187,5 +251,39 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(post_res.status(), StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+
+    #[tokio::test]
+    async fn explicit_web_dir_rejects_missing_files_and_keeps_routes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("index.html"), "<html>app</html>").unwrap();
+        let app = service(dir.path().to_path_buf());
+
+        let missing = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/assets/app-1a2b.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert_eq!(missing.headers()[header::CACHE_CONTROL], "no-store");
+
+        let route = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/courses/some-course")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(route.status(), StatusCode::OK);
+        assert_eq!(route.headers()[header::CACHE_CONTROL], "no-cache");
     }
 }
