@@ -58,9 +58,16 @@ onMounted(() => {
   <UApp :toaster="{ position: 'bottom-right', duration: 0 }">
     <a href="#main" class="skip-link">{{ t('app.skip') }}</a>
     <AppHeader />
-    <div v-if="net.offline" class="offline-bar noprint" role="status">
+    <div v-if="net.offline || net.browserOffline" class="offline-bar noprint" role="status">
       <UIcon name="i-lucide-wifi-off" class="size-4 flex-none" />
       <span>{{ t('offline.bar') }}</span>
+    </div>
+    <div v-else-if="appStore.info?.library_status === 'unavailable'" class="offline-bar noprint" role="alert">
+      <UIcon name="i-lucide-hard-drive-off" class="size-4 flex-none" />
+      <span class="install-text">{{ t('lifecycle.libraryUnavailable') }}</span>
+      <UButton to="/library" size="xs" color="warning" variant="solid">
+        {{ t('home.switchLibrary') }}
+      </UButton>
     </div>
     <div v-if="showInstall" class="install-bar noprint" role="region" :aria-label="t('phone.installTitle')">
       <UIcon name="i-lucide-smartphone" class="size-4 flex-none" />

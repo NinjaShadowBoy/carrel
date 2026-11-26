@@ -81,7 +81,10 @@ async function toggleTheme() {
 
       <div id="header-extra" class="extra"></div>
 
-      <UBadge v-if="net.offline" color="warning" class="offline" role="status">{{ $t('offline.badge') }}</UBadge>
+      <UBadge v-if="net.offline || net.browserOffline" color="warning" class="offline" role="status">{{ $t('offline.badge') }}</UBadge>
+      <UBadge v-else-if="sse.reconnecting" color="warning" variant="soft" class="offline" role="status">
+        {{ $t('lifecycle.reconnecting') }}
+      </UBadge>
       <UBadge v-else-if="sse.everConnected && !sse.connected" color="warning" class="offline" role="status">
         {{ $t('app.offline') }}
       </UBadge>

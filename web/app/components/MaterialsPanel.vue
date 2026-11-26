@@ -18,8 +18,10 @@ import JobButton from './JobButton.vue'
 import LoadingState from './ui/LoadingState.vue'
 import { api } from '../api/client'
 import type { MaterialFile, MaterialRole, MaterialsOverview } from '../api/types'
+import { onDevice } from '../stores/app'
 import { findJob, isActive, jobList, onChanged, onJob, startJob, trackJob } from '../stores/jobs'
-import { reportError } from '../stores/toasts'
+import { reportError, toast } from '../stores/toasts'
+import { runDeleteWithUndo } from '../composables/useLifecycle'
 
 const props = defineProps<{ course: string }>()
 const { t } = useI18n()
@@ -96,6 +98,34 @@ async function prepare() {
     reportError(e)
   }
 }
+const repairing = ref(false)
+async function repairMissing() {
+  repairing.value = true
+  try {
+    await api.repairCourse(props.course)
+    toast({ kind: 'ok', title: t('lifecycle.repairedToast') })
+    await load()
+  } catch (e) {
+    reportError(e)
+  } finally {
+    repairing.value = false
+  }
+}
+async function removeDigest(f: MaterialFile) {
+  const prevState = f.digest
+  await runDeleteWithUndo({
+    label: f.path,
+    onOptimistic: () => {
+      f.digest = 'missing'
+    },
+    onRollback: () => {
+      f.digest = prevState
+    },
+    action: () => api.deleteDigest(props.course, f.path),
+    onDeleted: () => load(),
+    onRestored: () => load(),
+  })
+}
 const byLabel = (f: MaterialFile) => t(`files.by.${f.by}`)
 const roleItems = computed(() => ROLES.map((r) => ({ label: t(`files.role.${r}`), value: r })))
 const defaultOpenRoles = ROLES.filter((r) => r !== 'ignore')
@@ -125,6 +155,23 @@ const defaultOpenRoles = ROLES.filter((r) => r !== 'ignore')
         </UButton>
       </div>
     </header>
+
+    <UAlert
+      v-if="ov.missing_files?.length"
+      color="warning"
+      icon="i-lucide-triangle-alert"
+      orientation="horizontal"
+      class="new-banner"
+      :title="t('lifecycle.missingFilesTitle', ov.missing_files.length)"
+      :ui="{ description: 'font-mono text-xs truncate' }"
+      :description="ov.missing_files.slice(0, 4).join(', ') + (ov.missing_files.length > 4 ? ' …' : '')"
+    >
+      <template v-if="!onDevice()" #actions>
+        <UButton size="xs" color="warning" variant="soft" :loading="repairing" @click="repairMissing">
+          {{ t('lifecycle.repairCourse') }}
+        </UButton>
+      </template>
+    </UAlert>
 
     <UAlert
       v-if="ov.unplanned.length"
@@ -188,7 +235,20 @@ const defaultOpenRoles = ROLES.filter((r) => r !== 'ignore')
                 <UBadge v-if="unplanned.has(f.path)" color="primary" class="flex-none">{{ t('files.new') }}</UBadge>
               </span>
               <span class="small muted by" :title="f.why">{{ f.pages ? t('sources.pages', f.pages) + ' · ' : '' }}{{ byLabel(f) }}</span>
-              <USelect :model-value="f.role" :items="roleItems" size="sm" class="w-36" :disabled="saving === f.path" :aria-label="t('files.roleOf', { path: f.path })" @update:model-value="(v: unknown) => setRole(f.path, v as MaterialRole)" />
+              <div class="flex items-center gap-1">
+                <UButton
+                  v-if="!onDevice() && (f.digest === 'ready' || f.digest === 'stale')"
+                  variant="ghost"
+                  color="neutral"
+                  size="xs"
+                  square
+                  icon="i-lucide-trash-2"
+                  :aria-label="t('lifecycle.deleteDigest')"
+                  :title="t('lifecycle.deleteDigest')"
+                  @click="removeDigest(f)"
+                />
+                <USelect :model-value="f.role" :items="roleItems" size="sm" class="w-36" :disabled="saving === f.path" :aria-label="t('files.roleOf', { path: f.path })" @update:model-value="(v: unknown) => setRole(f.path, v as MaterialRole)" />
+              </div>
             </li>
           </ul>
         </AccordionPanel>

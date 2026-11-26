@@ -7,7 +7,6 @@ import ThinkingState from '../ui/ThinkingState.vue'
 import PromptBar from '../ui/PromptBar.vue'
 import type { Thread } from '../../api/types'
 import { isActive, jobList } from '../../stores/jobs'
-import { confirmDialog } from '../../stores/confirm'
 import { fmtRelative } from '../../lib/format'
 
 const props = defineProps<{
@@ -20,11 +19,26 @@ const props = defineProps<{
   collapsible?: boolean
   expanded?: boolean
 }>()
-const emit = defineEmits<{ reply: [text: string]; remove: []; activate: []; toggle: [] }>()
+const emit = defineEmits<{ reply: [text: string]; edit: [text: string]; remove: []; activate: []; toggle: [] }>()
 const { t } = useI18n()
 const draft = ref('')
 const sending = ref(false)
 const replyOpen = ref(false)
+const editing = ref(false)
+const editDraft = ref('')
+
+const firstLearnerText = computed(() => props.thread.messages.find((m) => m.role === 'learner')?.text ?? '')
+
+function startEdit() {
+  editDraft.value = firstLearnerText.value
+  editing.value = true
+}
+function saveEdit() {
+  const next = editDraft.value.trim()
+  if (!next) return
+  emit('edit', next)
+  editing.value = false
+}
 
 const isOpen = computed(() => !props.collapsible || Boolean(props.expanded))
 const preview = computed(() => {
@@ -53,8 +67,8 @@ async function send() {
   replyOpen.value = false
   sending.value = false
 }
-async function remove() {
-  if (await confirmDialog({ title: t('threads.confirmDelete'), confirmLabel: t('threads.delete'), danger: true })) emit('remove')
+function remove() {
+  emit('remove')
 }
 </script>
 
@@ -86,6 +100,17 @@ async function remove() {
       <span v-else class="kind"><Icon :name="thread.kind === 'ask' ? 'ask' : thread.kind" /> {{ t(`threads.kind.${thread.kind}`) }}</span>
       <span v-if="isOpen" class="small muted when">{{ fmtRelative(thread.created) }}</span>
       <UButton
+        v-if="isOpen && !thinking && firstLearnerText && !editing"
+        class="del"
+        icon="i-lucide-pencil"
+        variant="ghost"
+        size="xs"
+        square
+        :aria-label="t('lifecycle.editThread')"
+        :title="t('lifecycle.editThread')"
+        @click.stop="startEdit"
+      />
+      <UButton
         v-if="isOpen"
         class="del"
         icon="i-lucide-trash-2"
@@ -102,6 +127,14 @@ async function remove() {
     <template v-if="isOpen">
       <blockquote v-if="showQuote && thread.anchor" class="quote">{{ thread.anchor.quote }}</blockquote>
       <p v-if="note" class="small muted note">{{ note }}</p>
+
+      <form v-if="editing" class="mt-2 space-y-2" @submit.prevent="saveEdit">
+        <UTextarea v-model="editDraft" :rows="2" class="w-full" autofocus />
+        <div class="flex items-center gap-1.5">
+          <UButton type="submit" size="xs" color="primary" :disabled="!editDraft.trim()">{{ t('lifecycle.save') }}</UButton>
+          <UButton type="button" size="xs" variant="ghost" @click="editing = false">{{ t('lifecycle.cancel') }}</UButton>
+        </div>
+      </form>
 
       <ol class="msgs">
         <li v-for="(m, i) in thread.messages" :key="i" :class="m.role">

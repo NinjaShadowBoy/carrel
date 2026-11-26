@@ -7,9 +7,10 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import FolderPicker from './FolderPicker.vue'
 import Icon from './Icon.vue'
-import { api } from '../api/client'
+import { api, ApiError } from '../api/client'
 import type { DirListing } from '../api/types'
 import { app, setInfo } from '../stores/app'
+import { confirmDialog } from '../stores/confirm'
 import { loadCourses } from '../stores/library'
 import { reportError } from '../stores/toasts'
 import { baseName, joinPath } from '../lib/paths'
@@ -52,17 +53,47 @@ onMounted(async () => {
   }
 })
 
-async function openLib(path: string, create = false) {
+async function openLib(path: string, create = false, force = false) {
   if (!path) return
   busy.value = true
   try {
-    setInfo(await api.openLibrary(path, create))
+    setInfo(await api.openLibrary(path, create, force))
     await loadCourses()
     emit('opened')
   } catch (e) {
+    if (!force && e instanceof ApiError && e.code === 'HAS_DEPENDENTS' && e.dependents?.length) {
+      const n = e.dependents.length
+      const ok = await confirmDialog({
+        title: e.message,
+        description: e.dependents.map((d) => `• ${d.label}`).join('\n'),
+        confirmLabel: t('lifecycle.switchActiveJobs', { n }, n),
+        danger: true,
+      })
+      if (ok) {
+        busy.value = false
+        return openLib(path, create, true)
+      }
+      return
+    }
     reportError(e, t('picker.openFailed'))
   } finally {
     busy.value = false
+  }
+}
+
+async function removeRecent(path: string) {
+  const prev = app.info?.recent_libraries ? [...app.info.recent_libraries] : []
+  if (app.info) {
+    app.info.recent_libraries = prev.filter((p) => p !== path)
+  }
+  try {
+    const res = await api.removeRecentLibrary(path)
+    if (app.info && res.recent_libraries) {
+      app.info.recent_libraries = res.recent_libraries
+    }
+  } catch (e) {
+    if (app.info) app.info.recent_libraries = prev
+    reportError(e)
   }
 }
 
@@ -85,13 +116,24 @@ const kindItems = computed(() => [
     <section v-if="recent.length" aria-labelledby="recent-h">
       <h2 id="recent-h" class="h-small">{{ $t('picker.recent') }}</h2>
       <ul class="recent">
-        <li v-for="p in recent" :key="p">
+        <li v-for="p in recent" :key="p" class="rec-row">
           <button type="button" class="rec" :disabled="busy" @click="openLib(p)">
             <Icon name="library" />
             <span class="nm">{{ baseName(p) }}</span>
             <span class="pth mono small muted">{{ p }}</span>
             <UBadge v-if="app.info?.library?.path === p" color="primary" class="rec-tag">{{ $t('picker.current') }}</UBadge>
           </button>
+          <UButton
+            v-if="app.info?.library?.path !== p"
+            variant="ghost"
+            color="neutral"
+            size="xs"
+            square
+            icon="i-lucide-x"
+            :aria-label="$t('lifecycle.removeRecent')"
+            :title="$t('lifecycle.removeRecent')"
+            @click="removeRecent(p)"
+          />
         </li>
       </ul>
     </section>
@@ -152,9 +194,11 @@ const kindItems = computed(() => [
 .tree .c { color: var(--muted); font-family: var(--sans); font-weight: 400; }
 .h-small { font: 500 var(--fs-sm) var(--sans); color: var(--muted); margin: 0 0 10px; }
 .recent { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+.rec-row { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--rule); }
 .rec {
+  flex: 1; min-width: 0;
   display: grid; grid-template-columns: 22px auto 1fr auto; align-items: center; gap: 4px 12px;
-  width: 100%; padding: 12px 10px; margin: 0 -10px; width: calc(100% + 20px); border: 0; border-bottom: 1px solid var(--rule); border-radius: 8px;
+  padding: 12px 10px; border: 0; border-radius: 8px;
   background: none; text-align: left; cursor: pointer;
   transition: background-color var(--t-fast) var(--ease);
 }

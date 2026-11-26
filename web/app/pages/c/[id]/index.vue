@@ -1,12 +1,12 @@
 <script setup lang="ts">
 definePageMeta({ name: 'learn', tab: true })
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import CarrelMarkdown from '~/components/CarrelMarkdown.vue'
 import Icon from '~/components/Icon.vue'
 import JobButton from '~/components/JobButton.vue'
-import { canStart, canStudy, isGuest } from '~/stores/app'
+import { canStart, canStudy, isGuest, onDevice } from '~/stores/app'
 import JobLog from '~/components/JobLog.vue'
 import LoadingState from '~/components/ui/LoadingState.vue'
 import Disclosure from '~/components/ui/Disclosure.vue'
@@ -18,7 +18,9 @@ import { reportError, toast } from '~/stores/toasts'
 import { confirmDialog } from '~/stores/confirm'
 import { useCourse } from '~/stores/course'
 import { findActiveJob, findJob, isActive, jobList, onChanged, startJob } from '~/stores/jobs'
+import { runDeleteWithUndo } from '~/composables/useLifecycle'
 import { fmtDate } from '~/lib/format'
+import { tx } from '~/lib/text'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -198,6 +200,158 @@ const numbered = computed(() => {
   for (const m of modules.value) for (const l of m.lessons) map.set(l.id, map.size + 1)
   return map
 })
+
+// ------------------------------------------------ direct CRUD (lessons, modules, records)
+const showNewLesson = ref(false)
+const creatingLesson = ref(false)
+const newLessonForm = reactive({ title: '', module: '', markdown: '' })
+const moduleOptions = computed(() =>
+  modules.value.map((m) => ({
+    label: tx(m.title, ctx.lang.value, ctx.primary.value),
+    value: m.id,
+  })),
+)
+
+async function submitNewLesson() {
+  const title = newLessonForm.title.trim()
+  if (!title) return
+  creatingLesson.value = true
+  try {
+    const created = await api.createLesson(id.value, {
+      title,
+      module: newLessonForm.module || modules.value[0]?.id || undefined,
+      markdown: newLessonForm.markdown || `# ${title}\n`,
+      lang: ctx.lang.value,
+    })
+    newLessonForm.title = ''
+    newLessonForm.markdown = ''
+    showNewLesson.value = false
+    await ctx.reload()
+    toast({ kind: 'ok', title: t('lifecycle.lessonSaved') })
+    await router.push({ name: 'lesson', params: { id: id.value, lid: created.meta.id } })
+  } catch (e) {
+    reportError(e)
+  } finally {
+    creatingLesson.value = false
+  }
+}
+
+const editingModId = ref('')
+const modTitleDraft = ref('')
+const savingMod = ref(false)
+function startRenameModule(m: Mod) {
+  editingModId.value = m.id
+  modTitleDraft.value = tx(m.title, ctx.lang.value, ctx.primary.value)
+}
+async function saveModuleRename(m: Mod) {
+  const title = modTitleDraft.value.trim()
+  if (!title) return
+  savingMod.value = true
+  try {
+    const nextTitle = typeof m.title === 'string' ? title : { ...m.title, [ctx.lang.value]: title }
+    const updated = await api.updateModule(id.value, m.id, { title: nextTitle })
+    ctx.course.value = updated
+    editingModId.value = ''
+  } catch (e) {
+    reportError(e, undefined, () => void ctx.reload())
+  } finally {
+    savingMod.value = false
+  }
+}
+
+async function removeModule(m: Mod) {
+  const label = tx(m.title, ctx.lang.value, ctx.primary.value) || m.id
+  const prevMods = ctx.course.value?.syllabus?.modules ? [...ctx.course.value.syllabus.modules] : null
+  await runDeleteWithUndo({
+    label,
+    onOptimistic: () => {
+      if (ctx.course.value?.syllabus) {
+        ctx.course.value.syllabus.modules = ctx.course.value.syllabus.modules.filter((x) => x.id !== m.id)
+      }
+    },
+    onRollback: () => {
+      if (ctx.course.value?.syllabus && prevMods) ctx.course.value.syllabus.modules = prevMods
+    },
+    action: (force) => api.deleteModule(id.value, m.id, force),
+    onDeleted: () => ctx.reload(),
+    onRestored: () => ctx.reload(),
+  })
+}
+
+async function removeLesson(m: Mod, l: SyllabusLesson) {
+  const label = tx(l.title, ctx.lang.value, ctx.primary.value) || l.id
+  const prev = [...m.lessons]
+  await runDeleteWithUndo({
+    label,
+    onOptimistic: () => {
+      m.lessons = m.lessons.filter((x) => x.id !== l.id)
+    },
+    onRollback: () => {
+      m.lessons = prev
+    },
+    action: (force) => api.deleteLesson(id.value, l.id, force),
+    onDeleted: () => ctx.reload(),
+    onRestored: () => ctx.reload(),
+  })
+}
+
+const showNewRecord = ref(false)
+const savingRecord = ref(false)
+const editingRecordId = ref('')
+const recordForm = reactive({ title: '', markdown: '' })
+
+function openNewRecord() {
+  editingRecordId.value = ''
+  recordForm.title = ''
+  recordForm.markdown = ''
+  showNewRecord.value = true
+}
+function openEditRecord(r: LearningRecord) {
+  editingRecordId.value = r.id
+  recordForm.title = r.title
+  recordForm.markdown = r.markdown
+  showNewRecord.value = true
+}
+async function saveRecord() {
+  if (!recordForm.markdown.trim()) return
+  savingRecord.value = true
+  try {
+    if (editingRecordId.value) {
+      const updated = await api.updateRecord(id.value, editingRecordId.value, {
+        title: recordForm.title.trim() || undefined,
+        markdown: recordForm.markdown,
+      })
+      const idx = records.value.findIndex((r) => r.id === updated.id)
+      if (idx >= 0) records.value[idx] = updated
+    } else {
+      const created = await api.createRecord(id.value, {
+        title: recordForm.title.trim() || undefined,
+        markdown: recordForm.markdown,
+      })
+      records.value = [created, ...records.value]
+    }
+    showNewRecord.value = false
+    editingRecordId.value = ''
+  } catch (e) {
+    reportError(e, undefined, loadRecords)
+  } finally {
+    savingRecord.value = false
+  }
+}
+async function removeRecord(r: LearningRecord) {
+  const prev = [...records.value]
+  await runDeleteWithUndo({
+    label: r.title || r.id,
+    onOptimistic: () => {
+      records.value = records.value.filter((x) => x.id !== r.id)
+    },
+    onRollback: () => {
+      records.value = prev
+    },
+    action: () => api.deleteRecord(id.value, r.id),
+    onRestored: () => loadRecords(),
+  })
+}
 </script>
 
 <template>
@@ -206,14 +360,30 @@ const numbered = computed(() => {
 
     <!-- not planned yet -->
     <UEmpty v-if="!modules.length" as="section" icon="i-lucide-list-tree" :title="$t('learn.noPlanTitle')" :description="$t('learn.noPlanBody')">
-      <template v-if="canStart('course.plan')" #actions>
-        <JobButton :job="planJob" :label="$t('learn.planNow')" :running-label="$t('learn.planning')" icon="sparkle" variant="primary big" @start="plan" />
+      <template #actions>
+        <JobButton v-if="canStart('course.plan')" :job="planJob" :label="$t('learn.planNow')" :running-label="$t('learn.planning')" icon="sparkle" variant="primary big" @start="plan" />
+        <UButton v-if="!onDevice()" variant="soft" icon="i-lucide-plus" @click="showNewLesson = !showNewLesson">{{ $t('lifecycle.newLesson') }}</UButton>
       </template>
       <template v-if="planJob || lastPlanJob?.status === 'failed'" #footer>
         <div v-if="planJob" class="plan-log"><JobLog :job="planJob" compact :tail="6" /></div>
         <p v-else class="small text-error">{{ lastPlanJob!.error }}</p>
       </template>
     </UEmpty>
+
+    <form v-if="!modules.length && showNewLesson" class="sheet my-4 p-4 space-y-3" @submit.prevent="submitNewLesson">
+      <label class="field">
+        <span class="label">{{ $t('lifecycle.lessonTitle') }}</span>
+        <UInput v-model="newLessonForm.title" class="w-full" :placeholder="$t('lifecycle.lessonTitlePh')" required />
+      </label>
+      <label class="field">
+        <span class="label">{{ $t('lifecycle.lessonContent') }}</span>
+        <UTextarea v-model="newLessonForm.markdown" :rows="6" class="w-full font-mono text-sm" />
+      </label>
+      <div class="row">
+        <UButton type="submit" color="primary" size="sm" :loading="creatingLesson" :disabled="!newLessonForm.title.trim()">{{ $t('lifecycle.add') }}</UButton>
+        <UButton type="button" variant="ghost" size="sm" @click="showNewLesson = false">{{ $t('lifecycle.cancel') }}</UButton>
+      </div>
+    </form>
 
     <template v-else>
       <!-- new material since the last plan -->
@@ -289,12 +459,43 @@ const numbered = computed(() => {
       <section class="syllabus" aria-labelledby="syl-h">
         <div class="section-head">
           <h2 id="syl-h">{{ $t('learn.syllabus') }}</h2>
-          <JobButton v-if="canStart('course.plan')" :job="planJob" :label="$t('learn.replan')" :running-label="$t('learn.planning')" variant="quiet small" icon="refresh" @start="plan" />
+          <div class="row">
+            <UButton v-if="!onDevice()" variant="ghost" size="xs" icon="i-lucide-plus" @click="showNewLesson = !showNewLesson">
+              {{ $t('lifecycle.newLesson') }}
+            </UButton>
+            <JobButton v-if="canStart('course.plan')" :job="planJob" :label="$t('learn.replan')" :running-label="$t('learn.planning')" variant="quiet small" icon="refresh" @start="plan" />
+          </div>
         </div>
+
+        <form v-if="showNewLesson && !onDevice()" class="sheet mb-4 p-4 space-y-3" @submit.prevent="submitNewLesson">
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label class="field">
+              <span class="label">{{ $t('lifecycle.lessonTitle') }}</span>
+              <UInput v-model="newLessonForm.title" class="w-full" :placeholder="$t('lifecycle.lessonTitlePh')" required />
+            </label>
+            <label v-if="moduleOptions.length" class="field">
+              <span class="label">{{ $t('lifecycle.lessonModule') }}</span>
+              <USelect v-model="newLessonForm.module" :items="moduleOptions" class="w-full" />
+            </label>
+          </div>
+          <label class="field">
+            <span class="label">{{ $t('lifecycle.lessonContent') }}</span>
+            <UTextarea v-model="newLessonForm.markdown" :rows="5" class="w-full font-mono text-sm" />
+          </label>
+          <div class="row">
+            <UButton type="submit" color="primary" size="sm" :loading="creatingLesson" :disabled="!newLessonForm.title.trim()">{{ $t('lifecycle.add') }}</UButton>
+            <UButton type="button" variant="ghost" size="sm" @click="showNewLesson = false">{{ $t('lifecycle.cancel') }}</UButton>
+          </div>
+        </form>
 
         <div v-for="m in modules" :key="m.id" class="module">
           <header class="mod-head">
-            <h3><Tx :t="m.title" /></h3>
+            <form v-if="editingModId === m.id" class="flex flex-1 items-center gap-2" @submit.prevent="saveModuleRename(m)">
+              <UInput v-model="modTitleDraft" size="xs" class="flex-1" autofocus />
+              <UButton type="submit" size="xs" color="primary" :loading="savingMod" :disabled="!modTitleDraft.trim()">{{ $t('lifecycle.save') }}</UButton>
+              <UButton type="button" size="xs" variant="ghost" @click="editingModId = ''">{{ $t('lifecycle.cancel') }}</UButton>
+            </form>
+            <h3 v-else><Tx :t="m.title" /></h3>
             <template v-if="m.lessons.length">
               <UProgress :model-value="doneCount(m.lessons)" :max="m.lessons.length" size="sm" class="mod-bar" aria-hidden="true" :ui="{ indicator: 'bg-(--course-deco)' }" />
               <span class="small muted num">{{ $t('learn.moduleProgress', { done: doneCount(m.lessons), total: m.lessons.length }) }}</span>
@@ -311,6 +512,10 @@ const numbered = computed(() => {
             >
               {{ $t('learn.skipPart') }}
             </UButton>
+            <template v-if="!onDevice() && editingModId !== m.id">
+              <UButton variant="ghost" color="neutral" size="xs" square icon="i-lucide-pencil" :aria-label="$t('lifecycle.rename')" :title="$t('lifecycle.rename')" @click="startRenameModule(m)" />
+              <UButton variant="ghost" color="neutral" size="xs" square icon="i-lucide-trash-2" :aria-label="$t('lifecycle.delete')" :title="$t('lifecycle.delete')" @click="removeModule(m)" />
+            </template>
           </header>
           <div v-if="skippedIn(m).length" class="skip-bar">
             <span class="grow small">{{ $t('learn.skippedInfo', skippedIn(m).length) }}</span>
@@ -338,7 +543,12 @@ const numbered = computed(() => {
               <div class="l-main">
                 <p class="l-title">
                   <span class="l-n num">{{ numbered.get(l.id) }}.</span>
-                  <RouterLink v-if="l.status !== 'planned'" :to="{ name: 'lesson', params: { id, lid: l.id } }"><Tx :t="l.title" /></RouterLink>
+                  <RouterLink
+                    v-if="l.status !== 'planned'"
+                    :to="{ name: 'lesson', params: { id, lid: l.id } }"
+                    @mouseenter="api.prefetchLesson(id, l.id)"
+                    @focusin="api.prefetchLesson(id, l.id)"
+                  ><Tx :t="l.title" /></RouterLink>
                   <span v-else><Tx :t="l.title" /></span>
                 </p>
                 <p v-if="l.summary" class="l-sum"><Tx :t="l.summary" /></p>
@@ -372,6 +582,17 @@ const numbered = computed(() => {
                 <UButton v-else-if="l.status !== 'planned'" variant="ghost" size="xs" @click="open(l)">
                   {{ l.status === 'done' ? $t('learn.review') : l.status === 'reading' ? $t('learn.continue') : $t('learn.read') }}
                 </UButton>
+                <UButton
+                  v-if="!onDevice()"
+                  variant="ghost"
+                  color="neutral"
+                  size="xs"
+                  square
+                  icon="i-lucide-trash-2"
+                  :aria-label="$t('lifecycle.deleteLesson')"
+                  :title="$t('lifecycle.deleteLesson')"
+                  @click="removeLesson(m, l)"
+                />
               </div>
             </li>
           </ol>
@@ -393,10 +614,36 @@ const numbered = computed(() => {
       </section>
 
       <!-- records -->
-      <section v-if="records.length" class="records" aria-labelledby="rec-h">
-        <div class="section-head"><h2 id="rec-h">{{ $t('learn.records') }}</h2></div>
+      <section v-if="records.length || (!isGuest() && !onDevice())" class="records" aria-labelledby="rec-h">
+        <div class="section-head">
+          <h2 id="rec-h">{{ $t('learn.records') }}</h2>
+          <UButton v-if="!isGuest() && !onDevice()" variant="ghost" size="xs" icon="i-lucide-plus" @click="openNewRecord">
+            {{ $t('lifecycle.addRecord') }}
+          </UButton>
+        </div>
+        <form v-if="showNewRecord" class="sheet mb-4 p-4 space-y-3" @submit.prevent="saveRecord">
+          <label class="field">
+            <span class="label">{{ $t('lifecycle.recordTitle') }}</span>
+            <UInput v-model="recordForm.title" class="w-full" />
+          </label>
+          <label class="field">
+            <span class="label">{{ $t('lifecycle.recordBody') }}</span>
+            <UTextarea v-model="recordForm.markdown" :rows="5" class="w-full font-mono text-sm" required />
+          </label>
+          <div class="row">
+            <UButton type="submit" color="primary" size="sm" :loading="savingRecord" :disabled="!recordForm.markdown.trim()">{{ $t('lifecycle.save') }}</UButton>
+            <UButton type="button" variant="ghost" size="sm" @click="showNewRecord = false">{{ $t('lifecycle.cancel') }}</UButton>
+          </div>
+        </form>
         <Disclosure v-for="r in records" :key="r.id" class="record" tone="strong" block>
-          <template #label><span class="grow">{{ r.title }}</span> <span class="small muted font-normal">{{ fmtDate(r.date, 'date') }}</span></template>
+          <template #label>
+            <span class="grow">{{ r.title }}</span>
+            <span class="small muted font-normal">{{ fmtDate(r.date, 'date') }}</span>
+          </template>
+          <div v-if="!isGuest() && !onDevice()" class="mb-2 flex justify-end gap-1">
+            <UButton variant="ghost" size="xs" icon="i-lucide-pencil" @click="openEditRecord(r)">{{ $t('lifecycle.edit') }}</UButton>
+            <UButton variant="ghost" color="error" size="xs" icon="i-lucide-trash-2" @click="removeRecord(r)">{{ $t('lifecycle.delete') }}</UButton>
+          </div>
           <CarrelMarkdown :source="r.markdown" :course="id" compact />
         </Disclosure>
       </section>

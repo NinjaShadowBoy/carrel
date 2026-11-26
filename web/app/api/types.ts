@@ -16,6 +16,7 @@ export type ISO = string
 export interface AppInfo {
   version: string
   library: { path: string; name: string } | null // null on first run
+  library_status?: 'ok' | 'none' | 'unavailable'
   recent_libraries: string[]
   settings: Settings
   providers: ProviderInfo[]
@@ -437,6 +438,7 @@ export interface MaterialsOverview {
   pending: number // files whose role is only guessed
   restricted: boolean
   scanned?: string
+  missing_files?: string[]
 }
 /** A course PDF and its one-time transcription (study/digest/). */
 export interface DigestFile {
@@ -495,11 +497,22 @@ export interface NewJob {
   params: Record<string, unknown>
 }
 
-export type ChangedWhat = 'course' | 'syllabus' | 'lesson' | 'threads' | 'exam' | 'glossary' | 'materials' | 'devices'
+export type ChangedWhat =
+  | 'course'
+  | 'syllabus'
+  | 'lesson'
+  | 'threads'
+  | 'exam'
+  | 'glossary'
+  | 'materials'
+  | 'devices'
+  | 'library'
+  | 'settings'
+  | 'jobs'
 export type ServerEvent =
   | { type: 'job'; job: Job } // created or status changed
   | { type: 'job.log'; id: string; entry: JobLogEntry }
-  | { type: 'changed'; course: string; what: ChangedWhat; id?: string }
+  | { type: 'changed'; course?: string; what: ChangedWhat; id?: string }
 
 // ---------------------------------------------------------------- exam (docs/api.md, "Types")
 
@@ -758,4 +771,84 @@ export interface DebugLogEntry {
 export interface DebugLogsResponse {
   entries: DebugLogEntry[]
   total: number
+}
+
+// ---------------------------------------------------------------- lifecycle / undo
+
+export interface DependentRef {
+  kind: string
+  id: string
+  label: string
+}
+
+export interface DeleteResponse {
+  ok: boolean
+  already_deleted?: boolean
+  undo_token?: string
+  expires_at?: number
+  removed_dependents?: number
+}
+
+export interface UndoResponse {
+  ok: boolean
+  restored: {
+    kind: string
+    course: string
+    id: string
+    label: string
+  }
+}
+
+export interface RepairResponse {
+  ok: boolean
+  removed_materials: string[]
+  removed_digests: string[]
+  remaining_missing: string[]
+}
+
+export interface CreateLessonBody {
+  id?: string
+  title: Text
+  module?: string
+  module_title?: Text
+  summary?: Text
+  markdown?: string
+  lang?: Lang
+  concepts?: string[]
+  minutes?: number
+}
+
+export interface UpdateLessonBody {
+  new_id?: string
+  title?: Text
+  module?: string
+  summary?: Text
+  markdown?: string
+  lang?: Lang
+  content?: Partial<Record<Lang, string>>
+  concepts?: string[]
+  minutes?: number
+}
+
+export interface GlossaryTermInput {
+  id?: string
+  term: Text
+  definition: Text
+  lessons?: string[]
+  source?: string
+}
+
+export interface RecordInput {
+  id?: string
+  title?: string
+  date?: string
+  markdown: string
+}
+
+export interface ReferenceInput {
+  slug?: string
+  new_slug?: string
+  title?: string
+  lang?: Lang
+  markdown: string
 }

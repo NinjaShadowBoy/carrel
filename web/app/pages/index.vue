@@ -14,6 +14,7 @@ import { library, loadCourses } from '~/stores/library'
 import { activeJobs, onChanged, onJob } from '~/stores/jobs'
 import { accentStyle, applyAccent } from '~/lib/color'
 import { daysUntil, fmtDate, fmtNumber, fmtPct } from '~/lib/format'
+import { runDeleteWithUndo } from '~/composables/useLifecycle'
 
 applyAccent(null)
 
@@ -44,6 +45,20 @@ function openPending(p: PendingPackage) {
   pkgFile.value = null
   pkgPending.value = p
   pkgOpen.value = true
+}
+async function dismissPending(p: PendingPackage) {
+  const snapshot = [...pending.value]
+  await runDeleteWithUndo({
+    label: p.title ?? p.name,
+    action: () => api.deletePendingImport(p.path),
+    onOptimistic: () => {
+      pending.value = pending.value.filter((item) => item.path !== p.path)
+    },
+    onRollback: () => {
+      pending.value = snapshot
+    },
+    onRestored: () => loadPending(),
+  })
 }
 function pick(ev: Event) {
   const input = ev.target as HTMLInputElement
@@ -157,6 +172,16 @@ const dup = (c: CourseCard) => {
           </div>
           <span v-if="p.error" class="small err">{{ p.error }}</span>
           <UButton v-else size="xs" color="primary" @click="openPending(p)">{{ $t('pkg.pendingImport') }}</UButton>
+          <UButton
+            size="xs"
+            variant="ghost"
+            color="neutral"
+            square
+            icon="i-lucide-trash-2"
+            :aria-label="$t('lifecycle.deletePending')"
+            :title="$t('lifecycle.deletePending')"
+            @click="dismissPending(p)"
+          />
         </li>
       </ul>
     </section>
@@ -182,7 +207,14 @@ const dup = (c: CourseCard) => {
     </UEmpty>
 
     <ul v-else class="grid-cards shelf">
-      <li v-for="c in cards" :key="c.id" class="course-card accent-scope" :style="accentStyle(c.color)">
+      <li
+        v-for="c in cards"
+        :key="c.id"
+        class="course-card accent-scope"
+        :style="accentStyle(c.color)"
+        @mouseenter="api.prefetchCourse(c.id)"
+        @focusin="api.prefetchCourse(c.id)"
+      >
         <div class="card-main">
           <div class="top">
             <CourseIcon :course="c" :size="38" />

@@ -14,7 +14,9 @@ import TaskRow from './ui/TaskRow.vue'
 import ButlerFigure from './ui/butler/ButlerFigure.vue'
 import { jobPose, loopOffset } from './ui/butler/poses'
 import type { Job } from '../api/types'
-import { cancelJob, drawerOpen, focusedJob, isActive, jobList, jobTarget, loadLog, logs } from '../stores/jobs'
+import { api } from '../api/client'
+import { runDeleteWithUndo } from '../composables/useLifecycle'
+import { cancelJob, drawerOpen, focusedJob, isActive, jobList, jobTarget, loadJobs, loadLog, logs, useJobsStore } from '../stores/jobs'
 import { canStart, isGuest } from '../stores/app'
 import { courseColor, courseShort } from '../stores/library'
 import { elapsed, fmtClock, fmtRelative } from '../lib/format'
@@ -22,7 +24,23 @@ import { useNow } from '../lib/now'
 
 const { t } = useI18n()
 const router = useRouter()
+const jobsStore = useJobsStore()
 const now = useNow(1000)
+
+async function removeJob(j: Job) {
+  let snap: ReturnType<typeof jobsStore.removeLocalJob> = null
+  await runDeleteWithUndo({
+    label: j.title,
+    action: (force) => api.deleteJob(j.id, force),
+    onOptimistic: () => {
+      snap = jobsStore.removeLocalJob(j.id)
+    },
+    onRollback: () => {
+      jobsStore.restoreLocalJob(snap)
+    },
+    onRestored: () => loadJobs(),
+  })
+}
 const open = ref<Set<string>>(new Set())
 // v-model for the slide-over (drawerOpen is a store ref)
 const isOpen = computed({ get: () => drawerOpen.value, set: (v: boolean) => (drawerOpen.value = v) })
@@ -132,6 +150,11 @@ watch(focusedJob, (jid) => {
   >
     <template #body>
       <div id="jobs-drawer">
+        <div v-if="finished.length" class="mb-2 flex justify-end">
+          <UButton size="xs" variant="ghost" color="neutral" icon="i-lucide-trash-2" @click="jobsStore.clearFinished()">
+            {{ t('lifecycle.clearFinishedJobs') }}
+          </UButton>
+        </div>
         <UEmpty v-if="!jobList.length" :title="t('jobs.emptyTitle')" :description="t('jobs.none')" class="mt-6">
           <template #leading>
             <div class="mx-auto size-20"><ButlerFigure pose="tea" /></div>
@@ -168,6 +191,7 @@ watch(focusedJob, (jid) => {
                   <UButton v-if="j.status === 'done' && jobTarget(j)" size="xs" trailing-icon="i-lucide-arrow-right" @click="go(j)">{{ t('jobs.open') }}</UButton>
                   <ResumeJob v-if="resumable(j)" :job="j" />
                   <UButton v-if="j.status === 'failed' && !isGuest()" size="xs" variant="ghost" icon="i-lucide-message-square-warning" @click="openReport(j.id)">{{ t('report.thisTask') }}</UButton>
+                  <UButton v-if="!isActive(j)" size="xs" variant="ghost" color="neutral" icon="i-lucide-trash-2" :aria-label="t('lifecycle.deleteJob')" @click="removeJob(j)">{{ t('lifecycle.delete') }}</UButton>
                   <span class="ms-auto text-[11.5px] text-dimmed tabular-nums">
                     <template v-if="!isActive(j)">{{ t('jobs.took', { d: dur(j) }) }} · </template><ProviderIcon :provider="j.provider" :size="12" class="me-1 -mt-px" />{{ j.provider }}<template v-if="j.model"> · {{ j.model }}</template><template v-if="j.effort"> · {{ j.effort }}</template>
                   </span>

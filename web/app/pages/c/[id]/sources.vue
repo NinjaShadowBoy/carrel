@@ -1,17 +1,25 @@
 <script setup lang="ts">
 definePageMeta({ name: 'sources', tab: true })
 import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import CarrelMarkdown from '~/components/CarrelMarkdown.vue'
 import JobButton from '~/components/JobButton.vue'
 import JobLog from '~/components/JobLog.vue'
 import MaterialsPanel from '~/components/MaterialsPanel.vue'
 import { api } from '~/api/client'
+import { onDevice } from '~/stores/app'
 import { useCourse } from '~/stores/course'
 import { findJob, isActive, onChanged, onJob, startJob } from '~/stores/jobs'
+import { reportError, toast } from '~/stores/toasts'
+import { runDeleteWithUndo } from '~/composables/useLifecycle'
 
+const { t } = useI18n()
 const ctx = useCourse()
 const id = computed(() => ctx.id.value)
 const md = ref<string | null>(null)
+const editing = ref(false)
+const draft = ref('')
+const saving = ref(false)
 const job = findJob('resources.find', id.value)
 
 async function load() {
@@ -28,6 +36,42 @@ onChanged((e) => {
 onJob((j, prev) => {
   if (j.course === id.value && (j.type === 'resources.find' || j.type === 'course.plan') && prev && isActive(prev) && !isActive(j)) void load()
 })
+
+function openEdit() {
+  draft.value = md.value ?? ''
+  editing.value = true
+}
+async function saveResources() {
+  const prev = md.value
+  saving.value = true
+  md.value = draft.value
+  try {
+    const r = await api.updateResources(id.value, draft.value)
+    md.value = r.markdown
+    editing.value = false
+    toast({ kind: 'ok', title: t('lifecycle.resourcesSaved') })
+  } catch (e) {
+    md.value = prev
+    reportError(e, undefined, load)
+  } finally {
+    saving.value = false
+  }
+}
+async function clearResources() {
+  const prev = md.value
+  await runDeleteWithUndo({
+    label: t('tabs.sources'),
+    onOptimistic: () => {
+      md.value = ''
+      editing.value = false
+    },
+    onRollback: () => {
+      md.value = prev
+    },
+    action: () => api.deleteResources(id.value),
+    onRestored: () => load(),
+  })
+}
 </script>
 
 <template>
@@ -36,13 +80,28 @@ onJob((j, prev) => {
 
     <div class="s-head">
       <p class="muted small s-intro">{{ $t(`sources.intro.${ctx.course.value!.mode}`) }}</p>
-      <JobButton :job="job" :label="$t('sources.find')" :running-label="$t('sources.finding')" icon="search" variant="small" @start="startJob('resources.find', id, ctx.withAttach())" />
+      <div class="row">
+        <UButton v-if="!onDevice()" variant="ghost" size="xs" icon="i-lucide-pencil" @click="editing ? (editing = false) : openEdit()">
+          {{ $t('lifecycle.editResources') }}
+        </UButton>
+        <UButton v-if="!onDevice() && md?.trim()" variant="ghost" color="error" size="xs" icon="i-lucide-trash-2" @click="clearResources">
+          {{ $t('lifecycle.clearResources') }}
+        </UButton>
+        <JobButton :job="job" :label="$t('sources.find')" :running-label="$t('sources.finding')" icon="search" variant="small" @start="startJob('resources.find', id, ctx.withAttach())" />
+      </div>
     </div>
     <div v-if="job" class="log-wrap"><JobLog :job="job" :tail="8" /></div>
+    <form v-if="editing" class="sheet mb-4 p-4 space-y-3" @submit.prevent="saveResources">
+      <UTextarea v-model="draft" :rows="12" class="w-full font-mono text-sm" />
+      <div class="row">
+        <UButton type="submit" color="primary" size="sm" :loading="saving">{{ $t('lifecycle.save') }}</UButton>
+        <UButton type="button" variant="ghost" size="sm" @click="editing = false">{{ $t('lifecycle.cancel') }}</UButton>
+      </div>
+    </form>
     <article v-if="md?.trim()" class="sheet paper">
       <CarrelMarkdown :source="md" :course="id" />
     </article>
-    <UEmpty v-else-if="md !== null" icon="i-lucide-library" :title="$t('sources.emptyTitle')" :description="$t('sources.emptyBody')" />
+    <UEmpty v-else-if="md !== null && !editing" icon="i-lucide-library" :title="$t('sources.emptyTitle')" :description="$t('sources.emptyBody')" />
   </div>
 </template>
 

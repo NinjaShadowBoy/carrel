@@ -1,7 +1,7 @@
 <script setup lang="ts">
 definePageMeta({ name: 'course-settings', tab: true })
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
 import { confirmDialog } from '~/stores/confirm'
@@ -9,10 +9,12 @@ import JobButton from '~/components/JobButton.vue'
 import MaterialsBrowser from '~/components/MaterialsBrowser.vue'
 import { api } from '~/api/client'
 import type { Course, Lang } from '~/api/types'
+import { onDevice } from '~/stores/app'
 import { useCourse } from '~/stores/course'
 import { findJob, startJob } from '~/stores/jobs'
-import { rememberCourse } from '~/stores/library'
+import { loadCourses, rememberCourse } from '~/stores/library'
 import { reportError, toast } from '~/stores/toasts'
+import { runDeleteWithUndo } from '~/composables/useLifecycle'
 import { applyAccent, parseHex } from '~/lib/color'
 import ColorSwatchPicker from '~/components/ColorSwatchPicker.vue'
 import { buildLangItems, buildModeItems, langChoiceFromList, parseMaterialGlobs, resolveLanguages, type LangChoice } from '~/lib/courseForm'
@@ -20,12 +22,14 @@ import IconPicker from '~/components/IconPicker.vue'
 import PolishButton from '~/components/ui/PolishButton.vue'
 
 const { t } = useI18n()
+const router = useRouter()
 const ctx = useCourse()
 const id = computed(() => ctx.id.value)
 
 const f = reactive({
   title: '',
   short: '',
+  folder: '',
   color: '',
   icon: '',
   langs: 'en' as LangChoice,
@@ -37,6 +41,8 @@ const f = reactive({
   mission: '',
 })
 const saving = ref(false)
+const deleting = ref(false)
+const deleteFolderAlso = ref(false)
 const instructions = ref('')
 const showBrowser = ref(false)
 const planJob = findJob('course.plan', id.value)
@@ -45,6 +51,7 @@ function fill() {
   const c = ctx.course.value!
   f.title = c.title
   f.short = c.short
+  f.folder = c.id
   f.color = c.color
   f.icon = c.icon ?? ''
   f.langs = langChoiceFromList(c.languages)
@@ -78,9 +85,10 @@ function setLangs(l: LangChoice) {
 
 const patch = computed(() => {
   const c = ctx.course.value!
-  const p: Partial<Course> & { mission?: string } = {}
+  const p: Partial<Course> & { mission?: string; folder?: string } = {}
   if (f.title.trim() !== c.title) p.title = f.title.trim()
   if (f.short.trim() !== c.short) p.short = f.short.trim()
+  if (f.folder.trim() && f.folder.trim() !== c.id) p.folder = f.folder.trim()
   if (f.color !== c.color && parseHex(f.color)) p.color = f.color
   if (f.icon !== (c.icon ?? '')) p.icon = f.icon
   if (languages.value.join() !== c.languages.join()) p.languages = languages.value
@@ -95,7 +103,7 @@ const patch = computed(() => {
 const dirty = computed(() => Object.keys(patch.value).length > 0)
 
 onBeforeRouteLeave(async () => {
-  if (!dirty.value || saving.value) return true
+  if (!dirty.value || saving.value || deleting.value) return true
   return confirmDialog({
     title: t('ux.confirmLeaveUnsaved'),
     confirmLabel: t('ux.leaveAnyway'),
@@ -106,15 +114,47 @@ onBeforeRouteLeave(async () => {
 async function save() {
   saving.value = true
   try {
-    const c = await api.updateCourse(id.value, patch.value)
+    const prevId = id.value
+    const c = await api.updateCourse(prevId, patch.value)
     ctx.course.value = c
-    rememberCourse(c)
+    if (c.id !== prevId) {
+      await loadCourses()
+      await router.replace({ name: 'course-settings', params: { id: c.id } })
+    } else {
+      rememberCourse(c)
+    }
     fill()
     toast({ kind: 'ok', title: t('courseSettings.saved') })
   } catch (e) {
-    reportError(e, t('courseSettings.saveFailed'))
+    reportError(e, t('courseSettings.saveFailed'), () => void ctx.reload())
   } finally {
     saving.value = false
+  }
+}
+async function deleteCourse() {
+  const c = ctx.course.value
+  if (!c) return
+  deleting.value = true
+  try {
+    const ok = await runDeleteWithUndo({
+      label: c.title,
+      confirmBefore: {
+        title: t('lifecycle.confirmDeleteCourse', { title: c.title }),
+        description: t('lifecycle.deleteCourseHint'),
+        confirmLabel: t('lifecycle.deleteCourse'),
+      },
+      action: (force) => api.deleteCourse(c.id, { force, delete_folder: deleteFolderAlso.value }),
+      onDeleted: async () => {
+        await loadCourses()
+        await router.replace({ name: 'home' })
+      },
+      onRestored: async () => {
+        await loadCourses()
+      },
+    })
+    if (!ok) deleting.value = false
+  } catch {
+    deleting.value = false
   }
 }
 function addGlob(path: string) {
@@ -135,6 +175,11 @@ async function replan() {
         <label class="field"><span class="label">{{ $t('wizard.identity.name') }}</span><UInput v-model="f.title" class="w-full" required /></label>
         <label class="field"><span class="label">{{ $t('wizard.identity.short') }}</span><UInput v-model="f.short" class="w-full" maxlength="12" /></label>
       </div>
+      <label v-if="!onDevice()" class="field">
+        <span class="label">{{ $t('lifecycle.courseFolder') }}</span>
+        <UInput v-model="f.folder" class="w-full" />
+        <span class="hint">{{ $t('lifecycle.courseFolderHint') }}</span>
+      </label>
       <ColorSwatchPicker v-model="f.color" :label="$t('wizard.identity.color')" :custom-label="$t('wizard.identity.custom')" name="course-settings-color" show-value />
       <fieldset class="field">
         <legend class="label">{{ $t('courseIcon.label') }}</legend>
@@ -207,7 +252,7 @@ async function replan() {
       <UButton type="submit" color="primary" :disabled="!dirty || saving" :loading="saving">{{ $t('common.save') }}</UButton>
     </div>
 
-    <section class="grp danger-zone">
+    <section class="grp">
       <h2 class="h">{{ $t('courseSettings.replan') }}</h2>
       <p class="small muted">{{ $t('courseSettings.replanHint') }}</p>
       <label class="field">
@@ -215,6 +260,17 @@ async function replan() {
         <UTextarea v-model="instructions" :rows="3" class="w-full" :placeholder="$t('courseSettings.instructionsPh')" />
       </label>
       <JobButton :job="planJob" :label="$t('courseSettings.replanBtn')" :running-label="$t('learn.planning')" icon="refresh" @start="replan" />
+    </section>
+
+    <section v-if="!onDevice()" class="grp danger-zone">
+      <h2 class="h text-error">{{ $t('lifecycle.deleteCourse') }}</h2>
+      <p class="small muted">{{ $t('lifecycle.deleteCourseHint') }}</p>
+      <div class="my-3">
+        <UCheckbox v-model="deleteFolderAlso" :label="$t('lifecycle.deleteFolderAlso')" />
+      </div>
+      <UButton type="button" color="error" variant="soft" icon="i-lucide-trash-2" :loading="deleting" @click="deleteCourse">
+        {{ $t('lifecycle.deleteCourse') }}
+      </UButton>
     </section>
   </form>
 </template>

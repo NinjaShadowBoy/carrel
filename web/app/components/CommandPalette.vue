@@ -78,8 +78,12 @@ function run(value: string) {
     void router.push({ name: 'analytics' })
   } else if (value === 'nav:settings') {
     void router.push({ name: 'settings' })
+  } else if (value === 'nav:library') {
+    void router.push('/library')
   } else if (value === 'act:tasks') {
     jobsStore.openDrawer()
+  } else if (value === 'act:refresh-tools') {
+    void appStore.loadApp(true)
   } else if (value === 'act:theme') {
     void appStore.saveSettings({ theme: appStore.dark ? 'light' : 'dark' })
   } else if (value === 'act:mascot') {
@@ -161,6 +165,10 @@ function run(value: string) {
               <UIcon name="i-lucide-settings" class="size-4 text-muted shrink-0" aria-hidden="true" />
               <span class="cmd-item-label">{{ t('command.settings') }}</span>
             </CommandItem>
+            <CommandItem v-if="!appStore.onDevice" value="nav:library" class="cmd-item">
+              <UIcon name="i-lucide-folder-sync" class="size-4 text-muted shrink-0" aria-hidden="true" />
+              <span class="cmd-item-label">{{ t('command.switchLibrary') }}</span>
+            </CommandItem>
           </CommandGroup>
           <CommandSeparator class="cmd-sep" />
           <CommandGroup class="cmd-group">
@@ -168,6 +176,10 @@ function run(value: string) {
             <CommandItem value="act:tasks" class="cmd-item">
               <UIcon name="i-lucide-activity" class="size-4 text-muted shrink-0" aria-hidden="true" />
               <span class="cmd-item-label">{{ t('command.tasks') }}</span>
+            </CommandItem>
+            <CommandItem v-if="!appStore.onDevice" value="act:refresh-tools" class="cmd-item">
+              <UIcon name="i-lucide-refresh-cw" class="size-4 text-muted shrink-0" aria-hidden="true" />
+              <span class="cmd-item-label">{{ t('command.refreshTools') }}</span>
             </CommandItem>
             <CommandItem value="act:theme" class="cmd-item">
               <UIcon :name="appStore.dark ? 'i-lucide-sun' : 'i-lucide-moon'" class="size-4 text-muted shrink-0" aria-hidden="true" />

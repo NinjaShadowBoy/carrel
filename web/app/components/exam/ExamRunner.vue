@@ -34,7 +34,26 @@ let shownAt = Date.now()
 const submitting = ref(false)
 const draftSavedAt = ref(false)
 let savedBadgeTimer: ReturnType<typeof setTimeout> | null = null
+let serverSyncTimer: ReturnType<typeof setTimeout> | null = null
 const tp = computed(() => txProps(props.attempt.lang))
+
+function scheduleServerDraftSync() {
+  if (props.attempt.status !== 'in_progress' || submitting.value) return
+  if (serverSyncTimer) clearTimeout(serverSyncTimer)
+  serverSyncTimer = setTimeout(() => {
+    serverSyncTimer = null
+    if (props.attempt.status !== 'in_progress' || submitting.value) return
+    const body = {
+      items: items.value.map((i) => ({
+        n: i.n,
+        answer: { ...(draft.answers[i.n] ?? {}), time_ms: Math.round(draft.times[i.n] ?? 0) },
+      })),
+    }
+    void api.updateAttemptDraft(ctx.id.value, props.attempt.id, body).catch(() => {
+      /* localStorage holds the draft if offline or busy */
+    })
+  }, 1200)
+}
 
 function save() {
   store.set(key, draft)
@@ -43,6 +62,7 @@ function save() {
   savedBadgeTimer = setTimeout(() => {
     draftSavedAt.value = false
   }, 1800)
+  scheduleServerDraftSync()
 }
 
 const confidenceItems = computed(() => CONFIDENCE.map((c) => ({ label: t(`confidence.${c}`), value: c })))
@@ -83,6 +103,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVis)
   window.removeEventListener('keydown', onKeydown)
   if (savedBadgeTimer) clearTimeout(savedBadgeTimer)
+  if (serverSyncTimer) clearTimeout(serverSyncTimer)
   if (!submitting.value) flushTime()
 })
 
@@ -120,6 +141,10 @@ async function submit(auto: boolean) {
     const missing = items.value.filter((i) => !isAnswered(i, draft.answers[i.n])).map((i) => i.n)
     const msg = missing.length ? t('exam.confirmIncomplete', { list: missing.join(', ') }) : t('exam.confirmSubmit')
     if (!(await confirmDialog({ title: msg, confirmLabel: t('exam.submit') }))) return
+  }
+  if (serverSyncTimer) {
+    clearTimeout(serverSyncTimer)
+    serverSyncTimer = null
   }
   submitting.value = true
   try {

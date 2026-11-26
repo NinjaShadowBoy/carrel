@@ -1,15 +1,19 @@
 <script setup lang="ts">
 definePageMeta({ name: 'reference', tab: true })
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import CarrelMarkdown from '~/components/CarrelMarkdown.vue'
 import JobButton from '~/components/JobButton.vue'
-import { canStart } from '~/stores/app'
+import { canStart, onDevice } from '~/stores/app'
 import { api } from '~/api/client'
 import type { Lang, ReferenceEntry, ReferenceSheet } from '~/api/types'
 import { useCourse } from '~/stores/course'
 import { isActive, jobList, onChanged, onJob, startJob } from '~/stores/jobs'
+import { reportError, toast } from '~/stores/toasts'
+import { runDeleteWithUndo } from '~/composables/useLifecycle'
 
+const { t } = useI18n()
 const ctx = useCourse()
 const route = useRoute()
 const router = useRouter()
@@ -64,6 +68,97 @@ async function create() {
   if (!tp) return
   if (await startJob('reference.create', id.value, ctx.withAttach({ topic: tp }))) topic.value = ''
 }
+
+const creatingManual = ref(false)
+const savingSheet = ref(false)
+const editingSheet = ref(false)
+const sheetForm = reactive({ title: '', slug: '', markdown: '' })
+
+function openManualCreate() {
+  editingSheet.value = false
+  sheetForm.title = ''
+  sheetForm.slug = ''
+  sheetForm.markdown = ''
+  creatingManual.value = !creatingManual.value
+}
+async function submitManualCreate() {
+  if (!sheetForm.title.trim() && !sheetForm.markdown.trim()) return
+  savingSheet.value = true
+  try {
+    const created = await api.createReference(id.value, {
+      title: sheetForm.title.trim() || undefined,
+      slug: sheetForm.slug.trim() || undefined,
+      lang: ctx.lang.value,
+      markdown: sheetForm.markdown || `# ${sheetForm.title.trim()}\n`,
+    })
+    creatingManual.value = false
+    await loadList()
+    await router.push({ name: 'reference', params: { id: id.value, slug: created.slug } })
+    toast({ kind: 'ok', title: t('lifecycle.sheetSaved') })
+  } catch (e) {
+    reportError(e)
+  } finally {
+    savingSheet.value = false
+  }
+}
+function openEditSheet() {
+  if (!sheet.value) return
+  sheetForm.title = entry.value?.title ?? sheet.value.slug
+  sheetForm.slug = sheet.value.slug
+  sheetForm.markdown = sheet.value.markdown
+  editingSheet.value = true
+}
+async function saveSheetEdit() {
+  if (!sheet.value) return
+  const prev = { ...sheet.value }
+  savingSheet.value = true
+  sheet.value = { ...sheet.value, markdown: sheetForm.markdown }
+  try {
+    const updated = await api.updateReference(id.value, prev.slug, {
+      title: sheetForm.title.trim() || undefined,
+      new_slug: sheetForm.slug.trim() && sheetForm.slug.trim() !== prev.slug ? sheetForm.slug.trim() : undefined,
+      lang: prev.lang,
+      markdown: sheetForm.markdown,
+    })
+    sheet.value = updated
+    editingSheet.value = false
+    await loadList()
+    if (updated.slug !== prev.slug) {
+      await router.replace({ name: 'reference', params: { id: id.value, slug: updated.slug } })
+    }
+    toast({ kind: 'ok', title: t('lifecycle.sheetSaved') })
+  } catch (e) {
+    sheet.value = prev
+    reportError(e, undefined, loadSheet)
+  } finally {
+    savingSheet.value = false
+  }
+}
+async function removeSheet() {
+  if (!sheet.value) return
+  const targetSlug = sheet.value.slug
+  const targetLang = sheet.value.lang
+  const label = entry.value?.title || targetSlug
+  const prevList = [...list.value]
+  await runDeleteWithUndo({
+    label,
+    onOptimistic: () => {
+      list.value = list.value.filter((e) => e.slug !== targetSlug)
+    },
+    onRollback: () => {
+      list.value = prevList
+    },
+    action: () => api.deleteReference(id.value, targetSlug, targetLang),
+    onDeleted: async () => {
+      await loadList()
+      await router.replace({ name: 'reference', params: { id: id.value } })
+    },
+    onRestored: async () => {
+      await loadList()
+      await router.replace({ name: 'reference', params: { id: id.value, slug: targetSlug } })
+    },
+  })
+}
 </script>
 
 <template>
@@ -72,7 +167,33 @@ async function create() {
       <form v-if="canStart('reference.create')" class="create" @submit.prevent="create">
         <label class="label" for="ref-topic">{{ $t('reference.create') }}</label>
         <UInput id="ref-topic" v-model="topic" class="w-full" :placeholder="$t('reference.topicPh')" />
-        <JobButton class="justify-self-start" :job="job" :label="$t('reference.createBtn')" :running-label="$t('reference.writing')" variant="small" icon="plus" :disabled="!topic.trim()" @start="create" />
+        <div class="row">
+          <JobButton class="justify-self-start" :job="job" :label="$t('reference.createBtn')" :running-label="$t('reference.writing')" variant="small" icon="plus" :disabled="!topic.trim()" @start="create" />
+          <UButton v-if="!onDevice()" type="button" variant="ghost" size="xs" icon="i-lucide-file-plus-2" @click="openManualCreate">
+            {{ $t('lifecycle.newSheet') }}
+          </UButton>
+        </div>
+      </form>
+      <UButton v-else-if="!onDevice()" variant="soft" size="sm" icon="i-lucide-file-plus-2" class="mb-3 w-full" @click="openManualCreate">
+        {{ $t('lifecycle.newSheet') }}
+      </UButton>
+      <form v-if="creatingManual" class="sheet mb-4 p-3 space-y-2.5" @submit.prevent="submitManualCreate">
+        <label class="field">
+          <span class="label">{{ $t('lifecycle.sheetTitle') }}</span>
+          <UInput v-model="sheetForm.title" size="sm" class="w-full" required />
+        </label>
+        <label class="field">
+          <span class="label">{{ $t('lifecycle.sheetSlug') }}</span>
+          <UInput v-model="sheetForm.slug" size="sm" class="w-full" />
+        </label>
+        <label class="field">
+          <span class="label">{{ $t('lifecycle.lessonContent') }}</span>
+          <UTextarea v-model="sheetForm.markdown" :rows="5" class="w-full font-mono text-xs" />
+        </label>
+        <div class="row">
+          <UButton type="submit" color="primary" size="xs" :loading="savingSheet">{{ $t('lifecycle.save') }}</UButton>
+          <UButton type="button" variant="ghost" size="xs" @click="creatingManual = false">{{ $t('lifecycle.cancel') }}</UButton>
+        </div>
       </form>
       <p v-if="loaded && !list.length" class="small muted">{{ $t('reference.none') }}</p>
       <nav :aria-label="$t('tabs.reference')">
@@ -91,8 +212,37 @@ async function create() {
     <article class="ref-view">
       <UButton v-if="slug" :to="{ name: 'reference', params: { id } }" variant="ghost" size="xs" icon="i-lucide-arrow-left" class="mobile-back">{{ $t('tabs.reference') }}</UButton>
       <template v-if="sheet">
-        <p v-if="sheet.lang !== ctx.lang.value" class="mb-2 text-sm font-medium text-muted"><UBadge variant="outline" size="sm" class="uppercase">{{ sheet.lang }}</UBadge></p>
-        <CarrelMarkdown :source="sheet.markdown" :course="id" :lang="sheet.lang" />
+        <div class="mb-3 flex items-center gap-2">
+          <UBadge v-if="sheet.lang !== ctx.lang.value" variant="outline" size="sm" class="uppercase">{{ sheet.lang }}</UBadge>
+          <span class="spacer"></span>
+          <UButton v-if="!onDevice()" variant="ghost" size="xs" icon="i-lucide-pencil" @click="editingSheet ? (editingSheet = false) : openEditSheet()">
+            {{ $t('lifecycle.editSheet') }}
+          </UButton>
+          <UButton v-if="!onDevice()" variant="ghost" color="error" size="xs" icon="i-lucide-trash-2" @click="removeSheet">
+            {{ $t('lifecycle.deleteSheet') }}
+          </UButton>
+        </div>
+        <form v-if="editingSheet" class="sheet mb-4 p-4 space-y-3" @submit.prevent="saveSheetEdit">
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label class="field">
+              <span class="label">{{ $t('lifecycle.sheetTitle') }}</span>
+              <UInput v-model="sheetForm.title" class="w-full" required />
+            </label>
+            <label class="field">
+              <span class="label">{{ $t('lifecycle.sheetSlug') }}</span>
+              <UInput v-model="sheetForm.slug" class="w-full" />
+            </label>
+          </div>
+          <label class="field">
+            <span class="label">{{ $t('lifecycle.lessonContent') }}</span>
+            <UTextarea v-model="sheetForm.markdown" :rows="12" class="w-full font-mono text-sm" />
+          </label>
+          <div class="row">
+            <UButton type="submit" color="primary" size="sm" :loading="savingSheet">{{ $t('lifecycle.save') }}</UButton>
+            <UButton type="button" variant="ghost" size="sm" @click="editingSheet = false">{{ $t('lifecycle.cancel') }}</UButton>
+          </div>
+        </form>
+        <CarrelMarkdown v-else :source="sheet.markdown" :course="id" :lang="sheet.lang" />
       </template>
       <div v-else-if="slug || !loaded" class="space-y-3" aria-busy="true">
       <USkeleton class="h-8 w-1/2" />

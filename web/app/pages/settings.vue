@@ -13,7 +13,8 @@ import type { Settings, Tier, UsageReport } from '~/api/types'
 import { app, loadApp, saveSettings } from '~/stores/app'
 import { useUiStore } from '~/stores/ui'
 import { useTrackedJob } from '~/composables/useTrackedJob'
-import { reportError } from '~/stores/toasts'
+import { runDeleteWithUndo } from '~/composables/useLifecycle'
+import { reportError, toast } from '~/stores/toasts'
 import { applyAccent } from '~/lib/color'
 import { fmtUsage } from '~/lib/format'
 import { whatsNewOpen } from '~/stores/whatsnew'
@@ -88,6 +89,31 @@ async function installPdf() {
   } catch (e) {
     reportError(e)
   }
+}
+const uninstalling = ref('')
+async function uninstallTool(name: 'plantuml' | 'd2' | 'pdf') {
+  uninstalling.value = name
+  try {
+    await api.uninstallTool(name)
+    await loadApp(true)
+    toast({ kind: 'ok', title: t('lifecycle.deletedToast', { label: name }) })
+  } catch (e) {
+    reportError(e)
+  } finally {
+    uninstalling.value = ''
+  }
+}
+async function resetAllSettings() {
+  await runDeleteWithUndo({
+    label: t('settings.title'),
+    confirmBefore: {
+      title: t('lifecycle.confirmResetSettings'),
+      confirmLabel: t('lifecycle.resetSettings'),
+    },
+    action: () => api.resetSettings(),
+    onDeleted: () => loadApp(false),
+    onRestored: () => loadApp(false),
+  })
 }
 function commitModel() {
   if (model.value.trim() !== (s.value?.model ?? '')) void set('model', model.value.trim())
@@ -434,6 +460,7 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
                   {{ app.info!.plantuml.jar ? $t('settings.ok') : $t('settings.missing') }}<template v-if="app.info!.plantuml.jar_version"> · {{ app.info!.plantuml.jar_version }}</template>
                 </UBadge>
                 <JobButton v-if="!app.info!.plantuml.jar" class="req-action" :job="plantJob" :label="$t('settings.installPlantuml')" :running-label="$t('settings.installing')" variant="small" icon="download" @start="installPlantuml" />
+                <UButton v-else class="req-action" size="xs" variant="ghost" color="neutral" icon="i-lucide-trash-2" :loading="uninstalling === 'plantuml'" @click="uninstallTool('plantuml')">{{ $t('lifecycle.uninstall') }}</UButton>
               </li>
               <template v-if="app.info!.tools">
                 <li>
@@ -442,6 +469,7 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
                     {{ app.info!.tools.d2.installed ? $t('settings.ok') : $t('settings.missing') }}<template v-if="app.info!.tools.d2.version"> · {{ app.info!.tools.d2.version }}</template>
                   </UBadge>
                   <JobButton v-if="!app.info!.tools.d2.installed" class="req-action" :job="d2Job" :label="$t('settings.installD2')" :running-label="$t('settings.installing')" variant="small" icon="download" @start="installD2" />
+                  <UButton v-else-if="app.info!.tools.d2.managed" class="req-action" size="xs" variant="ghost" color="neutral" icon="i-lucide-trash-2" :loading="uninstalling === 'd2'" @click="uninstallTool('d2')">{{ $t('lifecycle.uninstall') }}</UButton>
                 </li>
                 <li>
                   <b>{{ $t('settings.pdfTools') }}</b>
@@ -449,6 +477,7 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
                     {{ app.info!.tools.pdf.installed ? $t('settings.ok') : $t('settings.missing') }}<template v-if="app.info!.tools.pdf.backend && app.info!.tools.pdf.backend !== 'none'"> · {{ app.info!.tools.pdf.backend }}<template v-if="app.info!.tools.pdf.version"> {{ app.info!.tools.pdf.version }}</template></template>
                   </UBadge>
                   <JobButton v-if="!app.info!.tools.pdf.installed && app.info!.tools.pdf.auto_installable" class="req-action" :job="pdfJob" :label="$t('settings.installPdf')" :running-label="$t('settings.installing')" variant="small" icon="download" @start="installPdf" />
+                  <UButton v-else-if="app.info!.tools.pdf.installed && app.info!.tools.pdf.managed" class="req-action" size="xs" variant="ghost" color="neutral" icon="i-lucide-trash-2" :loading="uninstalling === 'pdf'" @click="uninstallTool('pdf')">{{ $t('lifecycle.uninstall') }}</UButton>
                   <span v-else-if="!app.info!.tools.pdf.installed && app.info!.tools.pdf.hint" class="req-hint small muted">{{ app.info!.tools.pdf.hint }}</span>
                 </li>
               </template>
@@ -462,7 +491,12 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
         <h2 class="h">{{ $t('settings.library') }}</h2>
         <p v-if="app.info!.library"><b class="serif">{{ app.info!.library.name }}</b><br /><span class="mono small muted [overflow-wrap:anywhere]">{{ app.info!.library.path }}</span></p>
         <p v-else class="muted">{{ $t('settings.noLibrary') }}</p>
-        <UButton to="/library" icon="i-lucide-library">{{ $t('settings.switchLibrary') }}</UButton>
+        <div class="row">
+          <UButton to="/library" icon="i-lucide-library">{{ $t('settings.switchLibrary') }}</UButton>
+          <UButton variant="ghost" color="neutral" icon="i-lucide-rotate-ccw" @click="resetAllSettings">
+            {{ $t('lifecycle.resetSettings') }}
+          </UButton>
+        </div>
       </section>
     </template>
     <UAlert v-else-if="app.error" color="error" icon="i-lucide-circle-alert" class="my-3.5" :description="app.error" />

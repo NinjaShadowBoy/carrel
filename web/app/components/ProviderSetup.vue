@@ -4,20 +4,37 @@
 // with their own command, then signed in from a terminal Carrel opens.
 // With v-model, each row is also the radio that picks the provider Carrel
 // uses; a provider that is not installed cannot be picked.
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import AgentCommandsChoice from './AgentCommandsChoice.vue'
 import ProviderIcon from './ProviderIcon.vue'
 import CopyButton from './ui/CopyButton.vue'
+import { api } from '../api/client'
 import type { ProviderId, ProviderInfo } from '../api/types'
-import { app } from '../stores/app'
+import { app, loadApp } from '../stores/app'
+import { reportError, toast } from '../stores/toasts'
 import { installErrorFor, installFree, installStepFor, installingFor, signIn, testProvider, testing, tests, type FreeProvider } from '../stores/aiSetup'
 
+const { t } = useI18n()
 const props = defineProps<{ modelValue?: ProviderId }>()
 const emit = defineEmits<{ 'update:modelValue': [ProviderId] }>()
 const pick = computed(() => props.modelValue !== undefined)
 const providers = computed(() => app.info?.providers ?? [])
 const free = (p: ProviderInfo) => p.id as FreeProvider
 const state = (p: ProviderInfo) => (tests[p.id]?.ok ? 'works' : p.available ? 'installed' : 'missing')
+const removing = ref('')
+async function uninstallManaged(p: ProviderInfo) {
+  removing.value = p.id
+  try {
+    await api.uninstallTool(p.id)
+    await loadApp(true)
+    toast({ kind: 'ok', title: t('lifecycle.deletedToast', { label: p.name }) })
+  } catch (e) {
+    reportError(e)
+  } finally {
+    removing.value = ''
+  }
+}
 </script>
 
 <template>
@@ -79,6 +96,16 @@ const state = (p: ProviderInfo) => (tests[p.id]?.ok ? 'works' : p.available ? 'i
         <UButton v-if="p.available" size="sm" icon="i-lucide-activity" :loading="testing[p.id]" @click="testProvider(p.id)">
           {{ $t('aiSetup.test') }}
         </UButton>
+        <UButton
+          v-if="p.available && p.managed"
+          size="sm"
+          variant="ghost"
+          color="neutral"
+          icon="i-lucide-trash-2"
+          :loading="removing === p.id"
+          :aria-label="$t('lifecycle.uninstall')"
+          @click="uninstallManaged(p)"
+        />
       </div>
     </li>
   </ul>

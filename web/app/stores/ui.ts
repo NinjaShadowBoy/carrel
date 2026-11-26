@@ -66,12 +66,29 @@ export const useUiStore = defineStore('ui', () => {
     if (i >= 0) toasts.splice(i, 1)
   }
 
-  function reportError(e: unknown, title?: string): null {
+  function reportError(e: unknown, title?: string, onRefresh?: () => void): null {
     if (e instanceof ApiError && e.status === 403 && useAppStore().isGuest) return null
+    if (e instanceof ApiError && e.code === 'STALE_VERSION') {
+      pushToast({
+        kind: 'error',
+        title: e.message || 'This changed elsewhere',
+        body: e.hint ?? 'Refresh to load the latest changes, then try again.',
+        link: {
+          label: 'Refresh',
+          action: onRefresh ?? (() => window.location.reload()),
+        },
+      })
+      return null
+    }
+    const msg = e instanceof Error ? e.message : String(e)
+    const hint = e instanceof ApiError ? e.hint : undefined
+    const body = title
+      ? [msg, hint].filter(Boolean).join(' ')
+      : hint
     pushToast({
       kind: 'error',
-      title: title ?? (e instanceof Error ? e.message : String(e)),
-      body: title && e instanceof Error ? e.message : undefined,
+      title: title ?? msg,
+      body: body || undefined,
     })
     return null
   }

@@ -18,7 +18,9 @@ import type { Lang, LessonDetail, QuizBlock, TextQuoteAnchor, Thread, ThreadKind
 import { useCourse } from '~/stores/course'
 import { findActiveJob, isActive, onChanged, onJob, startJob } from '~/stores/jobs'
 import { reportError, toast } from '~/stores/toasts'
+import { runDeleteWithUndo } from '~/composables/useLifecycle'
 import { fmtDate } from '~/lib/format'
+import { tx } from '~/lib/text'
 import type { TocEntry } from '~/lib/markdown'
 import { useLessonSections } from '~/composables/useLessonSections'
 import { useLessonAnchors } from '~/composables/useLessonAnchors'
@@ -209,6 +211,7 @@ function threadCardBindings(th: Thread, collapsible = true) {
     onActivate: () => { activeThread.value = th.id },
     onToggle: () => toggleThread(th.id),
     onReply: (text: string) => reply(th, text),
+    onEdit: (text: string) => editThread(th, text),
     onRemove: () => removeThread(th),
   }
 }
@@ -251,13 +254,92 @@ async function resetTutor() {
   }
 }
 
-async function removeThread(th: Thread) {
+async function editThread(th: Thread, text: string) {
+  const prev = th.messages.map((m) => ({ ...m }))
+  const idx = th.messages.findIndex((m) => m.role === 'learner')
+  if (idx >= 0) th.messages[idx] = { ...th.messages[idx], text }
   try {
-    await api.deleteThread(id.value, lid.value, th.id)
-    if (d.value) d.value.threads = d.value.threads.filter((x) => x.id !== th.id)
+    const up = await api.updateThread(id.value, lid.value, th.id, text, idx >= 0 ? idx : undefined)
+    replaceThread(up)
   } catch (e) {
-    reportError(e)
+    th.messages = prev
+    reportError(e, undefined, load)
   }
+}
+
+async function removeThread(th: Thread) {
+  if (!d.value) return
+  const prev = [...d.value.threads]
+  await runDeleteWithUndo({
+    label: t(`threads.kind.${th.kind}`),
+    onOptimistic: () => {
+      if (d.value) d.value.threads = d.value.threads.filter((x) => x.id !== th.id)
+    },
+    onRollback: () => {
+      if (d.value) d.value.threads = prev
+    },
+    action: () => api.deleteThread(id.value, lid.value, th.id),
+    onRestored: () => load(),
+  })
+}
+
+const editingLesson = ref(false)
+const editTitle = ref('')
+const editMarkdown = ref('')
+const savingLesson = ref(false)
+
+function openEditLesson() {
+  if (!d.value) return
+  editTitle.value = tx(d.value.meta.title, headLang.value, ctx.primary.value)
+  editMarkdown.value = d.value.content[headLang.value] ?? ''
+  editingLesson.value = true
+}
+async function saveLessonEdit() {
+  if (!d.value || !editTitle.value.trim()) return
+  const lang = headLang.value
+  const prevTitle = d.value.meta.title
+  const prevMd = d.value.content[lang]
+  const nextTitle =
+    typeof prevTitle === 'string'
+      ? editTitle.value.trim()
+      : { ...prevTitle, [lang]: editTitle.value.trim() }
+  savingLesson.value = true
+  d.value.meta.title = nextTitle
+  d.value.content[lang] = editMarkdown.value
+  try {
+    const updated = await api.updateLesson(id.value, lid.value, {
+      title: nextTitle,
+      markdown: editMarkdown.value,
+      lang,
+    })
+    d.value = updated
+    editingLesson.value = false
+    void ctx.reload()
+    toast({ kind: 'ok', title: t('lifecycle.lessonSaved') })
+  } catch (e) {
+    if (d.value) {
+      d.value.meta.title = prevTitle
+      if (prevMd !== undefined) d.value.content[lang] = prevMd
+    }
+    reportError(e, undefined, load)
+  } finally {
+    savingLesson.value = false
+  }
+}
+async function deleteCurrentLesson() {
+  if (!d.value) return
+  const label = tx(d.value.meta.title, headLang.value, ctx.primary.value) || lid.value
+  await runDeleteWithUndo({
+    label,
+    action: (force) => api.deleteLesson(id.value, lid.value, force),
+    onDeleted: async () => {
+      await ctx.reload()
+      await router.replace({ name: 'learn', params: { id: id.value } })
+    },
+    onRestored: async () => {
+      await ctx.reload()
+    },
+  })
 }
 function replaceThread(up: Thread) {
   if (!d.value) return
@@ -379,6 +461,10 @@ onBeforeUnmount(() => {
         <UButton v-if="toc.length > 1" variant="ghost" size="xs" :icon="allFolded ? 'i-lucide-chevrons-up-down' : 'i-lucide-chevrons-down-up'" @click="foldAll(!allFolded)">
           {{ allFolded ? $t('lesson.expandAll') : $t('lesson.collapseAll') }}
         </UButton>
+        <UButton v-if="!onDevice()" variant="ghost" size="xs" icon="i-lucide-pencil" @click="editingLesson ? (editingLesson = false) : openEditLesson()">
+          {{ $t('lifecycle.editLesson') }}
+        </UButton>
+        <UButton v-if="!onDevice()" variant="ghost" color="error" size="xs" icon="i-lucide-trash-2" :aria-label="$t('lifecycle.deleteLesson')" :title="$t('lifecycle.deleteLesson')" @click="deleteCurrentLesson" />
         <UButton v-if="!onDevice()" variant="ghost" size="xs" icon="i-lucide-share" @click="shareLesson">{{ $t('share.lesson') }}</UButton>
         <LangToggle />
       </div>
@@ -416,6 +502,21 @@ onBeforeUnmount(() => {
           <JobButton :job="repairJob" :label="$t('lesson.finish')" :running-label="$t('lesson.finishing')" icon="pen" variant="small" @start="startJob('lesson.create', id, { lesson: lid, repair: true })" />
         </template>
       </UAlert>
+
+      <form v-if="editingLesson" class="sheet my-4 p-4 space-y-3" @submit.prevent="saveLessonEdit">
+        <label class="field">
+          <span class="label">{{ $t('lifecycle.lessonTitle') }}</span>
+          <UInput v-model="editTitle" class="w-full" required />
+        </label>
+        <label class="field">
+          <span class="label">{{ $t('lifecycle.lessonContent') }} ({{ headLang.toUpperCase() }})</span>
+          <UTextarea v-model="editMarkdown" :rows="14" class="w-full font-mono text-sm" />
+        </label>
+        <div class="row">
+          <UButton type="submit" color="primary" size="sm" :loading="savingLesson" :disabled="!editTitle.trim()">{{ $t('lifecycle.save') }}</UButton>
+          <UButton type="button" variant="ghost" size="sm" @click="editingLesson = false">{{ $t('lifecycle.cancel') }}</UButton>
+        </div>
+      </form>
 
       <div ref="bodyEl" class="l-body" @click="onBodyClick" @keydown="onBodyKeydown">
         <div class="cols">

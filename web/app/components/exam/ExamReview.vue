@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Review (port of v1 reviewView): score, confident errors, relearn, items with
 // marking scheme, contest. Adds live grading state, "Grade now" and scan upload.
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import ItemReview from '~/components/exam/ItemReview.vue'
@@ -16,6 +16,7 @@ import { useCourse } from '~/stores/course'
 import { findActiveJob, jobList, trackJob } from '~/stores/jobs'
 import { app, aiGone } from '~/stores/app'
 import { reportError, toast } from '~/stores/toasts'
+import { runDeleteWithUndo } from '~/composables/useLifecycle'
 import { fmtDate, fmtNumber } from '~/lib/format'
 import { shrinkImage } from '~/lib/image'
 
@@ -117,6 +118,32 @@ function movePage(i: number, d: number) {
   ;[list[i], list[j]] = [list[j], list[i]]
 }
 onBeforeUnmount(() => pages.value.forEach((p) => p.thumb && URL.revokeObjectURL(p.thumb)))
+
+async function loadScans() {
+  if (a.value.mode !== 'paper') return
+  try {
+    const r = await api.listScans(id.value, a.value.id)
+    uploaded.value = r.files
+  } catch {
+    /* ignore if no scans yet */
+  }
+}
+onMounted(loadScans)
+
+async function removeUploadedScan(file: string) {
+  const prev = [...uploaded.value]
+  await runDeleteWithUndo({
+    label: file,
+    onOptimistic: () => {
+      uploaded.value = uploaded.value.filter((f) => f !== file)
+    },
+    onRollback: () => {
+      uploaded.value = prev
+    },
+    action: () => api.deleteScan(id.value, a.value.id, file),
+    onRestored: () => loadScans(),
+  })
+}
 
 async function upload() {
   if (!pages.value.length) return
@@ -232,7 +259,24 @@ const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'pract
           </span>
         </li>
       </ol>
-      <p v-if="uploaded.length" class="small ok-line"><Icon name="check" style="width: 14px; height: 14px" /> {{ $t('exam.scansUploaded', uploaded.length) }}</p>
+      <div v-if="uploaded.length" class="my-2 space-y-1.5">
+        <p class="small ok-line m-0"><Icon name="check" style="width: 14px; height: 14px" /> {{ $t('exam.scansUploaded', uploaded.length) }}</p>
+        <ul class="flex flex-wrap gap-1.5 p-0 m-0 list-none" :aria-label="$t('lifecycle.uploadedScans')">
+          <li v-for="file in uploaded" :key="file" class="inline-flex items-center gap-1 rounded-md border border-default bg-default px-2 py-0.5 text-xs font-mono">
+            <span>{{ file }}</span>
+            <UButton
+              variant="ghost"
+              color="neutral"
+              size="xs"
+              square
+              icon="i-lucide-trash-2"
+              :aria-label="$t('lifecycle.deleteScan')"
+              :title="$t('lifecycle.deleteScan')"
+              @click="removeUploadedScan(file)"
+            />
+          </li>
+        </ul>
+      </div>
       <div class="row">
         <UButton
           :color="pages.length ? 'primary' : 'neutral'"

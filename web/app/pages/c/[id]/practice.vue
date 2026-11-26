@@ -16,6 +16,7 @@ import type { AttemptLang, AttemptSummary, Confidence, ExamSummary, Job } from '
 import { useCourse } from '~/stores/course'
 import { findActiveJob, findJob, onChanged, startJob, trackJob } from '~/stores/jobs'
 import { reportError, toast } from '~/stores/toasts'
+import { runDeleteWithUndo } from '~/composables/useLifecycle'
 import { download } from '~/lib/storage'
 import { fmtDate, fmtNumber, fmtPct } from '~/lib/format'
 
@@ -176,6 +177,23 @@ async function importData(ev: Event) {
   } finally {
     input.value = ''
   }
+}
+
+async function removeAttempt(a: AttemptSummary) {
+  if (!s.value) return
+  const prev = [...s.value.attempts]
+  await runDeleteWithUndo({
+    label: `${t(`exam.kind.${a.kind}`)} (${fmtDate(a.created)})`,
+    onOptimistic: () => {
+      if (s.value) s.value.attempts = s.value.attempts.filter((x) => x.id !== a.id)
+    },
+    onRollback: () => {
+      if (s.value) s.value.attempts = prev
+    },
+    action: (force) => api.deleteAttempt(id.value, a.id, force),
+    onDeleted: () => load(),
+    onRestored: () => load(),
+  })
 }
 </script>
 
@@ -417,6 +435,7 @@ async function importData(ev: Event) {
                 <th class="num text-right">{{ $t('practice.time') }}</th>
                 <th class="num text-right">{{ $t('practice.score') }}</th>
                 <th>{{ $t('practice.statusCol') }}</th>
+                <th v-if="!isGuest()" class="w-10"><span class="sr-only">{{ $t('lifecycle.delete') }}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -429,6 +448,18 @@ async function importData(ev: Event) {
                 <td>
                   <UBadge :color="statusTag(a)[0]">{{ statusTag(a)[1] }}</UBadge>
                   <span v-if="gradeJob(a.id)" class="spin" style="margin-left: 6px; width: 11px; height: 11px; color: var(--primary)" :aria-label="$t('exam.grading')"></span>
+                </td>
+                <td v-if="!isGuest()" class="text-right">
+                  <UButton
+                    variant="ghost"
+                    color="neutral"
+                    size="xs"
+                    square
+                    icon="i-lucide-trash-2"
+                    :aria-label="$t('lifecycle.deleteAttempt')"
+                    :title="$t('lifecycle.deleteAttempt')"
+                    @click="removeAttempt(a)"
+                  />
                 </td>
               </tr>
             </tbody>

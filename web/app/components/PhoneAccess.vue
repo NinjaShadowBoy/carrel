@@ -214,6 +214,14 @@ async function revoke(id: string) {
     reportError(e)
   }
 }
+async function renameDevice(id: string, name: string) {
+  try {
+    status.value = await api.renameDevice(id, name)
+    toast({ kind: 'ok', title: t('lifecycle.deviceRenamed') })
+  } catch (e) {
+    reportError(e)
+  }
+}
 
 // Removing a guest revokes their devices and deletes their progress.
 const guestConfirm = ref<string | null>(null)
@@ -378,6 +386,7 @@ const readOnly = computed({
           :guest-busy="guestBusy"
           :invite-for="inviteFor"
           @revoke="revoke"
+          @rename="renameDevice"
           @cancel-invite="cancelInvite"
           @remove-guest="removeGuest"
         />
