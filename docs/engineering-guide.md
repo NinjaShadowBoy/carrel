@@ -359,10 +359,7 @@ From the current Tokio docs:
    library-dependent routes answer `409 {"error":"no library open"}` until
    `POST /api/app/library` opens a root. Clap's argument diagnostics replace
    Go's interleaved flag parser and bad-argument text; that exact text is a gap.
-- Static files & release bundle (`Wave 6`): `rust-embed` embeds `../_carrel/web/dist`
-  directly in the binary (`api::static_files::EmbeddedWeb`); `--web-dir` remains
-  an explicit disk override, GET/HEAD only, `/assets/` immutable, others
-  `no-cache`. `_carrel-rs/scripts/build.ps1` builds `dist/carrel-windows-amd64.exe`.
+- **Static files & release bundle (`Wave 6+`):** `rust-embed` embeds `./web/dist`, `./agent`, `./docs`, `./assets`, and `./atlases` directly inside this crate (`build.rs` panics with a clear path message if any required directory is missing). The crate builds standalone without requiring `../_carrel`. `--web-dir` remains an explicit disk override, GET/HEAD only, `/assets/` immutable, others `no-cache`. `_carrel-rs/scripts/build.ps1` builds `dist/carrel-windows-amd64.exe`.
 - Tool installers, auth handoff & live OS discovery (`Wave 6`): `JobRuntime`
   runs `tools.plantuml`, `tools.opencode`, `tools.kilo`, and local
   `materials.digest` via `ToolInstaller` / `PdfFactory` seams wired in `serve`,
@@ -390,10 +387,9 @@ From the current Tokio docs:
 
 ## 4. Vue 3 & TypeScript Best Practices
 
-The frontend is unchanged and lives in the sibling Go app's `web/`; this crate
-only serves its built output. The design system is documented in
-`docs/archive/web-DESIGN.md` (the transferred `web/src/styles/tokens.css`
-reference).
+The frontend is a standalone Nuxt 4 (`ssr: false`, hash mode, Pinia, `@nuxt/ui` v4,
+`@ui-sdk/vue`) SPA living in `./web/` and embedded from `./web/dist`. The design
+system is documented in `docs/archive/web-DESIGN.md` and `web/app/assets/css/tokens.css`.
 
 1. **Tooling:** Bun only (`bun install`, `bun add`, `bun run build`,
    `bun run typecheck`); build runs `vue-tsc -b && vite build` with zero errors.

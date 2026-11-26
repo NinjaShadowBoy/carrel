@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rules", "summary"],
+  "properties": {
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "role", "why"],
+        "properties": {
+          "path": { "type": "string", "description": "A file path, or a folder path ending with / for everything below it" },
+          "role": { "type": "string", "enum": ["course", "exercise", "notes", "work", "ignore"] },
+          "why": { "type": "string", "description": "A few words" }
+        }
+      }
+    },
+    "summary": { "type": "string", "description": "One sentence for the learner" }
+  }
+}

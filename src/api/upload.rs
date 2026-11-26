@@ -112,8 +112,9 @@ impl SpillPart<'_> {
             file.sync_all()?;
         }
         let spilled = self.disk.is_some();
-        let bytes = if spilled && self.spill.wants_bytes() {
-            let part = self.disk.as_ref().expect("spilled part has a path");
+        let bytes = if self.spill.wants_bytes()
+            && let Some(part) = self.disk.as_ref()
+        {
             fs::read(&part.path)?
         } else {
             self.memory.clone()
@@ -174,7 +175,7 @@ impl UploadSpill for TempUploadSpill {
         );
         let path = self.dir.join(name);
         {
-            let mut files = self.files.lock().expect("spill file registry poisoned");
+            let mut files = self.files.lock().unwrap_or_else(|e| e.into_inner());
             files.push(path.clone());
         }
         let mut options = OpenOptions::new();
@@ -191,7 +192,7 @@ impl UploadSpill for TempUploadSpill {
 
 impl Drop for TempUploadSpill {
     fn drop(&mut self) {
-        let files = self.files.lock().expect("spill file registry poisoned");
+        let files = self.files.lock().unwrap_or_else(|e| e.into_inner());
         for path in files.iter() {
             let _ = fs::remove_file(path);
         }
@@ -232,7 +233,7 @@ impl ScriptedSpill {
     }
 
     pub fn recorded(&self) -> Vec<RecordedPart> {
-        self.records.lock().expect("spill records poisoned").clone()
+        self.records.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -256,7 +257,7 @@ impl UploadSpill for ScriptedSpill {
     fn record(&self, field: &str, bytes: &[u8], spilled: bool) {
         self.records
             .lock()
-            .expect("spill records poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .push(RecordedPart {
                 field: field.to_owned(),
                 spilled,

@@ -102,11 +102,8 @@ impl AppState {
     /// Boot with no library open: the 409 gate keeps library routes off the
     /// placeholder snapshot until `set_library` installs the real one.
     pub fn new_without_library(version: &str) -> Self {
-        // shortcut: the temp root is never read while `loaded` is false; upgrade
-        // when `library()` can return `Option<Arc<Library>>` without churn.
         let root = std::env::temp_dir();
-        let library =
-            Arc::new(Library::open(&root).expect("the temp directory is a valid library root"));
+        let library = Arc::new(Library::open(&root).unwrap_or_else(|_| Library::empty(root.clone())));
         let display = root.to_string_lossy().into_owned();
         Self {
             current: Arc::new(RwLock::new(LibrarySnapshot {

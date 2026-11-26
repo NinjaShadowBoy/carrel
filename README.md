@@ -1,37 +1,40 @@
 # Carrel (Rust port)
 
-An early Rust/Axum port of Carrel. The Go application in `../_carrel` is the
-behavioural reference; this crate does not replace it yet. The Vue frontend is
-reused unchanged and embedded into the binary at build time; `--web-dir` is an
-optional disk override. The crate still needs the sibling `../_carrel` sources
-to build, so the binary is self-contained at runtime but the source tree is not
-yet standalone.
+A local-first Rust/Axum port of Carrel with a standalone source tree. The Go
+application in `../_carrel` serves only as an optional behavioural reference.
+The Nuxt 4 / Vue 3 SPA (`./web/`) and all embedded assets (`./agent/`,
+`./docs/`, `./assets/`, `./atlases/`) live inside this crate and are embedded
+into the single release binary at build time (`--web-dir` is an optional disk
+override).
 
 ## What works today
 
 - `./scripts/check.ps1` runs the format, build, test, clippy and frontend gates.
-- The SPA plus the Go HTTP surface: courses, lessons, content writes, exams,
+- Full lifecycle CRUD (create, read, update, delete with server-side undo and
+  dependency checks), optimistic concurrency (`ETag`/`If-Match`), single-instance
+  library locking, schema versioning, atomic fsync'd writes, crash recovery,
+  and resilient SSE reconnection.
+- The SPA plus the HTTP surface: courses, lessons, content writes, exams,
   packages/offline/import, settings, jobs/SSE, telemetry, tools/providers,
   authoring, multipart scans, optional LAN listener and library switching.
-- Offline approximations where the Go app needs external binaries: grading,
-  visual/digest helpers, tool installs, provider jobs and Tailscale stubs.
-- `carrel-rs doctor` prints Go-shaped config paths and a scrubbed tail of recent
-  JSONL warnings/errors; its offline D2/PDFium probes and provider CLI probes
-  are SKIPs.
+- `carrel-rs doctor` prints config paths, library lock status, schema checks,
+  staged-delete status, tool probes, and a scrubbed tail of recent JSONL
+  warnings/errors.
 - `carrel-rs search <course> <query> [--k N] [--lessons]` and
-  `carrel-rs pages <course> <file.pdf> <from>[-<to>]` expose the same BM25 index
-  and digest pages as the Go CLI; restricted courses are refused.
+  `carrel-rs pages <course> <file.pdf> <from>[-<to>]` expose the BM25 index and
+  digest pages; restricted courses are refused.
 
-Real provider CLIs and AI execution, async job scheduling, D2/PlantUML
-rendering, persistent device state and full Tailscale integration are not
-ported. PDF reads and crops use in-process PDFium when its native library
-loads, otherwise the external `CARREL_PDFIUM`/Poppler/mutool fallback. See
-[docs/engineering-guide.md](docs/engineering-guide.md) for the current gap list.
+See [docs/engineering-guide.md](docs/engineering-guide.md),
+[docs/DECISIONS.md](docs/DECISIONS.md), and
+[docs/FAILURE_BEHAVIOR.md](docs/FAILURE_BEHAVIOR.md) for architecture,
+decisions, and failure-mode contracts.
 
 ## Run
 
-Building the crate requires the sibling `../_carrel` checkout; run `bun run build` in
-`../_carrel/web` so `web/dist/index.html` exists, while the agent, docs, and atlas assets are embedded too. `build.rs` checks these paths first and panics with a clear message if one is missing.
+Build the SPA once in `./web` (`bun install && bun run build`) so
+`web/dist/index.html` exists. `build.rs` verifies `web/dist`, `agent`, `docs`,
+`assets`, and `atlases` before compiling and panics with a clear message if one
+is absent.
 
 ```sh
 cargo run -- serve --library <DIR> [--port 4517] [--web-dir DIR]

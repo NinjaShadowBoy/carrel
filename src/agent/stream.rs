@@ -810,15 +810,13 @@ impl Parser for CodexParser {
                             );
                         }
                     }
-                    "error" => {
-                        if completed {
-                            let msg = it.get("message").and_then(Value::as_str).unwrap_or("");
-                            push_log(
-                                &mut self.logs,
-                                "info",
-                                &format!("Codex: {}", clip(first_line(msg), 300)),
-                            );
-                        }
+                    "error" if completed => {
+                        let msg = it.get("message").and_then(Value::as_str).unwrap_or("");
+                        push_log(
+                            &mut self.logs,
+                            "info",
+                            &format!("Codex: {}", clip(first_line(msg), 300)),
+                        );
                     }
                     _ => {}
                 }
@@ -1439,10 +1437,10 @@ impl Parser for CursorParser {
                 {
                     for c in items {
                         let ct = c.get("type").and_then(Value::as_str).unwrap_or("");
-                        if ct.is_empty() || ct == "text" {
-                            if let Some(t) = c.get("text").and_then(Value::as_str) {
-                                sb.push_str(t);
-                            }
+                        if (ct.is_empty() || ct == "text")
+                            && let Some(t) = c.get("text").and_then(Value::as_str)
+                        {
+                            sb.push_str(t);
                         }
                     }
                 }

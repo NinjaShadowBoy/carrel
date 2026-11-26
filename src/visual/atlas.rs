@@ -18,7 +18,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 #[derive(RustEmbed)]
-#[folder = "../_carrel/internal/visual/atlases"]
+#[folder = "atlases"]
 struct EmbeddedAtlases;
 
 const ATLAS_PLATE_W: f64 = 600.0;
@@ -469,10 +469,11 @@ fn strip_event_attrs_ci(input: &str) -> String {
             }
             out.push_str(&input[ws_start..j]);
             i = j;
-        } else {
-            let ch = input[i..].chars().next().unwrap();
+        } else if let Some(ch) = input[i..].chars().next() {
             out.push(ch);
             i += ch.len_utf8();
+        } else {
+            break;
         }
     }
     out

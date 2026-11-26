@@ -420,9 +420,9 @@ pub async fn api_headers(request: Request, next: Next) -> Response {
                 header::CONTENT_TYPE,
                 HeaderValue::from_static("application/json; charset=utf-8"),
             );
-            response
-                .headers_mut()
-                .insert("x-request-id", HeaderValue::from_str(&request_id).unwrap());
+            if let Ok(req_header) = HeaderValue::from_str(&request_id) {
+                response.headers_mut().insert("x-request-id", req_header);
+            }
             response
                 .headers_mut()
                 .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -455,7 +455,9 @@ pub async fn api_headers(request: Request, next: Next) -> Response {
         );
     }
     let headers = response.headers_mut();
-    headers.insert("x-request-id", HeaderValue::from_str(&request_id).unwrap());
+    if let Ok(req_header) = HeaderValue::from_str(&request_id) {
+        headers.insert("x-request-id", req_header);
+    }
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,

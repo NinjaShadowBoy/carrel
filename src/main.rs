@@ -765,8 +765,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with(api::system_routes::system::TraceRingLayer::new(
             api::system_routes::system::process_ring(),
         ));
-    tracing::subscriber::set_global_default(subscriber)
-        .expect("tracing subscriber is already installed");
+    let _ = tracing::subscriber::set_global_default(subscriber);
 
     let args = normalize_cli_args(std::env::args_os().collect());
     if args.get(1).is_some_and(|arg| is_version_alias(arg)) {

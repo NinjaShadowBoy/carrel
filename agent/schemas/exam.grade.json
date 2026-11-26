@@ -1,0 +1,100 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "answers",
+    "items",
+    "misconceptions",
+    "summary"
+  ],
+  "properties": {
+    "answers": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "choice": {},
+          "text": {
+            "type": "string"
+          },
+          "confidence": {
+            "enum": [
+              "sure",
+              "unsure",
+              "guess"
+            ]
+          }
+        }
+      }
+    },
+    "items": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "points",
+          "feedback"
+        ],
+        "properties": {
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "award",
+                "evidence",
+                "comment"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "award": {
+                  "enum": [
+                    0,
+                    0.5,
+                    1
+                  ]
+                },
+                "evidence": {
+                  "type": "string"
+                },
+                "comment": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "feedback": {
+            "type": "string"
+          },
+          "contest_resolution": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "misconceptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "concept",
+          "text"
+        ],
+        "properties": {
+          "concept": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "string"
+    }
+  }
+}

@@ -1,0 +1,164 @@
+' Carrel shared style for C4 diagrams.
+' Every C4 diagram starts with:  !include carrel-c4.iuml
+' Derived from the Le 30 project style: white boxes, border colour by C4 type,
+' Font Awesome icons tinted by type, colour logos as images, hand-written key.
+'
+' The automatic SHOW_LEGEND() key is not used: it prefixes rows with U+25AF,
+' which the default font lacks (renders as an empty box), and it cannot list
+' icons. Use the $key_* procedures at the bottom instead.
+
+!if %not(%variable_exists("$CARREL_LAYOUT"))
+  !$CARREL_LAYOUT = "smetana"
+!endif
+!if $CARREL_LAYOUT == "elk"
+  !pragma layout elk
+!else
+  !pragma layout smetana
+!endif
+
+' Extra PlantUML shapes (cloud, folder, ...) through $baseShape.
+' Must be set before including C4.
+!ENABLE_ALL_PLANT_ELEMENTS = 1
+!include <C4/C4_Component>
+
+' Icons: include what a diagram needs from the bundled sets, e.g.
+'   !include <tupadr3/font-awesome-5/database>
+'   !include <tupadr3/font-awesome-5/user_graduate>
+' The list of names is at https://github.com/tupadr3/plantuml-icon-font-sprites
+' Common ones are included here so most diagrams need no extra include.
+!include <tupadr3/font-awesome-5/user>
+!include <tupadr3/font-awesome-5/users>
+!include <tupadr3/font-awesome-5/user_graduate>
+!include <tupadr3/font-awesome-5/server>
+!include <tupadr3/font-awesome-5/database>
+!include <tupadr3/font-awesome-5/desktop>
+!include <tupadr3/font-awesome-5/mobile_alt>
+!include <tupadr3/font-awesome-5/globe>
+!include <tupadr3/font-awesome-5/cloud>
+!include <tupadr3/font-awesome-5/cogs>
+!include <tupadr3/font-awesome-5/cubes>
+!include <tupadr3/font-awesome-5/lock>
+!include <tupadr3/font-awesome-5/envelope>
+!include <tupadr3/font-awesome-5/file_alt>
+!include <tupadr3/font-awesome-5/folder_open>
+!include <tupadr3/font-awesome-5/exchange_alt>
+!include <tupadr3/font-awesome-5/stream>
+!include <tupadr3/font-awesome-5/clock>
+!include <tupadr3/font-awesome-5/robot>
+!include <tupadr3/font-awesome-5/network_wired>
+!include <tupadr3/font-awesome-5/terminal>
+
+' --- Modern typography and spacing -----------------------------------------
+' Geometry only: C4 keeps its own borders/fills through UpdateElementStyle and
+' the tags below. Diagrams sit on Carrel's white plate in both themes.
+<style>
+root {
+  FontName "Segoe UI", "Inter", system-ui, sans-serif
+  FontSize 13
+  Padding 8
+  RoundCorner 10
+  Shadowing 0
+}
+document {
+  BackgroundColor #FFFFFF
+}
+title {
+  FontSize 16
+  FontStyle bold
+  FontColor #0F172A
+}
+legend {
+  FontSize 12
+  FontColor #0F172A
+  BackgroundColor #FFFFFF
+  LineColor #94A3B8
+  Padding 8
+  Margin 8
+  RoundCorner 6
+}
+note {
+  FontSize 12
+  FontColor #0F172A
+  BackgroundColor #FFFBEB
+  LineColor #D97706
+  Padding 8
+  RoundCorner 6
+}
+arrow {
+  FontSize 12
+  FontColor #1E293B
+  LineColor #334155
+  LineThickness 1.5
+}
+rectangle {
+  Padding 8
+  RoundCorner 10
+}
+</style>
+
+' --- Colours (borders: C4-PlantUML defaults) -------------------------------
+!$C_PERSON = "#08427B"
+!$C_SYSTEM = "#1168BD"
+!$C_CONTAINER = "#438DD5"
+!$C_COMPONENT = "#85BBF0"
+!$C_EXTERNAL = "#999999"
+!$C_FOCUS = "#C2410C"
+' Icons on external elements: darker than the border, for contrast.
+!$C_EXTERNAL_ICON = "#6B6B6B"
+!$C_TEXT = "#1F2933"
+!$C_BG = "#FFFFFF"
+!$C_BG_EXTERNAL = "#F2F2F2"
+!$C_BG_FOCUS = "#FFF4EC"
+
+' --- Element style ---------------------------------------------------------
+UpdateElementStyle("person", $bgColor=$C_BG, $fontColor=$C_TEXT, $borderColor=$C_PERSON, $borderThickness="2")
+UpdateElementStyle("system", $bgColor=$C_BG, $fontColor=$C_TEXT, $borderColor=$C_SYSTEM, $borderThickness="2")
+UpdateElementStyle("container", $bgColor=$C_BG, $fontColor=$C_TEXT, $borderColor=$C_CONTAINER, $borderThickness="2")
+UpdateElementStyle("component", $bgColor=$C_BG, $fontColor=$C_TEXT, $borderColor=$C_COMPONENT, $borderThickness="2")
+UpdateElementStyle("external_system", $bgColor=$C_BG_EXTERNAL, $fontColor=$C_TEXT, $borderColor=$C_EXTERNAL, $borderThickness="2")
+UpdateElementStyle("external_person", $bgColor=$C_BG_EXTERNAL, $fontColor=$C_TEXT, $borderColor=$C_EXTERNAL, $borderThickness="2")
+UpdateElementStyle("external_container", $bgColor=$C_BG_EXTERNAL, $fontColor=$C_TEXT, $borderColor=$C_EXTERNAL, $borderThickness="2")
+
+' --- Tags ------------------------------------------------------------------
+' "focus": the element the lesson is about. Use on one or two elements.
+AddElementTag("focus", $bgColor=$C_BG_FOCUS, $fontColor=$C_TEXT, $borderColor=$C_FOCUS, $borderThickness="3")
+' "optional": exists only in some configurations.
+AddElementTag("optional", $bgColor=$C_BG, $fontColor=$C_TEXT, $borderColor=$C_EXTERNAL, $borderStyle=DashedLine(), $borderThickness="2")
+AddRelTag("optional", $lineStyle=DashedLine())
+AddRelTag("focus", $textColor=$C_FOCUS, $lineColor=$C_FOCUS, $lineThickness="2")
+
+HIDE_STEREOTYPE()
+
+' --- $sprite values --------------------------------------------------------
+' $ico("database", $C_CONTAINER)   Font Awesome icon in a given colour
+!function $ico($name, $colour)
+!return $name + ",color=" + $colour
+!endfunction
+
+' --- Key ---------------------------------------------------------------------
+' Between "legend right" and "endlegend":
+'   $key_title("Key")
+'   $key_section("Borders")
+'   $key_colour($C_CONTAINER, "Container")
+'   $key_icon("database", $C_CONTAINER, "Database")
+'   $key_line("- - -", "Optional")
+
+!procedure $key_title($text)
+<#transparent,#transparent>|= <color:$C_TEXT>$text</color> |= |
+!endprocedure
+
+!procedure $key_section($text)
+| | <color:$C_TEXT>**$text**</color> |
+!endprocedure
+
+!procedure $key_colour($colour, $text)
+|<$colour>          | <color:$C_TEXT>$text</color> |
+!endprocedure
+
+!procedure $key_icon($sprite, $colour, $text)
+| <$$sprite,scale=0.5,color=$colour> | <color:$C_TEXT>$text</color> |
+!endprocedure
+
+!procedure $key_line($pattern, $text)
+| <color:#555555>$pattern</color> | <color:$C_TEXT>$text</color> |
+!endprocedure

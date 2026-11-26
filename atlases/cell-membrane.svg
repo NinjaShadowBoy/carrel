@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 420">
+  <g id="phospholipid-bilayer" data-anchor="92,210">
+    <rect x="40" y="156" width="520" height="108" rx="12" fill="var(--diag-surface-2, #f4f4f5)" opacity="0.6"/>
+  </g>
+  <g id="hydrophobic-tail" data-anchor="118,210">
+    <path d="M72,172 L70,206 M82,172 L84,206 M112,172 L110,206 M122,172 L124,206 M152,172 L150,206 M162,172 L164,206 M232,172 L230,206 M242,172 L244,206 M272,172 L270,206 M282,172 L284,206 M372,172 L370,206 M382,172 L384,206 M412,172 L410,206 M422,172 L424,206 M492,172 L490,206 M502,172 L504,206 M532,172 L530,206 M542,172 L544,206" stroke="var(--diag-cat-3, #d97706)" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M72,248 L70,214 M82,248 L84,214 M112,248 L110,214 M122,248 L124,214 M152,248 L150,214 M162,248 L164,214 M232,248 L230,214 M242,248 L244,214 M272,248 L270,214 M282,248 L284,214 M372,248 L370,214 M382,248 L384,214 M412,248 L410,214 M422,248 L424,214 M492,248 L490,214 M502,248 L504,214 M532,248 L530,214 M542,248 L544,214" stroke="var(--diag-cat-3, #d97706)" stroke-width="2.6" stroke-linecap="round"/>
+  </g>
+  <g id="hydrophilic-head" data-anchor="77,160">
+    <circle cx="77" cy="160" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+    <circle cx="117" cy="160" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+    <circle cx="157" cy="160" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+    <circle cx="237" cy="160" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+    <circle cx="277" cy="160" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+    <circle cx="377" cy="160" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+    <circle cx="417" cy="160" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+    <circle cx="497" cy="160" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+    <circle cx="537" cy="160" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+    <circle cx="77" cy="260" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+    <circle cx="117" cy="260" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+    <circle cx="157" cy="260" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+    <circle cx="237" cy="260" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+    <circle cx="277" cy="260" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+    <circle cx="377" cy="260" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+    <circle cx="417" cy="260" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+    <circle cx="497" cy="260" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+    <circle cx="537" cy="260" r="12" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.4"/>
+  </g>
+  <g id="integral-protein" data-anchor="196,210">
+    <rect x="176" y="132" width="42" height="156" rx="20" fill="var(--diag-cat-4-soft, #faf5ff)" stroke="var(--diag-cat-4, #7c3aed)" stroke-width="3"/>
+  </g>
+  <g id="channel-protein" data-anchor="326,210">
+    <rect x="296" y="130" width="22" height="160" rx="10" fill="var(--diag-cat-6-soft, #ecfeff)" stroke="var(--diag-cat-6, #0891b2)" stroke-width="2.8"/>
+    <rect x="334" y="130" width="22" height="160" rx="10" fill="var(--diag-cat-6-soft, #ecfeff)" stroke="var(--diag-cat-6, #0891b2)" stroke-width="2.8"/>
+    <path d="M326,118 L326,302" stroke="var(--diag-cat-6, #0891b2)" stroke-width="2" stroke-dasharray="5 4"/>
+  </g>
+  <g id="peripheral-protein" data-anchor="456,288">
+    <ellipse cx="456" cy="288" rx="34" ry="18" fill="var(--diag-cat-5-soft, #fff1f2)" stroke="var(--diag-cat-5, #e11d48)" stroke-width="2.8"/>
+  </g>
+  <g id="cholesterol" data-anchor="258,194">
+    <polygon points="252,182 262,182 266,192 262,204 252,204 248,192" fill="var(--diag-warn-soft, #fdf6e3)" stroke="var(--diag-warn, #a15c07)" stroke-width="2.2"/>
+    <polygon points="452,216 462,216 466,226 462,238 452,238 448,226" fill="var(--diag-warn-soft, #fdf6e3)" stroke="var(--diag-warn, #a15c07)" stroke-width="2.2"/>
+  </g>
+  <g id="glycoprotein" data-anchor="198,96">
+    <path d="M196,132 L196,108 L182,92 M196,108 L212,94 L224,80" fill="none" stroke="var(--diag-cat-2, #059669)" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="196" cy="108" r="5" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="2"/>
+    <circle cx="182" cy="92" r="5" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="2"/>
+    <circle cx="212" cy="94" r="5" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="2"/>
+    <circle cx="224" cy="80" r="5" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="2"/>
+  </g>
+  <g id="glycolipid" data-anchor="418,112">
+    <path d="M417,148 L417,124 L405,108 M417,124 L431,110" fill="none" stroke="var(--diag-ok, #15803d)" stroke-width="2.8" stroke-linecap="round"/>
+    <circle cx="417" cy="124" r="4.5" fill="var(--diag-ok-soft, #ecf8f0)" stroke="var(--diag-ok, #15803d)" stroke-width="2"/>
+    <circle cx="405" cy="108" r="4.5" fill="var(--diag-ok-soft, #ecf8f0)" stroke="var(--diag-ok, #15803d)" stroke-width="2"/>
+    <circle cx="431" cy="110" r="4.5" fill="var(--diag-ok-soft, #ecf8f0)" stroke="var(--diag-ok, #15803d)" stroke-width="2"/>
+  </g>
+</svg>

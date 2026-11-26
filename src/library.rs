@@ -91,6 +91,14 @@ fn threads_in(dir: &Path) -> Vec<Value> {
 }
 
 impl Library {
+    /// Empty placeholder library used when booting without an open library.
+    pub fn empty(root: PathBuf) -> Self {
+        Self {
+            root,
+            restricted: HashSet::new(),
+        }
+    }
+
     pub fn open(root: &Path) -> Result<Self, FsError> {
         let root = root.canonicalize()?;
         if !root.is_dir() {

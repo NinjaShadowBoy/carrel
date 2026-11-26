@@ -13,11 +13,11 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 #[derive(RustEmbed)]
-#[folder = "../_carrel/agent"]
+#[folder = "agent"]
 struct EmbeddedAgent;
 
 #[derive(RustEmbed)]
-#[folder = "../_carrel/docs"]
+#[folder = "docs"]
 struct EmbeddedDocs;
 
 const JOB_DOC_MAX_BYTES: usize = 20 * 1024;

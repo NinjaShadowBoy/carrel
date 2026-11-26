@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 420">
+  <g id="cell-wall" data-anchor="85,150">
+    <polygon points="120,42 480,42 544,132 544,288 480,378 120,378 56,288 56,132" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="8" stroke-linejoin="round"/>
+  </g>
+  <g id="plasma-membrane" data-anchor="98,210">
+    <polygon points="130,56 470,56 528,138 528,282 470,364 130,364 72,282 72,138" fill="var(--diag-surface, #fafafa)" stroke="var(--diag-cat-3, #d97706)" stroke-width="3" stroke-linejoin="round"/>
+  </g>
+  <g id="plasmodesmata" data-anchor="536,210">
+    <rect x="524" y="198" width="24" height="7" rx="3" fill="var(--diag-surface, #fafafa)" stroke="var(--diag-cat-2, #059669)" stroke-width="1.5"/>
+    <rect x="524" y="216" width="24" height="7" rx="3" fill="var(--diag-surface, #fafafa)" stroke="var(--diag-cat-2, #059669)" stroke-width="1.5"/>
+    <rect x="52" y="205" width="24" height="7" rx="3" fill="var(--diag-surface, #fafafa)" stroke="var(--diag-cat-2, #059669)" stroke-width="1.5"/>
+  </g>
+  <g id="central-vacuole" data-anchor="340,220">
+    <path d="M248,135 C288,108 426,112 462,158 C492,196 486,286 432,318 C378,348 265,342 232,292 C208,255 212,160 248,135 Z" fill="var(--diag-cat-6-soft, #ecfeff)" stroke="var(--diag-cat-6, #0891b2)" stroke-width="3"/>
+    <path d="M276,158 C312,142 380,145 412,165" fill="none" stroke="var(--diag-cat-6, #0891b2)" stroke-width="1.5" opacity="0.45"/>
+  </g>
+  <g id="nucleus" data-anchor="172,175">
+    <circle cx="172" cy="175" r="46" fill="var(--diag-cat-4-soft, #faf5ff)" stroke="var(--diag-cat-4, #7c3aed)" stroke-width="3"/>
+    <circle cx="176" cy="172" r="15" fill="var(--diag-cat-4, #7c3aed)" opacity="0.82"/>
+  </g>
+  <g id="er" data-anchor="150,248">
+    <path d="M132,226 C152,238 182,236 202,226" fill="none" stroke="var(--diag-cat-1, #2563eb)" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M126,244 C150,256 184,254 208,242" fill="none" stroke="var(--diag-cat-1, #2563eb)" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M134,262 C156,272 184,270 204,260" fill="none" stroke="var(--diag-cat-1, #2563eb)" stroke-width="6" stroke-linecap="round"/>
+  </g>
+  <g id="chloroplast" data-anchor="395,92">
+    <g transform="translate(395,92) rotate(-8)">
+      <ellipse cx="0" cy="0" rx="40" ry="20" fill="var(--diag-ok-soft, #ecf8f0)" stroke="var(--diag-ok, #15803d)" stroke-width="2.5"/>
+      <rect x="-22" y="-10" width="12" height="5" rx="2" fill="var(--diag-ok, #15803d)"/>
+      <rect x="-22" y="-3" width="12" height="5" rx="2" fill="var(--diag-ok, #15803d)"/>
+      <rect x="-22" y="4" width="12" height="5" rx="2" fill="var(--diag-ok, #15803d)"/>
+      <rect x="6" y="-8" width="12" height="5" rx="2" fill="var(--diag-ok, #15803d)"/>
+      <rect x="6" y="-1" width="12" height="5" rx="2" fill="var(--diag-ok, #15803d)"/>
+      <line x1="-10" y1="0" x2="6" y2="0" stroke="var(--diag-ok, #15803d)" stroke-width="2"/>
+    </g>
+    <g transform="translate(175,326) rotate(12)">
+      <ellipse cx="0" cy="0" rx="34" ry="17" fill="var(--diag-ok-soft, #ecf8f0)" stroke="var(--diag-ok, #15803d)" stroke-width="2.2"/>
+      <rect x="-16" y="-6" width="10" height="4.5" rx="2" fill="var(--diag-ok, #15803d)"/>
+      <rect x="-16" y="0" width="10" height="4.5" rx="2" fill="var(--diag-ok, #15803d)"/>
+      <rect x="5" y="-4" width="10" height="4.5" rx="2" fill="var(--diag-ok, #15803d)"/>
+      <line x1="-6" y1="0" x2="5" y2="0" stroke="var(--diag-ok, #15803d)" stroke-width="1.8"/>
+    </g>
+  </g>
+  <g id="mitochondria" data-anchor="268,90">
+    <g transform="translate(268,90) rotate(6)">
+      <ellipse cx="0" cy="0" rx="34" ry="16" fill="var(--diag-cat-5-soft, #fff1f2)" stroke="var(--diag-cat-5, #e11d48)" stroke-width="2.4"/>
+      <path d="M-24,0 C-18,-10 -12,10 -6,0 C0,-10 6,10 12,0 C18,-10 22,10 25,0" fill="none" stroke="var(--diag-cat-5, #e11d48)" stroke-width="1.8" stroke-linecap="round"/>
+    </g>
+  </g>
+  <g id="golgi" data-anchor="475,315">
+    <path d="M446,302 C464,294 488,296 502,306" fill="none" stroke="var(--diag-cat-3, #d97706)" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M442,316 C462,308 490,310 506,320" fill="none" stroke="var(--diag-cat-3, #d97706)" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M450,330 C468,324 488,326 500,334" fill="none" stroke="var(--diag-cat-3, #d97706)" stroke-width="6" stroke-linecap="round"/>
+  </g>
+</svg>

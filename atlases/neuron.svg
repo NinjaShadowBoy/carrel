@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 420">
+  <g id="dendrites" data-anchor="76,142">
+    <path d="M126,184 L82,144 L56,120 M82,144 L52,158 M116,204 L68,200 L38,184 M68,200 L40,218 M124,228 L82,268 L56,294 M82,268 L52,256 M148,162 L126,112 L106,90 M126,112 L148,88 M152,254 L132,304 L112,326" fill="none" stroke="var(--diag-cat-4, #7c3aed)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g id="soma" data-anchor="156,210">
+    <path d="M124,182 C136,158 176,156 196,178 C212,196 218,224 196,242 C174,262 134,258 122,232 C114,214 116,196 124,182 Z" fill="var(--diag-cat-4-soft, #faf5ff)" stroke="var(--diag-cat-4, #7c3aed)" stroke-width="3.5"/>
+  </g>
+  <g id="nucleus" data-anchor="158,210">
+    <circle cx="158" cy="210" r="22" fill="var(--diag-cat-4, #7c3aed)" opacity="0.28" stroke="var(--diag-cat-4, #7c3aed)" stroke-width="2.5"/>
+    <circle cx="160" cy="208" r="8" fill="var(--diag-cat-4, #7c3aed)"/>
+  </g>
+  <g id="axon-hillock" data-anchor="224,210">
+    <path d="M202,188 L244,202 L244,218 L202,232 Z" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.5"/>
+  </g>
+  <g id="axon" data-anchor="366,210">
+    <line x1="242" y1="210" x2="496" y2="210" stroke="var(--diag-cat-1, #2563eb)" stroke-width="8" stroke-linecap="round"/>
+  </g>
+  <g id="myelin-sheath" data-anchor="306,210">
+    <rect x="252" y="190" width="52" height="40" rx="16" fill="var(--diag-cat-3-soft, #fffbeb)" stroke="var(--diag-cat-3, #d97706)" stroke-width="2.8"/>
+    <rect x="318" y="190" width="52" height="40" rx="16" fill="var(--diag-cat-3-soft, #fffbeb)" stroke="var(--diag-cat-3, #d97706)" stroke-width="2.8"/>
+    <rect x="384" y="190" width="52" height="40" rx="16" fill="var(--diag-cat-3-soft, #fffbeb)" stroke="var(--diag-cat-3, #d97706)" stroke-width="2.8"/>
+    <rect x="450" y="190" width="44" height="40" rx="16" fill="var(--diag-cat-3-soft, #fffbeb)" stroke="var(--diag-cat-3, #d97706)" stroke-width="2.8"/>
+  </g>
+  <g id="nodes-of-ranvier" data-anchor="311,210">
+    <circle cx="311" cy="210" r="5" fill="var(--diag-cat-5, #e11d48)"/>
+    <circle cx="377" cy="210" r="5" fill="var(--diag-cat-5, #e11d48)"/>
+    <circle cx="443" cy="210" r="5" fill="var(--diag-cat-5, #e11d48)"/>
+  </g>
+  <g id="schwann-cell" data-anchor="344,198">
+    <ellipse cx="278" cy="198" rx="9" ry="4.5" fill="var(--diag-warn, #a15c07)"/>
+    <ellipse cx="344" cy="198" rx="9" ry="4.5" fill="var(--diag-warn, #a15c07)"/>
+    <ellipse cx="410" cy="198" rx="9" ry="4.5" fill="var(--diag-warn, #a15c07)"/>
+  </g>
+  <g id="axon-terminals" data-anchor="546,210">
+    <path d="M496,210 L534,174 L560,158 M534,174 L564,186 M496,210 L542,210 L568,204 M542,210 L568,224 M496,210 L534,246 L562,240 M534,246 L558,266" fill="none" stroke="var(--diag-cat-2, #059669)" stroke-width="3.5" stroke-linecap="round"/>
+    <circle cx="562" cy="158" r="5.5" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="2"/>
+    <circle cx="566" cy="186" r="5.5" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="2"/>
+    <circle cx="570" cy="204" r="5.5" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="2"/>
+    <circle cx="570" cy="224" r="5.5" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="2"/>
+    <circle cx="564" cy="240" r="5.5" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="2"/>
+    <circle cx="560" cy="266" r="5.5" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="2"/>
+  </g>
+</svg>

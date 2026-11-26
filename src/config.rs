@@ -142,7 +142,7 @@ pub fn runtime_dir() -> PathBuf {
 }
 
 #[derive(rust_embed::RustEmbed)]
-#[folder = "../_carrel/assets"]
+#[folder = "assets"]
 struct EmbeddedAssets;
 
 /// Included PlantUML styles (`carrel-c4.iuml`, `carrel.iuml`), extracted on
@@ -279,7 +279,9 @@ impl Config {
         if !cfg.settings.is_object() {
             cfg.settings = Value::Object(defaults());
         }
-        let settings = cfg.settings.as_object_mut().unwrap();
+        let Some(settings) = cfg.settings.as_object_mut() else {
+            return Err(FsError::Invalid("settings must be a JSON object".to_string()));
+        };
 
         // Capture prev provider/model for model-drop rule.
         let prev_provider = settings
