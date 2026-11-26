@@ -66,7 +66,19 @@ const sourceHref = (s: string) => {
     <div class="g-head">
       <div class="search">
         <label class="sr-only" for="g-search">{{ $t('glossary.search') }}</label>
-        <UInput id="g-search" v-model="q" type="search" icon="i-lucide-search" class="w-full" :placeholder="$t('glossary.search')" />
+        <UInput id="g-search" v-model="q" type="search" icon="i-lucide-search" class="w-full" :placeholder="$t('glossary.search')">
+          <template v-if="q" #trailing>
+            <UButton
+              variant="ghost"
+              color="neutral"
+              size="xs"
+              square
+              icon="i-lucide-x"
+              :aria-label="$t('ux.clearSearch')"
+              @click="q = ''"
+            />
+          </template>
+        </UInput>
       </div>
       <p class="small muted">{{ $t('glossary.count', terms.length) }}</p>
       <UButton
@@ -125,7 +137,9 @@ const sourceHref = (s: string) => {
 .g-head { display: flex; align-items: center; gap: 16px; justify-content: space-between; flex-wrap: wrap; margin-bottom: 14px; }
 .search { position: relative; flex: 1; max-width: 420px; min-width: 200px; }
 .gl th { padding: 0 10px 8px; }
-.gl td { padding: 12px 10px; border-top: 1px solid var(--rule); vertical-align: top; text-align: left; }
+.gl tbody tr { transition: background-color var(--t-fast); }
+.gl tbody tr:hover { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
+.gl td { padding: 13px 10px; border-top: 1px solid var(--rule); vertical-align: top; text-align: left; }
 .term { font: 400 1.05rem/1.35 var(--serif); white-space: nowrap; }
 .term.first { font-weight: 600; }
 .def { font: 400 1rem/1.5 var(--serif); min-width: 280px; }

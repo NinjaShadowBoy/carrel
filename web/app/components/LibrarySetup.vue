@@ -145,7 +145,7 @@ const kindItems = computed(() => [
 
 <style scoped>
 .lib-setup { display: grid; gap: 18px; }
-.tree { margin: 0; padding: 14px 16px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); }
+.tree { margin: 0; padding: 14px 16px; border: 1px solid var(--rule); border-radius: var(--radius-l); background: var(--surface); box-shadow: var(--shadow-xs); }
 .tree pre { margin: 0; font: 500 var(--fs-sm)/1.7 var(--mono); white-space: pre-wrap; }
 .tree .f { color: var(--ink); }
 .tree .s { color: var(--primary); }
@@ -154,7 +154,9 @@ const kindItems = computed(() => [
 .recent { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
 .rec {
   display: grid; grid-template-columns: 22px auto 1fr auto; align-items: center; gap: 4px 12px;
-  width: 100%; padding: 12px 6px; border: 0; border-bottom: 1px solid var(--rule); background: none; text-align: left; cursor: pointer;
+  width: 100%; padding: 12px 10px; margin: 0 -10px; width: calc(100% + 20px); border: 0; border-bottom: 1px solid var(--rule); border-radius: 8px;
+  background: none; text-align: left; cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease);
 }
 .rec:hover { background: var(--primary-soft); }
 .rec .ico { width: 20px; height: 20px; color: var(--muted); }

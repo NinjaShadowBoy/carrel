@@ -236,21 +236,23 @@ defineExpose({ open })
 <style scoped>
 .picker {
   border: 1px solid var(--rule-strong);
-  border-radius: var(--radius);
+  border-radius: var(--radius-l);
   background: var(--surface);
+  box-shadow: var(--shadow-xs);
   overflow: hidden;
 }
 .pathbar {
   display: flex;
+  align-items: center;
   gap: 6px;
   padding: 8px;
   border-bottom: 1px solid var(--rule);
-  background: var(--surface-2);
+  background: color-mix(in srgb, var(--surface-2) 70%, var(--surface));
 }
 .path-input { flex: 1; min-width: 0; }
 .path-input :deep(input) { font-family: var(--mono); font-size: var(--fs-sm); }
 .ft-err { color: var(--bad); margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--rule); }
-.ft-scroll { max-height: 300px; overflow-y: auto; padding: 4px 0; }
+.ft-scroll { max-height: 300px; overflow-y: auto; padding: 5px; }
 .none { margin: 0; padding: 10px 14px; }
 .ft-tree { display: block; outline: none; }
 .ft-tree :deep(.ft-item) { outline: none; }
@@ -259,13 +261,14 @@ defineExpose({ open })
   align-items: center;
   gap: 7px;
   width: 100%;
-  padding: 6px 12px;
-  padding-inline-start: calc(10px + (var(--tree-level, 1) - 1) * 18px);
+  padding: 6px 10px;
+  padding-inline-start: calc(8px + (var(--tree-level, 1) - 1) * 18px);
+  border-radius: 7px;
   color: var(--ink);
   font: 400 var(--fs-sm)/1.35 var(--sans);
   cursor: pointer;
   user-select: none;
-  transition: background-color var(--t-fast);
+  transition: background-color var(--t-fast), color var(--t-fast);
 }
 .ft-tree :deep(.ft-row:hover) { background: var(--surface-2); }
 .ft-tree :deep(.ft-row[data-selected]) {
@@ -276,7 +279,7 @@ defineExpose({ open })
 .ft-tree :deep(.ft-item:focus-visible > .ft-row) {
   outline: 2px solid var(--primary);
   outline-offset: -2px;
-  border-radius: 4px;
+  border-radius: 7px;
 }
 .ft-tree :deep(.ft-ind) {
   display: inline-grid;

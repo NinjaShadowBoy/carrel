@@ -1,6 +1,6 @@
 <script setup lang="ts">
 definePageMeta({ name: 'lesson', bare: true })
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import CarrelMarkdown from '~/components/CarrelMarkdown.vue'
@@ -329,10 +329,36 @@ const unanchoredNote = (th: Thread) => {
 
 /** The lesson as a .carrel file, for a friend. No progress, no course PDFs. */
 const shareLesson = () => downloadUrl(exportUrl(id.value, 'lesson', lid.value))
+
+// Subtle reading progress rail pinned beneath the sticky header
+const readProgress = ref(0)
+let rafProgress = 0
+function updateReadProgress() {
+  rafProgress = 0
+  const doc = document.documentElement
+  const max = doc.scrollHeight - window.innerHeight
+  readProgress.value = max > 120 ? Math.max(0, Math.min(1, window.scrollY / max)) : 0
+}
+function onScrollProgress() {
+  if (!rafProgress) rafProgress = requestAnimationFrame(updateReadProgress)
+}
+onMounted(() => {
+  updateReadProgress()
+  window.addEventListener('scroll', onScrollProgress, { passive: true })
+  window.addEventListener('resize', onScrollProgress, { passive: true })
+})
+onBeforeUnmount(() => {
+  if (rafProgress) cancelAnimationFrame(rafProgress)
+  window.removeEventListener('scroll', onScrollProgress)
+  window.removeEventListener('resize', onScrollProgress)
+})
 </script>
 
 <template>
   <div class="lesson-page" :class="{ wide: useMargin, sbs: sideBySide, 'toc-on': tocWide && toc.length > 1 }">
+    <div v-if="d" class="read-rail noprint" aria-hidden="true">
+      <span class="read-rail-fill" :style="{ transform: `scaleX(${readProgress})` }"></span>
+    </div>
     <div v-if="error && !d" class="page narrow">
       <UAlert color="error" icon="i-lucide-circle-alert" class="my-3.5" role="alert" :description="error" />
       <UButton :to="{ name: 'learn', params: { id } }" icon="i-lucide-chevron-left">{{ $t('common.back') }}</UButton>
@@ -372,7 +398,10 @@ const shareLesson = () => downloadUrl(exportUrl(id.value, 'lesson', lid.value))
       <header class="l-titles">
         <h1><Tx :t="d.meta.title" :lang="headLang" /></h1>
         <p class="l-meta">
-          <UBadge v-if="d.status === 'done'" color="success" icon="i-lucide-circle-check">{{ $t('lessonStatus.done') }}</UBadge>
+          <span v-if="d.status === 'done'" class="meta-i done-i">
+            <UIcon name="i-lucide-circle-check" class="size-3.5" aria-hidden="true" />
+            {{ $t('lessonStatus.done') }}
+          </span>
           <span v-if="moduleOf" class="meta-i mod"><Icon name="modules" /> <Tx :t="moduleOf.title" :lang="headLang" no-tag /></span>
           <span v-if="d.meta.minutes" class="meta-i"><Icon name="clock" /> {{ $t('lesson.minutes', d.meta.minutes) }}</span>
           <a v-if="primarySource" :href="primarySource.href" target="_blank" rel="noopener" class="meta-i src">
@@ -391,7 +420,7 @@ const shareLesson = () => downloadUrl(exportUrl(id.value, 'lesson', lid.value))
       <div ref="bodyEl" class="l-body" @click="onBodyClick" @keydown="onBodyKeydown">
         <div class="cols">
           <section v-for="col in columns" :key="col.want" class="col" :aria-label="sideBySide ? $t(`lang.${col.want}`) : undefined">
-            <p v-if="sideBySide" class="col-lang eyebrow">{{ $t(`lang.${col.want}`) }}</p>
+            <p v-if="sideBySide" class="col-lang">{{ $t(`lang.${col.want}`) }}</p>
             <UAlert
               v-if="col.missing"
               color="info"
@@ -505,29 +534,51 @@ const shareLesson = () => downloadUrl(exportUrl(id.value, 'lesson', lid.value))
 .lesson-page.wide.toc-on { max-width: calc(var(--read) + 540px + 2 * var(--gutter)); }
 .lesson-page.sbs { max-width: calc(1400px + 2 * var(--gutter)); }
 
-.l-bar { display: flex; align-items: center; gap: 10px; padding: 12px 0 0; flex-wrap: wrap; }
+.read-rail {
+  position: fixed;
+  top: var(--header-h);
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 31;
+  pointer-events: none;
+  background: transparent;
+}
+.read-rail-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--primary);
+  transform-origin: left center;
+  will-change: transform;
+  opacity: 0.85;
+}
+
+.l-bar { display: flex; align-items: center; gap: 10px; padding: 14px 0 0; flex-wrap: wrap; }
 .back { margin-left: -8px; }
 .pos { padding-left: 10px; border-left: 1px solid var(--rule); }
 
-.l-shell.has-toc { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 40px; }
+.l-shell.has-toc { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: 40px; }
 .l-main { min-width: 0; }
-.toc { position: sticky; top: calc(var(--header-h) + 20px); align-self: start; max-height: calc(100vh - var(--header-h) - 40px); overflow-y: auto; padding: 34px 0 20px; scrollbar-width: thin; }
+.toc { position: sticky; top: calc(var(--header-h) + 22px); align-self: start; max-height: calc(100vh - var(--header-h) - 44px); overflow-y: auto; padding: 34px 0 20px; scrollbar-width: thin; }
 .toc ol { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--rule); }
 .toc a {
-  display: block; padding: 5px 0 5px 12px; margin-left: -1px; border-left: 2px solid transparent;
-  color: var(--muted); font-size: var(--fs-sm); line-height: 1.35; text-decoration: none;
+  display: block; padding: 5px 8px 5px 12px; margin-left: -1px; border-left: 2px solid transparent; border-radius: 0 6px 6px 0;
+  color: var(--muted); font-size: var(--fs-sm); line-height: 1.38; text-decoration: none;
+  transition: color var(--t-fast), border-color var(--t-fast), background-color var(--t-fast);
 }
-.toc a:hover { color: var(--ink); }
-.toc li.on a { color: var(--ink); border-left-color: var(--primary); font-weight: 500; }
+.toc a:hover { color: var(--ink); background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
+.toc li.on a { color: var(--ink); border-left-color: var(--primary); background: color-mix(in srgb, var(--primary-soft) 55%, transparent); font-weight: 500; }
 .toc li.folded a { color: var(--faint); }
 .toc li.folded.on a, .toc li.folded a:hover { color: var(--ink-2); }
 .toc-quiz { display: flex; align-items: center; gap: 6px; margin: 16px 0 0; }
 .toc-quiz .ico { width: 14px; height: 14px; }
 
-.l-titles { max-width: var(--read); padding: 30px 0 4px; }
+.l-titles { max-width: var(--read); padding: 30px 0 8px; }
 .l-meta .mod { color: var(--ink-2); font-weight: 500; }
-.toc-label, .next-label { margin: 0 0 8px; font-size: var(--fs-sm); font-weight: 500; color: var(--muted); }
-.l-titles h1 { font-size: clamp(1.7rem, 1.35rem + 1.3vw, 2.3rem); letter-spacing: -0.028em; line-height: 1.15; margin: 0 0 14px; }
+.l-meta .done-i { color: var(--ok); font-weight: 600; }
+.toc-label, .next-label { margin: 0 0 8px; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
+.l-titles h1 { font-size: clamp(1.75rem, 1.38rem + 1.3vw, 2.35rem); letter-spacing: -0.028em; line-height: 1.14; margin: 0 0 14px; }
 .l-meta { display: flex; gap: 6px 16px; flex-wrap: wrap; align-items: center; margin: 0; font-size: var(--fs-sm); color: var(--muted); }
 .meta-i { display: inline-flex; align-items: center; gap: 5px; }
 .meta-i .ico, .l-meta .tag .ico { width: 14px; height: 14px; }
@@ -540,7 +591,7 @@ const shareLesson = () => downloadUrl(exportUrl(id.value, 'lesson', lid.value))
 .sbs .cols { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
 .sbs .l-body { grid-template-columns: minmax(0, 1fr); }
 .col { min-width: 0; }
-.col-lang { border-bottom: 1px solid var(--rule); padding-bottom: 6px; margin-bottom: 18px; }
+.col-lang { font: 600 var(--fs-xs)/1.3 var(--sans); color: var(--muted); border-bottom: 1px solid var(--rule); padding-bottom: 7px; margin: 0 0 18px; }
 .missing { margin-top: 0; margin-bottom: 24px; }
 .margin { position: relative; }
 .m-card { position: absolute; left: 0; right: 0; transition: top var(--t) var(--ease); }
@@ -552,19 +603,30 @@ const shareLesson = () => downloadUrl(exportUrl(id.value, 'lesson', lid.value))
 .col :deep(.alert + .thread-slot),
 .col :deep(blockquote + .thread-slot) { margin-top: -0.5em; }
 .col :deep(.thread-slot:empty) { display: none; }
-.l-end { max-width: var(--read); margin-top: 48px; }
-.end-actions { padding: 20px 22px; border: 1px solid var(--rule); border-radius: var(--radius-l); background: var(--surface); }
-.end-actions h2, .questions h2 { font-size: 1.05rem; margin: 0 0 6px; }
+.l-end { max-width: var(--read); margin-top: 52px; }
+.end-actions {
+  padding: 22px 24px;
+  border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--rule));
+  border-radius: 12px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 3%, var(--surface)) 0%, var(--surface) 60%);
+  box-shadow: var(--shadow-s);
+}
+.end-actions h2, .questions h2 { font-size: 1.08rem; margin: 0 0 6px; }
 .end-actions .row { margin-top: 14px; }
 .concepts { list-style: none; padding: 0; margin: 18px 0 0; display: grid; gap: 8px; font-size: var(--fs-ui); }
 .concepts li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.boxes { display: inline-flex; gap: 2px; }
-.boxes i { width: 8px; height: 8px; border-radius: 2px; background: var(--surface-3); }
+.boxes { display: inline-flex; gap: 2.5px; }
+.boxes i { width: 8px; height: 8px; border-radius: 2px; background: var(--surface-3); transition: background-color var(--t-fast); }
 .boxes i.on { background: var(--primary); }
-.next { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--rule); }
-.next-link { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 1rem; text-decoration: none; color: var(--ink); }
-.next-link:hover { color: var(--primary); }
-.next-link .ico { width: 16px; height: 16px; }
+.next { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--rule); }
+.next-link {
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; margin: -6px -10px; border-radius: 8px;
+  font-weight: 600; font-size: 1rem; text-decoration: none; color: var(--ink);
+  transition: background-color var(--t-fast), color var(--t-fast);
+}
+.next-link:hover { color: var(--primary); background: var(--primary-soft); text-decoration: none; }
+.next-link .ico { width: 16px; height: 16px; transition: transform var(--t-fast) var(--ease); }
+.next-link:hover .ico { transform: translateX(3px); }
 .next-title { font-weight: 600; }
 .questions { margin-top: 36px; }
 .q-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 12px 0 18px; }

@@ -334,17 +334,23 @@ function onText(v: string) {
 .choice-grid :deep(label) { min-width: 0; height: 100%; }
 .opts { list-style: none; padding: 0; margin: 0 0 14px; display: grid; gap: 8px; }
 .opt {
-  display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px;
-  border: 1px solid var(--rule-strong); border-radius: var(--radius); background: var(--surface);
+  display: flex; gap: 12px; align-items: flex-start; padding: 10px 13px;
+  border: 1px solid var(--rule); border-radius: 9px; background: var(--surface);
   cursor: pointer; font: 400 1.05rem/1.45 var(--serif);
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
 }
-.opt:hover { border-color: var(--primary-line); }
+.opt:hover { border-color: var(--primary-line); background: color-mix(in srgb, var(--primary-soft) 50%, var(--surface)); }
 .opt.sel { border-color: var(--primary); background: var(--primary-soft); }
 .opt.static { cursor: default; flex: 1; }
-.opt-label { display: flex; gap: 12px; align-items: flex-start; font: 400 1.05rem/1.45 var(--serif); }
-.l { font: 600 var(--fs-sm)/1.7 var(--sans); color: var(--muted); min-width: 14px; flex: none; }
+.opt-label { display: flex; gap: 11px; align-items: flex-start; font: 400 1.05rem/1.45 var(--serif); }
+.l {
+  display: inline-grid; place-items: center;
+  width: 22px; height: 22px; margin-top: 1px; flex: none;
+  border-radius: 6px; border: 1px solid var(--rule); background: var(--surface-2);
+  font: 600 12px/1 var(--sans); color: var(--muted);
+}
 .o { flex: 1; min-width: 0; white-space: pre-wrap; }
-.tf { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border: 1px solid var(--rule-strong); border-radius: var(--radius); background: var(--surface); font: 400 1.05rem/1.45 var(--serif); flex-wrap: wrap; }
+.tf { display: flex; gap: 12px; align-items: center; padding: 9px 13px; border: 1px solid var(--rule); border-radius: 9px; background: var(--surface); font: 400 1.05rem/1.45 var(--serif); flex-wrap: wrap; }
 .tf-choices { flex: 0 0 auto; }
 /* Phone: the statement gets the full width, True/False goes under it. */
 @media (max-width: 640px) {

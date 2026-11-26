@@ -45,6 +45,9 @@ const TypedContent = AlertDialogContent<ConfirmRequest>
   inset: 0;
   z-index: 980;
   background: var(--scrim);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: confirm-fade 150ms var(--ease);
 }
 .confirm-dialog {
   position: fixed;
@@ -53,18 +56,23 @@ const TypedContent = AlertDialogContent<ConfirmRequest>
   transform: translate(-50%, -50%);
   z-index: 990;
   width: min(440px, calc(100vw - 24px));
-  padding: 20px;
-  border-radius: 12px;
+  padding: 22px 22px 20px;
+  border-radius: 14px;
   border: 1px solid var(--rule-strong);
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow-pop);
   display: grid;
   gap: 18px;
+  animation: confirm-pop 180ms var(--ease);
+}
+@keyframes confirm-fade { from { opacity: 0; } }
+@keyframes confirm-pop {
+  from { opacity: 0; transform: translate(-50%, -48%) scale(0.975); }
 }
 .confirm-body { display: grid; gap: 8px; }
-.confirm-title { margin: 0; font: 600 1rem/1.35 var(--sans); color: var(--ink); }
-.confirm-desc { margin: 0; font: 400 var(--fs-sm)/1.5 var(--sans); color: var(--muted); }
+.confirm-title { margin: 0; font: 600 1.02rem/1.38 var(--sans); color: var(--ink); letter-spacing: -0.015em; }
+.confirm-desc { margin: 0; font: 400 var(--fs-sm)/1.55 var(--sans); color: var(--muted); }
 .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .confirm-btn {
   display: inline-flex;
@@ -78,17 +86,23 @@ const TypedContent = AlertDialogContent<ConfirmRequest>
   border: 1px solid var(--rule-strong);
   background: var(--surface);
   color: var(--ink);
-  transition: background-color var(--t-fast), border-color var(--t-fast);
+  transition: background-color var(--t-fast), border-color var(--t-fast), transform var(--t-fast), opacity var(--t-fast);
 }
+.confirm-btn:active { transform: translateY(1px); }
 .confirm-btn.cancel:hover { background: var(--surface-2); }
 .confirm-btn.primary {
   border-color: var(--primary);
   background: var(--primary);
   color: var(--primary-ink);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 16%);
 }
+.confirm-btn.primary:hover { filter: brightness(1.06); }
 .confirm-btn.primary.danger {
   border-color: var(--bad);
   background: var(--bad);
   color: #ffffff;
+}
+@media (prefers-reduced-motion: reduce) {
+  .confirm-backdrop, .confirm-dialog { animation: none; }
 }
 </style>

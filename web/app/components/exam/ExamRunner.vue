@@ -49,6 +49,7 @@ const confidenceItems = computed(() => CONFIDENCE.map((c) => ({ label: t(`confid
 const ans = (n: number): ItemAnswer => (draft.answers[n] ??= {})
 const it = computed(() => items.value[cur.value] ?? null)
 const x = computed<ItemAnswer>(() => (it.value ? ans(it.value.n) : {}))
+const answeredCount = computed(() => items.value.filter((i) => isAnswered(i, draft.answers[i.n])).length)
 
 function flushTime() {
   if (!it.value) return
@@ -145,6 +146,7 @@ async function submit(auto: boolean) {
     <template v-else>
       <div class="runner-top">
         <ExamTimer :started="attempt.started!" :limit-min="attempt.limit_min" @expire="submit(true)" />
+        <span class="small muted num">{{ $t('ux.answeredOf', { done: answeredCount, total: items.length }) }}</span>
         <span class="draft-status small muted" role="status" aria-live="polite">
           <template v-if="draftSavedAt">
             <UIcon name="i-lucide-check" class="size-3.5 text-success" aria-hidden="true" />
@@ -174,7 +176,8 @@ async function submit(auto: boolean) {
         </button>
       </nav>
 
-      <article class="q sheet" :aria-labelledby="`qh-${it.n}`">
+      <Transition name="fade" mode="out-in">
+      <article :key="it.n" class="q sheet" :aria-labelledby="`qh-${it.n}`">
         <header :id="`qh-${it.n}`" class="qhead" tabindex="-1">
           <span>{{ $t('exam.questionOf', { n: it.n, total: items.length }) }} · {{ $t(`exam.format.${it.q.format}`) }}</span>
           <span class="num">{{ $t('exam.points', it.points) }} · {{ $t('exam.about', { min: it.q.minutes || 3 }) }}</span>
@@ -203,10 +206,12 @@ async function submit(auto: boolean) {
           />
         </div>
       </article>
+      </Transition>
 
       <div class="nav row">
         <UButton icon="i-lucide-arrow-left" :disabled="cur === 0" @click="go(cur - 1)">{{ $t('common.previous') }}</UButton>
         <UButton trailing-icon="i-lucide-arrow-right" :disabled="cur === items.length - 1" @click="go(cur + 1)">{{ $t('common.next') }}</UButton>
+        <span class="nav-hint small muted">{{ $t('ux.navShortcutHint') }}</span>
         <span class="spacer"></span>
         <UButton color="primary" variant="solid" :loading="submitting" data-agent-confirm @click="submit(false)">
           {{ $t('exam.submit') }}
@@ -218,25 +223,31 @@ async function submit(auto: boolean) {
 
 <style scoped>
 .runner { max-width: 760px; margin: 8px auto 0; min-width: 0; }
-.runner-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.runner-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .draft-status { display: inline-flex; align-items: center; gap: 4px; min-height: 20px; }
 .qnav { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 18px; }
 .qnav button {
   position: relative;
-  display: inline-flex; align-items: center; justify-content: center; gap: 2px;
-  min-width: 38px; height: 36px; padding: 0 6px; border-radius: var(--radius); border: 1px solid var(--rule-strong);
-  background: var(--surface); cursor: pointer; font: 500 var(--fs-sm) var(--sans); color: var(--ink-2);
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  min-width: 38px; height: 36px; padding: 0 7px; border-radius: 8px; border: 1px solid var(--rule);
+  background: var(--surface); box-shadow: var(--shadow-xs); cursor: pointer;
+  font: 500 var(--fs-sm) var(--sans); color: var(--ink-2);
+  transition: border-color var(--t-fast), background-color var(--t-fast), color var(--t-fast), transform var(--t-fast);
 }
+.qnav button:hover { border-color: var(--rule-strong); background: var(--surface-2); color: var(--ink); }
+.qnav button:active { transform: translateY(1px); }
 .qnav button.done { background: var(--primary-soft); border-color: var(--primary-line); color: var(--primary); }
-.qnav button.cur { outline: 2px solid var(--primary); outline-offset: 1px; color: var(--ink); font-weight: 700; }
+.qnav button.cur { border-color: var(--primary); outline: 2px solid color-mix(in srgb, var(--primary) 30%, transparent); outline-offset: 1px; color: var(--ink); font-weight: 700; }
 .q-check { width: 12px; height: 12px; flex: none; }
 @media (pointer: coarse) { .qnav { gap: 8px; } .qnav button { min-width: 44px; height: 44px; } }
-.q { padding: 22px clamp(16px, 4vw, 30px); }
-.qhead { display: flex; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; font-size: var(--fs-sm); color: var(--muted); margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--rule); font-variant-numeric: tabular-nums; }
+.q { padding: 24px clamp(18px, 4vw, 32px); border-radius: 12px; }
+.qhead { display: flex; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; font-size: var(--fs-sm); color: var(--muted); margin-bottom: 16px; padding-bottom: 11px; border-bottom: 1px solid var(--rule); font-variant-numeric: tabular-nums; }
 .qhead:focus { outline: none; }
-.prompt { font: 400 1.18rem/1.62 var(--serif); white-space: pre-wrap; margin: 0 0 18px; }
-.conf { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.prompt { font: 400 1.18rem/1.62 var(--serif); white-space: pre-wrap; margin: 0 0 18px; color: var(--ink); }
+.conf { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--rule); }
 .conf .label { margin: 0; }
 .nav { margin-top: 18px; }
+.nav-hint { margin-left: 6px; font-size: var(--fs-xs); }
+@media (max-width: 640px) { .nav-hint { display: none; } }
 @media (max-width: 480px) { .q { padding: 16px 14px; } .nav { flex-wrap: wrap; gap: 8px; } .nav .spacer { display: none; } .nav > :last-child { margin-left: auto; } }
 </style>

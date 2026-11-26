@@ -119,7 +119,7 @@ const chartRows = computed<ChartRow[]>(() => {
   return rows
 })
 const chartDesc = computed(() =>
-  `${metric.value === 'cost' ? t('analytics.chartCost') : metric.value === 'time' ? t('analytics.chartTime') : t('analytics.chartTokens')} — ${t('analytics.perTask')}`)
+  `${metric.value === 'cost' ? t('analytics.chartCost') : metric.value === 'time' ? t('analytics.chartTime') : t('analytics.chartTokens')}, ${t('analytics.perTask')}`)
 const chartCats = computed(() => {
   const found = new Set((report.value?.series ?? []).map((b) => catOf(b.category)))
   return CATS.filter((c) => found.has(c))
@@ -266,10 +266,10 @@ const rows = computed<Row[]>(() => {
 .a-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin: 18px 0 20px; }
 .a-head h1 { margin: 0 0 2px; font-size: var(--fs-h1); font-weight: 650; }
 .a-head p { margin: 0; }
-.filters { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 10px; background: var(--surface); }
+.filters { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 13px 16px; margin-bottom: 18px; border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-xs); }
 .f-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
 .f-row .label { margin: 0; color: var(--muted); font-size: var(--fs-sm); min-width: 58px; }
-.card { min-width: 0; margin-bottom: 20px; padding: 14px; border: 1px solid var(--rule); border-radius: 10px; background: var(--surface); }
+.card { min-width: 0; margin-bottom: 20px; padding: 18px 20px; border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-xs); }
 .card-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .card-head h2 { margin: 0; font-size: var(--fs-h2); font-weight: 600; }
 .cost-chart {

@@ -145,22 +145,25 @@ async function remove() {
   font-family: var(--sans);
   background: var(--surface);
   border: 1px solid var(--rule);
-  border-radius: var(--radius-l);
-  padding: 10px 12px 12px;
+  border-radius: 11px;
+  padding: 11px 13px 13px;
   min-width: 0; max-width: 100%; /* a wide answer table scrolls inside, never widens the card */
-  transition: border-color var(--t-fast), background-color var(--t-fast), box-shadow var(--t-fast);
+  box-shadow: var(--shadow-xs);
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), box-shadow var(--t) var(--ease);
   outline: none;
 }
 .thread.collapsed {
-  padding: 5px 10px;
-  border-radius: var(--radius-m);
-  background: color-mix(in srgb, var(--surface) 85%, var(--surface-2));
+  padding: 6px 10px;
+  border-radius: 9px;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--surface) 82%, var(--surface-2));
 }
 .thread.collapsed:hover {
   border-color: var(--primary-line);
   background: var(--surface);
+  box-shadow: var(--shadow-xs);
 }
-.thread.active { border-color: var(--primary-line); }
+.thread.active { border-color: var(--primary-line); box-shadow: var(--shadow-s); }
 .thread.pending { border-color: color-mix(in srgb, var(--highlight-active) 70%, var(--rule)); }
 .thread.error { border-color: color-mix(in srgb, var(--bad) 45%, var(--rule)); }
 .th-head { display: flex; align-items: center; gap: 6px; min-height: 26px; }

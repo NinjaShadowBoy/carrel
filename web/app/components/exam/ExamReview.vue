@@ -151,6 +151,13 @@ const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'pract
         <template v-else-if="sc.pts === 0">{{ $t('ux.gradingInProgress') }}</template>
         <template v-else>{{ $t('exam.soFar', { pts: fmtNumber(sc.pts, 1), max: fmtNumber(sc.max, 1) }) }}</template>
       </h1>
+      <div v-if="a.status === 'graded'" class="score-bar" aria-hidden="true">
+        <span
+          class="score-bar-fill"
+          :class="sc.on20 >= 14 ? 'ok' : sc.on20 >= 10 ? 'warn' : 'bad'"
+          :style="{ width: `${Math.max(0, Math.min(100, (sc.on20 / 20) * 100))}%` }"
+        ></span>
+      </div>
       <p class="muted">
         {{ fmtDate(a.created) }} · {{ $t('exam.questionsCount', a.items.length) }} ·
         {{ $t('exam.duration', { used: dur ?? '?', limit: a.limit_min }) }}
@@ -276,10 +283,15 @@ const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'pract
 
 <style scoped>
 .review { max-width: 780px; margin: 0 auto; }
-.r-head { margin: 10px 0 18px; }
-.score { font-size: clamp(2.6rem, 2rem + 3vw, 4rem); margin: 0; font-weight: 400; }
+.r-head { margin: 12px 0 20px; }
+.score { font-size: clamp(2.6rem, 2rem + 3vw, 4rem); margin: 0 0 8px; font-weight: 500; letter-spacing: -0.03em; }
 .score.pending { font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2rem); font-weight: 600; }
-.over { font-size: .45em; color: var(--muted); margin-left: 4px; }
+.over { font-size: .42em; color: var(--muted); margin-left: 4px; font-weight: 400; }
+.score-bar { width: min(260px, 100%); height: 4px; border-radius: 999px; background: var(--surface-3); overflow: hidden; margin: 0 0 12px; }
+.score-bar-fill { display: block; height: 100%; border-radius: 999px; transition: width 420ms var(--ease); }
+.score-bar-fill.ok { background: var(--ok); }
+.score-bar-fill.warn { background: var(--warn); }
+.score-bar-fill.bad { background: var(--bad); }
 .gstate { margin: 0 0 6px; }
 .relearn { margin: 14px 0 8px; }
 .scans { padding: 18px 22px; margin: 14px 0; }

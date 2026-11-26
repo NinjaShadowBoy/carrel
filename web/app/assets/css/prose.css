@@ -23,27 +23,32 @@
 .prose strong { font-weight: 600; }
 .prose em { font-style: italic; }
 .prose blockquote {
-  margin: 1.3em 0; padding: 0 0 0 1.1em;
-  border-left: 2px solid var(--rule-strong); color: var(--ink-2);
+  margin: 1.35em 0;
+  padding: .15em 0 .15em 1.15em;
+  border-left: 1px solid var(--rule-strong);
+  color: var(--ink-2);
+  font-style: italic;
 }
 .prose code {
   font-family: var(--mono); font-size: .82em; font-variant-numeric: normal;
-  background: var(--surface-2); padding: .1em .35em; border-radius: 3px;
+  background: var(--surface-2); padding: .12em .38em; border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--rule) 70%, transparent);
 }
 .prose pre {
   font: 400 .85rem/1.55 var(--mono);
   background: var(--surface-2); border: 1px solid var(--rule);
-  padding: 12px 14px; border-radius: var(--radius-s); overflow-x: auto; margin: 1.2em 0;
+  padding: 12px 14px; border-radius: var(--radius-m); overflow-x: auto; margin: 1.25em 0;
 }
-.prose pre code { background: none; padding: 0; font-size: inherit; }
+.prose pre code { background: none; border: 0; padding: 0; font-size: inherit; }
 
 .prose .code-block {
-  margin: 1.2em 0; border: 1px solid var(--rule); border-radius: 10px;
-  background: var(--surface); overflow: hidden;
+  margin: 1.3em 0; border: 1px solid var(--rule); border-radius: var(--radius-l);
+  background: var(--surface); box-shadow: var(--shadow-xs); overflow: hidden;
 }
 .prose .cb-head {
   display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px 0 14px;
-  border-bottom: 1px solid var(--rule); font: 500 12px/1 var(--mono); color: var(--ink-2);
+  background: color-mix(in srgb, var(--surface-2) 60%, var(--surface));
+  border-bottom: 1px solid var(--rule); font: 500 12px/1 var(--mono); color: var(--muted);
 }
 .prose .cb-lang::before { content: attr(data-lang); }
 .prose .cb-copy {
@@ -82,30 +87,33 @@
 
 /* collapsible lesson sections (lib/markdown.ts sectionsPlugin) */
 .prose .lsec { margin: 0; border-top: 1px solid var(--rule); }
-.prose .lsec:first-of-type { margin-top: 1.6em; }
+.prose .lsec:first-of-type { margin-top: 1.75em; }
 .prose .lsec-head {
   list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px;
-  padding: 1.1em 0 .2em; margin: 0; scroll-margin-top: calc(var(--header-h) + 12px);
+  padding: 1.15em 8px .3em; margin: 0 -8px; border-radius: var(--radius-m);
+  scroll-margin-top: calc(var(--header-h) + 16px);
+  transition: background-color var(--t-fast) var(--ease);
 }
+.prose .lsec-head:hover { background: color-mix(in srgb, var(--surface-2) 65%, transparent); }
 .prose .lsec-head::-webkit-details-marker { display: none; }
 .prose .lsec-head::before {
-  content: ""; flex: none; width: 18px; height: 18px; margin-left: -28px; border-radius: 4px; order: 0;
+  content: ""; flex: none; width: 18px; height: 18px; border-radius: 4px; order: 2;
   background: var(--muted);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / 16px no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / 16px no-repeat;
-  transition: transform var(--t-fast) var(--ease), opacity var(--t-fast);
+  transition: transform var(--t) var(--ease), opacity var(--t-fast);
   opacity: .55;
 }
 .prose .lsec-head:hover::before { opacity: 1; }
 .prose .lsec:not([open]) > .lsec-head::before { transform: rotate(-90deg); }
-.prose .lsec-head h2 { margin: 0; flex: 1; min-width: 0; }
+.prose .lsec-head h2 { margin: 0; flex: 1; min-width: 0; transition: color var(--t-fast); }
 .prose .lsec:not([open]) > .lsec-head h2 { color: var(--ink-2); }
-.prose .lsec:not([open]) { padding-bottom: .9em; }
-.prose .lsec-body { padding: .35em 0 .6em; }
-.prose .lsec-foot { display: flex; justify-content: flex-end; margin-top: .4em; }
+.prose .lsec:not([open]) { padding-bottom: .75em; }
+.prose .lsec-body { padding: .45em 0 .65em; }
+.prose .lsec-foot { display: flex; justify-content: flex-end; margin-top: .5em; }
 .prose .lsec-fold {
   display: inline-flex; align-items: center; gap: 5px;
-  padding: 5px 10px; border: 0; border-radius: var(--radius-s);
+  padding: 5px 10px; border: 0; border-radius: var(--radius);
   background: transparent; color: var(--muted);
   font: 500 var(--fs-xs)/1 var(--sans); cursor: pointer;
   transition: color var(--t-fast), background-color var(--t-fast);
@@ -115,15 +123,15 @@
 @media (pointer: coarse) {
   .prose .lsec-fold { min-height: 36px; padding: 8px 12px; }
 }
-@media (max-width: 760px) {
-  .prose .lsec-head::before { margin-left: 0; order: 2; }
-}
 
 /* tables */
-.prose .table-wrap { overflow-x: auto; margin: 1.4em 0; -webkit-overflow-scrolling: touch; }
-.prose table { border-collapse: collapse; min-width: 60%; font: 400 .9rem/1.45 var(--sans); font-variant-numeric: tabular-nums; }
-.prose th, .prose td { padding: 7px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--rule); }
-.prose thead th { border-bottom: 1px solid var(--rule-strong); font-weight: 600; color: var(--ink-2); }
+.prose .table-wrap { overflow-x: auto; margin: 1.45em 0; -webkit-overflow-scrolling: touch; border: 1px solid var(--rule); border-radius: var(--radius-m); background: var(--surface); }
+.prose table { border-collapse: collapse; width: 100%; min-width: 60%; font: 400 .9rem/1.48 var(--sans); font-variant-numeric: tabular-nums; }
+.prose th, .prose td { padding: 8px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--rule); }
+.prose tbody tr:last-child td { border-bottom: 0; }
+.prose tbody tr { transition: background-color var(--t-fast); }
+.prose tbody tr:hover { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
+.prose thead th { border-bottom: 1px solid var(--rule-strong); background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); font-weight: 600; font-size: var(--fs-xs); color: var(--muted); }
 
 /* math */
 .prose .katex { font-size: 1.04em; }

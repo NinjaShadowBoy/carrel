@@ -512,19 +512,20 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
 }
 .tier-card-grid .field { margin-bottom: 0; }
 .h-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.adv-collapse { border: 1px solid var(--rule); border-radius: var(--radius-l); background: var(--surface); overflow: hidden; }
+.adv-collapse { border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-xs); overflow: hidden; }
 .adv-trigger {
   width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 12px 14px; border: 0; background: transparent; color: var(--ink);
+  padding: 13px 16px; border: 0; background: transparent; color: var(--ink);
   font: 600 var(--fs-ui)/1.3 var(--sans); cursor: pointer; text-align: left;
+  transition: background-color var(--t-fast);
 }
 .adv-trigger:hover { background: var(--surface-2); }
-.adv-chev { color: var(--muted); transition: transform var(--t-fast); }
+.adv-chev { color: var(--muted); transition: transform var(--t) var(--ease); }
 .adv-trigger[data-open] .adv-chev { transform: rotate(180deg); }
-.adv-panel { padding: 0 14px 14px; border-top: 1px solid var(--rule); }
+.adv-panel { padding: 0 16px 16px; border-top: 1px solid var(--rule); }
 .usage-link {
   margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  padding: 10px 14px; border: 1px solid var(--rule); border-radius: var(--radius-l); background: var(--surface);
+  padding: 12px 16px; border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-xs);
 }
 @media (max-width: 640px) {
   .s-head { margin: 12px 0 20px; }

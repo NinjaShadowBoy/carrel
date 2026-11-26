@@ -65,17 +65,23 @@ export default defineAppConfig({
       ],
     },
     checkbox: { slots: { base: 'rounded-[4px]' } },
+    switch: {
+      slots: {
+        base: 'ring-1 ring-inset ring-(--rule-strong) data-[state=unchecked]:bg-(--surface-3) data-[state=checked]:bg-(--ok) dark:data-[state=checked]:bg-[color-mix(in_srgb,var(--ok)_68%,var(--bg))] data-[state=checked]:ring-transparent',
+        thumb: 'bg-white shadow-xs data-[state=unchecked]:bg-white dark:data-[state=unchecked]:bg-[#d6d4ce]',
+      },
+    },
     radioGroup: { slots: { item: 'rounded-[10px]' } },
     modal: {
       slots: {
-        overlay: 'bg-black/40',
-        content: 'rounded-[12px] shadow-lg/10 ring ring-default divide-y-0',
+        overlay: 'bg-black/38 backdrop-blur-[3px]',
+        content: 'rounded-[12px] shadow-xl/10 ring ring-default divide-y-0',
         header: 'pb-0',
         footer: 'justify-end gap-2',
       },
     },
     slideover: {
-      slots: { overlay: 'bg-black/30', content: 'shadow-lg/10 ring ring-default divide-y-0' },
+      slots: { overlay: 'bg-black/28 backdrop-blur-[2px]', content: 'shadow-xl/10 ring ring-default divide-y-0' },
     },
     toast: {
       slots: { root: 'rounded-[10px] shadow-lg/10 ring ring-default', title: 'font-medium' },

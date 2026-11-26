@@ -39,9 +39,12 @@ const state = (p: ProviderInfo) => (tests[p.id]?.ok ? 'works' : p.available ? 'i
           <ProviderIcon :provider="p.id" :size="18" />
           <label v-if="pick" :for="`prov-${p.id}`">{{ p.name }}</label>
           <template v-else>{{ p.name }}</template>
-          <UBadge :color="state(p) === 'works' ? 'success' : state(p) === 'installed' ? 'neutral' : 'warning'" variant="soft" size="sm">
-            {{ $t(`aiSetup.state.${state(p)}`) }}<template v-if="p.available && p.version"> · {{ p.version }}</template>
-          </UBadge>
+          <span class="prov-status small" :class="`st-${state(p)}`">
+            {{ $t(`aiSetup.state.${state(p)}`) }}{{ p.available && p.version ? ` ${p.version}` : '' }}
+          </span>
+          <span v-if="p.available && p.models?.length" class="small muted num">
+            · {{ $t('ux.modelsAvailable', { n: p.models.length }, p.models.length) }}
+          </span>
         </p>
         <p class="small muted">{{ $t(`aiSetup.about.${p.id}`) }}</p>
         <p v-if="p.managed" class="small muted">{{ $t('aiSetup.managed') }}</p>
@@ -90,7 +93,8 @@ const state = (p: ProviderInfo) => (tests[p.id]?.ok ? 'works' : p.available ? 'i
 .prov { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-start; justify-content: space-between; padding: 12px 0; border-top: 1px solid var(--rule); }
 .prov:last-child { border-bottom: 1px solid var(--rule); }
 /* picker rows: radio, then the text; the chosen one is tinted */
-.prov.pick { flex-wrap: nowrap; gap: 12px; padding: 12px; margin: 0 -12px; border-radius: var(--radius); transition: background-color var(--t) var(--ease); }
+.prov.pick { flex-wrap: nowrap; gap: 12px; padding: 13px 14px; margin: 0 -14px; border-radius: 10px; transition: background-color var(--t-fast) var(--ease); }
+.prov.pick:hover:not(.on) { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
 .prov.pick + .prov.pick { border-top-color: var(--rule); }
 .prov.on { background: var(--surface-2); border-top-color: transparent; }
 .prov.on + .prov { border-top-color: transparent; }
@@ -103,7 +107,11 @@ const state = (p: ProviderInfo) => (tests[p.id]?.ok ? 'works' : p.available ? 'i
 @media (max-width: 640px) { .prov.pick { flex-wrap: wrap; } .prov.pick .prov-actions { margin-left: 28px; } }
 .prov-main { flex: 1 1 280px; min-width: 0; }
 .prov-main p { margin: 0 0 2px; }
-.prov-name { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.prov-name { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-weight: 600; }
+.prov-status { font-weight: 500; }
+.prov-status.st-works { color: var(--ok); }
+.prov-status.st-installed { color: var(--muted); }
+.prov-status.st-missing { color: var(--warn); }
 .prov-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .cmds { margin-top: 14px; }
 .cmd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 0 0; min-width: 0; }

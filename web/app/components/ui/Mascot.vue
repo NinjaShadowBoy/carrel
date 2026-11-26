@@ -25,8 +25,16 @@ const { t } = useI18n()
 const route = useRoute()
 const uiStore = useUiStore()
 
-// Never distract during an exam, exercise, or when opted out in Settings.
-const hidden = computed(() => !uiStore.mascotEnabled || route.name === 'attempt' || route.name === 'practice' || drawerOpen.value)
+// Never distract during an exam, reading focus, or when opted out in Settings.
+const hidden = computed(
+  () =>
+    !uiStore.mascotEnabled ||
+    route.name === 'attempt' ||
+    route.name === 'practice' ||
+    route.name === 'lesson' ||
+    route.name === 'reference' ||
+    drawerOpen.value,
+)
 const quietRoute = computed(() => route.name === 'lesson' || route.name === 'reference' || route.name === 'attempt' || route.name === 'practice')
 
 const job = computed(() => activeJobs.value.find((j) => j.status === 'running') ?? activeJobs.value[0] ?? null)
@@ -582,8 +590,8 @@ onBeforeUnmount(() => {
 @media (hover: none), (pointer: coarse) {
   .mascot { width: 64px; height: 64px; --mascot-safe-y: calc(-1 * env(safe-area-inset-bottom, 0px)); }
 }
-/* Narrow screens have no margin gutter: keep the floating mascot out of reading content. */
-@media (max-width: 720px) {
+/* Keep the floating mascot strictly in the wide outer gutter so it never overlaps content. */
+@media (max-width: 1240px) {
   .mascot { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {

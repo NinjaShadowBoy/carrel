@@ -149,7 +149,10 @@ function drop(ev: DragEvent) {
                   {{ $t('course.examOn', { date: fmtDate(course.exam_date, 'date') }) }} ({{ $t('home.examIn', examDays) }})
                 </span>
               </template>
-              <UBadge v-if="course.restricted" color="neutral" variant="outline">{{ $t('home.restricted') }}</UBadge>
+              <template v-if="course.restricted">
+                <span class="meta-sep" aria-hidden="true">·</span>
+                <span>{{ $t('home.restricted') }}</span>
+              </template>
             </p>
           </div>
           <div v-if="course" class="c-side">
@@ -201,42 +204,63 @@ function drop(ev: DragEvent) {
 </template>
 
 <style scoped>
-.c-head { border-bottom: 1px solid var(--rule); background: var(--bg); }
-.c-head-inner { max-width: 1080px; margin: 0 auto; padding: 22px var(--gutter) 14px; display: flex; gap: 14px 16px; align-items: center; flex-wrap: wrap; }
+.c-head {
+  position: relative;
+  border-bottom: 1px solid var(--rule);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 3.6%, var(--bg)) 0%, var(--bg) 100%);
+}
+.c-head::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: var(--course-deco);
+  opacity: 0.6;
+}
+.c-head-inner { max-width: 1080px; margin: 0 auto; padding: 24px var(--gutter) 16px; display: flex; gap: 14px 18px; align-items: center; flex-wrap: wrap; }
 .c-title { min-width: 0; flex: 1 1 320px; }
-.c-title h1 { margin: 0 0 4px; font-size: clamp(1.25rem, 1.1rem + .7vw, 1.6rem); }
+.c-title h1 { margin: 0 0 4px; font-size: clamp(1.3rem, 1.12rem + .75vw, 1.68rem); }
 .c-meta { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: var(--fs-sm); color: var(--muted); }
 .meta-sep { color: var(--faint); user-select: none; }
 .exam-chip { color: var(--ink-2); font-weight: 500; }
-.c-side { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
-.c-stats { display: flex; align-items: center; gap: 18px; margin: 0; }
+.c-side { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.c-stats { display: flex; align-items: center; gap: 0; margin: 0; }
+.c-stats > div { padding-right: 16px; }
+.c-stats > div + div { padding-left: 16px; border-left: 1px solid var(--rule); }
 .c-stats .ring { display: flex; }
-.c-stats dt { font: 500 11px/1.2 var(--sans); color: var(--muted); }
-.c-stats dd { margin: 0; font: 600 1.05rem/1.25 var(--sans); }
+.c-stats dt { font: 500 var(--fs-sm)/1.2 var(--sans); color: var(--muted); }
+.c-stats dd { margin: 2px 0 0; font: 600 1.0625rem/1.2 var(--sans); }
 .c-stats dd.hot { color: var(--primary); }
 .share-menu { display: grid; gap: 4px; padding: 8px; width: min(280px, 84vw); }
 .share-menu .hint { margin: 6px 6px 0; line-height: 1.4; }
-.tabs { position: relative; max-width: 1080px; margin: 0 auto; padding: 0 var(--gutter); display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; scroll-behavior: smooth; }
+.tabs { position: relative; max-width: 1080px; margin: 0 auto; padding: 0 var(--gutter); display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; scroll-behavior: smooth; }
 .tabs::before, .tabs::after { content: ''; position: sticky; z-index: 2; top: 0; width: 18px; height: 100%; flex: 0 0 18px; pointer-events: none; opacity: 0; transition: opacity 160ms ease-out; }
 .tabs::before { left: 0; margin-right: -18px; background: linear-gradient(90deg, var(--bg), transparent); }
 .tabs::after { right: 0; margin-left: -18px; background: linear-gradient(270deg, var(--bg), transparent); }
 .tabs.can-scroll-left::before, .tabs.can-scroll-right::after { opacity: 1; }
-@media (prefers-reduced-motion: reduce) { .tabs { scroll-behavior: auto; } .tabs::before, .tabs::after { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .tabs { scroll-behavior: auto; } .tabs::before, .tabs::after, .tab { transition: none; } }
 .tab {
-  display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px 10px; white-space: nowrap; font-size: var(--fs-ui);
+  position: relative;
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 11px 10px; white-space: nowrap; font-size: var(--fs-ui);
   color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; font-weight: 500; margin-bottom: -1px;
+  border-radius: 7px 7px 0 0;
+  transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), border-color var(--t) var(--ease);
 }
 /* flex: none: in the scrolling row, tabs would shrink and squash their icons */
 .tab { flex: none; }
-.tab .ico { width: 15px; height: 15px; flex: none; }
+.tab .ico { width: 15px; height: 15px; flex: none; opacity: 0.78; transition: opacity var(--t-fast); }
 @media (pointer: coarse) { .tab { padding: 12px 12px 12px; } }
-.tab:hover { color: var(--ink); }
-.tab[aria-current="page"] { color: var(--ink); border-bottom-color: var(--primary); }
+.tab:hover { color: var(--ink); background: color-mix(in srgb, var(--surface-2) 70%, transparent); text-decoration: none; }
+.tab:hover .ico { opacity: 1; }
+.tab[aria-current="page"] { color: var(--ink); border-bottom-color: var(--primary); font-weight: 600; }
+.tab[aria-current="page"] .ico { opacity: 1; color: var(--primary); }
 .tab .spin { width: 11px; height: 11px; color: var(--primary); }
 .badge { background: var(--primary); color: var(--primary-ink); border-radius: 999px; padding: 0 6px; font-size: 11px; line-height: 17px; font-weight: 600; }
-.tab-page { padding-top: 24px; }
+.tab-page { padding-top: 26px; }
 @media (max-width: 640px) {
   .c-side { width: 100%; justify-content: space-between; }
-  .c-head-inner { padding-top: 16px; }
+  .c-head-inner { padding-top: 18px; }
+  .c-stats > div { padding-right: 12px; }
+  .c-stats > div + div { padding-left: 12px; }
 }
 </style>

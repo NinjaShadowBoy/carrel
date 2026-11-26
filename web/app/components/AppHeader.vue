@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import Icon from './Icon.vue'
@@ -9,6 +9,17 @@ import { net } from '../api/client'
 import { wasPairedDevice } from '../lib/pwa'
 
 const pairedBefore = wasPairedDevice()
+const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent)
+const kbdLabel = isMac ? '⌘K' : 'Ctrl K'
+const scrolled = ref(false)
+function onScroll() {
+  scrolled.value = window.scrollY > 4
+}
+onMounted(() => {
+  onScroll()
+  window.addEventListener('scroll', onScroll, { passive: true })
+})
+onBeforeUnmount(() => window.removeEventListener('scroll', onScroll))
 
 // Loaded on first open: it carries the QR encoder.
 const PhoneAccess = defineAsyncComponent(() => import('./PhoneAccess.vue'))
@@ -47,7 +58,7 @@ async function toggleTheme() {
 </script>
 
 <template>
-  <header class="app-header noprint">
+  <header class="app-header noprint" :class="{ scrolled }">
     <div class="bar-inner">
       <RouterLink to="/" class="brand" :aria-label="$t('app.home')">
         <span class="mark" aria-hidden="true"><Icon name="logo" /></span>
@@ -90,10 +101,11 @@ async function toggleTheme() {
         @click="uiStore.commandPaletteOpen = true"
       >
         <span class="cmd-btn-label">{{ $t('command.trigger') }}</span>
-        <kbd class="cmd-btn-kbd">Ctrl+K</kbd>
+        <kbd class="cmd-btn-kbd">{{ kbdLabel }}</kbd>
       </UButton>
       <UButton
         class="jobs-btn"
+        :class="{ 'is-running': running > 0 }"
         variant="ghost"
         color="neutral"
         :icon="running ? undefined : 'i-lucide-activity'"
@@ -106,66 +118,73 @@ async function toggleTheme() {
         <span class="jobs-label">{{ $t('jobs.short') }}</span>
         <span v-if="running" class="count num">{{ running }}</span>
       </UButton>
-      <UButton
-        v-if="!isGuest()"
-        variant="ghost"
-        color="neutral"
-        square
-        icon="i-lucide-message-square-warning"
-        :aria-label="$t('report.button')"
-        :title="$t('report.button')"
-        @click="openReport()"
-      />
-      <!-- On a paired phone: its pairing screen. On the PC: phone access and settings. -->
-      <UButton
-        v-if="onDevice()"
-        to="/pair"
-        variant="ghost"
-        color="neutral"
-        square
-        icon="i-lucide-smartphone"
-        :aria-label="$t('phone.thisDevice')"
-        :title="$t('phone.thisDevice')"
-      />
-      <template v-else>
+      <span class="header-sep" aria-hidden="true"></span>
+      <div class="util-group">
         <UButton
-          class="theme-btn"
+          v-if="!isGuest()"
           variant="ghost"
           color="neutral"
           square
-          :icon="app.dark ? 'i-lucide-sun' : 'i-lucide-moon'"
-          :aria-label="themeLabel"
-          :title="themeLabel"
-          @click="toggleTheme"
+          icon="i-lucide-message-square-warning"
+          :aria-label="$t('report.button')"
+          :title="$t('report.button')"
+          @click="openReport()"
         />
+        <!-- On a paired phone: its pairing screen. On the PC: phone access and settings. -->
         <UButton
+          v-if="onDevice()"
+          to="/pair"
           variant="ghost"
           color="neutral"
           square
           icon="i-lucide-smartphone"
-          :aria-label="$t('phone.button')"
-          :title="$t('phone.button')"
-          @click="phoneOpen = true"
+          :aria-label="$t('phone.thisDevice')"
+          :title="$t('phone.thisDevice')"
         />
-        <UButton
-          to="/analytics"
-          variant="ghost"
-          color="neutral"
-          square
-          icon="i-lucide-bar-chart-2"
-          :aria-label="$t('analytics.title')"
-          :title="$t('analytics.title')"
-        />
-        <UButton
-          to="/settings"
-          variant="ghost"
-          color="neutral"
-          square
-          icon="i-lucide-settings"
-          :aria-label="$t('settings.title')"
-          :title="$t('settings.title')"
-        />
-      </template>
+        <template v-else>
+          <UButton
+            class="theme-btn"
+            variant="ghost"
+            color="neutral"
+            square
+            :icon="app.dark ? 'i-lucide-sun' : 'i-lucide-moon'"
+            :aria-label="themeLabel"
+            :title="themeLabel"
+            @click="toggleTheme"
+          />
+          <UButton
+            variant="ghost"
+            color="neutral"
+            square
+            icon="i-lucide-smartphone"
+            :aria-label="$t('phone.button')"
+            :title="$t('phone.button')"
+            @click="phoneOpen = true"
+          />
+          <UButton
+            to="/analytics"
+            variant="ghost"
+            color="neutral"
+            square
+            class="nav-icon"
+            :class="{ 'is-active': route.name === 'analytics' }"
+            icon="i-lucide-bar-chart-2"
+            :aria-label="$t('analytics.title')"
+            :title="$t('analytics.title')"
+          />
+          <UButton
+            to="/settings"
+            variant="ghost"
+            color="neutral"
+            square
+            class="nav-icon"
+            :class="{ 'is-active': route.name === 'settings' }"
+            icon="i-lucide-settings"
+            :aria-label="$t('settings.title')"
+            :title="$t('settings.title')"
+          />
+        </template>
+      </div>
       </template>
     </div>
     <PhoneAccess v-if="!onDevice() && phoneMounted" v-model:open="phoneOpen" />
@@ -176,41 +195,70 @@ async function toggleTheme() {
 <style scoped>
 .app-header {
   position: sticky; top: 0; z-index: 30;
-  background: var(--bg);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: saturate(140%) blur(12px);
+  -webkit-backdrop-filter: saturate(140%) blur(12px);
   border-bottom: 1px solid var(--rule);
+  transition: box-shadow 200ms var(--ease), border-color 200ms var(--ease);
+}
+.app-header.scrolled {
+  box-shadow: 0 1px 10px -4px rgb(0 0 0 / 8%);
+  border-bottom-color: var(--rule-strong);
 }
 .bar-inner {
-  display: flex; align-items: center; gap: 10px;
+  display: flex; align-items: center; gap: 8px;
   max-width: 1440px; margin: 0 auto; padding: 0 var(--gutter); height: var(--header-h);
 }
-.brand { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); text-decoration: none; flex: none; }
-.mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--ink); color: var(--bg); }
-.mark .ico { width: 16px; height: 16px; }
-.word { font: 650 .95rem/1 var(--sans); }
+.brand {
+  display: inline-flex; align-items: center; gap: 8px; color: var(--ink); text-decoration: none; flex: none;
+  padding: 4px 6px 4px 2px; margin-left: -2px; border-radius: 8px;
+  transition: opacity var(--t-fast) var(--ease);
+}
+.brand:hover { text-decoration: none; }
+.brand:hover .mark { transform: scale(1.04); }
+.mark {
+  display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px;
+  background: var(--ink); color: var(--bg);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%), 0 1px 2px rgb(0 0 0 / 12%);
+  transition: transform var(--t-fast) var(--ease);
+}
+.mark .ico { width: 15px; height: 15px; }
+.word { font: 700 1.0625rem/1 var(--sans); letter-spacing: -0.025em; }
 @media (pointer: coarse) { .brand { min-height: 44px; padding-right: 4px; } }
-.crumbs { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; font-size: var(--fs-sm); }
-.sep { color: var(--faint); }
-.crumb { color: var(--ink-2); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.crumb:hover { color: var(--ink); text-decoration: underline; }
+.crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; font-size: var(--fs-sm); }
+.sep { color: var(--faint); font-weight: 400; }
+.crumb {
+  color: var(--ink-2); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0;
+  padding: 3px 7px; margin: 0 -4px; border-radius: 6px;
+  transition: background-color var(--t-fast), color var(--t-fast);
+}
+.crumb:hover { color: var(--ink); background: var(--surface-2); text-decoration: none; }
 .crumb.course { font-weight: 600; color: var(--ink); }
 .crumb-text { overflow: hidden; text-overflow: ellipsis; }
 .extra { display: flex; align-items: center; }
 .extra:empty { display: none; }
+.header-sep { width: 1px; height: 18px; background: var(--rule); flex: none; margin: 0 2px; }
+.util-group { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.nav-icon.is-active { background: var(--surface-2); color: var(--ink); }
 .jobs-btn[aria-expanded="true"] { background: var(--surface-2); color: var(--ink); }
+.jobs-btn.is-running { background: var(--primary-soft); color: var(--primary); }
 .jobs-btn .spin { color: var(--primary); }
-.count { background: var(--ink); color: var(--bg); border-radius: 999px; padding: 0 6px; font-size: 11px; line-height: 17px; }
+.count { background: var(--primary); color: var(--primary-ink); border-radius: 999px; padding: 0 7px; font-size: var(--fs-sm); line-height: 19px; font-weight: 600; }
 .offline { flex: none; }
-.cmd-btn { gap: 6px; color: var(--muted); }
+.cmd-btn { gap: 8px; color: var(--muted); padding-inline: 10px 7px; background: var(--surface); }
+.cmd-btn:hover { color: var(--ink); }
 .cmd-btn-kbd {
-  padding: 1px 5px;
+  padding: 1px 6px;
   border-radius: 4px;
   border: 1px solid var(--rule);
   background: var(--surface-2);
   color: var(--muted);
-  font: 500 10.5px/1.3 var(--mono);
+  font: 500 var(--fs-sm)/1.3 var(--sans);
 }
-@media (max-width: 780px) {
+@media (max-width: 820px) {
   .cmd-btn-label, .cmd-btn-kbd { display: none; }
+  .header-sep { display: none; }
 }
 @media (max-width: 560px) {
   .crumb.lib, .crumb.lib + .sep, .crumbs > .sep:first-child { display: none; }

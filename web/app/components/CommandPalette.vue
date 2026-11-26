@@ -25,11 +25,31 @@ import { useLibraryStore } from '~/stores/library'
 import { useUiStore } from '~/stores/ui'
 
 const { t } = useI18n()
+const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
 const libStore = useLibraryStore()
 const jobsStore = useJobsStore()
 const uiStore = useUiStore()
+
+const activeCourseId = computed(() => (typeof route.params.id === 'string' ? route.params.id : null))
+const activeCourse = computed(() => libStore.cards.find((c) => c.id === activeCourseId.value))
+const courseTabs = computed(() => {
+  if (!activeCourseId.value) return []
+  const base = [
+    { value: 'tab:learn', label: t('tabs.learn'), icon: 'i-lucide-book-open' },
+    { value: 'tab:practice', label: t('tabs.practice'), icon: 'i-lucide-graduation-cap' },
+    { value: 'tab:glossary', label: t('tabs.glossary'), icon: 'i-lucide-book-a' },
+    { value: 'tab:reference', label: t('tabs.reference'), icon: 'i-lucide-file-text' },
+  ]
+  if (!appStore.onDevice) {
+    base.push(
+      { value: 'tab:sources', label: t('tabs.sources'), icon: 'i-lucide-folder-open' },
+      { value: 'tab:course-settings', label: t('tabs.settings'), icon: 'i-lucide-sliders-horizontal' },
+    )
+  }
+  return base
+})
 
 let offShortcut: (() => void) | null = null
 onMounted(() => {
@@ -64,6 +84,9 @@ function run(value: string) {
     void appStore.saveSettings({ theme: appStore.dark ? 'light' : 'dark' })
   } else if (value === 'act:mascot') {
     uiStore.setMascotEnabled(!uiStore.mascotEnabled)
+  } else if (value.startsWith('tab:') && activeCourseId.value) {
+    const name = value.slice('tab:'.length)
+    void router.push({ name, params: { id: activeCourseId.value } })
   } else if (value.startsWith('course:')) {
     const id = value.slice('course:'.length)
     void router.push({ name: 'learn', params: { id } })
@@ -88,6 +111,23 @@ function run(value: string) {
         </div>
         <CommandEmpty class="cmd-empty">{{ t('command.empty') }}</CommandEmpty>
         <CommandList class="cmd-list">
+          <template v-if="courseTabs.length">
+            <CommandGroup class="cmd-group">
+              <CommandGroupLabel class="cmd-group-label">
+                {{ activeCourse?.short || activeCourse?.title || t('command.thisCourse') }}
+              </CommandGroupLabel>
+              <CommandItem
+                v-for="tab in courseTabs"
+                :key="tab.value"
+                :value="tab.value"
+                class="cmd-item"
+              >
+                <UIcon :name="tab.icon" class="size-4 text-muted shrink-0" aria-hidden="true" />
+                <span class="cmd-item-label">{{ tab.label }}</span>
+              </CommandItem>
+            </CommandGroup>
+            <CommandSeparator class="cmd-sep" />
+          </template>
           <CommandGroup v-if="libStore.cards.length" class="cmd-group">
             <CommandGroupLabel class="cmd-group-label">{{ t('command.courses') }}</CommandGroupLabel>
             <CommandItem
@@ -139,6 +179,11 @@ function run(value: string) {
             </CommandItem>
           </CommandGroup>
         </CommandList>
+        <footer class="cmd-foot" aria-hidden="true">
+          <span><kbd class="cmd-kbd">↑↓</kbd> {{ t('command.hintMove') }}</span>
+          <span><kbd class="cmd-kbd">↵</kbd> {{ t('command.hintOpen') }}</span>
+          <span><kbd class="cmd-kbd">Esc</kbd> {{ t('command.hintClose') }}</span>
+        </footer>
       </Command>
     </DialogContent>
   </Dialog>
@@ -150,10 +195,13 @@ function run(value: string) {
   inset: 0;
   z-index: 950;
   background: var(--scrim);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: cmd-fade 160ms var(--ease);
 }
 .cmd-content {
   position: fixed;
-  top: min(16vh, 120px);
+  top: min(15vh, 116px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 960;
@@ -161,12 +209,19 @@ function run(value: string) {
   max-width: none;
   margin: 0;
   padding: 0;
-  border-radius: 12px;
+  border-radius: 14px;
   border: 1px solid var(--rule-strong);
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow-pop);
   overflow: hidden;
+  animation: cmd-pop 180ms var(--ease);
+}
+@keyframes cmd-fade {
+  from { opacity: 0; }
+}
+@keyframes cmd-pop {
+  from { opacity: 0; transform: translateX(-50%) translateY(-6px) scale(0.985); }
 }
 .cmd-root {
   display: flex;
@@ -181,7 +236,7 @@ function run(value: string) {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 12px 14px;
+  padding: 13px 16px;
   border-bottom: 1px solid var(--rule);
 }
 .cmd-input {
@@ -191,45 +246,51 @@ function run(value: string) {
   border: 0;
   background: transparent;
   color: var(--ink);
-  font: 400 0.9375rem/1.4 var(--sans);
+  font: 400 0.95rem/1.4 var(--sans);
   outline: none;
 }
 .cmd-input::placeholder { color: var(--muted); }
 .cmd-kbd {
-  padding: 2px 6px;
+  padding: 1px 6px;
   border-radius: 5px;
   border: 1px solid var(--rule);
   background: var(--surface-2);
   color: var(--muted);
-  font: 500 11px/1.3 var(--mono);
+  font: 500 12px/1.3 var(--sans);
 }
 .cmd-empty {
-  padding: 28px 16px;
+  padding: 32px 16px;
   text-align: center;
   color: var(--muted);
   font-size: var(--fs-sm);
 }
+.cmd-empty:empty,
+.cmd-empty[hidden] {
+  display: none;
+}
 .cmd-list {
   width: 100%;
   max-width: none;
-  max-height: min(55vh, 380px);
+  max-height: min(62vh, 460px);
   overflow-y: auto;
   padding: 6px;
 }
 .cmd-group-label {
-  padding: 6px 10px 4px;
-  font: 600 var(--fs-xs)/1.3 var(--sans);
+  padding: 7px 10px 4px;
+  font: 600 11px/1.3 var(--sans);
   color: var(--muted);
+  letter-spacing: 0.02em;
 }
 .cmd-item {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 7px;
+  border-radius: 8px;
   cursor: pointer;
   font: 450 var(--fs-ui)/1.35 var(--sans);
   color: var(--ink);
+  transition: background-color var(--t-fast);
 }
 .cmd-item[data-highlighted],
 .cmd-item:hover {
@@ -250,5 +311,23 @@ function run(value: string) {
   height: 1px;
   background: var(--rule);
   margin: 6px 4px;
+}
+.cmd-foot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--rule);
+  background: color-mix(in srgb, var(--surface-2) 65%, var(--surface));
+  font: 450 11.5px/1.2 var(--sans);
+  color: var(--muted);
+}
+.cmd-foot span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cmd-backdrop, .cmd-content { animation: none; }
 }
 </style>

@@ -232,8 +232,8 @@ async function create() {
           <div class="preview accent-scope" :style="accentStyle(f.color)" aria-hidden="true">
             <CourseIcon :course="{ title: f.title || folderName, short: f.short, icon: f.icon }" :size="40" />
             <div>
-              <p class="pv-short">{{ f.short || folderName || 'ABC' }}</p>
               <p class="pv-title">{{ f.title || $t('wizard.identity.namePh') }}</p>
+              <p class="pv-short">{{ f.short || folderName || 'ABC' }}</p>
               <UButton color="primary" size="xs" tabindex="-1">{{ $t('learn.next') }}</UButton>
               <a class="pv-link">{{ $t('wizard.identity.linkSample') }}</a>
             </div>
@@ -363,9 +363,27 @@ async function create() {
 .cands { margin: 20px 0 0; }
 .cn { flex: 1; font-weight: 500; }
 fieldset.field { border: 0; padding: 0; margin: 0 0 18px; }
-.preview { display: flex; gap: 14px; margin-top: 8px; padding: 14px; border: 1px dashed var(--rule-strong); border-radius: var(--radius-s); background: var(--bg); }
-.pv-short { margin: 0; font: 600 var(--fs-sm) var(--sans); color: var(--primary); }
-.pv-title { margin: 2px 0 10px; font: 500 1.2rem var(--serif); }
+.preview {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  gap: 14px;
+  margin-top: 8px;
+  padding: 16px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
+.preview::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: var(--course-deco);
+}
+.pv-title { margin: 0 0 2px; font: 600 1.125rem/1.28 var(--serif); color: var(--ink); }
+.pv-short { margin: 0 0 10px; font: 500 var(--fs-sm)/1.3 var(--sans); color: var(--muted); }
 .pv-link { margin-left: 12px; color: var(--primary); text-decoration: underline; font-size: var(--fs-sm); }
 .globs :deep(textarea) { font-family: var(--mono); font-size: var(--fs-sm); min-height: 80px; }
 .review { display: grid; grid-template-columns: max-content 1fr; gap: 10px 22px; margin: 0 0 24px; }

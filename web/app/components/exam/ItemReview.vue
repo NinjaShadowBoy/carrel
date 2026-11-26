@@ -257,8 +257,15 @@ function send() {
 </template>
 
 <style scoped>
-.item { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius-s); padding: 18px 20px; margin: 16px 0; }
-.item.conf { border-color: color-mix(in srgb, var(--bad) 35%, var(--rule)); }
+.item {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  box-shadow: var(--shadow-xs);
+  padding: 20px 22px;
+  margin: 16px 0;
+}
+.item.conf { border-color: color-mix(in srgb, var(--bad) 40%, var(--rule)); }
 .ih { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; color: var(--muted); margin-bottom: 10px; }
 .qn { color: var(--ink); }
 .ih-tags { display: flex; gap: 5px; flex-wrap: wrap; }
@@ -291,9 +298,9 @@ details { margin-top: 8px; }
 .contest-label { display: flex; align-items: center; justify-content: flex-end; }
 @media (max-width: 480px) { .item { padding: 14px; } .o { min-width: 0; } }
 .snippet { margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius-s); background: var(--surface-2); color: var(--ink); font: 400 .875rem/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.out-block { border: 1px solid var(--rule); border-left: 3px solid var(--rule); border-radius: var(--radius-s); padding: 8px 12px; margin-bottom: 8px; background: var(--surface-2); }
-.out-block.ok { border-left-color: var(--ok); }
-.out-block.bad { border-left-color: var(--bad); }
+.out-block { border: 1px solid var(--rule); border-radius: 8px; padding: 9px 12px; margin-bottom: 8px; background: var(--surface-2); }
+.out-block.ok { border-color: color-mix(in srgb, var(--ok) 45%, var(--rule)); background: var(--ok-soft); }
+.out-block.bad { border-color: color-mix(in srgb, var(--bad) 45%, var(--rule)); background: var(--bad-soft); }
 .out-label { display: block; color: var(--muted); font: 600 var(--fs-xs) var(--sans); }
 .out-val { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 .875rem/1.55 var(--mono); }
 .out-block.ok .out-val { color: var(--ok); }

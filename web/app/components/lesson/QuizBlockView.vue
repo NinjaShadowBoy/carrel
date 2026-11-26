@@ -100,7 +100,10 @@ const isMine = (i: number) =>
 <template>
   <section class="quiz no-anchor" :class="{ answered, ok: correct === true, ko: correct === false }" :aria-labelledby="uid">
     <header class="qh">
-      <span class="eyebrow">{{ $t(`quiz.format.${quiz.format}`) }}</span>
+      <span class="q-kind">
+        <UIcon name="i-lucide-circle-check-big" class="size-3.5 text-primary" aria-hidden="true" />
+        <span>{{ $t(`quiz.format.${quiz.format}`) }}</span>
+      </span>
       <UBadge v-if="answered && correct !== null" :color="correct ? 'success' : 'error'">
         {{ correct ? $t('quiz.correct') : $t('quiz.incorrect') }}
       </UBadge>
@@ -119,7 +122,11 @@ const isMine = (i: number) =>
       <Radio v-for="(o, i) in quiz.options ?? []" :key="i" :value="String(i)">
         <template #render="{ props: radioProps }">
           <button v-bind="radioProps" type="button" class="opt" :class="optState(i)">
-            <span class="l">{{ LETTERS[i] }}</span>
+            <span class="l">
+              <UIcon v-if="optState(i) === 'right'" name="i-lucide-check" class="size-3.5" aria-hidden="true" />
+              <UIcon v-else-if="optState(i) === 'wrong'" name="i-lucide-x" class="size-3.5" aria-hidden="true" />
+              <template v-else>{{ LETTERS[i] }}</template>
+            </span>
             <span class="o" v-html="md(o)"></span>
             <UBadge v-if="answered && isMine(i)" class="shrink-0">{{ $t('quiz.yourAnswer') }}</UBadge>
           </button>
@@ -182,7 +189,7 @@ const isMine = (i: number) =>
           </UButton>
         </div>
         <div v-if="revealed" class="model">
-          <p class="eyebrow">{{ $t('quiz.modelAnswer') }}</p>
+          <p class="q-sublabel">{{ $t('quiz.modelAnswer') }}</p>
           <div v-html="md(quiz.model_answer)"></div>
           <p class="rate-q">{{ $t('quiz.selfRate') }}</p>
           <div class="flex flex-wrap gap-1.5">
@@ -194,17 +201,17 @@ const isMine = (i: number) =>
       <template v-else>
         <p v-if="typeof current === 'string' && current" class="mine">{{ current }}</p>
         <div class="model">
-          <p class="eyebrow">{{ $t('quiz.modelAnswer') }}</p>
+          <p class="q-sublabel">{{ $t('quiz.modelAnswer') }}</p>
           <div v-html="md(quiz.model_answer)"></div>
         </div>
       </template>
     </template>
 
     <div v-if="answered && quiz.explanation" class="explain">
-      <p class="eyebrow">{{ $t('quiz.why') }}</p>
+      <p class="q-sublabel">{{ $t('quiz.why') }}</p>
       <div v-html="md(quiz.explanation)"></div>
     </div>
-    <div v-if="answered" class="mt-1.5 flex justify-end">
+    <div v-if="answered" class="mt-2 flex justify-end">
       <UButton size="xs" variant="ghost" icon="i-lucide-rotate-ccw" @click="retry">{{ $t('quiz.again') }}</UButton>
     </div>
   </section>
@@ -216,35 +223,64 @@ const isMine = (i: number) =>
   border: 1px solid var(--rule);
   border-radius: 12px;
   background: var(--surface);
-  padding: 14px 18px 16px;
-  transition: border-color var(--t);
+  box-shadow: var(--shadow-xs);
+  padding: 16px 20px 18px;
+  transition: border-color var(--t) var(--ease), box-shadow var(--t) var(--ease);
 }
-.quiz.ok { border-color: color-mix(in srgb, var(--ok) 40%, var(--rule)); }
-.quiz.ko { border-color: color-mix(in srgb, var(--bad) 40%, var(--rule)); }
+.quiz.ok { border-color: color-mix(in srgb, var(--ok) 42%, var(--rule)); }
+.quiz.ko { border-color: color-mix(in srgb, var(--bad) 42%, var(--rule)); }
 .qh { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.qh .eyebrow { margin: 0; }
-.prompt { font: 400 1.06rem/1.5 var(--serif); margin: 8px 0 12px; }
-.prompt :deep(p) { margin: 0; }
-.opts { display: grid; gap: 6px; margin-bottom: 10px; }
-.opt {
-  display: flex; gap: 10px; align-items: flex-start; text-align: left; width: 100%; height: auto;
-  padding: 9px 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--bg);
-  cursor: pointer; color: var(--ink); font: 400 1rem/1.45 var(--serif);
+.q-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 var(--fs-xs)/1.3 var(--sans);
+  color: var(--muted);
 }
-.opt:hover:not(:disabled):not([data-readonly]) { border-color: var(--primary-line); background: var(--primary-soft); }
+.q-sublabel {
+  margin: 0 0 5px;
+  font: 600 var(--fs-xs)/1.3 var(--sans);
+  color: var(--muted);
+}
+.prompt { font: 400 1.08rem/1.55 var(--serif); margin: 10px 0 14px; color: var(--ink); }
+.prompt :deep(p) { margin: 0; }
+.opts { display: grid; gap: 7px; margin-bottom: 10px; }
+.opt {
+  display: flex; gap: 11px; align-items: flex-start; text-align: left; width: 100%; height: auto;
+  padding: 10px 13px; border: 1px solid var(--rule); border-radius: 9px; background: var(--bg);
+  cursor: pointer; color: var(--ink); font: 400 1rem/1.48 var(--serif);
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.opt:hover:not(:disabled):not([data-readonly]) {
+  border-color: var(--primary-line);
+  background: var(--primary-soft);
+}
+.opt:active:not(:disabled):not([data-readonly]) { transform: translateY(1px); }
 .opt:disabled, .opt[data-readonly] { cursor: default; }
 .opt input { margin-top: 4px; accent-color: var(--primary); }
-.opt .l { font: 600 var(--fs-sm)/1.6 var(--sans); color: var(--muted); min-width: 14px; flex: none; }
+.opt .l {
+  display: inline-grid; place-items: center;
+  width: 22px; height: 22px; margin-top: 1px; flex: none;
+  border-radius: 6px; border: 1px solid var(--rule-strong); background: var(--surface);
+  font: 600 12px/1 var(--sans); color: var(--muted);
+  transition: background-color var(--t-fast), border-color var(--t-fast), color var(--t-fast);
+}
+.opt:hover:not(:disabled):not([data-readonly]) .l {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-ink);
+}
 .opt .o { flex: 1; min-width: 0; }
 .opt .o :deep(p) { margin: 0; }
-.opt.right { border-color: var(--ok); background: var(--ok-soft); }
-.opt.wrong { border-color: var(--bad); background: var(--bad-soft); }
+.opt.right { border-color: color-mix(in srgb, var(--ok) 65%, var(--rule)); background: var(--ok-soft); }
+.opt.right .l { border-color: var(--ok); background: var(--ok); color: #ffffff; }
+.opt.wrong { border-color: color-mix(in srgb, var(--bad) 65%, var(--rule)); background: var(--bad-soft); }
+.opt.wrong .l { border-color: var(--bad); background: var(--bad); color: #ffffff; }
 .opt.missed { border-color: var(--warn); border-style: dashed; }
 .tf { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
 .tf-choice { justify-content: center; min-height: 46px; transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease; }
 .tf-choice:focus-visible, .opt:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-.model, .explain { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--rule); font: 400 1rem/1.5 var(--serif); }
-.model .eyebrow, .explain .eyebrow { margin-bottom: 4px; }
+.model, .explain { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rule); font: 400 1rem/1.52 var(--serif); }
 .model :deep(p), .explain :deep(p) { margin: 0 0 .5em; }
 .rate-q { font: 500 var(--fs-sm) var(--sans); margin: 10px 0 6px; }
 .mine { font: italic 1rem/1.5 var(--serif); background: var(--surface-2); padding: 8px 10px; border-radius: var(--radius-s); white-space: pre-wrap; }

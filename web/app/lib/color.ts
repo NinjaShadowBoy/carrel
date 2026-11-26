@@ -12,8 +12,8 @@ export const NEUTRAL_ACCENT = '#4f5d6e'
 
 /** Page and surface colours of each theme (keep in sync with styles/tokens.css). */
 export const THEME_BG = {
-  light: { bg: '#fafafa', surface: '#ffffff', ink: '#18181b' },
-  dark: { bg: '#0e0e10', surface: '#151517', ink: '#ededef' },
+  light: { bg: '#faf9f6', surface: '#ffffff', ink: '#181715' },
+  dark: { bg: '#111110', surface: '#181816', ink: '#efeeea' },
 } as const
 
 export const PALETTE = [

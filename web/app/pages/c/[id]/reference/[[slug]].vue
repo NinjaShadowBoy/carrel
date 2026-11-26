@@ -107,11 +107,15 @@ async function create() {
 <style scoped>
 .ref { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 36px; align-items: start; }
 .ref-list { position: sticky; top: 70px; }
-.create { display: grid; gap: 8px; padding: 14px; border: 1px dashed var(--rule-strong); border-radius: var(--radius-s); margin-bottom: 18px; }
+.create { display: grid; gap: 9px; padding: 15px; border: 1px dashed var(--rule-strong); border-radius: 10px; background: color-mix(in srgb, var(--surface) 60%, transparent); margin-bottom: 18px; }
 .create .label { margin: 0; }
-.ref-item { display: flex; flex-direction: column; padding: 9px 10px; border: 1px solid transparent; border-radius: var(--radius-s); text-decoration: none; color: var(--ink); }
-.ref-item:hover { background: var(--primary-soft); }
-.ref-item[aria-current="page"] { border-color: color-mix(in srgb, var(--primary) 35%, transparent); background: var(--primary-soft); }
+.ref-item {
+  display: flex; flex-direction: column; gap: 2px; padding: 10px 12px;
+  border: 1px solid transparent; border-radius: 9px; text-decoration: none; color: var(--ink);
+  transition: background-color var(--t-fast), border-color var(--t-fast);
+}
+.ref-item:hover { background: var(--primary-soft); text-decoration: none; }
+.ref-item[aria-current="page"] { border-color: color-mix(in srgb, var(--primary) 35%, transparent); background: var(--primary-soft); font-weight: 500; }
 .ref-view { max-width: var(--measure); min-width: 0; }
 .mobile-back { display: none; }
 @media (max-width: 860px) {

@@ -217,7 +217,6 @@ async function importData(ev: Event) {
           <div v-if="(s.closed_concepts ?? 0) > 0" class="sprint">
             <div class="sprint-top">
               <b>{{ $t('practice.sprint.title') }}</b>
-              <UBadge color="success" variant="soft" size="xs">{{ $t('ux.instantLocal') }}</UBadge>
             </div>
             <p class="small muted">{{ $t('practice.sprint.hint') }}</p>
             <div class="row">
@@ -465,28 +464,28 @@ async function importData(ev: Event) {
 .cols { display: grid; gap: 28px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; margin-top: 10px; }
 @media (max-width: 860px) { .cols { grid-template-columns: 1fr; } }
 .h { font-size: 1.3rem; margin: 10px 0 12px; }
-.sprint { display: grid; gap: 6px; padding: 14px 16px; margin-bottom: 14px; border: 1px solid var(--rule); border-radius: var(--radius-l); background: var(--surface); }
+.sprint { display: grid; gap: 6px; padding: 16px 18px; margin-bottom: 14px; border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--rule)); border-radius: 12px; background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 3%, var(--surface)) 0%, var(--surface) 60%); box-shadow: var(--shadow-xs); }
 .topic-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .topic-head .label { margin: 0; }
 .topic-acts { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); }
 .sprint-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sprint p { margin: 0; }
 .sprint .row { flex-wrap: wrap; gap: 8px; }
-.form { padding: 18px 20px; }
+.form { padding: 20px 22px; border-radius: 12px; }
 .fields { gap: 18px; align-items: flex-start; }
 .fields .field { margin-bottom: 14px; }
 fieldset.field { border: 0; padding: 0; margin: 0 0 16px; }
 .checks.col { flex-direction: column; gap: 8px; }
 .weak-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
-.weak-list li { padding: 12px 8px; border-bottom: 1px solid var(--rule); transition: background-color 140ms ease; }
-.weak-list li:hover { background: color-mix(in srgb, var(--surface-2) 45%, transparent); }
+.weak-list li { padding: 13px 10px; border-bottom: 1px solid var(--rule); border-radius: 8px; transition: background-color var(--t-fast) var(--ease); }
+.weak-list li:hover { background: color-mix(in srgb, var(--surface-2) 65%, transparent); }
 .w-top { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
 .w-title { font-size: 1.05rem; }
 .w-meta { margin: 3px 0 8px; }
 .concepts { margin-top: 14px; }
 .measure { max-width: 70ch; }
 .calib { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
-.cal { padding: 14px 16px; border: 1px solid var(--rule); border-radius: var(--radius-s); background: var(--surface); }
+.cal { padding: 16px 18px; border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-xs); }
 .cal-v { margin: 0; font: 600 1.5rem/1.1 var(--sans); letter-spacing: -0.02em; }
 .cal-bar { position: relative; height: 6px; background: var(--surface-2); border-radius: 3px; margin: 10px 0 6px; }
 .cal-bar i { display: block; height: 100%; background: var(--course-deco); border-radius: 3px; }

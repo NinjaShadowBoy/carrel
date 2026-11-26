@@ -234,7 +234,7 @@ const numbered = computed(() => {
       <!-- unified study hero: daily pacing + next lesson -->
       <section v-if="dt || next" class="next-card" :aria-label="next ? $t('learn.nextUp') : $t('pacing.title')">
         <div v-if="dt" class="pace-strip">
-          <UBadge :color="paceBadge" variant="soft" size="xs">{{ $t(`pacing.badge.${dt.status}`) }}</UBadge>
+          <span class="pace-state" :class="paceBadge">{{ $t(`pacing.badge.${dt.status}`) }}</span>
           <span class="small muted">
             {{ dtCountdown }} · {{ $t('pacing.lessonsLeft', dt.lessons_left) }} · {{ $t('pacing.dueToday', dt.due_today) }}
           </span>
@@ -255,8 +255,8 @@ const numbered = computed(() => {
 
         <div v-if="next" class="next-body" :class="{ 'has-pace': !!dt }">
           <div class="next-text">
-            <p v-if="next.module" class="small muted mod"><Tx :t="next.module.title" /></p>
             <h2 class="next-title serif"><Tx :t="next.title" /></h2>
+            <p v-if="next.module" class="small muted mod"><Tx :t="next.module.title" /></p>
             <p v-if="next.summary" class="next-sum"><Tx :t="next.summary" /></p>
           </div>
           <div class="next-cta">
@@ -410,37 +410,65 @@ const numbered = computed(() => {
 .pace-strip {
   display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap;
 }
+.pace-state { font: 600 var(--fs-sm)/1.3 var(--sans); color: var(--ink-2); }
+.pace-state.success { color: var(--ok); }
+.pace-state.warning { color: var(--warn); }
 .pace-target { font-weight: 500; color: var(--ink-2); }
 .next-card {
-  border: 1px solid var(--rule); background: var(--surface); border-radius: var(--radius-l);
-  padding: 18px 20px;
-  transition: border-color 150ms ease, background-color 150ms ease;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--rule));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 3.5%, var(--surface)) 0%, var(--surface) 54%);
+  border-radius: 12px;
+  padding: 20px 22px;
+  box-shadow: var(--shadow-s);
+  transition: border-color var(--t) var(--ease), box-shadow var(--t) var(--ease);
 }
-.next-card:hover { border-color: var(--rule-strong); }
+.next-card:hover { border-color: color-mix(in srgb, var(--primary) 38%, var(--rule-strong)); box-shadow: var(--shadow-m); }
 .next-body { display: flex; gap: 20px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .next-body.has-pace { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--rule); }
 .next-text { flex: 1 1 340px; min-width: 0; }
-.mod { margin: 0; }
-.next-title { margin: 4px 0 6px; font-size: 1.25rem; }
-.next-sum { margin: 0; font-size: var(--fs-ui); line-height: 1.5; color: var(--muted); }
+.mod { margin: 2px 0 6px; font-weight: 500; }
+.next-title { margin: 0; font-size: 1.32rem; line-height: 1.25; }
+.next-sum { margin: 0; font-size: var(--fs-ui); line-height: 1.55; color: var(--muted); }
 .next-cta { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .next-cta p { margin: 0; max-width: 260px; }
 .next-log { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--rule); }
-.module { margin-bottom: 6px; border: 1px solid var(--rule); border-radius: var(--radius-l); background: var(--surface); }
-.module { transition: border-color 150ms ease; }
+.module {
+  margin-bottom: 6px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+  transition: border-color var(--t) var(--ease);
+}
 .module:hover { border-color: var(--rule-strong); }
-.module + .module { margin-top: 10px; }
-.mod-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+.module + .module { margin-top: 12px; }
+.mod-head { display: flex; align-items: center; gap: 12px; padding: 13px 16px; background: color-mix(in srgb, var(--surface-2) 38%, var(--surface)); }
 .mod-head h3 { margin: 0; flex: 1; font-size: .975rem; }
-.skip-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 16px 8px; padding: 8px 12px; border-radius: 8px; background: var(--surface-2); }
+.skip-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 16px 10px; padding: 8px 12px; border-radius: 8px; background: var(--surface-2); }
 .lesson.skipped .l-title, .lesson.skipped .l-sum { color: var(--muted); }
 .skip-tag { font-weight: 600; }
 .mod-bar { width: 72px; min-width: 0; }
-.lessons { list-style: none; margin: 0; padding: 0 16px; border-top: 1px solid var(--rule); }
-.lesson { display: grid; grid-template-columns: 20px 1fr auto; gap: 12px; align-items: start; padding: 12px 0; }
-.lesson + .lesson { border-top: 1px solid var(--rule); }
-.lesson { transition: background-color 140ms ease; }
-.lesson:hover { background: color-mix(in srgb, var(--surface-2) 45%, transparent); }
+.lessons { list-style: none; margin: 0; padding: 4px 8px; border-top: 1px solid var(--rule); }
+.lesson {
+  display: grid; grid-template-columns: 20px 1fr auto; gap: 12px; align-items: start;
+  padding: 11px 10px; border-radius: 8px;
+  transition: background-color var(--t-fast) var(--ease);
+}
+.lesson + .lesson { position: relative; }
+.lesson + .lesson::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 10px;
+  right: 10px;
+  height: 1px;
+  background: var(--rule);
+}
+.lesson:hover { background: color-mix(in srgb, var(--surface-2) 72%, transparent); }
+.lesson:hover::before, .lesson:hover + .lesson::before { opacity: 0; }
 .st { width: 18px; height: 18px; margin-top: 1px; color: var(--faint); display: grid; place-items: center; }
 .st .ico { width: 18px; height: 18px; }
 .ready .st, .reading .st { color: var(--primary); }

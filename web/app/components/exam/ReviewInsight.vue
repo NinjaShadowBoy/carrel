@@ -31,29 +31,29 @@ const chartLabel = computed(() =>
 </script>
 
 <template>
-  <section class="rounded-[12px] bg-default p-3 ring ring-default" aria-labelledby="review-insight-h">
-    <div class="flex items-center justify-between gap-3">
-      <h2 id="review-insight-h" class="m-0 flex items-center gap-1.5 text-[13px] font-medium text-highlighted">
-        <span class="size-2 rounded-full bg-primary" aria-hidden="true"></span>{{ t('practice.insight.title') }}
+  <section class="rounded-[12px] bg-default p-4 ring ring-default" aria-labelledby="review-insight-h">
+    <div class="flex items-baseline justify-between gap-3">
+      <h2 id="review-insight-h" class="m-0 text-sm font-semibold text-highlighted">
+        {{ t('practice.insight.title') }}
       </h2>
       <span
-        class="rounded-full px-2 py-0.5 text-[11.5px] font-medium tabular-nums"
-        :class="summary.due ? 'bg-primary/10 text-primary' : 'bg-muted text-toned'"
+        class="text-sm font-semibold tabular-nums"
+        :class="summary.due ? 'text-primary' : 'text-muted'"
       >{{ t('practice.insight.dueToday', summary.due) }}</span>
     </div>
 
-    <p class="mt-1.5 mb-0 text-[13px] leading-relaxed text-toned">
+    <p class="mt-1.5 mb-0 text-[13.5px] leading-relaxed text-toned">
       {{ t('practice.insight.sentence', { total: summary.total }) }}
       <template v-if="summary.new">{{ ' ' + t('practice.insight.never', summary.new) }}</template>
       <template v-if="confident">{{ ' ' }}<span class="font-medium text-error">{{ t('practice.insight.confident', confident) }}</span></template>
     </p>
 
-    <div class="mt-2.5 overflow-hidden rounded-[8px] bg-muted/50 ring ring-default">
-      <div class="flex items-center justify-between border-b border-default px-2.5 py-1.5">
-        <span class="text-[11.5px] text-muted">{{ t('practice.insight.byBox') }}</span>
-        <span class="text-[11.5px] text-dimmed">{{ t('practice.insight.boxHint') }}</span>
+    <div class="mt-3.5 border-t border-default pt-3">
+      <div class="flex items-center justify-between gap-2 pb-2">
+        <span class="text-[13px] font-medium text-muted">{{ t('practice.insight.byBox') }}</span>
+        <span class="text-[13px] text-dimmed">{{ t('practice.insight.boxHint') }}</span>
       </div>
-      <div class="grid grid-cols-7 gap-2 px-3 pt-3 pb-2" role="img" :aria-label="chartLabel">
+      <div class="grid grid-cols-7 gap-2 px-1 pt-2 pb-1" role="img" :aria-label="chartLabel">
         <div v-for="(c, i) in cols" :key="i" class="flex flex-col items-center gap-1" :title="`${c.label}: ${c.n}`">
           <div class="flex h-[76px] w-full items-end justify-center border-b border-default pb-px">
             <div
@@ -63,8 +63,8 @@ const chartLabel = computed(() =>
               :style="{ height: c.h + '%', opacity: c.opacity }"
             ></div>
           </div>
-          <span class="text-[12px] font-medium tabular-nums" :class="c.n > 0 ? 'text-highlighted' : 'text-dimmed'">{{ c.n }}</span>
-          <span class="text-[11px] text-dimmed">{{ c.label }}</span>
+          <span class="text-[13px] font-medium tabular-nums" :class="c.n > 0 ? 'text-highlighted' : 'text-dimmed'">{{ c.n }}</span>
+          <span class="text-[13px] text-dimmed">{{ c.label }}</span>
         </div>
       </div>
     </div>

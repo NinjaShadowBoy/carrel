@@ -175,7 +175,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     <header class="gd-top">
       <div class="gd-heading">
         <h2>{{ $t('glossary.drill.title') }}</h2>
-        <UBadge color="primary" variant="soft" size="sm">{{ $t('ux.instantLocal') }}</UBadge>
       </div>
       <UButton icon="i-lucide-arrow-left" variant="soft" size="sm" @click="emit('close')">
         {{ $t('glossary.drill.back') }}
@@ -224,7 +223,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         </UBadge>
       </div>
 
-      <div v-if="finished" class="gd-done">
+      <Transition name="fade" mode="out-in">
+      <div v-if="finished" key="done" class="gd-done">
         <h3>{{ $t('glossary.drill.doneTitle') }}</h3>
         <p>{{ $t('glossary.drill.doneScore', { ok: firstTryOk, total: round.length }) }}</p>
         <div class="gd-actions">
@@ -244,7 +244,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         </div>
       </div>
 
-      <article v-else-if="card" class="gd-card">
+      <article v-else-if="card" :key="`${card.id}-${index}`" class="gd-card">
         <div class="gd-meta">
           <UBadge color="primary" variant="soft" size="sm">{{ $t(`glossary.drill.modes.${card.mode}`) }}</UBadge>
           <span v-if="card.promptLang" class="gd-lang">{{ $t(`lang.${card.promptLang}`) }}</span>
@@ -337,6 +337,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
         <p class="gd-hint small muted">{{ $t('glossary.drill.keyHint') }}</p>
       </article>
+      </Transition>
     </template>
   </section>
 </template>
@@ -350,11 +351,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 .gd-controls { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-end; }
 .gd-field { min-width: 0; max-width: 100%; margin: 0; padding: 0; border: 0; }
 .gd-tab-scroll { overflow-x: auto; max-width: 100%; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
-.gd-label { padding: 0 0 5px; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.gd-label { padding: 0 0 5px; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
 .gd-progress { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .gd-bar { flex: 1; min-width: 120px; }
-.gd-card, .gd-done { border: 1px solid var(--rule); border-radius: var(--radius-l); background: var(--surface); }
-.gd-card { display: flex; flex-direction: column; gap: 16px; padding: 22px; }
+.gd-card, .gd-done { border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-s); }
+.gd-card { display: flex; flex-direction: column; gap: 16px; padding: 24px; }
 .gd-meta { display: flex; align-items: center; gap: 10px; }
 .gd-lang { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; }
 .gd-prompt { font: 400 var(--fs-read)/var(--lh-read) var(--serif); }
@@ -372,7 +373,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 .gd-opt :deep(p) { margin: 0; }
 .gd-opt.right { border-color: var(--ok); background: var(--ok-soft); }
 .gd-opt.wrong { border-color: var(--bad); background: var(--bad-soft); }
-.gd-key { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--rule); border-radius: var(--radius-s); background: var(--surface); color: var(--muted); font: 600 11px var(--mono); }
+.gd-key { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--rule); border-radius: var(--radius-s); background: var(--surface); color: var(--muted); font: 600 12px/1 var(--sans); }
 .gd-feedback { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 9px 12px; border-radius: var(--radius); font-size: var(--fs-sm); }
 .gd-feedback.correct { color: var(--ok); background: var(--ok-soft); }
 .gd-feedback.incorrect { color: var(--bad); background: var(--bad-soft); }
