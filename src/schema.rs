@@ -100,14 +100,21 @@ pub fn migrate_json_value(path: &Path, doc: &mut Value) -> Result<bool, FsError>
 
 /// Read, validate schema version, and optionally migrate a JSON file on disk.
 /// If `persist_migration` is true, v0 files are backed up and atomically upgraded to v1.
+/// If `persist_migration` is false, no files or backups are written on disk.
 /// Newer schema versions are rejected untouched with `FsError::NewerSchema`.
 pub fn load_checked_json(path: &Path, persist_migration: bool) -> Result<Option<Value>, FsError> {
     let Some(mut doc) = fsutil::read_json_recover::<Value>(path)? else {
         return Ok(None);
     };
-    let upgraded = migrate_json_value(path, &mut doc)?;
-    if upgraded && persist_migration {
-        fsutil::write_json_atomic(path, &doc)?;
+    if persist_migration {
+        if migrate_json_value(path, &mut doc)? {
+            fsutil::write_json_atomic(path, &doc)?;
+        }
+    } else {
+        let found = check_schema_version(path, &doc)?;
+        if found < CURRENT_SCHEMA_VERSION {
+            stamp_schema(&mut doc);
+        }
     }
     Ok(Some(doc))
 }

@@ -412,7 +412,8 @@ async fn grade_returns_400_error_shape_with_one_retained_retry_job() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body.as_object().map(|map| map.len()), Some(1));
+    assert_eq!(body["code"], "BAD_REQUEST");
+    assert!(body.get("items").is_none() && body.get("attempt").is_none());
     let error = body["error"].as_str().expect("error string");
     assert_eq!(
         error,

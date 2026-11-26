@@ -250,7 +250,8 @@ async fn exam_grade_reports_missing_ai_key() {
     )
     .await;
     assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
-    assert_eq!(body.as_object().map(|map| map.len()), Some(1));
+    assert_eq!(body["code"], "BAD_REQUEST");
+    assert!(body.get("items").is_none() && body.get("attempt").is_none());
     assert_eq!(
         body["error"].as_str(),
         Some("item(s) [1] need AI grading: rubric points require a provider")
@@ -388,7 +389,8 @@ async fn rubric_grading_stays_provider_only() {
     )
     .await;
     assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
-    assert_eq!(body.as_object().map(|map| map.len()), Some(1));
+    assert_eq!(body["code"], "BAD_REQUEST");
+    assert!(body.get("items").is_none() && body.get("attempt").is_none());
     assert_eq!(
         body["error"].as_str(),
         Some("item(s) [1] need AI grading: rubric points require a provider")

@@ -390,10 +390,12 @@ pub fn cleanup_stale_temps(root: &Path) -> usize {
                     continue;
                 }
                 walk(&entry.path(), removed);
-            } else if ft.is_file() && name.starts_with('.') && name.ends_with(".tmp") {
-                if fs::remove_file(entry.path()).is_ok() {
-                    *removed += 1;
-                }
+            } else if ft.is_file()
+                && name.starts_with('.')
+                && name.ends_with(".tmp")
+                && fs::remove_file(entry.path()).is_ok()
+            {
+                *removed += 1;
             }
         }
     }

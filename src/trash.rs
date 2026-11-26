@@ -381,10 +381,11 @@ pub fn reconcile(root: &Path, finalize_all_staged: bool) -> ReconcileReport {
                     report.finalized += 1;
                 }
             }
-            "staged" if finalize_all_staged || now >= manifest.expires_at => {
-                if fsutil::remove_dir_all_retry(&dir).is_ok() {
-                    report.finalized += 1;
-                }
+            "staged"
+                if (finalize_all_staged || now >= manifest.expires_at)
+                    && fsutil::remove_dir_all_retry(&dir).is_ok() =>
+            {
+                report.finalized += 1;
             }
             _ => {}
         }

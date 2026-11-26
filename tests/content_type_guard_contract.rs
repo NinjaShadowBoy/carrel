@@ -8,10 +8,11 @@ async fn assert_bodyless_write_415(method: &str) {
     let router = router(app_state(dir.path()));
     let (status, body, headers) = request(&router, method, "/api/jobs/nope/cancel", &[], "").await;
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
-    assert_eq!(
-        body,
-        br#"{"error":"Content-Type must be application/json"}"#
-    );
+    let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(parsed["error"], "Content-Type must be application/json");
+    assert_eq!(parsed["code"], "UNSUPPORTED_MEDIA_TYPE");
+    assert_eq!(parsed["message"], "Content-Type must be application/json");
+    assert!(parsed["hint"].as_str().is_some_and(|h| !h.is_empty()));
     assert_eq!(
         headers
             .get(header::CONTENT_TYPE)

@@ -29,7 +29,7 @@ fn png(width: u32, height: u32) -> Vec<u8> {
 fn tiny_pdf(lines: &[&str], paths: usize) -> Vec<u8> {
     let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
-        format!("<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        "<< /Type /Pages /Kids [4 0 R] /Count 1 >>".to_owned(),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
     ];
     let mut content = String::from("BT /F1 18 Tf 72 720 Td 22 TL\n");
@@ -65,7 +65,7 @@ fn tiny_pdf(lines: &[&str], paths: usize) -> Vec<u8> {
         objects.len() + 1
     );
     for offset in offsets {
-        let _ = write!(&mut out, "{offset:010} 00000 n \n");
+        let _ = writeln!(&mut out, "{offset:010} 00000 n ");
     }
     let _ = write!(
         &mut out,
