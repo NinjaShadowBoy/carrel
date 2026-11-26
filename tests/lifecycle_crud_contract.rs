@@ -43,6 +43,17 @@ async fn course_rename_delete_dependents_and_idempotency() {
     let (status, _, _) = request(&router, "POST", "/api/courses", JSON, &create_body).await;
     assert_eq!(status, StatusCode::OK);
 
+    // Creating a first lesson on a brand-new course (no study/lessons dir yet) must succeed
+    let (status, _, _) = request(
+        &router,
+        "POST",
+        "/api/courses/Other/lessons",
+        JSON,
+        r##"{"title":"First Lesson","module":"m1","markdown":"# First\nBody\n"}"##,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
     // Case-only collision rename on C -> "other" must fail with 409 CASE_COLLISION
     let (status, body, _) = request(
         &router,

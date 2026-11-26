@@ -540,7 +540,7 @@ async fn create_lesson(
     if fsutil::has_case_collision(&lessons_root, &lid, None) {
         return Err(ApiError::Fs(FsError::CaseCollision(lid)));
     }
-    let lesson_dir = fsutil::safe_join(&lessons_root, &lid)?;
+    let lesson_dir = fsutil::safe_join(&dir, &format!("study/lessons/{lid}"))?;
     let lang = if matches!(body.lang.as_str(), "fr" | "en") {
         body.lang.clone()
     } else {
@@ -660,7 +660,7 @@ async fn update_lesson(
         return Err(ApiError::NotFound("unknown lesson"));
     }
     let lessons_root = dir.join("study").join("lessons");
-    let mut lesson_dir = fsutil::safe_join(&lessons_root, &lid)?;
+    let mut lesson_dir = fsutil::safe_join(&dir, &format!("study/lessons/{lid}"))?;
     if !lesson_dir.is_dir() {
         return Err(ApiError::NotFound("unknown lesson"));
     }
@@ -1002,7 +1002,7 @@ async fn delete_lesson(
     if !fsutil::valid_name(&lid) || lid.starts_with('.') {
         return Err(ApiError::BadRequest("invalid lesson id".into()));
     }
-    let lesson_dir = fsutil::safe_join(&dir.join("study").join("lessons"), &lid)?;
+    let lesson_dir = fsutil::safe_join(&dir, &format!("study/lessons/{lid}"))?;
     let in_syllabus = state
         .library()
         .syllabus(&id)?
@@ -1529,7 +1529,7 @@ async fn update_record(
     if !fsutil::valid_name(&rid) || rid.starts_with('.') {
         return Err(ApiError::NotFound("record not found"));
     }
-    let path = fsutil::safe_join(&dir.join("study/records"), &format!("{rid}.md"))?;
+    let path = fsutil::safe_join(&dir, &format!("study/records/{rid}.md"))?;
     if !path.is_file() {
         return Err(ApiError::NotFound("record not found"));
     }
@@ -1571,7 +1571,7 @@ async fn delete_record(
     if !fsutil::valid_name(&rid) || rid.starts_with('.') {
         return Err(ApiError::BadRequest("invalid record id".into()));
     }
-    let path = fsutil::safe_join(&dir.join("study/records"), &format!("{rid}.md"))?;
+    let path = fsutil::safe_join(&dir, &format!("study/records/{rid}.md"))?;
     if !path.is_file() {
         return Ok(Json(DeleteResponse::idempotent()));
     }
@@ -1677,7 +1677,7 @@ async fn update_reference(
         course.primary_language.clone()
     };
     let ref_dir = dir.join("study").join("reference");
-    let mut path = fsutil::safe_join(&ref_dir, &format!("{slug}.{lang}.md"))?;
+    let mut path = fsutil::safe_join(&dir, &format!("study/reference/{slug}.{lang}.md"))?;
     check_if_match(&headers, &fsutil::etag_for_files(&[&path]))?;
     let mut final_slug = slug.clone();
 
@@ -1739,7 +1739,7 @@ async fn delete_reference(
         .into_iter()
         .filter_map(|l| {
             let rel = format!("{id}/study/reference/{slug}.{l}.md");
-            fsutil::safe_join(&ref_dir, &format!("{slug}.{l}.md"))
+            fsutil::safe_join(&dir, &format!("study/reference/{slug}.{l}.md"))
                 .ok()
                 .filter(|p| p.is_file())
                 .map(|_| rel)
