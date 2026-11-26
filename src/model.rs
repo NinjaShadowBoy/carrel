@@ -282,6 +282,8 @@ impl RoutingInfo {
 pub struct AppInfo {
     pub version: String,
     pub library: Option<LibraryRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_status: Option<String>,
     pub recent_libraries: Vec<String>,
     pub settings: Value,
     pub providers: Value,

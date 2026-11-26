@@ -306,6 +306,17 @@ fn json_bool(path: &Path, key: &str) -> bool {
 
 // ------------------------------------------------------------ cache
 
+/// Evict one course from the in-memory BM25 index cache (called on course/lesson/digest edits or deletes).
+pub fn invalidate(course_dir: &Path) {
+    let dir = std::path::absolute(course_dir).unwrap_or_else(|_| course_dir.to_path_buf());
+    if let Some(cache) = CACHE.get() {
+        let mut guard = cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.remove(&dir);
+    }
+}
+
 /// Rebuild count for one absolute course dir, exposed for contract tests.
 pub fn builds(course_dir: &Path) -> usize {
     let Ok(dir) = std::path::absolute(course_dir) else {

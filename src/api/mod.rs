@@ -29,13 +29,14 @@ use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Extension, Request, State},
     http::{
-        HeaderValue, Method, StatusCode,
+        HeaderMap, HeaderValue, Method, StatusCode,
         header::{self, CACHE_CONTROL},
     },
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
+use serde::Serialize;
 use listener::ListenerMode;
 use serde_json::json;
 use std::sync::Arc;
@@ -166,12 +167,33 @@ pub fn app_with_shared_parts(
         .fallback_service(static_files::service(web_dir))
 }
 
+/// One item referencing a target entity, returned inside `409 HAS_DEPENDENTS`.
+#[derive(Clone, Debug, Serialize, serde::Deserialize)]
+pub struct DependentRef {
+    pub kind: String,
+    pub id: String,
+    pub label: String,
+}
+
 #[derive(Debug)]
 pub enum ApiError {
     Fs(FsError),
     NotFound(&'static str),
+    NotFoundMsg(String),
     BadRequest(String),
     Conflict(String),
+    NoLibrary,
+    LibraryUnavailable {
+        path: String,
+    },
+    StaleVersion {
+        message: String,
+        current_etag: String,
+    },
+    HasDependents {
+        message: String,
+        dependents: Vec<DependentRef>,
+    },
     TooLarge(String),
     UnsupportedMedia(String),
 }
@@ -182,43 +204,219 @@ impl From<FsError> for ApiError {
     }
 }
 
+/// Verify an optional `If-Match` request header against the entity's current ETag.
+/// Missing header is allowed for backward compatibility.
+pub fn check_if_match(headers: &HeaderMap, current_etag: &str) -> Result<(), ApiError> {
+    let Some(raw) = headers
+        .get(header::IF_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    else {
+        return Ok(());
+    };
+    if crate::fsutil::etags_match(raw, current_etag) {
+        Ok(())
+    } else {
+        Err(ApiError::StaleVersion {
+            message: "This item changed elsewhere.".to_owned(),
+            current_etag: current_etag.to_owned(),
+        })
+    }
+}
+
+/// Build a JSON 200 response carrying a strong `ETag` header.
+pub fn json_with_etag<T: Serialize>(value: T, etag: &str) -> Response {
+    let mut response = Json(value).into_response();
+    if let Ok(val) = HeaderValue::from_str(etag) {
+        response.headers_mut().insert(header::ETAG, val);
+    }
+    response
+}
+
 impl ApiError {
-    fn status_and_message(&self) -> (StatusCode, String) {
+    fn details(&self) -> (StatusCode, &'static str, String, String) {
         match self {
-            Self::NotFound(message) => (StatusCode::NOT_FOUND, (*message).to_owned()),
-            Self::BadRequest(message) => (StatusCode::BAD_REQUEST, message.clone()),
-            Self::Conflict(message) => (StatusCode::CONFLICT, message.clone()),
-            Self::TooLarge(message) => (StatusCode::PAYLOAD_TOO_LARGE, message.clone()),
-            Self::UnsupportedMedia(message) => {
-                (StatusCode::UNSUPPORTED_MEDIA_TYPE, message.clone())
-            }
+            Self::NotFound(message) => (
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+                (*message).to_owned(),
+                "Check that the item still exists and refresh the page.".to_owned(),
+            ),
+            Self::NotFoundMsg(message) => (
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+                message.clone(),
+                "The item may have been moved or removed outside Carrel. Refresh or clean up missing entries.".to_owned(),
+            ),
+            Self::BadRequest(message) => (
+                StatusCode::BAD_REQUEST,
+                "BAD_REQUEST",
+                message.clone(),
+                "Review the input fields and try again.".to_owned(),
+            ),
+            Self::Conflict(message) => (
+                StatusCode::CONFLICT,
+                "CONFLICT",
+                message.clone(),
+                "Resolve the conflict or choose a different name and retry.".to_owned(),
+            ),
+            Self::NoLibrary => (
+                StatusCode::CONFLICT,
+                "NO_LIBRARY",
+                "no library open".to_owned(),
+                "Open or create a library folder to continue.".to_owned(),
+            ),
+            Self::LibraryUnavailable { path } => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "LIBRARY_UNAVAILABLE",
+                format!("Library folder is unavailable: {path}"),
+                "Reconnect the drive or folder, or switch to another library.".to_owned(),
+            ),
+            Self::StaleVersion { message, .. } => (
+                StatusCode::CONFLICT,
+                "STALE_VERSION",
+                message.clone(),
+                "Refresh to load the latest changes, then reapply your edit.".to_owned(),
+            ),
+            Self::HasDependents { message, .. } => (
+                StatusCode::CONFLICT,
+                "HAS_DEPENDENTS",
+                message.clone(),
+                "Confirm cascade deletion (`force=true`) to remove this item along with its dependents.".to_owned(),
+            ),
+            Self::TooLarge(message) => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "PAYLOAD_TOO_LARGE",
+                message.clone(),
+                "Use a smaller file within the upload limit.".to_owned(),
+            ),
+            Self::UnsupportedMedia(message) => (
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "UNSUPPORTED_MEDIA_TYPE",
+                message.clone(),
+                "Send the request with the expected Content-Type header.".to_owned(),
+            ),
             Self::Fs(error) => {
                 let message = error.to_string();
-                let status = match error {
-                    FsError::UnsafePath => StatusCode::BAD_REQUEST,
-                    FsError::Io(source) if source.kind() == std::io::ErrorKind::NotFound => {
-                        StatusCode::NOT_FOUND
-                    }
-                    FsError::Invalid(detail) if detail.contains("does not exist") => {
-                        StatusCode::NOT_FOUND
-                    }
-                    _ => StatusCode::INTERNAL_SERVER_ERROR,
-                };
-                (status, message)
+                match error {
+                    FsError::UnsafePath => (
+                        StatusCode::BAD_REQUEST,
+                        "UNSAFE_PATH",
+                        message,
+                        "Use a relative path inside the active library or course folder.".to_owned(),
+                    ),
+                    FsError::ReservedName(_) => (
+                        StatusCode::BAD_REQUEST,
+                        "RESERVED_NAME",
+                        message,
+                        "Choose a different name without Windows reserved device names or trailing dots/spaces.".to_owned(),
+                    ),
+                    FsError::PathTooLong(_) => (
+                        StatusCode::BAD_REQUEST,
+                        "PATH_TOO_LONG",
+                        message,
+                        "Use a shorter folder or file name.".to_owned(),
+                    ),
+                    FsError::CaseCollision(_) => (
+                        StatusCode::CONFLICT,
+                        "CASE_COLLISION",
+                        message,
+                        "Choose a name that does not collide with an existing item regardless of letter case.".to_owned(),
+                    ),
+                    FsError::Locked { .. } => (
+                        StatusCode::CONFLICT,
+                        "FILE_LOCKED",
+                        message,
+                        "Close any app holding the file open (such as another Carrel window, PDF viewer, or sync client) and try again.".to_owned(),
+                    ),
+                    FsError::DiskFull(_) => (
+                        StatusCode::INSUFFICIENT_STORAGE,
+                        "DISK_FULL",
+                        message,
+                        "Free up disk space on the library drive and try again.".to_owned(),
+                    ),
+                    FsError::ReadOnlyFs(_) => (
+                        StatusCode::FORBIDDEN,
+                        "READ_ONLY_FS",
+                        message,
+                        "Check that the library drive is writable and not mounted read-only.".to_owned(),
+                    ),
+                    FsError::PermissionDenied(_) => (
+                        StatusCode::FORBIDDEN,
+                        "PERMISSION_DENIED",
+                        message,
+                        "Check folder permissions or run Carrel from a writable user folder.".to_owned(),
+                    ),
+                    FsError::CorruptedJson { backup, .. } => (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "CORRUPTED_FILE",
+                        message,
+                        match backup {
+                            Some(b) => format!("The unreadable file was backed up to {b}. Repair it or let Carrel recreate it."),
+                            None => "Inspect the file on disk or restore it from a backup.".to_owned(),
+                        },
+                    ),
+                    FsError::NewerSchema { supported, .. } => (
+                        StatusCode::CONFLICT,
+                        "SCHEMA_TOO_NEW",
+                        message,
+                        format!("Upgrade Carrel beyond schema v{supported} to open this file; it was left untouched."),
+                    ),
+                    FsError::NotFound(_) => (
+                        StatusCode::NOT_FOUND,
+                        "NOT_FOUND",
+                        message,
+                        "Check whether the file or folder was moved or removed outside Carrel.".to_owned(),
+                    ),
+                    FsError::Io(source) if source.kind() == std::io::ErrorKind::NotFound => (
+                        StatusCode::NOT_FOUND,
+                        "NOT_FOUND",
+                        message,
+                        "Check whether the file or folder was moved or removed outside Carrel.".to_owned(),
+                    ),
+                    FsError::Invalid(detail) if detail.contains("does not exist") => (
+                        StatusCode::NOT_FOUND,
+                        "NOT_FOUND",
+                        message,
+                        "Refresh the view to sync with the current library on disk.".to_owned(),
+                    ),
+                    _ => (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "INTERNAL_ERROR",
+                        message,
+                        "Check the diagnostics log or run `carrel-rs doctor` for details.".to_owned(),
+                    ),
+                }
             }
         }
     }
 
     pub fn message(&self) -> String {
-        self.status_and_message().1
+        self.details().2
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let (status, message) = self.status_and_message();
+        let (status, code, message, hint) = self.details();
+        let mut payload = serde_json::Map::new();
+        payload.insert("error".to_owned(), json!(message));
+        payload.insert("code".to_owned(), json!(code));
+        payload.insert("message".to_owned(), json!(message));
+        payload.insert("hint".to_owned(), json!(hint));
+        match &self {
+            Self::StaleVersion { current_etag, .. } => {
+                payload.insert("current_etag".to_owned(), json!(current_etag));
+            }
+            Self::HasDependents { dependents, .. } => {
+                payload.insert("count".to_owned(), json!(dependents.len()));
+                payload.insert("dependents".to_owned(), json!(dependents));
+            }
+            _ => {}
+        }
 
-        let mut response = (status, Json(json!({ "error": message }))).into_response();
+        let mut response = (status, Json(serde_json::Value::Object(payload))).into_response();
         response.headers_mut().insert(
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/json; charset=utf-8"),
@@ -313,27 +511,42 @@ fn library_free(method: &Method, path: &str) -> bool {
         || matches!(
             (method, path),
             (&Method::PUT, "/app/settings")
+                | (&Method::DELETE, "/app/settings")
                 | (&Method::POST, "/app/library")
+                | (&Method::DELETE, "/app/library")
+                | (&Method::DELETE, "/app/library/recent")
+                | (&Method::DELETE, "/jobs")
                 | (&Method::POST, "/debug/client-error")
         )
         || (*method == Method::POST && path.starts_with("/jobs/") && path.ends_with("/cancel"))
+        || (*method == Method::DELETE && path.starts_with("/jobs/"))
         || matches!(path, "/fs/dirs" | "/remote" | "/debug/logs")
         || path.starts_with("/remote/")
         || path.starts_with("/tools/")
         || path.starts_with("/providers/")
+        || path.starts_with("/undo/")
         || (read_only && path.starts_with("/jobs/"))
 }
 
 /// Go's `ErrNoLibrary` mapping: library-dependent routes return 409 until a
-/// library is opened through `POST /api/app/library`.
+/// library is opened through `POST /api/app/library`, and 503 if the open
+/// library folder vanished (e.g. disconnected drive).
 pub async fn require_library(
     State(state): State<AppState>,
     request: Request,
     next: Next,
 ) -> Response {
     let library_free = library_free(request.method(), request.uri().path());
-    if !state.has_library() && !library_free {
-        return ApiError::Conflict("no library open".to_owned()).into_response();
+    if !library_free {
+        if !state.has_library() {
+            return ApiError::NoLibrary.into_response();
+        }
+        if !state.library_available() {
+            return ApiError::LibraryUnavailable {
+                path: state.library_root_display(),
+            }
+            .into_response();
+        }
     }
     next.run(request).await
 }
@@ -411,9 +624,15 @@ pub async fn api_headers(request: Request, next: Next) -> Response {
             .trim()
             .to_ascii_lowercase();
         if base != "application/json" {
+            let msg = "Content-Type must be application/json";
             let mut response = (
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                Json(json!({ "error": "Content-Type must be application/json" })),
+                Json(json!({
+                    "error": msg,
+                    "code": "UNSUPPORTED_MEDIA_TYPE",
+                    "message": msg,
+                    "hint": "Send requests with Content-Type: application/json."
+                })),
             )
                 .into_response();
             response.headers_mut().insert(

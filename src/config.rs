@@ -199,49 +199,99 @@ fn defaults() -> Map<String, Value> {
 }
 
 impl Config {
-    /// Missing or invalid config.json falls back to defaults; unknown keys survive.
-    pub fn load() -> Self {
+    /// Load `config.json` with schema-version check and corruption backup/recovery.
+    /// Rejects a file written by a newer Carrel binary (`FsError::NewerSchema`) untouched.
+    pub fn load_checked() -> Result<Self, FsError> {
         let mut settings = defaults();
         let mut recent_libraries = Vec::new();
         let mut remote = None;
         let mut other = Map::new();
-        if let Ok(bytes) = std::fs::read(config_dir().join("config.json")) {
-            let bytes = fsutil::strip_bom(&bytes);
-            if let Ok(doc) = serde_json::from_slice::<Value>(bytes)
-                && let Some(obj) = doc.as_object()
-            {
-                if let Some(saved) = obj.get("settings").and_then(Value::as_object) {
-                    for (k, v) in saved {
-                        settings.insert(k.clone(), v.clone());
+        let path = config_dir().join("config.json");
+        match crate::schema::load_checked_json(&path, false) {
+            Ok(Some(doc)) => {
+                if let Some(obj) = doc.as_object() {
+                    if let Some(saved) = obj.get("settings").and_then(Value::as_object) {
+                        for (k, v) in saved {
+                            settings.insert(k.clone(), v.clone());
+                        }
                     }
+                    if let Some(list) = obj.get("recent_libraries").and_then(Value::as_array) {
+                        recent_libraries = list
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect();
+                    }
+                    remote = obj.get("remote").filter(|value| !value.is_null()).cloned();
+                    other.extend(
+                        obj.iter()
+                            .filter(|(key, _)| {
+                                !matches!(
+                                    key.as_str(),
+                                    "settings" | "recent_libraries" | "remote" | "schema_version"
+                                )
+                            })
+                            .map(|(key, value)| (key.clone(), value.clone())),
+                    );
                 }
-                if let Some(list) = obj.get("recent_libraries").and_then(Value::as_array) {
-                    recent_libraries = list
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect();
-                }
-                remote = obj.get("remote").filter(|value| !value.is_null()).cloned();
-                other.extend(
-                    obj.iter()
-                        .filter(|(key, _)| {
-                            !matches!(key.as_str(), "settings" | "recent_libraries" | "remote")
-                        })
-                        .map(|(key, value)| (key.clone(), value.clone())),
+            }
+            Ok(None) => {}
+            Err(FsError::CorruptedJson {
+                path: bad,
+                backup,
+                detail,
+            }) => {
+                tracing::warn!(
+                    path = %bad,
+                    backup = ?backup,
+                    error = %detail,
+                    "corrupted config.json backed up; recovering with defaults"
+                );
+            }
+            Err(err @ FsError::NewerSchema { .. }) => return Err(err),
+            Err(err) => {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %err,
+                    "could not read config.json; falling back to defaults"
                 );
             }
         }
-        Self {
+        Ok(Self {
             settings: Value::Object(settings),
             recent_libraries,
             remote,
             other,
+        })
+    }
+
+    /// Missing or invalid config.json falls back to defaults; unknown keys survive.
+    pub fn load() -> Self {
+        match Self::load_checked() {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                tracing::error!(error = %err, "config.json rejected by schema check");
+                Self {
+                    settings: Value::Object(defaults()),
+                    recent_libraries: Vec::new(),
+                    remote: None,
+                    other: Map::new(),
+                }
+            }
         }
+    }
+
+    pub fn etag() -> String {
+        let path = config_dir().join("config.json");
+        fsutil::etag_for_files(&[&path])
     }
 
     fn document(&self) -> Value {
         let mut fields = self.other.clone();
+        fields.insert(
+            "schema_version".to_owned(),
+            json!(crate::schema::CURRENT_SCHEMA_VERSION),
+        );
         fields.insert("settings".to_owned(), self.settings.clone());
         fields.insert("recent_libraries".to_owned(), json!(self.recent_libraries));
         if let Some(remote) = &self.remote {
@@ -250,23 +300,53 @@ impl Config {
         Value::Object(fields)
     }
 
-    /// One atomic temp-file + rename write shared by every config mutation.
+    /// One atomic temp-file + fsync + rename write shared by every config mutation.
+    /// Refuses to overwrite a config file written by a newer Carrel binary.
     fn persist(&self) -> Result<(), FsError> {
         let path = config_dir().join("config.json");
-        let bytes =
-            serde_json::to_vec(&self.document()).map_err(|e| FsError::Invalid(e.to_string()))?;
-        fsutil::write_atomic(&path, &bytes)
+        fsutil::with_path_lock(&path, || {
+            if let Ok(Some(existing)) = fsutil::read_json::<Value>(&path) {
+                let ver = crate::schema::check_schema_version(&path, &existing)?;
+                if ver < crate::schema::CURRENT_SCHEMA_VERSION {
+                    let _ = crate::schema::backup_before_migration(&path, ver);
+                }
+            }
+            let bytes = serde_json::to_vec(&self.document())
+                .map_err(|e| FsError::Invalid(e.to_string()))?;
+            fsutil::write_atomic(&path, &bytes)
+        })
     }
 
     /// Save the phone-access settings, keeping settings and recent libraries.
     pub fn save_remote_config(remote: Option<Value>) -> Result<(), FsError> {
-        let mut cfg = Self::load();
+        let mut cfg = Self::load_checked()?;
         cfg.remote = remote;
         cfg.persist()
     }
 
+    /// Reset settings to factory defaults, returning `(previous_settings, defaults)`.
+    pub fn reset_settings() -> Result<(Value, Value), FsError> {
+        let mut cfg = Self::load_checked()?;
+        let prev = cfg.settings.clone();
+        cfg.settings = Value::Object(defaults());
+        let next = cfg.settings.clone();
+        cfg.persist()?;
+        Ok((prev, next))
+    }
+
+    /// Restore a saved settings object verbatim (used by server-side undo).
+    pub fn replace_settings(settings: Value) -> Result<Value, FsError> {
+        let mut cfg = Self::load_checked()?;
+        if !settings.is_object() {
+            return Err(FsError::Invalid("settings must be a JSON object".into()));
+        }
+        cfg.settings = settings.clone();
+        cfg.persist()?;
+        Ok(settings)
+    }
+
     pub fn update_settings(body: &[u8]) -> Result<Value, FsError> {
-        let mut cfg = Self::load();
+        let mut cfg = Self::load_checked()?;
 
         // Parse partial JSON object.
         let parsed: Value =
@@ -377,12 +457,22 @@ impl Config {
 
     /// Remember a library as the most recent one, capped like Go's 10 entries.
     pub fn add_recent_library(path: &str) -> Result<(), FsError> {
-        let mut cfg = Self::load();
+        let mut cfg = Self::load_checked()?;
         cfg.recent_libraries
             .retain(|saved| !saved.is_empty() && !same_library_path(saved, path));
         cfg.recent_libraries.insert(0, path.to_owned());
         cfg.recent_libraries.truncate(10);
         cfg.persist()
+    }
+
+    /// Remove a path from `recent_libraries` (idempotent).
+    pub fn remove_recent_library(path: &str) -> Result<Vec<String>, FsError> {
+        let mut cfg = Self::load_checked()?;
+        cfg.recent_libraries
+            .retain(|saved| !saved.is_empty() && !same_library_path(saved, path));
+        let out = cfg.recent_libraries.clone();
+        cfg.persist()?;
+        Ok(out)
     }
 }
 

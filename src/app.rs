@@ -3,6 +3,7 @@
 use crate::config::Config;
 use crate::fsutil::{self, FsError};
 use crate::library::Library;
+use crate::lock::{LibraryLock, LibraryLockError};
 use crate::model::{
     AppInfo, Course, CourseCard, CourseDetail, CourseStats, LessonDetail, LibraryRef, NextLesson,
     RoutingInfo, Syllabus,
@@ -11,8 +12,8 @@ use serde_json::{Value, json};
 use std::io;
 use std::path::Path;
 use std::sync::{
-    Arc, RwLock,
-    atomic::{AtomicBool, Ordering},
+    Arc, Mutex, RwLock,
+    atomic::{AtomicBool, AtomicU16, Ordering},
 };
 
 /// Injectable `GET /api/app` detector; the bool is Go's `force` (`?refresh=1`).
@@ -75,6 +76,9 @@ pub struct AppState {
     current: Arc<RwLock<LibrarySnapshot>>,
     preparer: Arc<dyn MaterialPreparer>,
     loaded: Arc<AtomicBool>,
+    lock_enabled: Arc<AtomicBool>,
+    lock_port: Arc<AtomicU16>,
+    lock: Arc<Mutex<Option<LibraryLock>>>,
     providers: InfoDetector,
     plantuml: InfoDetector,
     tools: Option<InfoDetector>,
@@ -92,6 +96,9 @@ impl AppState {
             })),
             preparer: Arc::new(DefaultMaterialPreparer),
             loaded: Arc::new(AtomicBool::new(true)),
+            lock_enabled: Arc::new(AtomicBool::new(false)),
+            lock_port: Arc::new(AtomicU16::new(0)),
+            lock: Arc::new(Mutex::new(None)),
             providers: offline_providers(),
             plantuml: offline_plantuml(),
             tools: None,
@@ -112,11 +119,58 @@ impl AppState {
             })),
             preparer: Arc::new(DefaultMaterialPreparer),
             loaded: Arc::new(AtomicBool::new(false)),
+            lock_enabled: Arc::new(AtomicBool::new(false)),
+            lock_port: Arc::new(AtomicU16::new(0)),
+            lock: Arc::new(Mutex::new(None)),
             providers: offline_providers(),
             plantuml: offline_plantuml(),
             tools: None,
             version: version.to_owned(),
         }
+    }
+
+    /// Enable single-instance OS advisory locking for the active library and any
+    /// subsequent library switches (`serve` enables this at startup).
+    pub fn enable_instance_lock(&self, port: u16) -> Result<(), LibraryLockError> {
+        self.lock_enabled.store(true, Ordering::SeqCst);
+        self.lock_port.store(port, Ordering::SeqCst);
+        if !self.has_library() {
+            return Ok(());
+        }
+        let root = self.library_root_display();
+        let acquired = LibraryLock::acquire(Path::new(&root), port, &self.version)?;
+        let mut guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(acquired);
+        Ok(())
+    }
+
+    /// Update the bound HTTP port stored in `.carrel.instance.json` once bound.
+    pub fn update_lock_port(&self, port: u16) {
+        self.lock_port.store(port, Ordering::SeqCst);
+        let mut guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(lock) = guard.as_mut() {
+            lock.update_port(port);
+        }
+    }
+
+    /// Release the active library lock cleanly (called during graceful shutdown).
+    pub fn release_lock(&self) {
+        let mut guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = guard.take();
+    }
+
+    /// True if a library is open AND its root folder still exists on disk.
+    pub fn library_available(&self) -> bool {
+        if !self.has_library() {
+            return false;
+        }
+        Path::new(&self.library_root_display()).is_dir()
+    }
+
+    /// Close the active library cleanly, releasing its OS lock.
+    pub fn close_library(&self) {
+        self.loaded.store(false, Ordering::SeqCst);
+        self.release_lock();
     }
 
     /// Replace the offline detection seams with the real probes used by `serve`.
@@ -166,8 +220,8 @@ impl AppState {
         self.snapshot().root_display
     }
 
-    /// Switch the active library only after the new root is validated, opened
-    /// and persisted, so a failure leaves the old snapshot intact.
+    /// Switch the active library only after the new root is validated, locked,
+    /// opened and persisted, so a failure leaves the old snapshot and lock intact.
     pub fn set_library(&self, root: &str, create: bool) -> Result<(), FsError> {
         if root.trim().is_empty() {
             return Err(FsError::Invalid("path is required".to_owned()));
@@ -185,12 +239,46 @@ impl AppState {
                 if !create {
                     return Err(FsError::Invalid("library path does not exist".to_owned()));
                 }
-                std::fs::create_dir_all(path).map_err(FsError::Io)?;
+                std::fs::create_dir_all(path).map_err(|e| FsError::from_io(Some(path), e))?;
             }
-            Err(error) => return Err(FsError::Io(error)),
+            Err(error) => return Err(FsError::from_io(Some(path), error)),
         }
-        let library = Arc::new(Library::open(path)?);
-        let display = path.canonicalize()?.to_string_lossy().into_owned();
+        let canon = path
+            .canonicalize()
+            .map_err(|e| FsError::from_io(Some(path), e))?;
+        let display = canon.to_string_lossy().into_owned();
+
+        // Acquire the new library lock BEFORE swapping or dropping the old lock.
+        let same_as_current = self.has_library()
+            && Path::new(&self.library_root_display())
+                .canonicalize()
+                .ok()
+                .is_some_and(|cur| cur == canon);
+        let new_lock = if self.lock_enabled.load(Ordering::SeqCst) && !same_as_current {
+            let port = self.lock_port.load(Ordering::SeqCst);
+            match LibraryLock::acquire(&canon, port, &self.version) {
+                Ok(lock) => Some(lock),
+                Err(LibraryLockError::AlreadyLocked { holder }) => {
+                    let detail = match holder {
+                        Some(m) if !m.url.is_empty() => {
+                            format!("already open in another Carrel instance (PID {}, {})", m.pid, m.url)
+                        }
+                        Some(m) => format!("already open in another Carrel instance (PID {})", m.pid),
+                        None => "already open in another Carrel instance".to_owned(),
+                    };
+                    return Err(FsError::Locked {
+                        path: display,
+                        detail,
+                    });
+                }
+                Err(LibraryLockError::Io(err)) => return Err(err),
+            }
+        } else {
+            None
+        };
+
+        let library = Arc::new(Library::open(&canon)?);
+        let _ = fsutil::cleanup_stale_temps(&canon);
         Config::add_recent_library(&display)?;
         let mut guard = self
             .current
@@ -200,7 +288,12 @@ impl AppState {
             library,
             root_display: display,
         };
-        self.loaded.store(true, Ordering::Relaxed);
+        self.loaded.store(true, Ordering::SeqCst);
+        drop(guard);
+        if let Some(lock) = new_lock {
+            let mut lock_guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+            *lock_guard = Some(lock);
+        }
         Ok(())
     }
 
@@ -261,9 +354,17 @@ impl AppState {
                 self.tools.as_ref().map(|detector| detector(false)),
             )
         };
+        let library_status = library.as_ref().map(|l| {
+            if Path::new(&l.path).is_dir() {
+                "ok".to_owned()
+            } else {
+                "unavailable".to_owned()
+            }
+        });
         AppInfo {
             version: self.version.clone(),
             library,
+            library_status,
             recent_libraries: cfg.recent_libraries.clone(),
             settings: cfg.settings.clone(),
             providers,

@@ -56,7 +56,30 @@ async fn deny_paired_device(headers: HeaderMap, request: Request, next: Next) ->
 }
 
 fn error_response(status: StatusCode, message: &str) -> Response {
-    let mut response = (status, Json(json!({ "error": message }))).into_response();
+    let code = match status {
+        StatusCode::CONFLICT => "CONFLICT",
+        StatusCode::FORBIDDEN => "FORBIDDEN",
+        StatusCode::TOO_MANY_REQUESTS => "RATE_LIMITED",
+        StatusCode::BAD_REQUEST => "BAD_REQUEST",
+        StatusCode::NOT_FOUND => "NOT_FOUND",
+        _ => "INTERNAL_ERROR",
+    };
+    let hint = match status {
+        StatusCode::CONFLICT => "Check remote access status and try again.",
+        StatusCode::FORBIDDEN => "Check your pairing code or device scope.",
+        StatusCode::TOO_MANY_REQUESTS => "Wait a few minutes before retrying pairing.",
+        _ => "Check settings and try again.",
+    };
+    let mut response = (
+        status,
+        Json(json!({
+            "error": message,
+            "code": code,
+            "message": message,
+            "hint": hint
+        })),
+    )
+        .into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/json; charset=utf-8"),

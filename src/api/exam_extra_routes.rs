@@ -229,9 +229,15 @@ pub async fn import(
 }
 
 fn unsupported_media_type() -> Response {
+    let msg = "Content-Type must be multipart/form-data";
     let mut response = (
         StatusCode::UNSUPPORTED_MEDIA_TYPE,
-        Json(json!({ "error": "Content-Type must be multipart/form-data" })),
+        Json(json!({
+            "error": msg,
+            "code": "UNSUPPORTED_MEDIA_TYPE",
+            "message": msg,
+            "hint": "Upload scans using multipart/form-data."
+        })),
     )
         .into_response();
     response.headers_mut().insert(

@@ -105,15 +105,33 @@ impl Library {
             return Err(FsError::Invalid("library root is not a folder".into()));
         }
         let mut restricted = HashSet::new();
-        if let Some(Value::Object(doc)) = read_json(&root.join("carrel.json"))?
-            && let Some(names) = doc.get("restricted_folders").and_then(Value::as_array)
-        {
-            restricted.extend(
-                names
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_ascii_lowercase),
-            );
+        let carrel_json = root.join("carrel.json");
+        match crate::schema::load_checked_json(&carrel_json, false) {
+            Ok(Some(Value::Object(doc))) => {
+                if let Some(names) = doc.get("restricted_folders").and_then(Value::as_array) {
+                    restricted.extend(
+                        names
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_ascii_lowercase),
+                    );
+                }
+            }
+            Ok(_) => {}
+            Err(err @ FsError::NewerSchema { .. }) => return Err(err),
+            Err(FsError::CorruptedJson {
+                path,
+                backup,
+                detail,
+            }) => {
+                tracing::warn!(
+                    path = %path,
+                    backup = ?backup,
+                    error = %detail,
+                    "corrupted carrel.json backed up; continuing with default library settings"
+                );
+            }
+            Err(err) => return Err(err),
         }
         Ok(Self { root, restricted })
     }
@@ -148,8 +166,34 @@ impl Library {
     }
 
     fn read_course(&self, dir: &Path, id: &str) -> Result<Option<Course>, FsError> {
-        let Some(v) = read_json(&dir.join("study").join("course.json"))? else {
-            return Ok(None);
+        let path = dir.join("study").join("course.json");
+        let v = match crate::schema::load_checked_json(&path, false) {
+            Ok(Some(v)) => v,
+            Ok(None) => return Ok(None),
+            Err(err @ FsError::NewerSchema { .. }) => return Err(err),
+            Err(FsError::CorruptedJson {
+                path: bad,
+                backup,
+                detail,
+            }) => {
+                tracing::warn!(
+                    course = %id,
+                    path = %bad,
+                    backup = ?backup,
+                    error = %detail,
+                    "corrupted course.json backed up; recovering minimal course metadata"
+                );
+                json!({
+                    "title": id,
+                    "short": id,
+                    "color": "#2e6bd6",
+                    "languages": ["en"],
+                    "primary_language": "en",
+                    "mode": "materials",
+                    "materials": []
+                })
+            }
+            Err(err) => return Err(err),
         };
         let mut course: Course = serde_json::from_value(v)?;
         course.id = id.to_owned();

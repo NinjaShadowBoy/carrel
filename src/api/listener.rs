@@ -482,7 +482,27 @@ fn lan_response(mut response: Response) -> Response {
 }
 
 fn json_error(status: StatusCode, message: &str) -> Response {
-    let mut response = (status, Json(json!({ "error": message }))).into_response();
+    let code = match status {
+        StatusCode::UNAUTHORIZED => "UNAUTHORIZED",
+        StatusCode::FORBIDDEN => "FORBIDDEN",
+        StatusCode::BAD_REQUEST => "BAD_REQUEST",
+        _ => "ERROR",
+    };
+    let hint = match status {
+        StatusCode::UNAUTHORIZED => "Pair this device from the PC to access Carrel.",
+        StatusCode::FORBIDDEN => "This action requires owner access on the PC.",
+        _ => "Check the request and try again.",
+    };
+    let mut response = (
+        status,
+        Json(json!({
+            "error": message,
+            "code": code,
+            "message": message,
+            "hint": hint
+        })),
+    )
+        .into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/json; charset=utf-8"),

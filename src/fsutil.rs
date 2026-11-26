@@ -3,44 +3,153 @@
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::fmt;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use thiserror::Error;
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum FsError {
+    #[error("path outside the allowed folder")]
     UnsafePath,
-    Io(io::Error),
-    Json(serde_json::Error),
+    #[error("invalid name '{0}': reserved or malformed on this filesystem")]
+    ReservedName(String),
+    #[error("path is too long: {0}")]
+    PathTooLong(String),
+    #[error("name conflict: '{0}' collides with an existing item (case-insensitive)")]
+    CaseCollision(String),
+    #[error("file is locked by another process ({path}): {detail}")]
+    Locked { path: String, detail: String },
+    #[error("disk is full while writing {0}")]
+    DiskFull(String),
+    #[error("filesystem is read-only ({0})")]
+    ReadOnlyFs(String),
+    #[error("permission denied accessing {0}")]
+    PermissionDenied(String),
+    #[error("corrupted JSON in {path}: {detail}")]
+    CorruptedJson {
+        path: String,
+        backup: Option<String>,
+        detail: String,
+    },
+    #[error(
+        "file {path} uses schema version {found}, which is newer than this Carrel binary supports (v{supported})"
+    )]
+    NewerSchema {
+        path: String,
+        found: u32,
+        supported: u32,
+    },
+    #[error("{0}")]
+    NotFound(String),
+    #[error("{0}")]
+    Io(#[from] io::Error),
+    #[error("{0}")]
+    Json(#[from] serde_json::Error),
+    #[error("{0}")]
     Invalid(String),
 }
 
-impl fmt::Display for FsError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnsafePath => write!(f, "path outside the allowed folder"),
-            Self::Io(e) => write!(f, "{e}"),
-            Self::Json(e) => write!(f, "{e}"),
-            Self::Invalid(s) => write!(f, "{s}"),
+impl FsError {
+    /// Classify an OS I/O error into a typed `FsError` carrying path context.
+    pub fn from_io(path: Option<&Path>, error: io::Error) -> Self {
+        let label = path
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "file".to_owned());
+        if is_sharing_violation(&error) {
+            return Self::Locked {
+                path: label,
+                detail: error.to_string(),
+            };
+        }
+        if is_disk_full(&error) {
+            return Self::DiskFull(label);
+        }
+        if is_read_only_fs(&error) {
+            return Self::ReadOnlyFs(label);
+        }
+        match error.kind() {
+            io::ErrorKind::NotFound => Self::Io(error),
+            io::ErrorKind::PermissionDenied => Self::PermissionDenied(label),
+            _ => Self::Io(error),
         }
     }
 }
 
-impl std::error::Error for FsError {}
-
-impl From<io::Error> for FsError {
-    fn from(e: io::Error) -> Self {
-        Self::Io(e)
+/// True for Windows sharing/lock violations (ERROR_SHARING_VIOLATION=32, ERROR_LOCK_VIOLATION=33).
+pub fn is_sharing_violation(error: &io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        matches!(error.raw_os_error(), Some(32 | 33))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = error;
+        false
     }
 }
 
-impl From<serde_json::Error> for FsError {
-    fn from(e: serde_json::Error) -> Self {
-        Self::Json(e)
+fn is_disk_full(error: &io::Error) -> bool {
+    if error.kind() == io::ErrorKind::StorageFull {
+        return true;
     }
+    #[cfg(windows)]
+    {
+        matches!(error.raw_os_error(), Some(112 | 39))
+    }
+    #[cfg(not(windows))]
+    {
+        matches!(error.raw_os_error(), Some(28))
+    }
+}
+
+fn is_read_only_fs(error: &io::Error) -> bool {
+    if error.kind() == io::ErrorKind::ReadOnlyFilesystem {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        matches!(error.raw_os_error(), Some(19))
+    }
+    #[cfg(not(windows))]
+    {
+        matches!(error.raw_os_error(), Some(30))
+    }
+}
+
+/// True for Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`..`COM9`, `LPT1`..`LPT9`),
+/// with or without an extension (e.g. `con.txt`).
+pub fn is_windows_reserved_name(segment: &str) -> bool {
+    let trimmed = segment.trim_end_matches(['.', ' ']);
+    let stem = trimmed.split('.').next().unwrap_or(trimmed);
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
 }
 
 /// A single path segment used as a course or lesson id.
@@ -49,16 +158,26 @@ pub fn valid_name(s: &str) -> bool {
         && s != "."
         && s != ".."
         && s.len() <= 200
+        && !s.ends_with('.')
+        && !s.ends_with(' ')
+        && !is_windows_reserved_name(s)
         && !s.chars().any(|c| {
-            matches!(
-                c,
-                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0'
-            )
+            c.is_control()
+                || matches!(
+                    c,
+                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0'
+                )
         })
 }
 
-/// Reject absolute paths, Windows roots and any `..` segment in a client path.
+/// Reject absolute paths, Windows roots, reserved device names, control chars and any `..` segment.
 pub fn check_rel(s: &str) -> Result<(), FsError> {
+    if s.len() > 240 {
+        return Err(FsError::PathTooLong(clip_text(s, 80)));
+    }
+    if s.chars().any(|c| c.is_control()) {
+        return Err(FsError::UnsafePath);
+    }
     let r = s.replace('\\', "/");
     if r.starts_with('/') || s.contains(':') || Path::new(&r).is_absolute() {
         return Err(FsError::UnsafePath);
@@ -72,7 +191,31 @@ pub fn check_rel(s: &str) -> Result<(), FsError> {
     {
         return Err(FsError::UnsafePath);
     }
+    for seg in r.split('/').filter(|seg| !seg.is_empty()) {
+        if seg == "." {
+            continue;
+        }
+        if seg.ends_with('.') || seg.ends_with(' ') || is_windows_reserved_name(seg) {
+            return Err(FsError::ReservedName(seg.to_owned()));
+        }
+    }
     Ok(())
+}
+
+/// True if `dir` already contains an entry matching `name` case-insensitively
+/// (optionally ignoring `ignore_exact` for in-place casing renames).
+pub fn has_case_collision(dir: &Path, name: &str, ignore_exact: Option<&str>) -> bool {
+    let target = name.to_ascii_lowercase();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let existing = entry.file_name().to_string_lossy().into_owned();
+        if ignore_exact.is_some_and(|ignored| existing == ignored) {
+            return false;
+        }
+        existing.to_ascii_lowercase() == target
+    })
 }
 
 /// Resolve `rel` under `root`, following symlinks as far as the path exists.
@@ -129,12 +272,233 @@ pub fn with_path_lock<T>(path: &Path, f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// Windows can report `PermissionDenied` while an antivirus or the Search
-/// Indexer still holds a handle; retry briefly before giving up.
-const PERMISSION_RETRIES: u8 = 3;
+/// Windows can report `PermissionDenied` or sharing violations while an antivirus,
+/// sync client, or the Search Indexer still holds a handle; retry briefly before giving up.
+const PERMISSION_RETRIES: u8 = 5;
 
 fn permission_backoff(attempt: u8) {
-    std::thread::sleep(Duration::from_millis(10u64 << attempt));
+    std::thread::sleep(Duration::from_millis(15u64 << attempt.min(5)));
+}
+
+fn is_transient_lock_err(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::PermissionDenied || is_sharing_violation(error)
+}
+
+/// Rename `from` -> `to`, retrying briefly on transient Windows lock/AV contention.
+pub fn rename_retry(from: &Path, to: &Path) -> Result<(), FsError> {
+    let mut attempt = 0u8;
+    loop {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) if is_transient_lock_err(&error) && attempt < PERMISSION_RETRIES => {
+                tracing::warn!(
+                    from = %from.display(),
+                    to = %to.display(),
+                    attempt,
+                    error = %error,
+                    "rename blocked by file lock; retrying"
+                );
+                permission_backoff(attempt);
+                attempt += 1;
+            }
+            Err(error) if is_transient_lock_err(&error) => {
+                return Err(FsError::Locked {
+                    path: from.display().to_string(),
+                    detail: error.to_string(),
+                });
+            }
+            Err(error) => return Err(FsError::from_io(Some(to), error)),
+        }
+    }
+}
+
+/// Remove a file if present, retrying briefly on transient Windows lock/AV contention.
+pub fn remove_file_retry(path: &Path) -> Result<(), FsError> {
+    let mut attempt = 0u8;
+    loop {
+        match fs::remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if is_transient_lock_err(&error) && attempt < PERMISSION_RETRIES => {
+                tracing::warn!(
+                    path = %path.display(),
+                    attempt,
+                    error = %error,
+                    "remove_file blocked by file lock; retrying"
+                );
+                permission_backoff(attempt);
+                attempt += 1;
+            }
+            Err(error) if is_transient_lock_err(&error) => {
+                return Err(FsError::Locked {
+                    path: path.display().to_string(),
+                    detail: error.to_string(),
+                });
+            }
+            Err(error) => return Err(FsError::from_io(Some(path), error)),
+        }
+    }
+}
+
+/// Remove a directory tree if present, retrying briefly on transient Windows lock/AV contention.
+pub fn remove_dir_all_retry(path: &Path) -> Result<(), FsError> {
+    let mut attempt = 0u8;
+    loop {
+        match fs::remove_dir_all(path) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if is_transient_lock_err(&error) && attempt < PERMISSION_RETRIES => {
+                tracing::warn!(
+                    path = %path.display(),
+                    attempt,
+                    error = %error,
+                    "remove_dir_all blocked by file lock; retrying"
+                );
+                permission_backoff(attempt);
+                attempt += 1;
+            }
+            Err(error) if is_transient_lock_err(&error) => {
+                return Err(FsError::Locked {
+                    path: path.display().to_string(),
+                    detail: error.to_string(),
+                });
+            }
+            Err(error) => return Err(FsError::from_io(Some(path), error)),
+        }
+    }
+}
+
+/// Clean up stale `.*.tmp` files left behind by a crash mid-write under `root`.
+pub fn cleanup_stale_temps(root: &Path) -> usize {
+    fn walk(dir: &Path, removed: &mut usize) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if ft.is_dir() {
+                if matches!(
+                    name.as_str(),
+                    ".git" | "node_modules" | "target" | ".carrel-staged" | ".carrel-backups"
+                ) {
+                    continue;
+                }
+                walk(&entry.path(), removed);
+            } else if ft.is_file() && name.starts_with('.') && name.ends_with(".tmp") {
+                if fs::remove_file(entry.path()).is_ok() {
+                    *removed += 1;
+                }
+            }
+        }
+    }
+    let mut removed = 0;
+    walk(root, &mut removed);
+    if removed > 0 {
+        tracing::info!(
+            root = %root.display(),
+            removed,
+            "cleaned up stale temporary files on startup"
+        );
+    }
+    removed
+}
+
+/// Move or copy a corrupted file aside into `.carrel-backups/` so data is never lost.
+pub fn backup_corrupt_file(path: &Path) -> Option<PathBuf> {
+    if !path.is_file() {
+        return None;
+    }
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "corrupt.json".to_owned());
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let backup_dir = parent.join(".carrel-backups");
+    let dest = if fs::create_dir_all(&backup_dir).is_ok() {
+        backup_dir.join(format!("{name}.corrupt-{stamp}.bak"))
+    } else {
+        parent.join(format!("{name}.corrupt-{stamp}.bak"))
+    };
+    let bytes = fs::read(path).ok()?;
+    if fs::write(&dest, &bytes).is_ok() {
+        tracing::warn!(
+            path = %path.display(),
+            backup = %dest.display(),
+            "backed up corrupted file"
+        );
+        return Some(dest);
+    }
+    None
+}
+
+/// Read JSON from `path`; if malformed, back up the corrupt file and return `FsError::CorruptedJson`.
+pub fn read_json_recover<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, FsError> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(FsError::from_io(Some(path), e)),
+    };
+    match serde_json::from_slice(strip_bom(&bytes)) {
+        Ok(val) => Ok(Some(val)),
+        Err(err) => {
+            let backup = backup_corrupt_file(path).map(|p| p.display().to_string());
+            Err(FsError::CorruptedJson {
+                path: path.display().to_string(),
+                backup,
+                detail: err.to_string(),
+            })
+        }
+    }
+}
+
+/// Compute a strong quoted ETag (`"v1-<16hex>"`) from a sequence of byte slices.
+pub fn etag_for_bytes(parts: &[&[u8]]) -> String {
+    let mut hash = Sha256::new();
+    for part in parts {
+        hash.update((part.len() as u64).to_le_bytes());
+        hash.update(part);
+    }
+    let digest = hash.finalize();
+    let hex: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!("\"v1-{hex}\"")
+}
+
+/// Compute a strong quoted ETag across one or more files (missing files hash as empty).
+pub fn etag_for_files(paths: &[&Path]) -> String {
+    let mut hash = Sha256::new();
+    for path in paths {
+        let bytes = fs::read(path).unwrap_or_default();
+        hash.update((bytes.len() as u64).to_le_bytes());
+        hash.update(&bytes);
+    }
+    let digest = hash.finalize();
+    let hex: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!("\"v1-{hex}\"")
+}
+
+/// Compare an `If-Match` header value against a current ETag (handles weak prefixes, comma lists, `*`).
+pub fn etags_match(if_match: &str, current: &str) -> bool {
+    let trimmed = if_match.trim();
+    if trimmed == "*" {
+        return true;
+    }
+    fn normalize(tag: &str) -> &str {
+        let t = tag.trim();
+        let t = t.strip_prefix("W/").or_else(|| t.strip_prefix("w/")).unwrap_or(t);
+        t.trim_matches('"')
+    }
+    let cur = normalize(current);
+    trimmed.split(',').any(|part| normalize(part) == cur)
 }
 
 /// Rewrite an existing file in place. Not crash-atomic; only used when the
@@ -145,20 +509,23 @@ fn write_in_place(path: &Path, bytes: &[u8]) -> Result<(), FsError> {
     let mut file = fs::OpenOptions::new()
         .write(true)
         .truncate(true)
-        .open(path)?;
-    file.write_all(bytes)?;
-    file.flush()?;
-    file.sync_all()?;
+        .open(path)
+        .map_err(|e| FsError::from_io(Some(path), e))?;
+    file.write_all(bytes)
+        .map_err(|e| FsError::from_io(Some(path), e))?;
+    file.flush().map_err(|e| FsError::from_io(Some(path), e))?;
+    file.sync_all()
+        .map_err(|e| FsError::from_io(Some(path), e))?;
     Ok(())
 }
 
-/// Atomic same-directory temp-file write + persist. Callers hold any logical locks.
+/// Atomic same-directory temp-file write + fsync + persist. Callers hold any logical locks.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), FsError> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent)?;
+    fs::create_dir_all(parent).map_err(|e| FsError::from_io(Some(parent), e))?;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -176,7 +543,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), FsError> {
             .tempfile_in(parent)
         {
             Ok(tmp) => break tmp,
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            Err(error) if is_transient_lock_err(&error) => {
                 if create_attempt < PERMISSION_RETRIES {
                     tracing::warn!(
                         path = %path.display(),
@@ -198,15 +565,19 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), FsError> {
                     );
                     return write_in_place(path, bytes);
                 }
-                return Err(FsError::Io(error));
+                return Err(FsError::from_io(Some(path), error));
             }
-            Err(error) => return Err(FsError::Io(error)),
+            Err(error) => return Err(FsError::from_io(Some(path), error)),
         }
     };
 
-    if let Err(error) = tmp.write_all(bytes).and_then(|()| tmp.flush()) {
+    if let Err(error) = tmp
+        .write_all(bytes)
+        .and_then(|()| tmp.flush())
+        .and_then(|()| tmp.as_file().sync_all())
+    {
         drop(tmp);
-        if error.kind() == io::ErrorKind::PermissionDenied && path.is_file() {
+        if is_transient_lock_err(&error) && path.is_file() {
             tracing::warn!(
                 path = %path.display(),
                 stage = "write temp",
@@ -215,11 +586,11 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), FsError> {
             );
             return write_in_place(path, bytes);
         }
-        return Err(FsError::Io(error));
+        return Err(FsError::from_io(Some(path), error));
     }
 
     // On Windows a rename over an existing file can transiently fail while an
-    // antivirus/Indexer holds a lock. Rename temp file back and retry briefly.
+    // antivirus/Indexer/sync client holds a lock. Retry briefly with backoff.
     let mut pending = tmp.persist(path);
     let mut persist_attempt = 0u8;
     loop {
@@ -227,8 +598,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), FsError> {
             Ok(_) => return Ok(()),
             Err(err) => {
                 let error = err.error;
-                // Only retry a transient permission denial on an existing regular file.
-                let retryable = error.kind() == io::ErrorKind::PermissionDenied && path.is_file();
+                let retryable = is_transient_lock_err(&error) && path.is_file();
                 if retryable && persist_attempt < PERMISSION_RETRIES {
                     tracing::warn!(
                         path = %path.display(),
@@ -251,7 +621,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), FsError> {
                     );
                     return write_in_place(path, bytes);
                 }
-                return Err(FsError::Io(error));
+                return Err(FsError::from_io(Some(path), error));
             }
         }
     }
