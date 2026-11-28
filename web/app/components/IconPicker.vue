@@ -254,7 +254,7 @@ function toggleGenerate() {
         :aria-checked="!modelValue"
         :tabindex="activeIndex === 0 ? 0 : -1"
         class="flex h-9 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-[13px] ring ring-default transition-colors hover:bg-muted"
-        :class="!modelValue ? 'bg-muted font-medium text-highlighted ring-(--ui-border-accented)' : 'text-muted'"
+        :class="!modelValue ? 'bg-muted font-medium text-highlighted ring-accented' : 'text-muted'"
         @click="choose('auto')"
       >
         <IconGlyph :spec="auto" class="size-4" />{{ $t('courseIcon.auto') }}
@@ -301,7 +301,7 @@ function toggleGenerate() {
         type="button"
         :aria-expanded="expanded"
         class="flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-[13px] ring ring-default transition-colors hover:bg-muted hover:text-highlighted"
-        :class="expanded ? 'bg-muted font-medium text-highlighted ring-(--ui-border-accented)' : 'text-muted'"
+        :class="expanded ? 'bg-muted font-medium text-highlighted ring-accented' : 'text-muted'"
         @click="toggleBrowse"
       >
         <UIcon name="i-lucide-layout-grid" class="size-3.5" />
@@ -313,7 +313,7 @@ function toggleGenerate() {
         type="button"
         :aria-expanded="genOpen"
         class="flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-[13px] ring ring-default transition-colors hover:bg-muted hover:text-highlighted"
-        :class="genOpen ? 'bg-muted font-medium text-highlighted ring-(--ui-border-accented)' : 'text-muted'"
+        :class="genOpen ? 'bg-muted font-medium text-highlighted ring-accented' : 'text-muted'"
         @click="toggleGenerate"
       >
         <UIcon name="i-lucide-sparkles" class="size-3.5" />
@@ -322,7 +322,7 @@ function toggleGenerate() {
     </div>
 
     <!-- AI icon generator drawer -->
-    <div v-if="genOpen" class="flex flex-col gap-2.5 rounded-[10px] border border-(--ui-border) bg-default p-3">
+    <div v-if="genOpen" class="flex flex-col gap-2.5 rounded-[10px] border border-default bg-default p-3">
       <div class="flex flex-wrap items-center gap-2">
         <UInput
           v-model="genPrompt"
@@ -350,7 +350,7 @@ function toggleGenerate() {
     </div>
 
     <!-- Full library browser (Icons + Real Logos) -->
-    <div v-if="expanded" class="flex flex-col gap-2.5 rounded-[10px] border border-(--ui-border) bg-default p-3">
+    <div v-if="expanded" class="flex flex-col gap-2.5 rounded-[10px] border border-default bg-default p-3">
       <div class="flex flex-wrap items-center gap-2">
         <CarrelSegmented
           :model-value="tab"
