@@ -5,11 +5,14 @@ use crate::config::Config;
 use serde::Serialize;
 use serde_json::Value;
 use std::{
+    collections::VecDeque,
     env,
-    io::Read as _,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{Condvar, Mutex, OnceLock},
+    sync::{
+        Arc, Condvar, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -292,7 +295,11 @@ pub fn version_from_output(output: &str) -> Option<String> {
     None
 }
 
-/// Runs `<bin> --version` with a 5 s timeout so a wedged CLI cannot stall detection.
+const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
+const PROBE_WORKERS: usize = 3;
+
+/// Runs `<bin> --version` with a 10 s tree-kill watchdog so a wedged CLI
+/// cannot stall detection or leave `.cmd` child processes orphaned on Windows.
 pub fn version(bin: &Path) -> String {
     let mut command = Command::new(bin);
     command
@@ -301,29 +308,40 @@ pub fn version(bin: &Path) -> String {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     crate::procutil::hide_window(&mut command);
-    let Ok(mut child) = command.spawn() else {
+    let child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            tracing::debug!(bin = %bin.display(), error = %error, "failed to spawn CLI for --version");
+            return String::new();
+        }
+    };
+    let pid = child.id();
+    let done = Arc::new(AtomicBool::new(false));
+    let timed_out = Arc::new(AtomicBool::new(false));
+    let done_bg = Arc::clone(&done);
+    let timed_out_bg = Arc::clone(&timed_out);
+    std::thread::spawn(move || {
+        let deadline = Instant::now() + VERSION_TIMEOUT;
+        while !done_bg.load(Ordering::Relaxed) {
+            let now = Instant::now();
+            if now >= deadline {
+                timed_out_bg.store(true, Ordering::Relaxed);
+                super::run::kill_tree(pid);
+                break;
+            }
+            std::thread::sleep((deadline - now).min(Duration::from_millis(100)));
+        }
+    });
+    let output = child.wait_with_output();
+    done.store(true, Ordering::Relaxed);
+    let Ok(out) = output else {
         return String::new();
     };
-    let mut stdout = child.stdout.take();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return String::new();
-            }
-        }
+    if timed_out.load(Ordering::Relaxed) {
+        tracing::warn!(bin = %bin.display(), "CLI --version probe timed out");
+        return String::new();
     }
-    let mut bytes = Vec::new();
-    if let Some(mut pipe) = stdout.take() {
-        let _ = pipe.read_to_end(&mut bytes);
-    }
-    let text = String::from_utf8_lossy(&bytes);
+    let text = String::from_utf8_lossy(&out.stdout);
     version_from_output(&text).unwrap_or_default()
 }
 
@@ -563,7 +581,7 @@ impl DetectProbe for RealProbe {
     fn models_for(&self, id: &str, bin: Option<&Path>, live: bool, force: bool) -> Vec<String> {
         if matches!(id, "antigravity" | "opencode" | "kilo" | "cursor" | "kiro") {
             if !live {
-                if let Some(cached) = super::opencode::cached_live_models(id)
+                if let Some(cached) = super::opencode::cached_live_models_for(id, bin, true)
                     && !cached.is_empty()
                 {
                     return cached;
@@ -627,21 +645,15 @@ fn build_provider_info(
     let bin = probe.find(id);
     let is_managed = bin.as_deref().is_some_and(super::run::is_managed);
     let path = bin.as_ref().map(|bin| bin.to_string_lossy().into_owned());
+    // Run --version and live model discovery sequentially per provider so a
+    // single CLI never contends with itself and overall subprocess concurrency
+    // stays bounded by the worker pool.
     let (version, models) = if with_version {
         if let Some(bin_ref) = bin.as_deref() {
-            std::thread::scope(|scope| {
-                let ver_handle = scope.spawn(move || {
-                    let found = probe.version(bin_ref);
-                    (!found.is_empty()).then_some(found)
-                });
-                let mod_handle =
-                    scope.spawn(move || probe.models_for(id, Some(bin_ref), true, force_models));
-                let ver = ver_handle.join().unwrap_or(None);
-                let mods = mod_handle
-                    .join()
-                    .unwrap_or_else(|_| probe.models_for(id, Some(bin_ref), false, false));
-                (ver, mods)
-            })
+            let found = probe.version(bin_ref);
+            let ver = (!found.is_empty()).then_some(found);
+            let mods = probe.models_for(id, Some(bin_ref), true, force_models);
+            (ver, mods)
         } else {
             (None, probe.models_for(id, None, true, force_models))
         }
@@ -663,38 +675,74 @@ fn build_provider_info(
     }
 }
 
-/// Probes every provider in parallel when `with_version` is true, or runs a fast
-/// filesystem-only check (no subprocesses) when `with_version` is false.
-fn probe_all(probe: &dyn DetectProbe, with_version: bool, force_models: bool) -> Vec<ProviderInfo> {
+/// Probes providers with a bounded worker pool when `with_version` is true
+/// (avoiding Windows process-creation contention when many CLIs are installed),
+/// or runs a fast filesystem-only check (no subprocesses) when `with_version`
+/// is false. When `preferred` is set, that provider is queued first so the
+/// active provider's live catalog is discovered promptly while preserving
+/// canonical `PROVIDER_IDS` order in the returned list.
+fn probe_all(
+    probe: &dyn DetectProbe,
+    with_version: bool,
+    force_models: bool,
+    preferred: Option<&str>,
+) -> Vec<ProviderInfo> {
     if !with_version {
         return PROVIDER_IDS
             .iter()
             .map(|id| build_provider_info(id, probe, false, false))
             .collect();
     }
+    let mut order: VecDeque<(usize, &'static str)> = VecDeque::with_capacity(PROVIDER_IDS.len());
+    if let Some(pref) = preferred
+        && let Some((idx, &id)) = PROVIDER_IDS.iter().enumerate().find(|(_, id)| **id == pref)
+    {
+        order.push_back((idx, id));
+    }
+    for (idx, &id) in PROVIDER_IDS.iter().enumerate() {
+        if preferred != Some(id) {
+            order.push_back((idx, id));
+        }
+    }
+    let queue = Mutex::new(order);
+    let results: Mutex<Vec<Option<ProviderInfo>>> = Mutex::new(vec![None; PROVIDER_IDS.len()]);
+    let workers = PROBE_WORKERS.min(PROVIDER_IDS.len()).max(1);
     std::thread::scope(|scope| {
-        let handles: Vec<_> = PROVIDER_IDS
-            .iter()
-            .map(|id| scope.spawn(move || build_provider_info(id, probe, true, force_models)))
-            .collect();
-        handles
-            .into_iter()
-            .enumerate()
-            .map(|(index, handle)| {
-                handle.join().unwrap_or_else(|_| {
-                    build_provider_info(PROVIDER_IDS[index], probe, false, false)
-                })
-            })
-            .collect()
-    })
+        for _ in 0..workers {
+            let queue_ref = &queue;
+            let results_ref = &results;
+            scope.spawn(move || {
+                loop {
+                    let next = queue_ref
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .pop_front();
+                    let Some((idx, id)) = next else {
+                        break;
+                    };
+                    let info = build_provider_info(id, probe, true, force_models);
+                    results_ref.lock().unwrap_or_else(|e| e.into_inner())[idx] = Some(info);
+                }
+            });
+        }
+    });
+    results
+        .into_inner()
+        .unwrap_or_else(|e| e.into_inner())
+        .into_iter()
+        .enumerate()
+        .map(|(index, item)| {
+            item.unwrap_or_else(|| build_provider_info(PROVIDER_IDS[index], probe, false, false))
+        })
+        .collect()
 }
 
-/// Injected probes run in parallel and update the shared cache.
+/// Injected probes run through the bounded worker pool and update the shared cache.
 pub fn detect_probed(force: bool, probe: &dyn DetectProbe) -> Vec<ProviderInfo> {
     if !force && let Some(info) = fresh_cached_detection() {
         return info;
     }
-    let out = probe_all(probe, true, force);
+    let out = probe_all(probe, true, force, None);
     set_cache(out.clone());
     out
 }
@@ -707,6 +755,31 @@ fn nonempty(value: &str) -> Option<String> {
 struct DetectCache {
     snapshot: Option<(Instant, Vec<ProviderInfo>)>,
     in_flight: bool,
+    in_flight_forced: bool,
+}
+
+type RefreshHook = Arc<dyn Fn() + Send + Sync>;
+
+fn refresh_hook() -> &'static Mutex<Option<RefreshHook>> {
+    static HOOK: OnceLock<Mutex<Option<RefreshHook>>> = OnceLock::new();
+    HOOK.get_or_init(|| Mutex::new(None))
+}
+
+/// Registers a callback invoked whenever background or forced provider
+/// detection produces an updated snapshot (wired to SSE in `serve`).
+pub fn set_refresh_hook(hook: RefreshHook) {
+    let mut guard = refresh_hook().lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some(hook);
+}
+
+fn notify_refresh_hook() {
+    let hook = refresh_hook()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(hook) = hook {
+        hook();
+    }
 }
 
 fn cache() -> &'static (Mutex<DetectCache>, Condvar) {
@@ -745,14 +818,35 @@ fn fresh_cached_detection() -> Option<Vec<ProviderInfo>> {
 
 fn set_cache(info: Vec<ProviderInfo>) {
     let (lock, cvar) = cache();
-    let mut guard = lock.lock().unwrap_or_else(|error| error.into_inner());
-    guard.snapshot = Some((Instant::now(), info));
-    guard.in_flight = false;
-    cvar.notify_all();
+    let changed = {
+        let mut guard = lock.lock().unwrap_or_else(|error| error.into_inner());
+        let changed = guard
+            .snapshot
+            .as_ref()
+            .is_none_or(|(_, prev)| *prev != info);
+        guard.snapshot = Some((Instant::now(), info));
+        guard.in_flight = false;
+        guard.in_flight_forced = false;
+        cvar.notify_all();
+        changed
+    };
+    if changed {
+        notify_refresh_hook();
+    }
+}
+
+fn configured_provider() -> Option<String> {
+    Config::load()
+        .settings
+        .get("provider")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }
 
 fn finish_real_refresh(force_models: bool) -> Vec<ProviderInfo> {
-    let out = probe_all(&RealProbe, true, force_models);
+    let preferred = configured_provider();
+    let out = probe_all(&RealProbe, true, force_models, preferred.as_deref());
     set_cache(out.clone());
     out
 }
@@ -768,10 +862,9 @@ fn spawn_background_refresh() {
 /// Go's `Detect` + non-blocking cold snapshot:
 /// - `force = false`: returns cached providers immediately (refreshing in the
 ///   background when > 60 s old). While the cold startup warm-up is still in
-///   flight, returns a millisecond filesystem-only check (accurate `available`,
-///   versions and live CLI models filled in once the background probe completes)
-///   so `/api/app` never stalls initial page load.
-/// - `force = true`: single-flight parallel re-probe across all provider CLIs,
+///   flight, returns a millisecond filesystem-only check hydrated with the
+///   persisted live model cache so `/api/app` never stalls initial page load.
+/// - `force = true`: single-flight bounded re-probe across all provider CLIs,
 ///   refreshing live CLI model lists too so CLI updates take effect immediately.
 pub fn detect(force: bool) -> Vec<ProviderInfo> {
     let (lock, cvar) = cache();
@@ -785,6 +878,7 @@ pub fn detect(force: bool) -> Vec<ProviderInfo> {
                 let stale = at.elapsed() >= Duration::from_secs(60);
                 if stale && !guard.in_flight {
                     guard.in_flight = true;
+                    guard.in_flight_forced = false;
                     drop(guard);
                     spawn_background_refresh();
                 }
@@ -793,23 +887,26 @@ pub fn detect(force: bool) -> Vec<ProviderInfo> {
         }
         if !guard.in_flight {
             guard.in_flight = true;
+            guard.in_flight_forced = false;
             drop(guard);
             spawn_background_refresh();
         } else {
             drop(guard);
         }
-        return probe_all(&RealProbe, false, false);
+        return probe_all(&RealProbe, false, false, None);
     }
 
     if guard.in_flight {
+        let was_forced = guard.in_flight_forced;
         while guard.in_flight {
             guard = cvar.wait(guard).unwrap_or_else(|error| error.into_inner());
         }
-        if let Some((_, info)) = guard.snapshot.as_ref() {
+        if was_forced && let Some((_, info)) = guard.snapshot.as_ref() {
             return info.clone();
         }
     }
     guard.in_flight = true;
+    guard.in_flight_forced = true;
     drop(guard);
     finish_real_refresh(true)
 }
@@ -1010,5 +1107,60 @@ mod tests {
             super::copilot_models_in(&copilot, Some("gpt-5.2")),
             vec!["gpt-5.2", "claude-sonnet-4.6"]
         );
+    }
+
+    #[test]
+    fn probe_all_bounds_concurrency_and_prioritizes_active_provider() {
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingProbe {
+            active: AtomicUsize,
+            peak: AtomicUsize,
+            started: Mutex<Vec<String>>,
+        }
+
+        impl super::DetectProbe for CountingProbe {
+            fn find(&self, id: &str) -> Option<PathBuf> {
+                Some(PathBuf::from(format!("/fake/{id}")))
+            }
+
+            fn version(&self, bin: &Path) -> String {
+                let id = bin.file_name().unwrap().to_string_lossy().into_owned();
+                self.started.lock().unwrap().push(id);
+                let cur = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+                self.peak.fetch_max(cur, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                self.active.fetch_sub(1, Ordering::SeqCst);
+                "1.0.0".to_owned()
+            }
+
+            fn models(&self, id: &str) -> Vec<String> {
+                let cur = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+                self.peak.fetch_max(cur, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                self.active.fetch_sub(1, Ordering::SeqCst);
+                vec![format!("{id}-live")]
+            }
+        }
+
+        let probe = CountingProbe {
+            active: AtomicUsize::new(0),
+            peak: AtomicUsize::new(0),
+            started: Mutex::new(Vec::new()),
+        };
+        let list = super::probe_all(&probe, true, true, Some("antigravity"));
+        assert_eq!(list.len(), super::PROVIDER_IDS.len());
+        // Canonical PROVIDER_IDS order is preserved in the output.
+        for (item, expected_id) in list.iter().zip(super::PROVIDER_IDS.iter()) {
+            assert_eq!(item.id, *expected_id);
+            assert_eq!(item.models, vec![format!("{expected_id}-live")]);
+        }
+        // Concurrency never exceeds PROBE_WORKERS (never 2x fork-storm per provider).
+        assert!(probe.peak.load(Ordering::SeqCst) <= super::PROBE_WORKERS);
+        // Active provider ("antigravity") is dispatched among the initial worker batch.
+        let started = probe.started.lock().unwrap();
+        let agy_pos = started.iter().position(|id| id == "antigravity").unwrap();
+        assert!(agy_pos < super::PROBE_WORKERS);
     }
 }

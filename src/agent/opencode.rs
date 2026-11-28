@@ -1,7 +1,9 @@
 //! Free OpenCode models and Carrel's managed copy of the CLI.
 
 use crate::config::config_dir;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const OPENCODE_FREE: [(&str, &[&str]); 3] = [
     (
@@ -55,21 +57,182 @@ pub fn free_first(models: &[String]) -> Vec<String> {
     free
 }
 
-type ModelCacheMap = std::collections::HashMap<String, (std::time::Instant, Vec<String>)>;
+const MODEL_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
+const LIVE_MODELS_TIMEOUT: Duration = Duration::from_secs(20);
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct BinFingerprint {
+    path: String,
+    size: u64,
+    mtime_secs: u64,
+}
+
+#[derive(Clone, Debug)]
+struct CachedModels {
+    fetched_at: Instant,
+    bin: Option<BinFingerprint>,
+    models: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+struct DiskModelEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bin: Option<BinFingerprint>,
+    #[serde(default)]
+    updated_at_secs: u64,
+    #[serde(default)]
+    models: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+struct DiskModelCache {
+    #[serde(default)]
+    providers: BTreeMap<String, DiskModelEntry>,
+}
+
+type ModelCacheMap = HashMap<String, CachedModels>;
 
 fn model_cache() -> &'static std::sync::Mutex<ModelCacheMap> {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<ModelCacheMap>> = std::sync::OnceLock::new();
-    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn disk_cache_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn bin_fingerprint(bin: &Path) -> Option<BinFingerprint> {
+    let meta = std::fs::metadata(bin).ok()?;
+    let mtime_secs = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    Some(BinFingerprint {
+        path: bin.to_string_lossy().into_owned(),
+        size: meta.len(),
+        mtime_secs,
+    })
+}
+
+fn fingerprints_match(current: Option<&BinFingerprint>, saved: Option<&BinFingerprint>) -> bool {
+    match (current, saved) {
+        (Some(cur), Some(old)) => cur == old,
+        // Without a live binary stat (e.g. cold lookup), accept the cached entry.
+        (None, _) => true,
+        // Binary exists now, but cached entry has no fingerprint: require refresh unless stale allowed.
+        (Some(_), None) => false,
+    }
+}
+
+fn models_cache_path() -> PathBuf {
+    config_dir().join("models-cache.json")
+}
+
+fn load_disk_cache_from(path: &Path) -> DiskModelCache {
+    let Ok(bytes) = std::fs::read(path) else {
+        return DiskModelCache::default();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+fn save_disk_cache_to(path: &Path, cache: &DiskModelCache) {
+    if let Ok(bytes) = serde_json::to_vec_pretty(cache)
+        && let Err(error) = crate::fsutil::write_atomic(path, &bytes)
+    {
+        tracing::debug!(
+            path = %path.display(),
+            error = %error,
+            "failed to persist provider model cache"
+        );
+    }
+}
+
+fn record_disk_models_in(path: &Path, id: &str, bin: Option<BinFingerprint>, models: &[String]) {
+    let _guard = disk_cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut disk = load_disk_cache_from(path);
+    disk.providers.insert(
+        id.to_owned(),
+        DiskModelEntry {
+            bin,
+            updated_at_secs: now_unix_secs(),
+            models: models.to_vec(),
+        },
+    );
+    save_disk_cache_to(path, &disk);
+}
+
+fn disk_models_from(
+    path: &Path,
+    id: &str,
+    current_bin: Option<&BinFingerprint>,
+    allow_stale: bool,
+) -> Option<(Vec<String>, Option<BinFingerprint>, bool)> {
+    let disk = load_disk_cache_from(path);
+    let entry = disk.providers.get(id)?;
+    if entry.models.is_empty() {
+        return None;
+    }
+    let same_bin = fingerprints_match(current_bin, entry.bin.as_ref());
+    let age_secs = now_unix_secs().saturating_sub(entry.updated_at_secs);
+    let fresh = same_bin && age_secs < MODEL_CACHE_TTL.as_secs();
+    if fresh || allow_stale {
+        Some((entry.models.clone(), entry.bin.clone(), fresh))
+    } else {
+        None
+    }
+}
+
+/// Returns the cached live model list for `id` (checking memory first, then
+/// `<config>/models-cache.json`), optionally accepting stale/previous-binary
+/// entries for instant cold-start display or offline fallback.
+pub fn cached_live_models_for(
+    id: &str,
+    bin: Option<&Path>,
+    allow_stale: bool,
+) -> Option<Vec<String>> {
+    let current_fp = bin.and_then(bin_fingerprint);
+    {
+        let guard = model_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.get(id)
+            && !entry.models.is_empty()
+        {
+            let same_bin = fingerprints_match(current_fp.as_ref(), entry.bin.as_ref());
+            let fresh = same_bin && entry.fetched_at.elapsed() < MODEL_CACHE_TTL;
+            if fresh || allow_stale {
+                return Some(entry.models.clone());
+            }
+        }
+    }
+    let path = models_cache_path();
+    let (models, saved_fp, fresh) = disk_models_from(&path, id, current_fp.as_ref(), allow_stale)?;
+    if fresh {
+        model_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                id.to_owned(),
+                CachedModels {
+                    fetched_at: Instant::now(),
+                    bin: saved_fp,
+                    models: models.clone(),
+                },
+            );
+    }
+    Some(models)
 }
 
 /// Returns the cached live model list for `id` if it is still fresh (< 30 min),
 /// without spawning any subprocess.
 pub fn cached_live_models(id: &str) -> Option<Vec<String>> {
-    let guard = model_cache().lock().unwrap_or_else(|e| e.into_inner());
-    guard
-        .get(id)
-        .filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(30 * 60))
-        .map(|(_, list)| list.clone())
+    cached_live_models_for(id, None, false)
 }
 
 /// Pure parser for `<provider> models` stdout, keeping parsing testable offline.
@@ -165,17 +328,18 @@ fn parse_kiro_models(text: &str) -> Vec<String> {
 }
 
 /// Port of Go's `liveModels`: queries a provider CLI for its live model list
-/// with a 30-minute cache and a 12-second timeout. When `force` is true, skips
-/// the cache so newly added provider/CLI models show up immediately.
+/// with a 30-minute memory+disk cache and a 20-second timeout. When `force` is
+/// true, skips the cache so newly added provider/CLI models show up immediately;
+/// on transient CLI failure (e.g. offline), falls back to the last known live
+/// catalog instead of returning an empty list.
 pub fn live_models_with_options(id: &str, bin: &Path, force: bool) -> Vec<String> {
     use std::process::{Command, Stdio};
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     };
-    use std::time::{Duration, Instant};
 
-    if !force && let Some(list) = cached_live_models(id) {
+    if !force && let Some(list) = cached_live_models_for(id, Some(bin), false) {
         return list;
     }
 
@@ -185,25 +349,38 @@ pub fn live_models_with_options(id: &str, bin: &Path, force: bool) -> Vec<String
         "kiro" => &["chat", "--list-models", "--format", "json"],
         _ => return Vec::new(),
     };
+    let started = Instant::now();
     let mut cmd = Command::new(bin);
     cmd.args(args)
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     super::run::apply_managed_env(&mut cmd, id, bin);
     crate::procutil::hide_window(&mut cmd);
-    let Ok(child) = cmd.spawn() else {
-        return Vec::new();
+    let child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            tracing::warn!(
+                provider = id,
+                bin = %bin.display(),
+                error = %error,
+                "failed to spawn provider CLI for model discovery"
+            );
+            return fallback_cached_models(id, bin);
+        }
     };
     let pid = child.id();
     let done = Arc::new(AtomicBool::new(false));
+    let timed_out = Arc::new(AtomicBool::new(false));
     let done_bg = Arc::clone(&done);
+    let timed_out_bg = Arc::clone(&timed_out);
     std::thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(12);
+        let deadline = Instant::now() + LIVE_MODELS_TIMEOUT;
         while !done_bg.load(Ordering::Relaxed) {
             let now = Instant::now();
             if now >= deadline {
+                timed_out_bg.store(true, Ordering::Relaxed);
                 super::run::kill_tree(pid);
                 break;
             }
@@ -212,25 +389,87 @@ pub fn live_models_with_options(id: &str, bin: &Path, force: bool) -> Vec<String
     });
     let output = child.wait_with_output();
     done.store(true, Ordering::Relaxed);
-    let Ok(out) = output else {
-        return Vec::new();
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let out = match output {
+        Ok(out) => out,
+        Err(error) => {
+            tracing::warn!(
+                provider = id,
+                bin = %bin.display(),
+                elapsed_ms,
+                error = %error,
+                "failed waiting for provider model discovery"
+            );
+            return fallback_cached_models(id, bin);
+        }
     };
-    if !out.status.success() {
-        return Vec::new();
+    if timed_out.load(Ordering::Relaxed) || !out.status.success() {
+        let stderr_preview: String =
+            super::fallback::strip_ansi(&String::from_utf8_lossy(&out.stderr))
+                .trim()
+                .chars()
+                .take(240)
+                .collect();
+        tracing::warn!(
+            provider = id,
+            bin = %bin.display(),
+            elapsed_ms,
+            timed_out = timed_out.load(Ordering::Relaxed),
+            status = %out.status,
+            stderr = %stderr_preview,
+            "provider live model discovery failed"
+        );
+        return fallback_cached_models(id, bin);
     }
     let list = parse_live_models(id, &String::from_utf8_lossy(&out.stdout));
     if list.is_empty() {
-        return Vec::new();
+        tracing::warn!(
+            provider = id,
+            bin = %bin.display(),
+            elapsed_ms,
+            stdout_bytes = out.stdout.len(),
+            "provider live model discovery returned no parseable models"
+        );
+        return fallback_cached_models(id, bin);
     }
+    let fp = bin_fingerprint(bin);
     model_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(id.to_owned(), (Instant::now(), list.clone()));
+        .insert(
+            id.to_owned(),
+            CachedModels {
+                fetched_at: Instant::now(),
+                bin: fp.clone(),
+                models: list.clone(),
+            },
+        );
+    record_disk_models_in(&models_cache_path(), id, fp, &list);
+    tracing::debug!(
+        provider = id,
+        count = list.len(),
+        elapsed_ms,
+        "discovered live provider models"
+    );
     list
 }
 
+fn fallback_cached_models(id: &str, bin: &Path) -> Vec<String> {
+    if let Some(prev) = cached_live_models_for(id, Some(bin), true)
+        && !prev.is_empty()
+    {
+        tracing::info!(
+            provider = id,
+            count = prev.len(),
+            "reusing last known live models after CLI probe failure"
+        );
+        return prev;
+    }
+    Vec::new()
+}
+
 /// Port of Go's `liveModels`: queries a provider CLI for its live model list
-/// with a 30-minute cache and a 12-second timeout.
+/// with a 30-minute cache and a 20-second timeout.
 pub fn live_models(id: &str, bin: &Path) -> Vec<String> {
     live_models_with_options(id, bin, false)
 }
@@ -241,6 +480,14 @@ pub fn forget_models(id: &str) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(id);
+    let path = models_cache_path();
+    if path.is_file() {
+        let _guard = disk_cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut disk = load_disk_cache_from(&path);
+        if disk.providers.remove(id).is_some() {
+            save_disk_cache_to(&path, &disk);
+        }
+    }
 }
 
 /// Port of Go's `PickOpenCodeModel`: returns `want` if OpenCode offers it and
@@ -383,11 +630,44 @@ mod tests {
         let key = "__test_provider_cache__";
         super::model_cache().lock().unwrap().insert(
             key.to_owned(),
-            (std::time::Instant::now(), vec!["m1".into()]),
+            super::CachedModels {
+                fetched_at: std::time::Instant::now(),
+                bin: None,
+                models: vec!["m1".into()],
+            },
         );
         assert_eq!(cached_live_models(key), Some(vec!["m1".to_owned()]));
         forget_models(key);
         assert_eq!(cached_live_models(key), None);
+    }
+
+    #[test]
+    fn disk_model_cache_persists_and_invalidates_on_binary_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache_file = tmp.path().join("models-cache.json");
+        let fake_bin = tmp.path().join("agy.exe");
+        std::fs::write(&fake_bin, b"v1").unwrap();
+        let fp1 = super::bin_fingerprint(&fake_bin);
+        let models = vec![
+            "gemini-4-neon-high".to_owned(),
+            "gemini-4-carbon-medium".to_owned(),
+        ];
+        super::record_disk_models_in(&cache_file, "antigravity", fp1.clone(), &models);
+
+        let hit = super::disk_models_from(&cache_file, "antigravity", fp1.as_ref(), false);
+        assert_eq!(hit.as_ref().map(|(m, _, f)| (m, *f)), Some((&models, true)));
+
+        // Binary size changes -> fresh lookup misses so updated CLI is re-queried,
+        // while allow_stale still supplies the last known catalog for cold/offline display.
+        std::fs::write(&fake_bin, b"v2-updated-binary").unwrap();
+        let fp2 = super::bin_fingerprint(&fake_bin);
+        assert_ne!(fp1, fp2);
+        assert!(super::disk_models_from(&cache_file, "antigravity", fp2.as_ref(), false).is_none());
+        let stale = super::disk_models_from(&cache_file, "antigravity", fp2.as_ref(), true);
+        assert_eq!(
+            stale.as_ref().map(|(m, _, f)| (m, *f)),
+            Some((&models, false))
+        );
     }
 }
 

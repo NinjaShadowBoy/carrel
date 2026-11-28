@@ -188,6 +188,7 @@ async fn uninstall_tool(
                 fsutil::remove_dir_all_retry(&dir)?;
                 removed = true;
             }
+            crate::agent::opencode::forget_models("opencode");
             crate::agent::detect::invalidate_cache();
         }
         "kilo" => {
@@ -196,6 +197,7 @@ async fn uninstall_tool(
                 fsutil::remove_dir_all_retry(&dir)?;
                 removed = true;
             }
+            crate::agent::opencode::forget_models("kilo");
             crate::agent::detect::invalidate_cache();
         }
         other => {

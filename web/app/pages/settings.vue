@@ -23,7 +23,7 @@ const { t } = useI18n()
 const uiStore = useUiStore()
 applyAccent(null)
 onMounted(() => {
-  loadApp(true)
+  void refreshProviders()
   void loadUsage()
 })
 // POST /tools/*/install return Jobs tracked by id.
@@ -51,9 +51,12 @@ function modelItemsFor(providerId: string) {
     }
     items.push(m)
   }
+  if (groups.length === 1 && !groups[0]!.label) return groups[0]!.items
   return groups.map((gr) => (gr.label ? [{ type: 'label' as const, label: gr.label }, ...gr.items] : gr.items))
 }
 const modelItems = computed(() => modelItemsFor(provider.value?.id ?? ''))
+const loadingModelsFor = (providerId: string) =>
+  (refreshing.value || app.loading) && !(app.info?.providers.find((x) => x.id === providerId)?.models.length)
 
 function pickModel(v: string) {
   model.value = v
@@ -301,6 +304,7 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
           <USelectMenu
             :model-value="model"
             :items="modelItems"
+            :loading="loadingModelsFor(s.provider)"
             create-item
             class="w-full"
             :placeholder="$t('settings.modelPh')"
@@ -376,6 +380,7 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
                     <USelectMenu
                       :model-value="s.tier_models?.[tierProvider(tr)]?.[tr] || undefined"
                       :items="modelItemsFor(tierProvider(tr))"
+                      :loading="loadingModelsFor(tierProvider(tr))"
                       create-item
                       :clear="{ 'aria-label': $t('settings.useDefault') }"
                       class="w-full"
