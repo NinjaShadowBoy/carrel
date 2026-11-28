@@ -750,22 +750,21 @@ async fn guest_exam_attempts_scans_drills_and_grading_are_isolated_from_owner() 
     }
     assert_eq!(std::fs::read(&owner_attempt_path).unwrap(), owner_before);
 
-    // 3. Guest triggers local grading (auto-scores MCQ item 1), then JobRuntime
-    //    grades rubric item 2 under <config>/guests/alice/C/exam/ and never
-    //    mutates owner's bank.json with guest misconceptions.
+    // 3. Guest submit already auto-scored MCQ item 1; POST /grade enqueues the
+    //    provider job for rubric item 2, then JobRuntime grades rubric item 2
+    //    under <config>/guests/alice/C/exam/ and never mutates owner's bank.json
+    //    with guest misconceptions.
     let grade_uri = format!("/api/courses/C/exam/attempts/{guest_aid}/grade");
     let (status, bytes, _) = request(&router, "POST", &grade_uri, &guest_json, "").await;
     assert_eq!(
         status,
-        axum::http::StatusCode::BAD_REQUEST,
+        axum::http::StatusCode::OK,
         "{}",
         String::from_utf8_lossy(&bytes)
     );
-    assert!(
-        String::from_utf8_lossy(&bytes).contains("need AI grading"),
-        "{}",
-        String::from_utf8_lossy(&bytes)
-    );
+    let queued_grade: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(queued_grade["type"], "exam.grade");
+    assert_eq!(queued_grade["status"], "queued");
     let bank_before = std::fs::read_to_string(owner_exam_dir.join("bank.json")).unwrap();
     let runtime = JobRuntime::new(state, jobs.clone(), events, Arc::new(GradingStub));
     let mut params = serde_json::Map::new();

@@ -189,8 +189,10 @@ pub async fn contest(
     as_value(attempt)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn grade(
     State(state): State<AppState>,
+    Extension(hub): Extension<Arc<EventHub>>,
     Extension(jobs): Extension<JobStore>,
     Extension(executor): Extension<Arc<dyn JobExecutor>>,
     Extension(remote): Extension<Arc<RemoteState>>,
@@ -200,15 +202,35 @@ pub async fn grade(
 ) -> Result<Json<Job>, ApiError> {
     let learner = request_learner(&headers, &remote, trust.as_ref());
     let exam_store = store_for_learner(&state, &id, &learner)?;
+    let attempt = exam_store.load_attempt(&aid).map_err(domain_error)?;
+    if attempt.status == "in_progress" {
+        return Err(ApiError::BadRequest("attempt not submitted yet".to_owned()));
+    }
+    if attempt.mode != "paper" {
+        match exam_store.grade_locally(&aid) {
+            Ok((_updated, graded)) => {
+                if graded > 0 {
+                    hub.publish(json!({ "type": "changed", "course": id, "what": "exam" }));
+                }
+                let mut job = grade_job(&id, &aid, &learner);
+                job.status = "done".to_owned();
+                job.result = Some(JobResult {
+                    summary: if graded > 0 {
+                        format!("graded {graded} item(s) locally")
+                    } else {
+                        "already graded".to_owned()
+                    },
+                    changed: Vec::new(),
+                });
+                return Ok(Json(job));
+            }
+            Err(_) => {
+                // Pending rubric or contested items still need the AI grader.
+            }
+        }
+    }
     check_guest_ai(&jobs, &learner)?;
-    // Enqueue first: the job stays queued for retry when rubric items still
-    // need a provider and this request returns 400.
-    let mut job = enqueue_grade_job(&jobs, &executor, &id, &aid, &learner).await;
-    let (_attempt, graded) = exam_store.grade_locally(&aid).map_err(domain_error)?;
-    job.result = Some(JobResult {
-        summary: format!("graded {graded} item(s) locally"),
-        changed: Vec::new(),
-    });
+    let job = enqueue_grade_job(&jobs, &executor, &id, &aid, &learner).await;
     Ok(Json(job))
 }
 

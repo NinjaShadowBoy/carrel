@@ -185,3 +185,47 @@ async fn submit_publishes_changed_and_enqueues_only_when_auto_grade_is_on() {
         "no raw answers in jobs"
     );
 }
+
+#[tokio::test]
+async fn pure_mcq_submit_grades_immediately_without_enqueueing_exam_grade_job() {
+    let cfg = tempfile::TempDir::new().unwrap();
+    let _env = AsyncConfigEnv::set(cfg.path()).await;
+    std::fs::write(
+        cfg.path().join("config.json"),
+        json!({"settings": {"auto_grade": true}}).to_string(),
+    )
+    .unwrap();
+    let (dir, root) = build_library();
+    std::fs::write(
+        root.join("C/study/exam/bank.json"),
+        r#"{"course":"C","version":1,"topics":[{"id":"m1","title":"M1"}],"concepts":[
+            {"id":"c1","topic":"m1","title":"C1","sources":[],"variants":[
+                {"id":"c1.a","format":"mcq","prompt":"P","options":["A","B"],"key":1,"choice_points":1}]}]}"#,
+    )
+    .unwrap();
+    let hub = Arc::new(EventHub::default());
+    let mut rx = hub.subscribe();
+    let store = JobStore::default();
+    let router = router_with(app_state(dir.path()), hub, store);
+
+    let aid = new_attempt(&router).await;
+    let uri = format!("/api/courses/C/exam/attempts/{aid}/submit");
+    let (status, body, _) = request(
+        &router,
+        "POST",
+        &uri,
+        &[("Content-Type", "application/json")],
+        r#"{"items":[{"n":1,"answer":{"choice":1,"confidence":"sure"}}]}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let submitted = json(&body);
+    assert_eq!(submitted["status"], "graded");
+    assert_eq!(submitted["score"]["pts"], 1.0);
+    assert_eq!(submitted["score"]["pending_items"], 0);
+    assert_eq!(changed(&mut rx).len(), 1);
+    assert!(
+        listed_jobs(&router).await.is_empty(),
+        "pure MCQ submit must not enqueue an exam.grade job"
+    );
+}

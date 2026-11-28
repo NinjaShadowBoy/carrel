@@ -1204,10 +1204,27 @@ impl JobRuntime {
                 grade_learner = param_str(&job.params, "learner").to_owned();
                 if !grade_attempt_id.is_empty()
                     && let Ok(store) = self.exam_store(&job.course, &grade_learner)
-                    && let Ok(Some(pa)) = store.pending_for(&grade_attempt_id)
                 {
-                    single_no_tools = grade_is_single(&pa);
-                    grade_pending = Some(pa);
+                    if !self.provider.is_offline()
+                        && let Ok(attempt) = store.load_attempt(&grade_attempt_id)
+                        && attempt.mode != "paper"
+                        && let Ok((updated, graded)) = store.grade_locally(&grade_attempt_id)
+                        && !exam::grading::has_pending(&updated)
+                    {
+                        job.result = Some(JobResult {
+                            summary: if graded > 0 {
+                                format!("Graded {graded} item(s) locally")
+                            } else {
+                                "Already graded".to_owned()
+                            },
+                            changed: Vec::new(),
+                        });
+                        return Ok(graded > 0);
+                    }
+                    if let Ok(Some(pa)) = store.pending_for(&grade_attempt_id) {
+                        single_no_tools = grade_is_single(&pa);
+                        grade_pending = Some(pa);
+                    }
                 }
             }
             _ => {}

@@ -587,9 +587,21 @@ impl Store {
             for x in &body.items {
                 answers.insert(x.n, x.answer.clone());
             }
+            let is_paper = a.mode == "paper";
             for it in &mut a.items {
                 if let Some(ans) = answers.get(&it.n) {
                     it.answer = ans.clone();
+                }
+                if is_paper {
+                    it.auto = None;
+                } else {
+                    super::grading::auto_grade_item(it);
+                }
+                if super::grading::needs_rubric(it) {
+                    it.grading = Some(super::types::Grading {
+                        status: "pending".to_owned(),
+                        ..super::types::Grading::default()
+                    });
                 }
             }
             let now = now_iso();
@@ -597,8 +609,13 @@ impl Store {
             if !body.started.is_empty() {
                 a.started = Some(body.started.clone());
             }
+            if is_paper {
+                a.needs_transcription = true;
+            }
             a.status = "submitted".to_owned();
+            super::grading::finalize(&mut a);
             self.save_attempt_locked(&a)?;
+            self.recompute()?;
             Ok(a)
         })
     }
@@ -643,6 +660,7 @@ impl Store {
             let graded = super::grading::grade_locally(&mut a, &now_iso());
             // A provider error must not discard closed credit already earned.
             self.save_attempt_locked(&a)?;
+            self.recompute()?;
             Ok((a, graded?))
         })
     }

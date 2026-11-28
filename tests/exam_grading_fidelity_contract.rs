@@ -385,7 +385,7 @@ async fn grade_jobs_for(router: &axum::Router, aid: &str) -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn grade_returns_400_error_shape_with_one_retained_retry_job() {
+async fn grade_enqueues_provider_job_for_rubric_and_preserves_closed_credit() {
     let (dir, root) = build_library();
     write_bank(
         &root,
@@ -411,18 +411,13 @@ async fn grade_returns_400_error_shape_with_one_retained_retry_job() {
         "",
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["code"], "BAD_REQUEST");
-    assert!(body.get("items").is_none() && body.get("attempt").is_none());
-    let error = body["error"].as_str().expect("error string");
-    assert_eq!(
-        error,
-        "item(s) [2] need AI grading: rubric points require a provider"
-    );
-    assert!(!error.contains("NEVER-LEAK"), "error leaked the answer");
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["type"], "exam.grade");
+    assert_eq!(body["status"], "queued");
+    assert!(!serde_json::to_string(&body).unwrap().contains("NEVER-LEAK"));
 
     let jobs = grade_jobs_for(&router, &aid).await;
-    assert_eq!(jobs.len(), 1, "the retry job must remain");
+    assert_eq!(jobs.len(), 1, "one exam.grade job must be queued");
     assert_eq!(jobs[0]["status"], "queued");
     assert!(jobs[0].get("result").is_none());
     assert!(jobs[0].get("error").is_none());
@@ -433,11 +428,11 @@ async fn grade_returns_400_error_shape_with_one_retained_retry_job() {
     assert_eq!(attempt["score"]["pts"], 1.0);
     assert_eq!(attempt["score"]["pending_items"], 1);
     assert_eq!(attempt["items"][0]["auto"]["pts"], 1.0);
-    assert!(attempt["items"][1]["grading"].is_null());
+    assert_eq!(attempt["items"][1]["grading"]["status"], "pending");
 }
 
 #[tokio::test]
-async fn grade_returns_200_result_on_pure_closed_success() {
+async fn pure_closed_submit_grades_immediately_without_llm_job() {
     let (dir, root) = build_library();
     write_bank(
         &root,
@@ -457,6 +452,20 @@ async fn grade_returns_200_result_on_pure_closed_success() {
     )
     .await;
 
+    // Submit already auto-graded every MCQ and never enqueued an LLM job.
+    assert!(grade_jobs_for(&router, &aid).await.is_empty());
+    let (status, attempt) = get_json(&router, &format!("/api/courses/C/exam/attempts/{aid}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(attempt["status"], "graded");
+    assert_eq!(attempt["score"]["pts"], 2.0);
+    assert_eq!(attempt["score"]["max"], 2.0);
+    assert_eq!(attempt["score"]["on20"], 20.0);
+    assert_eq!(attempt["score"]["pending_items"], 0);
+    assert_eq!(attempt["items"][0]["auto"]["pts"], 1.0);
+    assert_eq!(attempt["items"][1]["auto"]["pts"], 1.0);
+    assert!(root.join("C/study/exam/progress.json").is_file());
+
+    // Calling POST /grade on an already-graded attempt still skips LLM jobs.
     let (status, job) = post_json(
         &router,
         &format!("/api/courses/C/exam/attempts/{aid}/grade"),
@@ -465,17 +474,112 @@ async fn grade_returns_200_result_on_pure_closed_success() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(job["type"], "exam.grade");
-    assert_eq!(job["result"]["summary"], "graded 2 item(s) locally");
-    assert_eq!(job["result"]["changed"], json!([]));
+    assert_eq!(job["status"], "done");
+    assert_eq!(job["result"]["summary"], "already graded");
+    assert!(grade_jobs_for(&router, &aid).await.is_empty());
+}
 
-    let jobs = grade_jobs_for(&router, &aid).await;
-    assert_eq!(jobs.len(), 1);
+#[tokio::test]
+async fn legacy_unautograded_mcq_attempt_recovers_locally_without_llm() {
+    let (dir, root) = build_library();
+    let exam_dir = root.join("C/study/exam");
+    std::fs::create_dir_all(exam_dir.join("attempts")).unwrap();
+    let aid = "att-legacy-mcq";
+    std::fs::write(
+        exam_dir.join("attempts").join(format!("{aid}.json")),
+        r#"{
+            "id": "att-legacy-mcq",
+            "course": "C",
+            "mode": "screen",
+            "kind": "exam",
+            "status": "submitted",
+            "created": "2026-11-28T01:36:34Z",
+            "finished": "2026-11-28T01:43:58Z",
+            "limit_min": 5,
+            "bank_version": 1,
+            "lang": "fr",
+            "items": [
+                {
+                    "n": 1, "concept": "c1", "concept_title": "C1", "topic": "m1",
+                    "variant": "c1.a", "points": 1.0, "sources": [],
+                    "q": {"format": "mcq", "key": 1, "choice_points": 1},
+                    "answer": {"choice": 1, "confidence": "sure"},
+                    "grading": {"status": "error", "error": "the grader returned no grade for this item"}
+                },
+                {
+                    "n": 2, "concept": "c2", "concept_title": "C2", "topic": "m2",
+                    "variant": "c2.a", "points": 1.0, "sources": [],
+                    "q": {"format": "mcq", "key": 0, "choice_points": 1},
+                    "answer": {"choice": 2, "confidence": "unsure"},
+                    "grading": {"status": "error", "error": "the grader returned no grade for this item"}
+                }
+            ],
+            "score": {"pts": 0.0, "max": 2.0, "on20": 0.0, "pending_items": 2}
+        }"#,
+    )
+    .unwrap();
+    let router = router(app_state(dir.path()));
+
+    let (status, job) = post_json(
+        &router,
+        &format!("/api/courses/C/exam/attempts/{aid}/grade"),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(job["status"], "done");
+    assert_eq!(job["result"]["summary"], "graded 2 item(s) locally");
+    assert!(grade_jobs_for(&router, aid).await.is_empty());
+
     let (status, attempt) = get_json(&router, &format!("/api/courses/C/exam/attempts/{aid}")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(attempt["status"], "graded");
-    assert_eq!(attempt["score"]["pts"], 2.0);
+    assert_eq!(attempt["score"]["pts"], 1.0);
     assert_eq!(attempt["score"]["max"], 2.0);
+    assert_eq!(attempt["score"]["on20"], 10.0);
     assert_eq!(attempt["score"]["pending_items"], 0);
+    assert_eq!(attempt["items"][0]["auto"]["pts"], 1.0);
+    assert_eq!(attempt["items"][1]["auto"]["pts"], 0.0);
+    assert!(attempt["items"][0].get("grading").is_none());
+    assert!(attempt["items"][1].get("grading").is_none());
+    assert!(exam_dir.join("progress.json").is_file());
+}
+
+#[test]
+fn apply_grades_autogrades_legacy_screen_mcq_when_answers_map_is_empty() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = grade_store(&temp);
+    let attempt = Attempt {
+        id: "att-screen-mcq".to_owned(),
+        course: "C".to_owned(),
+        mode: "screen".to_owned(),
+        status: "submitted".to_owned(),
+        created: "2026-11-28T01:36:34Z".to_owned(),
+        finished: Some("2026-11-28T01:43:58Z".to_owned()),
+        items: vec![Item {
+            n: 1,
+            concept: "c1".to_owned(),
+            points: 1.0,
+            q: json!({"format": "mcq", "key": 1, "choice_points": 1}),
+            answer: json!({"choice": 1}),
+            ..Item::default()
+        }],
+        ..Attempt::default()
+    };
+    store.save_attempt(&attempt).unwrap();
+
+    let output: GradeOutput = serde_json::from_value(json!({
+        "answers": {},
+        "items": {"1": {"feedback": "Correct.", "points": []}},
+        "misconceptions": [],
+        "summary": "1/1"
+    }))
+    .unwrap();
+    let res = apply_grades(&store, "att-screen-mcq", &output).unwrap();
+    assert!(res.missing.is_empty());
+    assert_eq!(res.attempt.status, "graded");
+    assert_eq!(res.attempt.items[0].auto.as_ref().map(|a| a.pts), Some(1.0));
+    assert_eq!(res.attempt.score.as_ref().map(|s| s.pts), Some(1.0));
 }
 
 #[test]

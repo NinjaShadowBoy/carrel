@@ -326,11 +326,23 @@ pub fn finalize(attempt: &mut Attempt) {
 /// Returns the number of items graded; rubric/open items stay pending for a
 /// provider and are reported by item number.
 pub fn grade_locally(attempt: &mut Attempt, _now: &str) -> Result<i64, FsError> {
+    if attempt.mode == "paper" && attempt.needs_transcription {
+        return Err(FsError::Invalid(
+            "paper exam needs AI transcription before grading".to_owned(),
+        ));
+    }
     let mut graded = 0;
     let mut pending_rubric = Vec::new();
+    let mut pending_contest = Vec::new();
     let mut missing = None;
     for item in &mut attempt.items {
         if !needs_grade(item) {
+            if !has_rubric(item)
+                && item.auto.is_some()
+                && item.grading.as_ref().is_some_and(|g| g.status == "error")
+            {
+                item.grading = None;
+            }
             continue;
         }
         let format = item.q.get("format").and_then(Value::as_str).unwrap_or("");
@@ -343,33 +355,42 @@ pub fn grade_locally(attempt: &mut Attempt, _now: &str) -> Result<i64, FsError> 
         let rubric_graded =
             has_rubric(item) && item.grading.as_ref().is_some_and(|g| g.status == "graded");
         let rubric_pending = has_rubric(item) && !rubric_graded;
+        let contest_pending = item
+            .contest
+            .as_ref()
+            .is_some_and(|c| c.resolution.is_empty());
         let closed = CLOSED.contains(&format) && key.is_some() && choice_points != 0.0;
 
         if closed {
+            let newly_scored = item.auto.is_none();
             item.auto = Some(Auto {
                 pts: auto_points(item, format, key.unwrap_or(&Value::Null), choice_points),
                 max: choice_points,
             });
+            if !has_rubric(item) && item.grading.as_ref().is_some_and(|g| g.status == "error") {
+                item.grading = None;
+            }
+            if newly_scored {
+                graded += 1;
+            }
         }
         if rubric_pending {
             pending_rubric.push(item.n);
         }
-        if !closed && !rubric_graded && !rubric_pending {
+        if contest_pending {
+            pending_contest.push(item.n);
+        }
+        if !closed && !rubric_graded && !rubric_pending && !contest_pending {
             missing = Some(item.n);
             break;
         }
-        if !rubric_pending
-            && let Some(contest) = item.contest.as_mut()
-            && contest.resolution.is_empty()
-        {
-            contest.resolution = "reviewed".to_owned();
-        }
-        if closed || rubric_graded {
+        if !closed && rubric_graded && !contest_pending {
             graded += 1;
         }
     }
     // Persist any closed credit earned before the provider error.
-    if graded > 0 || (missing.is_none() && pending_rubric.is_empty()) {
+    if graded > 0 || (missing.is_none() && pending_rubric.is_empty() && pending_contest.is_empty())
+    {
         finalize(attempt);
     }
     if let Some(n) = missing {
@@ -385,6 +406,16 @@ pub fn grade_locally(attempt: &mut Attempt, _now: &str) -> Result<i64, FsError> 
             .join(" ");
         return Err(FsError::Invalid(format!(
             "item(s) [{items}] need AI grading: rubric points require a provider"
+        )));
+    }
+    if !pending_contest.is_empty() {
+        let items = pending_contest
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        return Err(FsError::Invalid(format!(
+            "item(s) [{items}] need AI grading: contested items require a provider"
         )));
     }
     Ok(graded)

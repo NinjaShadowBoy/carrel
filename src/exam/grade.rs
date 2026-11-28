@@ -178,6 +178,23 @@ pub fn apply_grades(store: &Store, id: &str, output: &GradeOutput) -> Result<App
             }
         }
 
+        // Screen attempts already hold the learner's answers; score any
+        // un-auto-graded closed items from their key so legacy attempts never
+        // fail with bogus "grader skipped items" errors when answers is {}.
+        if attempt.mode != "paper" {
+            for item in &mut attempt.items {
+                if item.auto.is_none() {
+                    grading::auto_grade_item(item);
+                    if item.auto.is_some()
+                        && !grading::needs_rubric(item)
+                        && item.grading.as_ref().is_some_and(|g| g.status == "error")
+                    {
+                        item.grading = None;
+                    }
+                }
+            }
+        }
+
         let now = timeutil::now_iso();
         for (number, grade) in &output.items {
             let Some(&index) = by_number.get(number) else {
