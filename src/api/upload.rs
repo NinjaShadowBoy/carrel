@@ -25,6 +25,31 @@ use std::{
     },
 };
 
+/// Streaming reader over a [`PartData`]: reads in-memory parts via a cursor and
+/// disk-spilled parts straight from the temp file without reloading into RAM.
+pub enum PartReader {
+    Memory(io::Cursor<Vec<u8>>),
+    Disk(File),
+}
+
+impl io::Read for PartReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Memory(cursor) => cursor.read(buf),
+            Self::Disk(file) => file.read(buf),
+        }
+    }
+}
+
+impl io::Seek for PartReader {
+    fn seek(&mut self, pos: io::SeekFrom) -> io::Result<u64> {
+        match self {
+            Self::Memory(cursor) => cursor.seek(pos),
+            Self::Disk(file) => file.seek(pos),
+        }
+    }
+}
+
 /// A file part: kept in memory below the threshold, otherwise on disk.
 #[derive(Debug)]
 pub enum PartData {
@@ -33,6 +58,16 @@ pub enum PartData {
 }
 
 impl PartData {
+    /// Open a `Read + Seek` handle for this part without loading spilled disk data into RAM.
+    pub fn into_reader(self) -> Result<PartReader, ApiError> {
+        match self {
+            Self::Memory(bytes) => Ok(PartReader::Memory(io::Cursor::new(bytes))),
+            Self::Disk(part) => File::open(&part.path)
+                .map(PartReader::Disk)
+                .map_err(|error| ApiError::BadRequest(format!("bad upload: {error}"))),
+        }
+    }
+
     /// Read a spilled part back, mapping IO failures to the API error model.
     pub fn into_bytes(self) -> Result<Vec<u8>, ApiError> {
         match self {
@@ -112,18 +147,20 @@ impl SpillPart<'_> {
             file.sync_all()?;
         }
         let spilled = self.disk.is_some();
-        let bytes = if self.spill.wants_bytes()
-            && let Some(part) = self.disk.as_ref()
-        {
-            fs::read(&part.path)?
+        if self.spill.wants_bytes() {
+            if let Some(part) = self.disk.as_ref() {
+                let bytes = fs::read(&part.path)?;
+                self.spill.record(&self.field, &bytes, spilled);
+            } else {
+                self.spill.record(&self.field, &self.memory, spilled);
+            }
         } else {
-            self.memory.clone()
-        };
-        self.spill.record(&self.field, &bytes, spilled);
+            self.spill.record(&self.field, &[], spilled);
+        }
         if let Some(part) = self.disk.take() {
             Ok(PartData::Disk(part))
         } else {
-            Ok(PartData::Memory(self.memory.clone()))
+            Ok(PartData::Memory(std::mem::take(&mut self.memory)))
         }
     }
 }
@@ -361,4 +398,51 @@ pub async fn read_part_with_budget<'a>(
     budget.consume(part.len());
     part.finish()
         .map_err(|error| ApiError::BadRequest(format!("bad upload: failed to spill part: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Seek, SeekFrom};
+
+    #[test]
+    fn part_data_into_reader_reads_and_seeks_disk_and_memory_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let spill = TempUploadSpill::new(dir.path());
+
+        let mut mem_part = spill.begin("small", 64);
+        mem_part.push(b"hello memory").unwrap();
+        let mem = mem_part.finish().unwrap();
+        assert!(matches!(mem, PartData::Memory(_)));
+        let mut reader = mem.into_reader().unwrap();
+        reader.seek(SeekFrom::Start(6)).unwrap();
+        let mut tail = String::new();
+        reader.read_to_string(&mut tail).unwrap();
+        assert_eq!(tail, "memory");
+
+        let mut disk_part = spill.begin("big", 4);
+        disk_part.push(b"0123456789abcdef").unwrap();
+        let disk = disk_part.finish().unwrap();
+        let spill_path = match &disk {
+            PartData::Disk(part) => part.path.clone(),
+            PartData::Memory(_) => panic!("expected spilled part"),
+        };
+        assert!(spill_path.is_file());
+        let mut reader = disk.into_reader().unwrap();
+        reader.seek(SeekFrom::Start(10)).unwrap();
+        let mut tail = String::new();
+        reader.read_to_string(&mut tail).unwrap();
+        assert_eq!(tail, "abcdef");
+        reader.seek(SeekFrom::Start(0)).unwrap();
+        let mut full = Vec::new();
+        reader.read_to_end(&mut full).unwrap();
+        assert_eq!(full, b"0123456789abcdef");
+        drop(reader);
+        assert!(
+            spill_path.is_file(),
+            "into_reader must not delete spill file"
+        );
+        drop(spill);
+        assert!(!spill_path.exists());
+    }
 }

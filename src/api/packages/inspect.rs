@@ -4,8 +4,9 @@ use super::{MANIFEST_NAME, MAX_BYTES, MAX_ENTRIES, PResult, PackageError, export
 use crate::app::AppState;
 use crate::model::{ImportTarget, Inspected, PackageManifest};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::io::{Cursor, Read};
+use std::io::{Read, Seek};
 use std::path::Path;
 use zip::ZipArchive;
 
@@ -17,16 +18,16 @@ pub(crate) struct Package {
 
 type Meta = BTreeMap<String, (u64, bool)>; // name -> (uncompressed size, regular file)
 
-pub(crate) fn inspect(state: &AppState, bytes: &[u8]) -> PResult<Inspected> {
-    let package = open_package(bytes)?;
-    Ok(Inspected {
-        manifest: package.manifest.clone(),
-        targets: targets(state, &package.manifest)?,
-    })
+pub(crate) fn inspect_reader<R: Read + Seek>(state: &AppState, reader: R) -> PResult<Inspected> {
+    let manifest = verify_manifest_only(reader)?;
+    let targets = targets(state, &manifest)?;
+    Ok(Inspected { manifest, targets })
 }
 
-pub(crate) fn open_package(bytes: &[u8]) -> PResult<Package> {
-    let mut archive = ZipArchive::new(Cursor::new(bytes.to_vec()))
+fn open_archive_and_manifest<R: Read + Seek>(
+    reader: R,
+) -> PResult<(ZipArchive<R>, PackageManifest, Meta)> {
+    let mut archive = ZipArchive::new(reader)
         .map_err(|err| PackageError::BadPackage(format!("not a zip file ({err})")))?;
     if archive.len() > MAX_ENTRIES {
         return Err(PackageError::BadPackage(format!(
@@ -77,19 +78,63 @@ pub(crate) fn open_package(bytes: &[u8]) -> PResult<Package> {
     let manifest: PackageManifest = serde_json::from_slice(&manifest_bytes)
         .map_err(|err| PackageError::BadPackage(format!("{MANIFEST_NAME}: {err}")))?;
     check_manifest(&manifest, &meta)?;
-    verify(&mut archive, &manifest, &meta)?;
+    Ok((archive, manifest, meta))
+}
 
-    let mut entries = BTreeMap::new();
-    for index in 0..archive.len() {
-        let mut file = archive
-            .by_index(index)
-            .map_err(|err| PackageError::BadPackage(format!("cannot read an entry ({err})")))?;
-        let name = file.name()?.into_owned();
-        let mut data = Vec::new();
-        file.read_to_end(&mut data)
+/// Verify every entry's decompressed size and SHA-256 in one streaming O(1)-RAM pass,
+/// returning only the verified manifest (used by `inspect` and `pending::list`).
+pub(crate) fn verify_manifest_only<R: Read + Seek>(reader: R) -> PResult<PackageManifest> {
+    let (mut archive, manifest, meta) = open_archive_and_manifest(reader)?;
+    let wanted: BTreeMap<&str, &str> = manifest
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.sha256.as_str()))
+        .collect();
+    let mut buf = vec![0u8; 64 * 1024];
+    for (name, (size, _)) in &meta {
+        if name == MANIFEST_NAME {
+            continue;
+        }
+        let file = archive
+            .by_name(name)
             .map_err(|err| PackageError::BadPackage(format!("{name}: {err}")))?;
-        entries.insert(name, data);
+        let mut limited = file.take(size.saturating_add(1));
+        let mut hash = Sha256::new();
+        let mut count = 0u64;
+        loop {
+            let n = limited
+                .read(&mut buf)
+                .map_err(|err| PackageError::BadPackage(format!("{name}: {err}")))?;
+            if n == 0 {
+                break;
+            }
+            count = count.saturating_add(n as u64);
+            hash.update(&buf[..n]);
+        }
+        if count != *size {
+            return Err(PackageError::BadPackage(format!(
+                "{name}: {count} bytes, the manifest says {size}"
+            )));
+        }
+        let digest: String = hash
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let expected = wanted.get(name.as_str()).copied().unwrap_or("");
+        if !digest.eq_ignore_ascii_case(expected) {
+            return Err(PackageError::BadPackage(format!(
+                "{name}: sha256 does not match the manifest"
+            )));
+        }
     }
+    Ok(manifest)
+}
+
+/// Open, verify, and collect every non-manifest entry in a single decompression pass.
+pub(crate) fn open_package<R: Read + Seek>(reader: R) -> PResult<Package> {
+    let (mut archive, manifest, meta) = open_archive_and_manifest(reader)?;
+    let entries = verify_and_collect(&mut archive, &manifest, &meta)?;
     Ok(Package { manifest, entries })
 }
 
@@ -214,16 +259,17 @@ fn allowed_entry(kind: &str, lid: &str, name: &str) -> bool {
     kind == "lesson" && export::SHARED_FILES.contains(&name)
 }
 
-fn verify(
-    archive: &mut ZipArchive<Cursor<Vec<u8>>>,
+fn verify_and_collect<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
     manifest: &PackageManifest,
     meta: &Meta,
-) -> PResult<()> {
+) -> PResult<BTreeMap<String, Vec<u8>>> {
     let wanted: BTreeMap<&str, &str> = manifest
         .files
         .iter()
         .map(|f| (f.path.as_str(), f.sha256.as_str()))
         .collect();
+    let mut entries = BTreeMap::new();
     for (name, (size, _)) in meta {
         if name == MANIFEST_NAME {
             continue;
@@ -247,8 +293,9 @@ fn verify(
                 "{name}: sha256 does not match the manifest"
             )));
         }
+        entries.insert(name.clone(), data);
     }
-    Ok(())
+    Ok(entries)
 }
 
 fn targets(state: &AppState, manifest: &PackageManifest) -> PResult<Vec<ImportTarget>> {
@@ -361,4 +408,85 @@ pub(crate) fn syllabus_lesson_ids(course_dir: &Path) -> BTreeSet<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Cursor, Write};
+    use zip::write::SimpleFileOptions;
+
+    fn make_zip(manifest_json: &str, entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut cursor);
+            let opts = SimpleFileOptions::default();
+            writer.start_file(MANIFEST_NAME, opts).unwrap();
+            writer.write_all(manifest_json.as_bytes()).unwrap();
+            for (name, data) in entries {
+                writer.start_file(*name, opts).unwrap();
+                writer.write_all(data).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        cursor.into_inner()
+    }
+
+    #[test]
+    fn verify_manifest_only_and_open_package_validate_digests_and_sizes() {
+        let course_json = br#"{"title":"Demo","languages":["en"],"primary_language":"en"}"#;
+        let good_sha = util::sha256_hex(course_json);
+        let good_manifest = serde_json::json!({
+            "format": super::super::FORMAT,
+            "kind": "course",
+            "created": "2026-11-28T00:00:00Z",
+            "carrel_version": "0.1.0",
+            "course": { "title": "Demo", "languages": ["en"], "primary_language": "en" },
+            "files": [{ "path": "study/course.json", "size": course_json.len(), "sha256": good_sha }],
+            "pdfs": []
+        })
+        .to_string();
+
+        let good_zip = make_zip(&good_manifest, &[("study/course.json", course_json)]);
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("demo.carrel");
+        std::fs::write(&zip_path, &good_zip).unwrap();
+
+        let m = verify_manifest_only(std::fs::File::open(&zip_path).unwrap()).unwrap();
+        assert_eq!(m.course.title, "Demo");
+        let pkg = open_package(std::fs::File::open(&zip_path).unwrap()).unwrap();
+        assert_eq!(pkg.entries.get("study/course.json").unwrap(), course_json);
+        assert!(!pkg.entries.contains_key(MANIFEST_NAME));
+
+        // Corrupt digest rejected by both paths with exact error message.
+        let bad_sha = "0".repeat(64);
+        let bad_sha_manifest = good_manifest.replace(&good_sha, &bad_sha);
+        let bad_sha_zip = make_zip(&bad_sha_manifest, &[("study/course.json", course_json)]);
+        let err1 = verify_manifest_only(Cursor::new(&bad_sha_zip))
+            .unwrap_err()
+            .to_string();
+        let err2 = open_package(Cursor::new(&bad_sha_zip))
+            .err()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            err1,
+            "bad package: study/course.json: sha256 does not match the manifest"
+        );
+        assert_eq!(err2, err1);
+
+        // Size mismatch rejected with exact error message.
+        let bad_size_manifest = good_manifest.replace(
+            &format!("\"size\":{}", course_json.len()),
+            &format!("\"size\":{}", course_json.len() + 5),
+        );
+        let bad_size_zip = make_zip(&bad_size_manifest, &[("study/course.json", course_json)]);
+        let err3 = verify_manifest_only(Cursor::new(&bad_size_zip))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err3.contains("the manifest says"),
+            "unexpected size error: {err3}"
+        );
+    }
 }

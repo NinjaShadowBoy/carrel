@@ -789,6 +789,56 @@ async fn shutdown_signal() {
     info!("shutdown signal received; draining in-flight requests");
 }
 
+/// Run crash recovery (stale temp cleanup + staged delete reconciliation) only
+/// after this instance holds its exclusive library lock and has bound its port.
+/// Returns a held `ConfigLock` when this process is the sole config-dir holder
+/// (skipping destructive config recovery if another instance shares `cfg_dir`).
+fn run_startup_recovery(cfg_dir: &Path, library_root: Option<&Path>) -> Option<lock::ConfigLock> {
+    let cfg_lock = lock::ConfigLock::try_acquire(cfg_dir);
+    if cfg_lock.is_some() {
+        let cleaned_cfg = fsutil::cleanup_stale_temps(cfg_dir);
+        let cfg_reconcile = trash::reconcile(cfg_dir, true);
+        if cleaned_cfg > 0
+            || cfg_reconcile.rolled_back > 0
+            || cfg_reconcile.restored > 0
+            || cfg_reconcile.finalized > 0
+        {
+            info!(
+                stale_temps = cleaned_cfg,
+                rolled_back = cfg_reconcile.rolled_back,
+                restored = cfg_reconcile.restored,
+                finalized = cfg_reconcile.finalized,
+                "startup config recovery complete"
+            );
+        }
+    } else {
+        info!(
+            config_dir = %cfg_dir.display(),
+            "another carrel instance holds the config lock; skipping destructive config recovery"
+        );
+    }
+
+    if let Some(root) = library_root {
+        let cleaned_lib = fsutil::cleanup_stale_temps(root);
+        let lib_reconcile = trash::reconcile(root, true);
+        if cleaned_lib > 0
+            || lib_reconcile.rolled_back > 0
+            || lib_reconcile.restored > 0
+            || lib_reconcile.finalized > 0
+        {
+            info!(
+                library = %root.display(),
+                stale_temps = cleaned_lib,
+                rolled_back = lib_reconcile.rolled_back,
+                restored = lib_reconcile.restored,
+                finalized = lib_reconcile.finalized,
+                "startup library recovery complete"
+            );
+        }
+    }
+    cfg_lock
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Colour comes back once the console has VT processing switched on: the
@@ -824,33 +874,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
             }
             let cfg_dir = config::config_dir();
-            let cleaned_cfg = fsutil::cleanup_stale_temps(&cfg_dir);
-            let cfg_reconcile = trash::reconcile(&cfg_dir, true);
-            if cleaned_cfg > 0 || cfg_reconcile.rolled_back > 0 || cfg_reconcile.finalized > 0 {
-                info!(
-                    stale_temps = cleaned_cfg,
-                    rolled_back = cfg_reconcile.rolled_back,
-                    finalized = cfg_reconcile.finalized,
-                    "startup config recovery complete"
-                );
-            }
-
             let explicit_library = library.is_some();
             let library_root =
                 choose_library_root_opt(library, &config::Config::load().recent_libraries);
-            if let Some(root) = &library_root {
-                let cleaned_lib = fsutil::cleanup_stale_temps(root);
-                let lib_reconcile = trash::reconcile(root, true);
-                if cleaned_lib > 0 || lib_reconcile.rolled_back > 0 || lib_reconcile.finalized > 0 {
-                    info!(
-                        library = %root.display(),
-                        stale_temps = cleaned_lib,
-                        rolled_back = lib_reconcile.rolled_back,
-                        finalized = lib_reconcile.finalized,
-                        "startup library recovery complete"
-                    );
-                }
-            }
             let state = match &library_root {
                 Some(root) => app::AppState::new(root, env!("CARGO_PKG_VERSION"))?,
                 None => app::AppState::new_without_library(env!("CARGO_PKG_VERSION")),
@@ -877,7 +903,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 return Err(err.into());
             }
-            state.warm_up();
             let web = web_dir(explicit_web_dir);
             if !web.as_os_str().is_empty() && !web.join("index.html").is_file() {
                 warn!(path = %web.display(), "web UI not built: no index.html");
@@ -919,6 +944,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 };
             state.update_lock_port(actual_port);
+            let _cfg_lock = run_startup_recovery(&cfg_dir, library_root.as_deref());
             let local_url = format!("http://127.0.0.1:{actual_port}/");
             tracing::info!(url = %local_url, "listening on http://127.0.0.1:{actual_port}/");
 
@@ -943,6 +969,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             let events = Arc::new(api::event_hub::EventHub::default());
             events.clone().spawn_heartbeat(Duration::from_secs(20));
+            let detect_events = events.clone();
+            agent::detect::set_refresh_hook(Arc::new(move || {
+                detect_events.publish(serde_json::json!({ "type": "changed", "what": "settings" }));
+            }));
+            state.warm_up();
             let store =
                 api::jobs::JobStore::open(config::config_dir().join("jobs").join("store.json"));
             let analytics_store = analytics::AnalyticsStore::new(config::config_dir().join("jobs"));

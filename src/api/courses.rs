@@ -1,15 +1,17 @@
 use crate::{
-    api::{ApiError, course_cards, jobs::JobStore},
+    api::{ApiError, course_cards, jobs::JobStore, listener::RequestTrust},
     app::AppState,
     fsutil,
+    remote::RemoteState,
 };
 use axum::{
     Json,
     extract::{Extension, Path, Query, State},
-    http::{HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
+use std::sync::Arc;
 
 #[derive(Deserialize)]
 pub struct FileQuery {
@@ -19,10 +21,14 @@ pub struct FileQuery {
 pub async fn list(
     State(state): State<AppState>,
     Extension(store): Extension<JobStore>,
+    Extension(remote): Extension<Arc<RemoteState>>,
+    headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let learner = super::lessons::request_learner(&headers, &remote, trust.as_ref());
     let mut cards = state.courses()?;
     for card in &mut cards {
-        course_cards::enrich_card(&state, card, &store);
+        course_cards::enrich_card_for(&state, card, &store, &learner);
     }
     Ok(Json(cards))
 }
@@ -30,13 +36,17 @@ pub async fn list(
 pub async fn detail(
     State(state): State<AppState>,
     Extension(store): Extension<JobStore>,
+    Extension(remote): Extension<Arc<RemoteState>>,
+    headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
+    let learner = super::lessons::request_learner(&headers, &remote, trust.as_ref());
     let Some(mut detail) = state.course_detail(&id)? else {
         return Err(ApiError::NotFound("unknown course"));
     };
-    course_cards::enrich_card(&state, &mut detail.card, &store);
-    detail.weak_concepts = course_cards::weak_concepts_for(&state, &id);
+    course_cards::enrich_card_for(&state, &mut detail.card, &store, &learner);
+    detail.weak_concepts = course_cards::weak_concepts_for_learner(&state, &id, &learner);
     let root_display = state.library_root_display();
     let dir = fsutil::safe_join(std::path::Path::new(&root_display), &id)?;
     Ok(super::json_with_etag(
@@ -48,7 +58,7 @@ pub async fn detail(
 pub async fn file(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    headers: HeaderMap,
     Query(q): Query<FileQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     if state.library().course(&id)?.is_none() {
@@ -58,6 +68,21 @@ pub async fn file(
     let root = std::path::Path::new(&root_display);
     let course_dir = fsutil::safe_join(root, &id)?;
     let target = fsutil::safe_join(&course_dir, &q.path)?;
+    let rel = target
+        .strip_prefix(&course_dir)
+        .map_err(|_| ApiError::Fs(fsutil::FsError::UnsafePath))?;
+    if rel
+        .components()
+        .find_map(|component| match component {
+            std::path::Component::Normal(first) => Some(first),
+            _ => None,
+        })
+        .is_some_and(|first| first.to_string_lossy().eq_ignore_ascii_case("study"))
+    {
+        return Err(ApiError::BadRequest(
+            "study files cannot be served from /file".to_owned(),
+        ));
+    }
     let meta = std::fs::metadata(&target).map_err(fsutil::FsError::from)?;
     if meta.is_dir() {
         return Err(ApiError::NotFound("not found"));
@@ -182,9 +207,13 @@ fn file_headers(name: &str) -> (&'static str, HeaderValue, Option<HeaderValue>) 
     let disposition = format!("inline; filename*=UTF-8''{}", percent_encode(base));
     let disposition = HeaderValue::from_str(&disposition)
         .unwrap_or_else(|_| HeaderValue::from_static("inline; filename=\"file\""));
-    let csp = (ext == "svg").then(|| {
-        HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; img-src data:")
-    });
+    let csp = match ext {
+        "svg" => Some(HeaderValue::from_static(
+            "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+        )),
+        "xml" => Some(HeaderValue::from_static("default-src 'none'; sandbox")),
+        _ => None,
+    };
     (ct, disposition, csp)
 }
 

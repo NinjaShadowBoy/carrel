@@ -3,7 +3,7 @@
 
 use super::ApiError;
 use super::content_routes::course::{file_rows, load_materials};
-use super::exam::store_for;
+use super::exam::store_for_learner;
 use super::jobs::JobStore;
 use crate::app::AppState;
 use crate::fsutil::{self, FsError};
@@ -168,8 +168,8 @@ pub(crate) fn running_jobs(store: &JobStore, course: &str) -> i64 {
         .count() as i64
 }
 
-fn summary_for(state: &AppState, id: &str) -> Option<Value> {
-    let store = store_for(state, id).ok()?;
+fn summary_for(state: &AppState, id: &str, learner: &str) -> Option<Value> {
+    let store = store_for_learner(state, id, learner).ok()?;
     if !store.has_bank() {
         return None;
     }
@@ -187,11 +187,22 @@ fn lessons_left(syllabus: &Syllabus) -> i64 {
         .count() as i64
 }
 
-/// Fill the exam-, job- and material-derived fields of one card. A missing or
-/// broken bank leaves those stats at zero (Go's "broken bank must not hide the course").
+/// Fill the exam-, job- and material-derived fields of one card for the owner.
 pub(crate) fn enrich_card(state: &AppState, card: &mut CourseCard, store: &JobStore) {
+    enrich_card_for(state, card, store, "");
+}
+
+/// Fill the exam-, job- and material-derived fields of one card for `learner`
+/// (`""` for owner, guest learner id otherwise). A missing or broken bank leaves
+/// those stats at zero (Go's "broken bank must not hide the course").
+pub(crate) fn enrich_card_for(
+    state: &AppState,
+    card: &mut CourseCard,
+    store: &JobStore,
+    learner: &str,
+) {
     let id = card.course.id.clone();
-    let summary = summary_for(state, &id);
+    let summary = summary_for(state, &id, learner);
     let syllabus = state.library().syllabus(&id).unwrap_or_default();
     card.running_jobs = running_jobs(store, &id);
     let new_materials = new_materials_count(state, &id).unwrap_or(0);
@@ -241,9 +252,18 @@ pub(crate) fn enrich_card(state: &AppState, card: &mut CourseCard, store: &JobSt
     );
 }
 
-/// Weak concepts for a course detail; empty without a usable bank.
+/// Weak concepts for a course detail (owner); empty without a usable bank.
 pub(crate) fn weak_concepts_for(state: &AppState, id: &str) -> Vec<WeakConcept> {
-    summary_for(state, id)
+    weak_concepts_for_learner(state, id, "")
+}
+
+/// Weak concepts for a course detail scoped to `learner`; empty without a usable bank.
+pub(crate) fn weak_concepts_for_learner(
+    state: &AppState,
+    id: &str,
+    learner: &str,
+) -> Vec<WeakConcept> {
+    summary_for(state, id, learner)
         .as_ref()
         .map(weak_concepts)
         .unwrap_or_default()

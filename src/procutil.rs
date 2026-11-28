@@ -54,12 +54,33 @@ impl CommandRunner for SystemCommandRunner {
         }
         hide_window(&mut cmd);
         let mut child = cmd.spawn()?;
-        if let Some(bytes) = &spec.stdin
-            && let Some(mut stdin) = child.stdin.take()
+        let stdin_pipe = child.stdin.take();
+        let (output_res, write_res) = std::thread::scope(|scope| {
+            let writer = spec
+                .stdin
+                .as_deref()
+                .zip(stdin_pipe)
+                .map(|(bytes, mut stdin)| {
+                    scope.spawn(move || {
+                        let res = stdin.write_all(bytes);
+                        drop(stdin);
+                        res
+                    })
+                });
+            let output_res = child.wait_with_output();
+            let write_res = writer.map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|_| Err(io::Error::other("stdin writer thread panicked")))
+            });
+            (output_res, write_res)
+        });
+        let output = output_res?;
+        if let Some(Err(err)) = write_res
+            && !(err.kind() == io::ErrorKind::BrokenPipe && !output.status.success())
         {
-            stdin.write_all(bytes)?;
+            return Err(err);
         }
-        let output = child.wait_with_output()?;
         Ok(CommandOutput {
             stdout: output.stdout,
             stderr: output.stderr,
@@ -159,5 +180,66 @@ pub fn http_get_retry(
                 return Err(err);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_runner_echoes_large_stdin_without_deadlock() {
+        let payload = vec![b'A'; 192 * 1024];
+        #[cfg(windows)]
+        let mut spec = CommandSpec::new(
+            "powershell",
+            [
+                "-NoProfile".to_owned(),
+                "-NonInteractive".to_owned(),
+                "-Command".to_owned(),
+                "[Console]::OpenStandardInput().CopyTo([Console]::OpenStandardOutput())".to_owned(),
+            ],
+        );
+        #[cfg(not(windows))]
+        let mut spec = CommandSpec::new("cat", Vec::<String>::new());
+        spec.stdin = Some(payload.clone());
+
+        let out = SystemCommandRunner.run(&spec).unwrap();
+        assert!(
+            out.success,
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, payload);
+    }
+
+    #[test]
+    fn system_runner_returns_child_stderr_when_early_exit_breaks_stdin_pipe() {
+        let payload = vec![b'Z'; 256 * 1024];
+        #[cfg(windows)]
+        let mut spec = CommandSpec::new(
+            "cmd",
+            [
+                "/C".to_owned(),
+                "echo early-pipe-failure 1>&2 & exit /B 7".to_owned(),
+            ],
+        );
+        #[cfg(not(windows))]
+        let mut spec = CommandSpec::new(
+            "sh",
+            [
+                "-c".to_owned(),
+                "echo early-pipe-failure >&2; exit 7".to_owned(),
+            ],
+        );
+        spec.stdin = Some(payload);
+
+        let out = SystemCommandRunner.run(&spec).unwrap();
+        assert!(!out.success);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("early-pipe-failure"),
+            "got stderr: {stderr}"
+        );
     }
 }

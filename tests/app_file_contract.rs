@@ -362,3 +362,17 @@ async fn file_headers_markdown() {
         "inline; filename*=UTF-8''readme.md"
     );
 }
+
+#[tokio::test]
+async fn file_headers_xml_sets_restrictive_csp() {
+    let (dir, router, _) = harness();
+    write_course_file(dir.path(), "feed.xml", b"<root/>");
+    let (status, body, headers) = file_request(&router, "feed.xml").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(body, b"<root/>");
+    assert_eq!(headers[header::CONTENT_TYPE], "text/xml; charset=utf-8");
+    let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+    assert!(csp.contains("default-src 'none'"), "got {csp}");
+    assert!(csp.contains("sandbox"), "got {csp}");
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+}

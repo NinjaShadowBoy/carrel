@@ -971,3 +971,130 @@ async fn tailscale_fixture_feeds_status_addresses_and_host_gate() {
         "host gate reused the cache"
     );
 }
+
+#[tokio::test]
+async fn paired_guest_cannot_read_study_files_via_course_file_route() {
+    let h = harness();
+    let code = owner_code(
+        &h,
+        "/api/remote/invites",
+        r#"{"scope":"guest","learner":"alice"}"#,
+    )
+    .await;
+    let pair_headers = lan_headers(&[JSON, X_CARREL]);
+    let (status, _, resp_headers) = request_from(
+        peer(LAN_PEER_IP),
+        &h.lan,
+        "POST",
+        "/api/remote/pair",
+        &pair_headers,
+        &format!(r#"{{"code":"{code}","name":"Phone"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let device_cookie = cookie(&resp_headers);
+    let cookie_hdr = [("Cookie", device_cookie.as_str())];
+    let auth_headers = lan_headers(&cookie_hdr);
+
+    let (status, body, _) = request_from(
+        peer(LAN_PEER_IP),
+        &h.lan,
+        "GET",
+        "/api/courses/C/file?path=study/exam/bank.json",
+        &auth_headers,
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!String::from_utf8_lossy(&body).contains("model_answer"));
+
+    // Regular course files outside study/ still work for guests.
+    let (status, body, _) = request_from(
+        peer(LAN_PEER_IP),
+        &h.lan,
+        "GET",
+        "/api/courses/C/file?path=notes.pdf",
+        &auth_headers,
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"%PDF");
+}
+
+#[test]
+fn tailscale_probe_does_not_block_remote_state_and_is_single_flight() {
+    use std::sync::{
+        Barrier,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[derive(Debug)]
+    struct BlockingProbe {
+        entered: Arc<Barrier>,
+        release: Arc<Barrier>,
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl TailscaleProbe for BlockingProbe {
+        fn detect(&self, _port: u16) -> remote::TailscaleStatus {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                self.entered.wait();
+                self.release.wait();
+            }
+            remote::TailscaleStatus {
+                installed: true,
+                running: true,
+                dns_name: Some("pc.tail9999.ts.net".to_owned()),
+                ..remote::TailscaleStatus::default()
+            }
+        }
+    }
+
+    let remote = Arc::new(RemoteState::default());
+    remote
+        .set_runtime(RuntimeUpdate {
+            enabled: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+    remote.set_codes(["probe-test"]);
+    remote.new_pairing("study", "").unwrap();
+    let (device, raw_cookie) = remote
+        .pair("probe-test", "Phone", "ua", "127.0.0.1", None)
+        .unwrap();
+
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let calls = Arc::new(AtomicUsize::new(0));
+    remote.set_tailscale_probe(Arc::new(BlockingProbe {
+        entered: Arc::clone(&entered),
+        release: Arc::clone(&release),
+        calls: Arc::clone(&calls),
+    }));
+
+    let r1 = Arc::clone(&remote);
+    let h1 = std::thread::spawn(move || r1.tailscale_dns_name());
+
+    // Wait until thread 1 is actively blocked inside `probe.detect()`.
+    entered.wait();
+
+    // Launch a second concurrent cache-miss caller; it must coalesce behind `ts_probe_lock`.
+    let r2 = Arc::clone(&remote);
+    let h2 = std::thread::spawn(move || r2.tailscale_dns_name());
+
+    // While `probe.detect()` is blocked, RemoteState operations must NOT deadlock or block.
+    assert!(remote.runtime().enabled);
+    assert!(remote.authenticate(&raw_cookie, "127.0.0.1").is_some());
+    assert!(remote.has_device(&device.id));
+
+    release.wait();
+    assert_eq!(h1.join().unwrap(), "pc.tail9999.ts.net");
+    assert_eq!(h2.join().unwrap(), "pc.tail9999.ts.net");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "concurrent cache-miss callers must invoke probe.detect only once"
+    );
+}

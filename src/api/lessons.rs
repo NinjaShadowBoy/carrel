@@ -31,6 +31,15 @@ pub(crate) fn learner_from_request(
         .unwrap_or_default()
 }
 
+pub(crate) fn request_learner(
+    headers: &HeaderMap,
+    remote: &RemoteState,
+    trust: Option<&Extension<RequestTrust>>,
+) -> String {
+    let client_ip = trust.map_or("", |Extension(trust)| trust.client_ip.as_str());
+    learner_from_request(headers, remote, client_ip)
+}
+
 pub async fn detail(
     State(state): State<AppState>,
     Extension(hub): Extension<Arc<EventHub>>,
@@ -39,10 +48,7 @@ pub async fn detail(
     trust: Option<Extension<RequestTrust>>,
     Path((id, lid)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
-    let client_ip = trust
-        .as_ref()
-        .map_or("", |Extension(trust)| trust.client_ip.as_str());
-    let learner = learner_from_request(&headers, &remote, client_ip);
+    let learner = request_learner(&headers, &remote, trust.as_ref());
     let (progress, changed) = state.mark_lesson_opened(&id, &lid, &learner)?;
     if changed {
         hub.publish(json!({
@@ -56,7 +62,8 @@ pub async fn detail(
         .lesson_detail(&id, &lid, &learner)?
         .ok_or(ApiError::NotFound("unknown lesson"))?;
     let course_dir = fsutil::safe_join(std::path::Path::new(&state.library_root_display()), &id)?;
-    let concepts = super::lesson_detail::concepts(&course_dir, &lid, &detail.meta);
+    let concepts =
+        super::lesson_detail::concepts_for_learner(&course_dir, &id, &lid, &detail.meta, &learner);
     let problems = super::lesson_detail::problems(&course_dir, &lid);
     detail.concepts = concepts;
     detail.problems = problems;

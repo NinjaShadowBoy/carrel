@@ -61,14 +61,14 @@ pub(crate) fn list(state: &AppState) -> PResult<Vec<PendingPackage>> {
                 size,
                 ..PendingPackage::default()
             };
-            match fs::read(&path) {
-                Ok(bytes) => match inspect::open_package(&bytes) {
-                    Ok(package) => {
-                        item.kind = Some(package.manifest.kind);
-                        item.title = Some(package.manifest.course.title);
-                        item.lesson = package.manifest.lesson;
-                        item.created = Some(package.manifest.created);
-                        item.carrel_version = Some(package.manifest.carrel_version);
+            match fs::File::open(&path) {
+                Ok(file) => match inspect::verify_manifest_only(file) {
+                    Ok(manifest) => {
+                        item.kind = Some(manifest.kind);
+                        item.title = Some(manifest.course.title);
+                        item.lesson = manifest.lesson;
+                        item.created = Some(manifest.created);
+                        item.carrel_version = Some(manifest.carrel_version);
                     }
                     Err(err) => item.error = Some(err.to_string()),
                 },
@@ -109,13 +109,16 @@ pub(crate) fn import_pending(
             "no pending package at that path".to_owned(),
         ));
     }
-    let bytes = fs::read(&path)?;
     let request = super::Input {
         target: input.target.clone(),
         name: input.name.clone(),
         overwrite: input.overwrite,
     };
-    let mut result = super::import::import(state, &request, &bytes)?;
+    // Close the file handle before `mark_imported` renames it (required on Windows).
+    let mut result = {
+        let file = fs::File::open(&path)?;
+        super::import::import_reader(state, &request, file)?
+    };
     result.marked = Some(mark_imported(&path, &input.path)?);
     Ok(result)
 }

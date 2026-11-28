@@ -635,7 +635,22 @@ async fn guest_grade_and_contest_respect_the_daily_ai_cap() {
         String::from_utf8_lossy(&bytes)
     );
 
-    let aid = create_attempt(&router).await;
+    let (status, bytes, _) = request(
+        &router,
+        "POST",
+        "/api/courses/C/exam/attempts",
+        &headers,
+        r#"{"count":2,"lang":"both"}"#,
+    )
+    .await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let created: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let aid = created["id"].as_str().unwrap().to_owned();
     let answers =
         r#"{"items":[{"n":1,"answer":{"choice":1,"text":"x"}},{"n":2,"answer":{"text":"M"}}]}"#;
     let submit_uri = format!("/api/courses/C/exam/attempts/{aid}/submit");
@@ -898,4 +913,48 @@ fn exam_scan_spill_files_are_cleaned_up_with_their_owner() {
     drop(part);
     drop(spill);
     assert!(!spilled.path.exists(), "spill file leaked after drop");
+}
+
+#[tokio::test]
+async fn exam_scan_over_32mib_spills_streams_and_cleans_up_on_drop() {
+    let (dir, root) = build_library();
+    let spill_dir = tempfile::tempdir().unwrap();
+    let spill = Arc::new(TempUploadSpill::new(spill_dir.path()));
+    let injected: Arc<dyn UploadSpill> = spill.clone();
+    let router = router(app_state(dir.path())).layer(Extension(injected));
+    let aid = create_attempt(&router).await;
+    let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
+
+    let big = "S".repeat(33 * 1024 * 1024);
+    let body = multipart(&[("files[]", Some("streamed.png"), &big)]);
+    let (status, bytes, _) = request(&router, "POST", &uri, &[SCAN_CT], &body).await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    assert_eq!(
+        std::fs::read_dir(spill_dir.path()).unwrap().count(),
+        1,
+        "scan over 32 MiB must spill to a temp file"
+    );
+    let saved_path = root
+        .join("C")
+        .join("study")
+        .join("exam")
+        .join("scans")
+        .join(&aid)
+        .join("streamed.png");
+    let saved = std::fs::read(&saved_path).unwrap();
+    assert_eq!(saved.len(), big.len());
+    assert!(saved.iter().all(|&b| b == b'S'));
+
+    drop(router);
+    drop(spill);
+    assert_eq!(
+        std::fs::read_dir(spill_dir.path()).unwrap().count(),
+        0,
+        "spilled scan temp file must be removed on drop"
+    );
 }

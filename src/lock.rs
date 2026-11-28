@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 pub const LOCK_FILE: &str = ".carrel.lock";
+pub const CONFIG_LOCK_FILE: &str = ".carrel-cfg.lock";
 pub const INSTANCE_FILE: &str = ".carrel.instance.json";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,6 +190,40 @@ impl LibraryLock {
 impl Drop for LibraryLock {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.instance_path);
+        let _ = self.file.unlock();
+        let _ = fs::remove_file(&self.lock_path);
+    }
+}
+
+/// Non-blocking exclusive advisory lock on `<config_dir>/.carrel-cfg.lock`.
+/// Used on startup to decide whether this process is the sole owner of the
+/// shared config directory (so destructive crash recovery is safe).
+#[derive(Debug)]
+pub struct ConfigLock {
+    file: File,
+    lock_path: PathBuf,
+}
+
+impl ConfigLock {
+    pub fn try_acquire(cfg_dir: &Path) -> Option<Self> {
+        let _ = fs::create_dir_all(cfg_dir);
+        let lock_path = cfg_dir.join(CONFIG_LOCK_FILE);
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .ok()?;
+        match file.try_lock() {
+            Ok(()) => Some(Self { file, lock_path }),
+            Err(_) => None,
+        }
+    }
+}
+
+impl Drop for ConfigLock {
+    fn drop(&mut self) {
         let _ = self.file.unlock();
         let _ = fs::remove_file(&self.lock_path);
     }

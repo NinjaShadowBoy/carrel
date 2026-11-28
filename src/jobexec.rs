@@ -895,31 +895,8 @@ impl JobRuntime {
     }
 
     fn exam_store(&self, course_id: &str, learner: &str) -> Result<exam::Store, String> {
-        let learner = learner.trim();
-        if learner.is_empty() {
-            return crate::api::exam::store_for(&self.state, course_id)
-                .map_err(|e| e.message().to_owned());
-        }
-        if !fsutil::valid_name(learner) {
-            return Err("invalid learner".to_owned());
-        }
-        let course = self
-            .state
-            .library()
-            .course(course_id)
-            .map_err(|e| format!("course lookup failed: {e}"))?
-            .ok_or_else(|| "unknown course".to_owned())?;
-        let course_dir = self
-            .state
-            .library()
-            .course_dir(course_id)
-            .map_err(|e| format!("course lookup failed: {e}"))?
-            .ok_or_else(|| "unknown course".to_owned())?;
-        Ok(exam::Store::new(
-            course_dir.join("study/learners").join(learner).join("exam"),
-            course.id,
-            course.primary_language,
-        ))
+        crate::api::exam::store_for_learner(&self.state, course_id, learner)
+            .map_err(|e| e.message().to_owned())
     }
 
     fn run_with_failover<F>(

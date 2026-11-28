@@ -14,12 +14,33 @@ fn read_json(path: &Path) -> Option<Value> {
 /// Concepts listed by the lesson's own `lesson.json`, in that order. Titles come
 /// from the exam bank with a plain-ID fallback; `box`/`due` come from exam
 /// progress and are only present for IDs that have a state.
-pub(super) fn concepts(course_dir: &Path, _lid: &str, meta: &Value) -> Vec<Value> {
-    let store = Store::new(
-        course_dir.join("study").join("exam"),
-        String::new(),
-        String::new(),
-    );
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn concepts(course_dir: &Path, lid: &str, meta: &Value) -> Vec<Value> {
+    concepts_for_learner(course_dir, "", lid, meta, "")
+}
+
+pub(super) fn concepts_for_learner(
+    course_dir: &Path,
+    course_id: &str,
+    _lid: &str,
+    meta: &Value,
+    learner: &str,
+) -> Vec<Value> {
+    let bank_dir = course_dir.join("study").join("exam");
+    let learner = learner.trim();
+    let store = if !learner.is_empty()
+        && crate::remote::valid_learner(learner)
+        && fsutil::valid_name(course_id)
+    {
+        let data_dir = crate::config::config_dir()
+            .join("guests")
+            .join(learner)
+            .join(course_id)
+            .join("exam");
+        Store::new_for_guest(data_dir, bank_dir, course_id.to_owned(), String::new())
+    } else {
+        Store::new(bank_dir, course_id.to_owned(), String::new())
+    };
     let titles: HashMap<String, Value> = store
         .load_bank()
         .ok()

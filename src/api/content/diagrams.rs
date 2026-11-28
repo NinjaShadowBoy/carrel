@@ -5,14 +5,17 @@ use crate::{
     api::{
         ApiError,
         jobs::{Job, JobExecutor},
+        listener::RequestTrust,
     },
     app::AppState,
-    exam::{Attempt, Item, Store, public_attempt},
+    exam::{Attempt, Item, public_attempt},
     fsutil::{self, FsError},
+    remote::RemoteState,
 };
 use axum::{
     Json,
     extract::{Extension, Path, Query, State},
+    http::HeaderMap,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -382,6 +385,14 @@ pub async fn asset(
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
     let dir = support::lesson_dir(&state, &id, &lid)?;
     let path = fsutil::safe_join(&dir, &q.path)?;
+    if path.file_name().is_some_and(|name| {
+        let s = name.to_string_lossy();
+        s.eq_ignore_ascii_case("progress.json") || s.eq_ignore_ascii_case("threads.json")
+    }) {
+        return Err(ApiError::BadRequest(
+            "learner state files cannot be served as assets".into(),
+        ));
+    }
     if !path.is_file() {
         return Err(ApiError::NotFound("asset not found"));
     }
@@ -580,9 +591,13 @@ fn drill_items(
 /// Go's postDiagramDrill builds a zero-token Attempt locally; it queues no job.
 pub async fn post_drill(
     State(state): State<AppState>,
+    Extension(remote): Extension<Arc<RemoteState>>,
+    headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
     Path((id, lid, name)): Path<(String, String, String)>,
     body: String,
 ) -> Result<Json<Value>, ApiError> {
+    let learner = crate::api::lessons::request_learner(&headers, &remote, trust.as_ref());
     let lesson = support::lesson_dir(&state, &id, &lid)?;
     if !fsutil::valid_name(&name) {
         return Err(ApiError::BadRequest("invalid diagram name".into()));
@@ -634,8 +649,7 @@ pub async fn post_drill(
         items,
         score: None,
     };
-    let course_dir = support::course_dir(&state, &id)?;
-    let store = Store::new(course_dir.join("study").join("exam"), id.clone(), primary);
+    let store = crate::api::exam::store_for_learner(&state, &id, &learner)?;
     store.save_attempt(&attempt).map_err(ApiError::Fs)?;
     tracing::info!(
         attempt_id = %attempt.id,

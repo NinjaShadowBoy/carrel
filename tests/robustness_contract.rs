@@ -583,3 +583,42 @@ async fn doctor_live_health_reports_storage_and_locks() {
     assert!(report.contains("LOCKED by PID"));
     assert!(report.contains("Staged:"));
 }
+
+#[tokio::test]
+async fn instance_and_config_locks_protect_in_flight_temps_and_staged_entries() {
+    let cfg = TempDir::new().unwrap();
+    let _env = AsyncConfigEnv::set(cfg.path()).await;
+    let (_dir, root) = build_library();
+
+    // Simulate a live Carrel instance holding both the library lock and config lock,
+    // with an in-flight temp write and a live Undo entry.
+    let holder = LibraryLock::acquire(&root, 4517, "test").unwrap();
+    let cfg_holder = carrel_rs::lock::ConfigLock::try_acquire(cfg.path())
+        .expect("first config lock must succeed");
+    let live_tmp = root.join(".in-flight.tmp");
+    std::fs::write(&live_tmp, "writing").unwrap();
+    let mut tx =
+        trash::StagingTx::begin(&root, "library", "record", "C", "r1", "Live undo").unwrap();
+    std::fs::write(root.join("live.md"), "hello").unwrap();
+    tx.move_path("live.md").unwrap();
+    let manifest = tx.commit().unwrap();
+
+    // A second instance attempting to lock the same library fails before running recovery.
+    let second_state = app_state(&root);
+    assert!(second_state.enable_instance_lock(4517).is_err());
+    // A second instance sharing cfg_dir sees the config lock is held.
+    assert!(carrel_rs::lock::ConfigLock::try_acquire(cfg.path()).is_none());
+    // Neither the in-flight temp file nor the live staged entry was touched.
+    assert!(live_tmp.is_file());
+    assert!(trash::staged_root(&root).join(&manifest.token).is_dir());
+
+    // Once the first instance exits, locks succeed and startup recovery cleans up.
+    drop(holder);
+    drop(cfg_holder);
+    second_state.enable_instance_lock(4517).unwrap();
+    assert!(carrel_rs::lock::ConfigLock::try_acquire(cfg.path()).is_some());
+    assert_eq!(fsutil::cleanup_stale_temps(&root), 1);
+    assert_eq!(trash::reconcile(&root, true).finalized, 1);
+    assert!(!live_tmp.exists());
+    assert_eq!(trash::count_pending(&root), 0);
+}

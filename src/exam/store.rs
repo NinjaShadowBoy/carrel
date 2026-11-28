@@ -26,21 +26,43 @@ fn pending_number(value: f64) -> Value {
 
 pub struct Store {
     pub dir: PathBuf,
+    pub bank_dir: PathBuf,
     pub course: String,
     pub primary: String,
+    is_guest: bool,
 }
 
 impl Store {
     pub fn new(dir: PathBuf, course: String, primary: String) -> Self {
         Self {
+            bank_dir: dir.clone(),
             dir,
             course,
             primary,
+            is_guest: false,
+        }
+    }
+
+    /// Guest exam store: reads shared `bank.json` and diagram assets from
+    /// `bank_dir` inside the library while isolating all writable state
+    /// (`attempts/`, `scans/`, `progress.json`) under `<config>/guests/...`.
+    pub fn new_for_guest(
+        data_dir: PathBuf,
+        bank_dir: PathBuf,
+        course: String,
+        primary: String,
+    ) -> Self {
+        Self {
+            dir: data_dir,
+            bank_dir,
+            course,
+            primary,
+            is_guest: true,
         }
     }
 
     pub fn bank_path(&self) -> PathBuf {
-        self.dir.join("bank.json")
+        self.bank_dir.join("bank.json")
     }
 
     pub fn progress_path(&self) -> PathBuf {
@@ -67,10 +89,10 @@ impl Store {
     /// Go's `Store.Pending`: every submitted attempt with its raw pending items.
     pub fn pending(&self) -> Result<Vec<PendingAttempt>, FsError> {
         let course_root = self
-            .dir
+            .bank_dir
             .parent()
             .and_then(Path::parent)
-            .unwrap_or(&self.dir);
+            .unwrap_or(&self.bank_dir);
         let mut out = Vec::new();
         for attempt in self.load_attempts()? {
             if attempt.status != "submitted" {
@@ -130,9 +152,21 @@ impl Store {
     /// collision suffixes (`name.png`, `name-2.png`, ...). The caller holds no
     /// lock: this method serializes writes for the whole scan directory.
     pub fn save_scan(&self, aid: &str, name: &str, bytes: &[u8]) -> Result<String, FsError> {
+        self.save_scan_reader(aid, name, &mut std::io::Cursor::new(bytes))
+    }
+
+    /// Streaming variant of [`Self::save_scan`] that writes directly from a
+    /// reader into an atomic temp file without reloading spilled uploads into RAM.
+    pub fn save_scan_reader<R: std::io::Read>(
+        &self,
+        aid: &str,
+        name: &str,
+        reader: &mut R,
+    ) -> Result<String, FsError> {
         if !valid_attempt_id(aid) || !fsutil::valid_name(name) {
             return Err(FsError::Invalid("bad scan name".into()));
         }
+        fs::create_dir_all(&self.dir).map_err(|e| FsError::from_io(Some(&self.dir), e))?;
         let scans_dir = self.dir.join("scans").join(aid);
         fsutil::with_path_lock(&scans_dir, || {
             let extension = Path::new(name)
@@ -161,7 +195,7 @@ impl Store {
                 };
                 suffix += 1;
             };
-            fsutil::write_atomic(&path, bytes)?;
+            fsutil::write_atomic_from_reader(&path, reader)?;
             Ok(candidate)
         })
     }
@@ -185,10 +219,10 @@ impl Store {
     /// Append misconceptions to bank concepts by exact id, mirroring Go's
     /// `Store.AddMisconceptions`; returns how many entries were added.
     pub fn add_misconceptions(&self, entries: &[(String, String)]) -> Result<usize, FsError> {
-        if entries.is_empty() {
+        if self.is_guest || entries.is_empty() {
             return Ok(0);
         }
-        fsutil::with_path_lock(&self.dir, || {
+        fsutil::with_path_lock(&self.bank_dir, || {
             let mut bank = self.load_bank()?;
             let now = now_iso();
             let mut added = 0;

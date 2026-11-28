@@ -4,7 +4,7 @@ use super::{
     ApiError,
     event_hub::EventHub,
     lifecycle_routes::DeleteResponse,
-    upload::{UploadSpill, from_extension, package_multipart_error, read_part},
+    upload::{PartData, UploadSpill, from_extension, package_multipart_error, read_part},
 };
 use crate::app::AppState;
 use crate::fsutil;
@@ -21,6 +21,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
+use tokio_stream::StreamExt as _;
 
 #[path = "packages/mod.rs"]
 mod packages;
@@ -84,12 +85,12 @@ fn upload_body_error(err: axum::Error) -> ApiError {
 
 /// Read a package from a raw zip/octet-stream body or the `file` field of a
 /// multipart form, mirroring Go's `readUpload`. Both shapes share a 300 MiB cap.
-/// Multipart file parts over 1 MiB stream to the injected spiller.
+/// Parts over 1 MiB stream to the injected spiller without reloading into RAM.
 async fn package_body(
     req: Request,
     state: &AppState,
     spill: &dyn UploadSpill,
-) -> Result<(Vec<u8>, FormFields), ApiError> {
+) -> Result<(PartData, FormFields), ApiError> {
     let (parts, body) = req.into_parts();
     let content_type = parts.headers.get(header::CONTENT_TYPE).cloned();
     let mime = content_type
@@ -124,10 +125,23 @@ async fn package_body(
         return Err(too_large());
     }
     if !is_multipart {
-        let bytes = axum::body::to_bytes(body, MAX_BYTES as usize)
-            .await
-            .map_err(upload_body_error)?;
-        return Ok((bytes.to_vec(), FormFields::default()));
+        let mut part = spill.begin("body", 1 << 20);
+        let mut total = 0u64;
+        let mut stream = body.into_data_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(upload_body_error)?;
+            total = total.saturating_add(chunk.len() as u64);
+            if total > MAX_BYTES {
+                return Err(too_large());
+            }
+            part.push(&chunk).map_err(|error| {
+                ApiError::BadRequest(format!("bad upload: failed to spill part: {error}"))
+            })?;
+        }
+        let data = part.finish().map_err(|error| {
+            ApiError::BadRequest(format!("bad upload: failed to spill part: {error}"))
+        })?;
+        return Ok((data, FormFields::default()));
     }
 
     // Stream file parts straight from the body: no whole-form byte buffer.
@@ -146,11 +160,7 @@ async fn package_body(
         match name.as_str() {
             // Go keeps the first `file` part; later parts are ignored.
             "file" if file.is_none() => {
-                file = Some(
-                    read_part(field, 1 << 20, spill, package_multipart_error)
-                        .await?
-                        .into_bytes()?,
-                );
+                file = Some(read_part(field, 1 << 20, spill, package_multipart_error).await?);
             }
             "target" | "name" | "overwrite" => {
                 let value = field.text().await.map_err(package_multipart_error)?;
@@ -176,8 +186,9 @@ pub async fn inspect(
     req: Request,
 ) -> Result<Response, ApiError> {
     let spill = from_extension(spill);
-    let (bytes, _) = package_body(req, &state, spill.as_ref()).await?;
-    let inspected = packages::inspect(&state, &bytes).map_err(ApiError::from)?;
+    let (part, _) = package_body(req, &state, spill.as_ref()).await?;
+    let reader = part.into_reader()?;
+    let inspected = packages::inspect_reader(&state, reader).map_err(ApiError::from)?;
     Ok(Json(inspected).into_response())
 }
 
@@ -213,9 +224,10 @@ pub async fn import(
     req: Request,
 ) -> Result<Response, ApiError> {
     let spill = from_extension(spill);
-    let (bytes, fields) = package_body(req, &state, spill.as_ref()).await?;
+    let (part, fields) = package_body(req, &state, spill.as_ref()).await?;
     let input = packages::Input::from_query_and_form(query, fields);
-    let result = packages::import(&state, input, &bytes).map_err(ApiError::from)?;
+    let reader = part.into_reader()?;
+    let result = packages::import_reader(&state, input, reader).map_err(ApiError::from)?;
     publish_import(&hub, &result);
     Ok(Json(result).into_response())
 }

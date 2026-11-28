@@ -263,14 +263,35 @@ pub trait JobExecutor: Send + Sync {
 pub struct JobStore {
     jobs: Arc<Mutex<Vec<Job>>>,
     store_path: Arc<Option<PathBuf>>,
+    /// Serializes disk writes so concurrent mutations never overwrite newer
+    /// snapshots with older ones. Lock ordering: ALWAYS `persist_lock` -> `jobs`.
+    persist_lock: Arc<Mutex<()>>,
 }
 
 const MAX_PERSISTED_JOBS: usize = 500;
 
-#[derive(Deserialize, Serialize)]
-struct PersistedJobs {
+#[derive(Serialize)]
+struct PersistedJobsRef<'a> {
     schema_version: u32,
-    jobs: Vec<Job>,
+    jobs: &'a [Job],
+}
+
+fn is_active_status(status: &str) -> bool {
+    matches!(status, "queued" | "running")
+}
+
+/// Keep every active job plus the newest `MAX_PERSISTED_JOBS` finished jobs so
+/// the in-memory store stays bounded without ever evicting a live job.
+fn prune_locked(jobs: &mut Vec<Job>) {
+    let mut finished_seen = 0usize;
+    jobs.retain(|job| {
+        if is_active_status(&job.status) {
+            true
+        } else {
+            finished_seen += 1;
+            finished_seen <= MAX_PERSISTED_JOBS
+        }
+    });
 }
 
 impl JobStore {
@@ -317,46 +338,58 @@ impl JobStore {
         let now = now_iso();
         let mut recovered = 0usize;
         for job in &mut loaded {
-            if matches!(job.status.as_str(), "queued" | "running") {
+            if is_active_status(&job.status) {
                 job.status = "failed".to_owned();
                 job.finished = Some(now.clone());
                 job.error = Some("app restarted".to_owned());
                 recovered += 1;
             }
         }
+        prune_locked(&mut loaded);
         let store = Self {
             jobs: Arc::new(Mutex::new(loaded)),
             store_path: Arc::new(writable.then_some(path)),
+            persist_lock: Arc::new(Mutex::new(())),
         };
         if recovered > 0 {
             tracing::info!(recovered, "marked interrupted jobs after restart");
-            let snapshot = store.jobs.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            store.persist_snapshot(&snapshot);
+            store.persist_current();
         }
         store
     }
 
-    fn persist_snapshot(&self, jobs: &[Job]) {
+    fn persist_current(&self) {
         let Some(path) = self.store_path.as_ref() else {
             return;
         };
-        let slice: Vec<Job> = jobs.iter().take(MAX_PERSISTED_JOBS).cloned().collect();
-        let payload = PersistedJobs {
-            schema_version: schema::CURRENT_SCHEMA_VERSION,
-            jobs: slice,
+        let _persist_guard = self.persist_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let serialized = {
+            let jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            let payload = PersistedJobsRef {
+                schema_version: schema::CURRENT_SCHEMA_VERSION,
+                jobs: &jobs,
+            };
+            serde_json::to_vec_pretty(&payload)
         };
-        if let Err(err) = fsutil::write_json_atomic(path, &payload) {
-            tracing::warn!(path = %path.display(), error = %err, "failed to persist jobs store");
+        match serialized {
+            Ok(bytes) => {
+                if let Err(err) = fsutil::write_atomic(path, &bytes) {
+                    tracing::warn!(path = %path.display(), error = %err, "failed to persist jobs store");
+                }
+            }
+            Err(err) => {
+                tracing::warn!(path = %path.display(), error = %err, "failed to serialize jobs store");
+            }
         }
     }
 
     pub fn insert(&self, job: Job) {
-        let snapshot = {
+        {
             let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
             jobs.insert(0, job);
-            jobs.clone()
-        };
-        self.persist_snapshot(&snapshot);
+            prune_locked(&mut jobs);
+        }
+        self.persist_current();
     }
 
     pub fn list(&self) -> Vec<Job> {
@@ -433,26 +466,25 @@ impl JobStore {
 
     /// Remove a job by id from the store, returning it if it existed.
     pub fn remove(&self, id: &str) -> Option<Job> {
-        let (removed, snapshot) = {
+        let removed = {
             let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
             let idx = jobs.iter().position(|job| job.id == id)?;
-            let removed = jobs.remove(idx);
-            (removed, jobs.clone())
+            jobs.remove(idx)
         };
-        self.persist_snapshot(&snapshot);
+        self.persist_current();
         Some(removed)
     }
 
     /// Remove all non-active (`done`, `failed`, `cancelled`) jobs.
     pub fn clear_finished(&self) -> usize {
-        let (removed, snapshot) = {
+        let removed = {
             let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
             let before = jobs.len();
-            jobs.retain(|job| matches!(job.status.as_str(), "queued" | "running"));
-            (before - jobs.len(), jobs.clone())
+            jobs.retain(|job| is_active_status(&job.status));
+            before - jobs.len()
         };
         if removed > 0 {
-            self.persist_snapshot(&snapshot);
+            self.persist_current();
         }
         removed
     }
@@ -488,13 +520,15 @@ impl JobStore {
     }
 
     pub fn update(&self, id: &str, change: impl FnOnce(&mut Job)) -> Option<Job> {
-        let (updated, snapshot) = {
+        let updated = {
             let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
             let job = jobs.iter_mut().find(|job| job.id == id)?;
             change(job);
-            (job.clone(), jobs.clone())
+            let updated = job.clone();
+            prune_locked(&mut jobs);
+            updated
         };
-        self.persist_snapshot(&snapshot);
+        self.persist_current();
         Some(updated)
     }
 
@@ -1094,4 +1128,82 @@ pub async fn clear_finished_jobs(
     let removed = store.clear_finished();
     hub.publish(json!({ "type": "changed", "what": "jobs" }));
     Ok(Json(json!({ "ok": true, "removed": removed })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Barrier;
+
+    fn make_job(id: &str, status: &str) -> Job {
+        let mut job = Job::new("course.plan", "C", id, Map::new());
+        job.id = id.to_owned();
+        job.status = status.to_owned();
+        job
+    }
+
+    #[test]
+    fn job_store_prunes_finished_jobs_while_preserving_active_ones() {
+        let store = JobStore::default();
+        store.insert(make_job("j-active-1", "running"));
+        store.insert(make_job("j-active-2", "queued"));
+        for i in 0..600 {
+            store.insert(make_job(&format!("j-done-{i}"), "done"));
+        }
+
+        let guard = store.jobs.lock().unwrap();
+        let active_count = guard.iter().filter(|j| is_active_status(&j.status)).count();
+        let finished_count = guard
+            .iter()
+            .filter(|j| !is_active_status(&j.status))
+            .count();
+        assert_eq!(active_count, 2);
+        assert_eq!(finished_count, MAX_PERSISTED_JOBS);
+        assert!(guard.iter().any(|j| j.id == "j-active-1"));
+        assert!(guard.iter().any(|j| j.id == "j-active-2"));
+        assert!(guard.iter().any(|j| j.id == "j-done-599"));
+        assert!(!guard.iter().any(|j| j.id == "j-done-0"));
+    }
+
+    #[test]
+    fn concurrent_inserts_and_updates_persist_without_lost_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.json");
+        let store = JobStore::open(&path);
+
+        let threads = 6usize;
+        let per_thread = 10usize;
+        let barrier = Arc::new(Barrier::new(threads));
+        let mut handles = Vec::new();
+        for t in 0..threads {
+            let s = store.clone();
+            let b = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                for i in 0..per_thread {
+                    let id = format!("j-t{t}-{i}");
+                    s.insert(make_job(&id, "queued"));
+                    s.update(&id, |job| {
+                        job.status = "done".to_owned();
+                        job.title = format!("finished-{t}-{i}");
+                    });
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let reloaded = JobStore::open(&path);
+        for t in 0..threads {
+            for i in 0..per_thread {
+                let id = format!("j-t{t}-{i}");
+                let job = reloaded
+                    .get(&id)
+                    .unwrap_or_else(|| panic!("missing persisted job {id}"));
+                assert_eq!(job.status, "done");
+                assert_eq!(job.title, format!("finished-{t}-{i}"));
+            }
+        }
+    }
 }

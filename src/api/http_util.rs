@@ -60,9 +60,41 @@ pub fn origin_authority(origin: &str) -> Option<String> {
     })
 }
 
+/// Extract the lowercase hostname from a `Host` header or `host[:port]` authority.
+/// Handles bare IPv6 literals (`::1`), bracketed IPv6 (`[::1]:4517`), and IPv4/hostnames;
+/// rejects malformed unclosed brackets (`[::1`).
+pub(crate) fn host_name(raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.parse::<std::net::Ipv6Addr>().is_ok() {
+        return raw.to_ascii_lowercase();
+    }
+    let host = if let Some(rest) = raw.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((host, tail)) if tail.is_empty() || tail.starts_with(':') => host,
+            _ => "",
+        }
+    } else {
+        raw.split_once(':').map_or(raw, |(host, _)| host)
+    };
+    host.to_ascii_lowercase()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_name_handles_bare_and_bracketed_ipv6_and_rejects_unclosed() {
+        assert_eq!(host_name("::1"), "::1");
+        assert_eq!(host_name("[::1]"), "::1");
+        assert_eq!(host_name("[::1]:4517"), "::1");
+        assert_eq!(host_name("[::1"), "");
+        assert_eq!(host_name("[::1]extra"), "");
+        assert_eq!(host_name("localhost:4517"), "localhost");
+        assert_eq!(host_name("LOCALHOST"), "localhost");
+        assert_eq!(host_name("127.0.0.1:4517"), "127.0.0.1");
+        assert_eq!(host_name("2001:DB8::1"), "2001:db8::1");
+    }
 
     #[test]
     fn cookie_from_str_extracts_named_cookie() {

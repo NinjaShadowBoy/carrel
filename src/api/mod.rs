@@ -455,18 +455,9 @@ fn new_request_id() -> String {
     format!("req-{:08x}", (nanos ^ sequence.rotate_left(13)) as u32)
 }
 
-fn host_name(raw: &str) -> &str {
-    let raw = raw.trim();
-    if let Some(rest) = raw.strip_prefix('[') {
-        rest.split(']').next().unwrap_or("")
-    } else {
-        raw.split(':').next().unwrap_or(raw)
-    }
-}
-
 fn is_loopback_host(raw: &str) -> bool {
     matches!(
-        host_name(raw).to_ascii_lowercase().as_str(),
+        http_util::host_name(raw).as_str(),
         "127.0.0.1" | "localhost" | "::1"
     )
 }
@@ -583,8 +574,15 @@ pub async fn api_headers(request: Request, next: Next) -> Response {
             .headers()
             .get(header::ORIGIN)
             .and_then(|value| value.to_str().ok())
-            && origin != "null"
             && !http_util::origin_authority(origin).is_some_and(|auth| is_loopback_host(&auth))
+        {
+            return (StatusCode::FORBIDDEN, "forbidden origin").into_response();
+        }
+        if request
+            .headers()
+            .get("sec-fetch-site")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|site| site.trim().eq_ignore_ascii_case("cross-site"))
         {
             return (StatusCode::FORBIDDEN, "forbidden origin").into_response();
         }

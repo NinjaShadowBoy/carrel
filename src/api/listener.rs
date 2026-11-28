@@ -18,7 +18,7 @@ use axum::{
 };
 use serde_json::json;
 use std::{
-    net::{Ipv6Addr, SocketAddr, UdpSocket},
+    net::{SocketAddr, UdpSocket},
     sync::Arc,
 };
 
@@ -145,7 +145,7 @@ impl LanHosts {
     }
 
     pub fn allowed(&self, raw: &str, configured: &[String]) -> bool {
-        let name = host_name(raw);
+        let name = http_util::host_name(raw);
         if name.is_empty() {
             return false;
         }
@@ -154,7 +154,9 @@ impl LanHosts {
             || name == "::1"
             || (!self.primary_ip.is_empty() && name == self.primary_ip.to_ascii_lowercase())
             || self.names.iter().any(|candidate| candidate == &name)
-            || configured.iter().any(|host| host_name(host) == name)
+            || configured
+                .iter()
+                .any(|host| http_util::host_name(host) == name)
     }
 
     pub fn allowed_with_snapshot(
@@ -166,7 +168,7 @@ impl LanHosts {
         if self.allowed(raw, configured) {
             return true;
         }
-        let name = host_name(raw);
+        let name = http_util::host_name(raw);
         if name.is_empty() {
             return false;
         }
@@ -206,20 +208,6 @@ fn primary_local_ip() -> String {
         .local_addr()
         .map(|addr| addr.ip().to_string())
         .unwrap_or_default()
-}
-
-fn host_name(raw: &str) -> String {
-    let raw = raw.trim();
-    if raw.parse::<Ipv6Addr>().is_ok() {
-        return raw.to_ascii_lowercase();
-    }
-    let host = if let Some(rest) = raw.strip_prefix('[') {
-        rest.split(']').next().unwrap_or("")
-    } else {
-        raw.split_once(':').map_or(raw, |(host, _)| host)
-    };
-    host.trim_matches(|ch| ch == '[' || ch == ']')
-        .to_ascii_lowercase()
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -392,11 +380,28 @@ async fn lan_gate(
         .and_then(|value| value.to_str().ok())
         .unwrap_or("");
     let mut configured = remote.runtime().hosts;
-    let tailscale_name = remote.tailscale_dns_name();
+    let tailscale_name = match remote.tailscale_dns_name_if_fresh() {
+        Some(name) => name,
+        None => {
+            let r = Arc::clone(&remote);
+            tokio::task::spawn_blocking(move || r.tailscale_dns_name())
+                .await
+                .unwrap_or_default()
+        }
+    };
     if !tailscale_name.is_empty() {
         configured.push(tailscale_name);
     }
-    if !hosts.allowed_with_snapshot(host, &configured, &remote.current_os_snapshot()) {
+    let snapshot = match remote.current_os_snapshot_if_fresh() {
+        Some(snapshot) => snapshot,
+        None => {
+            let r = Arc::clone(&remote);
+            tokio::task::spawn_blocking(move || r.current_os_snapshot())
+                .await
+                .unwrap_or_default()
+        }
+    };
+    if !hosts.allowed_with_snapshot(host, &configured, &snapshot) {
         return lan_response((StatusCode::FORBIDDEN, "forbidden host").into_response());
     }
     if let Some(origin) = request

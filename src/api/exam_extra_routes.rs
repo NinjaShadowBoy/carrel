@@ -4,9 +4,9 @@
 use super::ApiError;
 use super::courses::file_response;
 use super::event_hub::EventHub;
-use super::exam::store_for;
+use super::exam::{store_for, store_for_learner};
 use super::jobs::{Job, JobExecutor, JobResult, JobStore, check_guest_ai};
-use super::lessons::learner_from_request;
+use super::lessons::{learner_from_request, request_learner};
 use super::lifecycle_routes::DeleteResponse;
 use super::listener::RequestTrust;
 use super::upload::{
@@ -178,11 +178,11 @@ pub async fn contest(
 ) -> Result<Json<Value>, ApiError> {
     let payload: ContestBody = serde_json::from_str(&body)
         .map_err(|_| ApiError::BadRequest("invalid JSON body".to_owned()))?;
-    let exam_store = store_for(&state, &id)?;
+    let learner = learner_from_request(&ctx.headers, &ctx.remote, &ctx.client_ip);
+    let exam_store = store_for_learner(&state, &id, &learner)?;
     let attempt = exam_store
         .contest(&aid, payload.n, &payload.note)
         .map_err(domain_error)?;
-    let learner = learner_from_request(&ctx.headers, &ctx.remote, &ctx.client_ip);
     if check_guest_ai(&ctx.jobs, &learner).is_ok() {
         enqueue_grade_job(&ctx.jobs, &ctx.executor, &id, &aid, &learner).await;
     }
@@ -198,11 +198,8 @@ pub async fn grade(
     trust: Option<Extension<RequestTrust>>,
     Path((id, aid)): Path<(String, String)>,
 ) -> Result<Json<Job>, ApiError> {
-    let exam_store = store_for(&state, &id)?;
-    let client_ip = trust
-        .as_ref()
-        .map_or("", |Extension(trust)| trust.client_ip.as_str());
-    let learner = learner_from_request(&headers, &remote, client_ip);
+    let learner = request_learner(&headers, &remote, trust.as_ref());
+    let exam_store = store_for_learner(&state, &id, &learner)?;
     check_guest_ai(&jobs, &learner)?;
     // Enqueue first: the job stays queued for retry when rubric items still
     // need a provider and this request returns 400.
@@ -259,6 +256,7 @@ pub async fn upload_scans(
     State(state): State<AppState>,
     Path((id, aid)): Path<(String, String)>,
     Extension(hub): Extension<Arc<EventHub>>,
+    Extension(remote): Extension<Arc<RemoteState>>,
     spill: Option<Extension<Arc<dyn UploadSpill>>>,
     request: Request,
 ) -> Result<Response, ApiError> {
@@ -278,7 +276,13 @@ pub async fn upload_scans(
         return Ok(unsupported_media_type());
     }
 
-    let exam_store = store_for(&state, &id)?;
+    let client_ip = request
+        .extensions()
+        .get::<RequestTrust>()
+        .map(|trust| trust.client_ip.as_str())
+        .unwrap_or("");
+    let learner = learner_from_request(request.headers(), &remote, client_ip);
+    let exam_store = store_for_learner(&state, &id, &learner)?;
     if !fsutil::valid_name(&aid) {
         return Err(ApiError::NotFound("unknown attempt"));
     }
@@ -340,9 +344,9 @@ pub async fn upload_scans(
                 "bad upload: unsafe file name".to_owned(),
             ));
         }
-        let bytes = data.into_bytes()?;
+        let mut reader = data.into_reader()?;
         let saved_name = exam_store
-            .save_scan(&aid, &name, &bytes)
+            .save_scan_reader(&aid, &name, &mut reader)
             .map_err(domain_error)?;
         saved.push(saved_name);
     }
@@ -353,9 +357,13 @@ pub async fn upload_scans(
 
 pub async fn list_scans(
     State(state): State<AppState>,
+    Extension(remote): Extension<Arc<RemoteState>>,
+    headers: HeaderMap,
+    trust: Option<Extension<RequestTrust>>,
     Path((id, aid)): Path<(String, String)>,
 ) -> Result<Json<Value>, ApiError> {
-    let store = store_for(&state, &id)?;
+    let learner = request_learner(&headers, &remote, trust.as_ref());
+    let store = store_for_learner(&state, &id, &learner)?;
     let files = store.list_scans(&aid).map_err(domain_error)?;
     Ok(Json(json!({ "files": files })))
 }

@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
@@ -253,23 +253,56 @@ pub(crate) fn canonicalize_existing(path: &Path) -> Result<PathBuf, FsError> {
     Ok(out)
 }
 
-/// Return a process-local mutex keyed by normalized path (no leaked boxes).
+fn path_lock_map() -> &'static Mutex<HashMap<PathBuf, Weak<Mutex<()>>>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+    LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock_key(path: &Path) -> PathBuf {
+    canonicalize_existing(path)
+        .unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
+}
+
+/// Return a process-local mutex keyed by normalized path without leaking dead entries.
 pub fn path_lock(path: &Path) -> Arc<Mutex<()>> {
-    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
-    let key = canonicalize_existing(path)
-        .unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
-    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
-    guard
-        .entry(key)
-        .or_insert_with(|| Arc::new(Mutex::new(())))
-        .clone()
+    let key = lock_key(path);
+    let mut guard = path_lock_map().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = guard.get(&key).and_then(Weak::upgrade) {
+        return existing;
+    }
+    if guard.len() > 256 {
+        guard.retain(|_, weak| weak.strong_count() > 0);
+    }
+    let lock = Arc::new(Mutex::new(()));
+    guard.insert(key, Arc::downgrade(&lock));
+    lock
 }
 
 pub fn with_path_lock<T>(path: &Path, f: impl FnOnce() -> T) -> T {
-    let lock = path_lock(path);
-    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-    f()
+    let key = lock_key(path);
+    let lock = {
+        let mut guard = path_lock_map().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = guard.get(&key).and_then(Weak::upgrade) {
+            existing
+        } else {
+            if guard.len() > 256 {
+                guard.retain(|_, weak| weak.strong_count() > 0);
+            }
+            let lock = Arc::new(Mutex::new(()));
+            guard.insert(key.clone(), Arc::downgrade(&lock));
+            lock
+        }
+    };
+    let out = {
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        f()
+    };
+    drop(lock);
+    let mut guard = path_lock_map().lock().unwrap_or_else(|e| e.into_inner());
+    if guard.get(&key).is_some_and(|weak| weak.strong_count() == 0) {
+        guard.remove(&key);
+    }
+    out
 }
 
 /// Windows can report `PermissionDenied` or sharing violations while an antivirus,
@@ -625,6 +658,85 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), FsError> {
                         "atomic persist still denied; falling back to in-place write"
                     );
                     return write_in_place(path, bytes);
+                }
+                return Err(FsError::from_io(Some(path), error));
+            }
+        }
+    }
+}
+
+/// Atomic same-directory temp-file write + fsync + persist, streaming chunks
+/// directly from `reader` so large spilled uploads are never buffered in RAM.
+pub fn write_atomic_from_reader<R: Read>(path: &Path, reader: &mut R) -> Result<(), FsError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|e| FsError::from_io(Some(parent), e))?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| FsError::Invalid("file has no name".into()))?;
+    let prefix = format!(".{name}.");
+
+    let mut create_attempt = 0u8;
+    let mut tmp = loop {
+        match tempfile::Builder::new()
+            .prefix(&prefix)
+            .suffix(".tmp")
+            .tempfile_in(parent)
+        {
+            Ok(tmp) => break tmp,
+            Err(error) if is_transient_lock_err(&error) && create_attempt < PERMISSION_RETRIES => {
+                tracing::warn!(
+                    path = %path.display(),
+                    stage = "create temp",
+                    attempt = create_attempt,
+                    error = %error,
+                    "temporary file denied; retrying"
+                );
+                permission_backoff(create_attempt);
+                create_attempt += 1;
+            }
+            Err(error) => return Err(FsError::from_io(Some(path), error)),
+        }
+    };
+
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| FsError::from_io(Some(path), e))?;
+        if n == 0 {
+            break;
+        }
+        tmp.write_all(&buf[..n])
+            .map_err(|e| FsError::from_io(Some(path), e))?;
+    }
+    tmp.flush().map_err(|e| FsError::from_io(Some(path), e))?;
+    tmp.as_file()
+        .sync_all()
+        .map_err(|e| FsError::from_io(Some(path), e))?;
+
+    let mut pending = tmp.persist(path);
+    let mut persist_attempt = 0u8;
+    loop {
+        match pending {
+            Ok(_) => return Ok(()),
+            Err(err) => {
+                let error = err.error;
+                if is_transient_lock_err(&error) && persist_attempt < PERMISSION_RETRIES {
+                    tracing::warn!(
+                        path = %path.display(),
+                        stage = "persist temp",
+                        attempt = persist_attempt,
+                        error = %error,
+                        "atomic persist denied; retrying"
+                    );
+                    permission_backoff(persist_attempt);
+                    pending = err.file.persist(path);
+                    persist_attempt += 1;
+                    continue;
                 }
                 return Err(FsError::from_io(Some(path), error));
             }
@@ -1113,5 +1225,65 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[test]
+    fn with_path_lock_serializes_concurrent_access_and_prunes_dead_entries() {
+        use std::sync::Barrier;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("shared.json");
+        let in_section = Arc::new(AtomicUsize::new(0));
+        let overlap = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(Barrier::new(4));
+
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let p = target.clone();
+            let inside = Arc::clone(&in_section);
+            let saw_overlap = Arc::clone(&overlap);
+            let b = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                for _ in 0..25 {
+                    with_path_lock(&p, || {
+                        if inside.fetch_add(1, Ordering::SeqCst) > 0 {
+                            saw_overlap.fetch_add(1, Ordering::SeqCst);
+                        }
+                        std::thread::yield_now();
+                        inside.fetch_sub(1, Ordering::SeqCst);
+                    });
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        assert_eq!(overlap.load(Ordering::SeqCst), 0);
+
+        for i in 0..1000 {
+            let unique = root.path().join(format!("ephemeral-{i}.json"));
+            let _ = path_lock(&unique);
+        }
+        for i in 0..1000 {
+            let unique = root.path().join(format!("with-lock-{i}.json"));
+            with_path_lock(&unique, || {});
+        }
+        let map_len = path_lock_map().lock().unwrap().len();
+        assert!(
+            map_len <= 257,
+            "path lock map must prune dead Weak entries, got {map_len}"
+        );
+    }
+
+    #[test]
+    fn write_atomic_from_reader_streams_exact_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("nested").join("streamed.bin");
+        let data: Vec<u8> = (0..(200 * 1024)).map(|i| (i % 251) as u8).collect();
+        let mut cursor = io::Cursor::new(&data);
+        write_atomic_from_reader(&dest, &mut cursor).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), data);
     }
 }

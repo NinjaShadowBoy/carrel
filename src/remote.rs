@@ -473,9 +473,14 @@ struct RemoteInner {
 }
 
 /// Shared, injectable state behind `Extension<Arc<RemoteState>>`.
+/// Lock ordering: always acquire `ts_probe_lock` or `os_refresh_lock` BEFORE
+/// `inner` (never while holding `inner`), and always drop `inner` before
+/// running external Tailscale probes or OS interface discovery.
 #[derive(Debug, Default)]
 pub struct RemoteState {
     inner: Mutex<RemoteInner>,
+    ts_probe_lock: Mutex<()>,
+    os_refresh_lock: Mutex<()>,
 }
 
 impl RemoteState {
@@ -508,6 +513,8 @@ impl RemoteState {
         }
         Self {
             inner: Mutex::new(inner),
+            ts_probe_lock: Mutex::new(()),
+            os_refresh_lock: Mutex::new(()),
         }
     }
 
@@ -604,21 +611,38 @@ impl RemoteState {
         inner.os_snapshot_at = None;
     }
 
-    pub fn current_os_snapshot(&self) -> OsSnapshot {
-        let mut inner = self.lock();
-        Self::refresh_os_if_live(&mut inner);
-        inner.os_snapshot.clone()
-    }
-
-    fn refresh_os_if_live(inner: &mut RemoteInner) {
-        if inner.live_os
+    fn os_snapshot_needs_refresh(inner: &RemoteInner) -> bool {
+        inner.live_os
             && inner
                 .os_snapshot_at
                 .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(30))
-        {
-            inner.os_snapshot = OsSnapshot::collect();
-            inner.os_snapshot_at = Some(std::time::Instant::now());
+    }
+
+    /// Fast-path cached OS snapshot if no live refresh is due (never blocks on I/O).
+    pub fn current_os_snapshot_if_fresh(&self) -> Option<OsSnapshot> {
+        let inner = self.lock();
+        (!Self::os_snapshot_needs_refresh(&inner)).then(|| inner.os_snapshot.clone())
+    }
+
+    pub fn current_os_snapshot(&self) -> OsSnapshot {
+        if let Some(snapshot) = self.current_os_snapshot_if_fresh() {
+            return snapshot;
         }
+        let _os_guard = self
+            .os_refresh_lock
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        {
+            let inner = self.lock();
+            if !Self::os_snapshot_needs_refresh(&inner) {
+                return inner.os_snapshot.clone();
+            }
+        }
+        let collected = OsSnapshot::collect();
+        let mut inner = self.lock();
+        inner.os_snapshot = collected.clone();
+        inner.os_snapshot_at = Some(std::time::Instant::now());
+        collected
     }
 
     #[allow(dead_code)]
@@ -649,16 +673,55 @@ impl RemoteState {
         }
     }
 
+    /// Fast-path cached Tailscale MagicDNS name (returns `None` on cache miss so
+    /// async callers can offload probing to `spawn_blocking`).
+    pub fn tailscale_dns_name_if_fresh(&self) -> Option<String> {
+        let inner = self.lock();
+        let port = inner.runtime.port;
+        cached_tailscale_status(&inner, port).map(|status| {
+            if status.running {
+                status.dns_name.unwrap_or_default()
+            } else {
+                String::new()
+            }
+        })
+    }
+
     /// MagicDNS name accepted by the host gate while Tailscale is running.
     pub fn tailscale_dns_name(&self) -> String {
-        let mut inner = self.lock();
-        let port = inner.runtime.port;
-        let status = tailscale_status(&mut inner, port, false);
+        let port = self.lock().runtime.port;
+        let status = self.resolve_tailscale_status(port, false);
         if status.running {
             status.dns_name.unwrap_or_default()
         } else {
             String::new()
         }
+    }
+
+    fn resolve_tailscale_status(&self, port: u16, refresh: bool) -> TailscaleStatus {
+        if !refresh {
+            let inner = self.lock();
+            if let Some(value) = cached_tailscale_status(&inner, port) {
+                return value;
+            }
+        }
+        let _probe_guard = self
+            .ts_probe_lock
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let probe = {
+            let inner = self.lock();
+            if !refresh && let Some(value) = cached_tailscale_status(&inner, port) {
+                return value;
+            }
+            inner.ts_cache.probe.clone()
+        };
+        let value = probe.map_or_else(TailscaleStatus::default, |probe| probe.detect(port));
+        let mut inner = self.lock();
+        inner.ts_cache.value = value.clone();
+        inner.ts_cache.at_ms = Some(clock(&inner));
+        inner.ts_cache.port = port;
+        value
     }
 
     pub fn effective_bind(&self) -> String {
@@ -719,8 +782,10 @@ impl RemoteState {
     }
 
     fn status_impl(&self, refresh: bool) -> RemoteStatus {
+        let os_snapshot = self.current_os_snapshot();
+        let port = self.lock().runtime.port;
+        let tailscale = self.resolve_tailscale_status(port, refresh);
         let mut inner = self.lock();
-        Self::refresh_os_if_live(&mut inner);
         let before = inner.invites.clone();
         prune_invites(&mut inner);
         if before.len() != inner.invites.len()
@@ -730,9 +795,8 @@ impl RemoteState {
             warn!(?error, "cannot persist expired invite pruning");
         }
         let control = inner.control.clone();
-        let port = inner.runtime.port;
-        let tailscale = tailscale_status(&mut inner, port, refresh);
         let runtime = &inner.runtime;
+        let port = runtime.port;
         let lan = effective_bind_for(&runtime.bind, runtime.local_only).is_empty();
         let (running, controller_error) = match &control {
             ListenerControl::BootOnly => (runtime.enabled, None),
@@ -753,7 +817,7 @@ impl RemoteState {
             });
         }
         if lan {
-            addresses.extend(rank_addresses(port, &inner.os_snapshot, &runtime.hosts));
+            addresses.extend(rank_addresses(port, &os_snapshot, &runtime.hosts));
         }
         RemoteStatus {
             enabled: runtime.enabled,
@@ -1173,26 +1237,14 @@ pub fn listen_host(bind: &str) -> &str {
 
 const TAILSCALE_TTL_MS: u64 = 30_000;
 
-/// Cached probe result: the host gate reads it on every request.
-fn tailscale_status(inner: &mut RemoteInner, port: u16, refresh: bool) -> TailscaleStatus {
-    let cached = {
-        let cache = &inner.ts_cache;
-        (!refresh
-            && cache.port == port
-            && cache
-                .at_ms
-                .is_some_and(|at| clock(inner).saturating_sub(at) < TAILSCALE_TTL_MS))
-        .then(|| cache.value.clone())
-    };
-    if let Some(value) = cached {
-        return value;
-    }
-    let probe = inner.ts_cache.probe.clone();
-    let value = probe.map_or_else(TailscaleStatus::default, |probe| probe.detect(port));
-    inner.ts_cache.value = value.clone();
-    inner.ts_cache.at_ms = Some(clock(inner));
-    inner.ts_cache.port = port;
-    value
+/// Fresh cached probe result for `port`, if within `TAILSCALE_TTL_MS`.
+fn cached_tailscale_status(inner: &RemoteInner, port: u16) -> Option<TailscaleStatus> {
+    let cache = &inner.ts_cache;
+    (cache.port == port
+        && cache
+            .at_ms
+            .is_some_and(|at| clock(inner).saturating_sub(at) < TAILSCALE_TTL_MS))
+    .then(|| cache.value.clone())
 }
 
 #[derive(Debug, Deserialize)]

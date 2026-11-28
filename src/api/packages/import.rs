@@ -6,6 +6,7 @@ use crate::app::AppState;
 use crate::model::{Added, FoundPdf, ImportResult, Validation};
 use serde_json::{Map, Value, json};
 use std::fs;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
 use super::Input;
@@ -17,8 +18,12 @@ fn conflict(message: String) -> PackageError {
     PackageError::BadRequest(format!("{CONFLICT_PREFIX}{message}"))
 }
 
-pub(crate) fn import(state: &AppState, input: &Input, bytes: &[u8]) -> PResult<ImportResult> {
-    let package = inspect::open_package(bytes)?;
+pub(crate) fn import_reader<R: Read + Seek>(
+    state: &AppState,
+    input: &Input,
+    reader: R,
+) -> PResult<ImportResult> {
+    let package = inspect::open_package(reader)?;
     let target = input.target.as_deref().unwrap_or("");
     if target.is_empty() || target == "new" {
         if package.manifest.kind != "course" {

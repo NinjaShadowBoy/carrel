@@ -173,16 +173,19 @@ pub(crate) fn export(
     )
 }
 
-pub(crate) fn inspect(state: &crate::app::AppState, bytes: &[u8]) -> PResult<Inspected> {
-    inspect::inspect(state, bytes)
+pub(crate) fn inspect_reader<R: io::Read + io::Seek>(
+    state: &crate::app::AppState,
+    reader: R,
+) -> PResult<Inspected> {
+    inspect::inspect_reader(state, reader)
 }
 
-pub(crate) fn import(
+pub(crate) fn import_reader<R: io::Read + io::Seek>(
     state: &crate::app::AppState,
     input: Input,
-    bytes: &[u8],
+    reader: R,
 ) -> PResult<crate::model::ImportResult> {
-    import::import(state, &input, bytes)
+    import::import_reader(state, &input, reader)
 }
 
 pub(crate) fn pending(state: &crate::app::AppState) -> PResult<Vec<crate::model::PendingPackage>> {

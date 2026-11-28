@@ -528,13 +528,16 @@ impl Runner for RealRunner {
                     }
                 })
             });
-            if let Some(mut input) = child.stdin.take() {
-                // Ignore broken pipe if CLI exited early (e.g. auth/flag error);
-                // stdout/stderr will explain why.
-                let _ = input.write_all(&stdin);
-            }
             let stdout = child.stdout.take().ok_or("missing stdout pipe")?;
             let stderr = child.stderr.take().ok_or("missing stderr pipe")?;
+            let stdin_writer = child.stdin.take().map(|mut input| {
+                std::thread::spawn(move || {
+                    // Ignore broken pipe if CLI exited early (e.g. auth/flag error);
+                    // stdout/stderr will explain why.
+                    let _ = input.write_all(&stdin);
+                    drop(input);
+                })
+            });
             let stderr_reader = std::thread::spawn(move || {
                 let mut text = String::new();
                 let _ = BufReader::new(stderr).read_to_string(&mut text);
@@ -574,6 +577,9 @@ impl Runner for RealRunner {
                 .wait()
                 .map_err(|error| format!("waiting for CLI: {error}"))?;
             done_flag.store(true, Ordering::Relaxed);
+            if let Some(writer) = stdin_writer {
+                let _ = writer.join();
+            }
             let stderr_text = stderr_reader.join().unwrap_or_default();
             let StreamResult {
                 mut text,

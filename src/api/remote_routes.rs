@@ -111,6 +111,14 @@ pub(crate) fn guest_daily_ai() -> i64 {
         .max(0)
 }
 
+async fn status_response(remote: Arc<RemoteState>, refresh: bool) -> Response {
+    let r = Arc::clone(&remote);
+    let status = tokio::task::spawn_blocking(move || r.status_refreshed(refresh))
+        .await
+        .unwrap_or_else(|_| remote.status_refreshed(false));
+    Json(status).into_response()
+}
+
 async fn get_remote(
     Extension(remote): Extension<Arc<RemoteState>>,
     RawQuery(query): RawQuery,
@@ -124,7 +132,7 @@ async fn get_remote(
             })
             .is_some_and(|value| !value.is_empty())
     });
-    Json(remote.status_refreshed(refresh)).into_response()
+    status_response(remote, refresh).await
 }
 
 async fn put_remote(
@@ -463,6 +471,6 @@ async fn post_tailscale_funnel(
             return error_response(StatusCode::INTERNAL_SERVER_ERROR, &error);
         }
         // Go re-detects after closing the funnel; refresh the cache the same way.
-        Json(remote.status_refreshed(true)).into_response()
+        status_response(remote, true).await
     }
 }
