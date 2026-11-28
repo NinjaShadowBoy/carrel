@@ -26,57 +26,52 @@ Non-goals for now: accounts, sync, multi-user, a hosted version, mobile app.
 Sources in `docs/diagrams/` (PlantUML, rendered by Carrel's own renderer).
 
 **Context.** The learner uses Carrel in their browser. Carrel reads course
-files from disk, calls an AI CLI (Claude Code, Codex, OpenCode, etc.) under the
-learner's subscription or free pool, and renders diagrams locally via its
-embedded visual engine (D2, pure-Go primitives, WASM PDFium, and lazy-loaded
-browser engines; Java + PlantUML remains an optional legacy fallback). The AI
-CLI reaches the model provider and, for `sources` courses, the web.
+files from disk, calls an AI CLI (Claude Code, Codex, Antigravity, OpenCode,
+Kilo, Cursor, Copilot, Cline, or Kiro) under the learner's subscription or free
+pool, and renders diagrams locally via its visual engine (pure-Rust Tier A
+primitives, managed/system D2, native PDFium with Poppler/mutool fallback, and
+lazy-loaded browser engines; Java + PlantUML remains an optional legacy
+fallback). The AI CLI reaches the model provider and, for `sources` courses,
+the web.
 
 **Containers.**
 
 | Container | Tech | Responsibility |
 |---|---|---|
-| Carrel binary | Go 1.27 (`CGO_ENABLED=0`), single executable | HTTP API, SSE, job queue, exam engine, file store, embedded visual engine (D2 + Go primitives + WASM PDFium), structured diagnostics, CLI for agents, serves the SPA |
-| Web UI | Vue 3 + TypeScript + Vite, embedded in the binary | All screens, semantic SVG hydration, lazy-loaded Tier B visual engines (`chem`, `chart`, `geo`, `wave`); talks only to the API |
+| Carrel binary | Rust (edition 2024) + Axum 0.8 + Tokio, single executable | HTTP API, SSE, job queue, exam engine, file store, Tier A visual renderers + native PDFium, structured `tracing` + JSONL diagnostics, CLI for agents, serves the embedded SPA |
+| Web UI | Nuxt 4 (`ssr: false`, Pinia, `@nuxt/ui` v4, `@ui-sdk/vue`), embedded from `web/dist/` via `rust-embed` | All screens, semantic SVG hydration, lazy-loaded Tier B visual engines (`chem`, `chart`, `geo`, `wave`); talks only to the API |
 | Library | Folder of plain files (`docs/formats.md`) | Course materials and all study data |
 | Agent process | `claude -p`, `codex exec`, `opencode`, etc., spawned per job | Writes lessons, banks, answers, redraws, grades |
-| PlantUML *(legacy)* | `plantuml.jar` on a local JRE, optional | Legacy fallback for existing `.puml` files |
+| External tools *(managed / optional)* | `d2`, `plantuml.jar` on a local JRE, Poppler/mutool fallback | Auto-installed into `<config>/tools/` on first use when needed |
 
-**Components of the binary** (Go packages under `internal/`):
+**Components of the binary** (Rust modules under `src/`):
 
-| Package | Role |
+| Module | Role |
 |---|---|
-| `config` | App settings in the OS config dir (`os.UserConfigDir()/carrel/config.json`): settings, recent libraries, logs/tools/runtime paths |
-| `diag` | Structured `log/slog` observability spine: stderr, rotating JSONL (`logs/carrel.jsonl`), 500-entry ring buffer, `X-Request-Id` context, sensitive-key redaction |
-| `library` | Course discovery, `course.json`, syllabus merge, lesson status, glossary, records, validation, safe path resolution |
-| `lessons` | Lesson read, progress, threads |
-| `exam` | Port of `exam.py` + visual exams: assembly, variant choice, auto-grading (including `label_diagram` and `hotspot`), zero-token diagram drills, `apply_grades`, recompute, summary, validate, export/import |
-| `visual` | Unified multi-domain diagram dispatcher: embedded D2, `plot`, `structure`, `crop`, `atlas` (15 embedded Bio/Med templates), `scene`, Tier B validators (`chem`, `chart`, `geo`, `wave`), and on-demand visual guides (`docs/visual-engine.md`) |
-| `assets` / `icons` | Multi-domain SVG asset registry (`tech:`, `ui:`, `bio:`, `med:`, `elec:`, `geo:`) with caching, sanitization and CC-BY attribution |
-| `pdf` | Pure-Go WASM PDFium text extraction, figure analysis and `CropPage` |
-| `search` | Local BM25 retrieval index over digests and lessons |
-| `share` | `.carrel` course, lesson and exam package export/import |
-| `jobs` | Queue (max parallel from settings), persistence (`config dir/jobs/<id>.json`), cancellation, log ring buffer, events |
-| `agent` | Prompt assembly from embedded `agent/*.md`, provider adapters, fallback chains, stream parsing, structured output |
-| `render` | Legacy PlantUML runner with include path, jar download, Java detection |
-| `api` | HTTP handlers, `X-Request-Id` / diagnostic middleware, SSE hub |
-| `web` | `embed.FS` of `web/dist` |
-| `cli` | `serve`, `validate`, `search`, `pages`, `render`, `crop`, `asset`, `visual guide`, `recompute`, `pending`, `grade`, `doctor` subcommands |
+| `config`, `lock`, `schema`, `trash`, `fsutil`, `procutil`, `timeutil` | OS config dir + portable fallback, `.carrel.lock` / `.carrel-cfg.lock` advisory locks, `schema_version` backups, 15 s staged undo, path jail + fsync atomic writes, subprocess stdio + HTTP retries |
+| `telemetry`, `analytics`, `doctor` | `tracing` + 500-entry ring buffer + rotating `logs/carrel.jsonl`, persistent `jobs/analytics.jsonl`, live `carrel-rs doctor` diagnostics |
+| `library` | Course discovery, `course.json`, syllabus merge, lesson status, glossary, records, validation, exam-bank validation |
+| `exam` | Timed/relearn/lesson/sprint exams, visual exams (`label_diagram`, `hotspot`), zero-token diagram drills, auto-grading, `apply_grades`, recompute, guest isolation (`bank_dir` vs `<config>/guests/<learner>/`), export/import |
+| `visual`, `assets`, `icons` | Unified multi-domain diagram dispatcher: pure-Rust `plot`, `structure`, `crop`, `atlas` (embedded plates), `scene`, managed/system D2 + PlantUML, Tier B validators (`chem`, `chart`, `geo`, `wave`), multi-domain SVG assets |
+| `pdf`, `digest`, `materials` | Native PDFium + Poppler/mutool fallback, text extraction, figure analysis, `crop`, material role rules and classification |
+| `search` | Local BM25 retrieval index over digests and lessons (`search` / `pages` + tutor `NEED:` retry) |
+| `agent`, `jobexec`, `tutor` | Embedded `agent/*.md` + `docs/formats.md` prompt assembly, provider CLIs, stream parsing, fallback chains, disk model cache (`models-cache.json`), bounded parallel worker pool, per-lesson tutor sessions |
+| `remote` | Paired devices, invites, guests (`devices.json`), live `OsSnapshot` discovery, Tailscale status/serve/funnel CLI integration |
+| `app`, `api`, `main` | `AppState` snapshot & locking, Axum routes + security/LAN gates + SSE hub + streaming uploads/packages + `rust-embed` static files, `clap` CLI |
 
 ## Key decisions
 
-- **Go backend, embedded SPA.** One static binary per OS, no runtime to
-  install, cross-compiles from one machine. The SPA is built by Vite and
-  embedded with `embed.FS`.
+- **Rust/Axum backend, embedded Nuxt 4 SPA.** One standalone executable per OS
+  built with Cargo and `rust-embed` (bundling local `web/dist`, `agent`,
+  `docs`, `assets`, and `atlases`).
 - **AI through the CLIs, not the API.** Learners use the subscription they
   already pay for and nothing is configured in Carrel. Claude Code is the
   default provider; Codex is the alternative. Both support headless runs with
   tool use and JSON-schema output (`claude -p --json-schema`,
-  `codex exec --output-schema`). T3 Code drives the same CLIs, so this uses the
-  same subscriptions T3 Code uses. OpenCode and Kilo Code add free pools
-  with no account; Cursor, GitHub Copilot, Cline and Kiro use the learner's
-  account. When a job's AI runs out of usage or is signed out, the job runs
-  again on the next AI of its tier's fallback chain
+  `codex exec --output-schema`). OpenCode and Kilo Code add free pools
+  with no account; Antigravity, Cursor, GitHub Copilot, Cline, and Kiro use the
+  learner's account. When a job's AI runs out of usage or is signed out, the job
+  runs again on the next AI of its tier's fallback chain
   (`docs/provider-fallbacks.md`).
 - **Agents write files, then validate with the Carrel binary.** The prompt
   gives the agent the absolute path of the running executable. The agent runs
@@ -86,13 +81,13 @@ CLI reaches the model provider and, for `sources` courses, the web.
 - **Structured output only for grading.** `exam.grade` returns JSON matching a
   schema; the backend applies it with the same rules as `exam.py grade`
   (awards 0, 0.5, 1; every rubric point present).
-- **Multi-domain visual engine (`docs/visual-engine.md`).** Pure-Go Tier A
-  engines embedded in the binary (D2, `plot`, `structure`, `crop`, `atlas`,
-  `scene`) compile `.d2` / `.fig.json` straight to semantic `.svg` files with
+- **Multi-domain visual engine (`docs/visual-engine.md`).** Pure-Rust Tier A
+  engines (`plot`, `structure`, `crop`, `atlas`, `scene`) plus managed/system
+  D2 compile `.d2` / `.fig.json` straight to semantic `.svg` files with
   adaptive `--diag-*` theme tokens and `data-*` interactivity attributes.
-  Specialized Tier B engines (`chem`, `chart`, `geo`, `wave`) validate in Go
+  Specialized Tier B engines (`chem`, `chart`, `geo`, `wave`) validate in Rust
   and render lazily in Vue with SVG snapshot caching. PlantUML (`.puml`) stays
-  as an optional legacy fallback. Viewing never needs Java, Python or LaTeX.
+  as an optional legacy fallback. Viewing never needs Java, Python, or LaTeX.
 - **Lessons are Markdown, not HTML.** The UI renders them, which makes
   highlighting, threads, quizzes, theming and language switching possible.
 - **Concepts link lessons and exams.** A concept id lives in the exam bank;
@@ -302,19 +297,18 @@ prompt, which says the task has no tools.
 
 ### Search
 
-`internal/search` is a local BM25 index over one course's study material,
-built in memory and never written to disk (the B3 retrieval index in
-`docs/cost-and-context.md`). The Rust port calls the page-only half from the
-`thread.answer` NEED retry: each call rebuilds a fresh index over digest
-sections, takes the best eight pages and adds Go's cited blocks up to 14 KB.
-It also indexes lessons, expands glossary terms across languages and offers
-two CLI commands (`carrel-rs search` and `carrel-rs pages`), so an agent can
-fetch the right pages instead of Grep and Read the folder. The NEED retry keeps
-calling the page-only, glossary-free wrapper, so its prompt is unchanged:
+`src/search.rs` is a local BM25 index over one course's study material, built
+in memory and never written to disk (the B3 retrieval design in
+`docs/archive/cost-and-context.md`). The index is cached in memory per course
+by source fingerprint (size + mtime) and invalidated on course/lesson writes or
+undo restores. It indexes digest pages and lessons, expands glossary terms
+across languages, backs the `thread.answer` `NEED:` retry (page-only,
+glossary-free, cited blocks up to 14 KB), and backs two CLI commands so agents
+can fetch relevant pages without grepping the whole folder:
 
 ```
-carrel search "<course>" "<query>" [--k N] [--lessons]
-carrel pages "<course>" "<pdf>" <from>[-<to>]
+carrel-rs search "<course>" "<query>" [--k N] [--lessons]
+carrel-rs pages "<course>" "<pdf>" <from>[-<to>]
 ```
 
 `search` prints each hit as `<file> p. N (score)` (or `lesson <id> (<lang>)
@@ -334,12 +328,7 @@ the digest sections of a page range as written.
   same term in the other language joins the query at weight 0.5. The
   parenthetical acronym is left out of the match, so
   "validation à deux phases (2PC)" matches the query "validation à deux phases".
-- Freshness: the Go index caches by source size and mtime; the Rust port
-  rebuilds on every call (no on-disk cache).
 - Restricted courses are refused by both commands before any study file is read.
-- Gap: clap's argument diagnostics replace Go's interleaved flag parser and
-  usage text; `Options.files` matches page paths as written, without Go's
-  `relFile` absolute/leading-folder normalisation.
 
 ## Exam engine
 
@@ -382,17 +371,19 @@ format, status and score rules, validation rules. Add:
 
 ## Packaging
 
-- `make`-free build scripts: `scripts/build.ps1` and `scripts/build.sh` build
-  `web/` (`bun run build` / Vite), then `CGO_ENABLED=0 go build` for
-  `windows/amd64`, `linux/amd64` into `dist/`; `darwin/arm64` and
-  `darwin/amd64` only with `-Darwin` / `--darwin`.
-- `carrel` with no arguments serves the last library (or shows the library
-  picker) on `127.0.0.1`, port 4517 or the next free one, and opens the
-  browser.
+- `scripts/build.ps1 [-SkipWeb] [-ForceWeb]` hashes `web/` inputs into
+  `web/dist/.build-stamp`, runs `bun install --frozen-lockfile && bun run build`
+  only when changed, compiles `cargo build --release` (GNU target), copies the
+  binary to `dist/carrel-windows-amd64.exe`, and sets Windows Medium integrity
+  level via `icacls` so browser launch and `%APPDATA%` writes work.
+- `carrel-rs` with no arguments serves the last library (or shows the library
+  picker) on `127.0.0.1`, port 4517 (falling back across `+1..=+20` then an
+  ephemeral port if occupied by another process, or reusing the existing URL if
+  the same Carrel library already answers), and opens the browser.
 - Requirements shown in Settings, each with a fix-it hint: an AI CLI (OpenCode
   / Kilo Code can be installed in one click; Claude Code, Codex, Antigravity,
-  Cursor, Copilot, Cline, Kiro use the learner's account). Legacy PlantUML/Java
-  status is optional.
+  Cursor, Copilot, Cline, and Kiro use the learner's account). Managed tools
+  (`d2`, `plantuml.jar`, Poppler) auto-install on first use or from Settings.
 
 ## Migration from v1
 

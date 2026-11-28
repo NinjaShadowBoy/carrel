@@ -28,34 +28,40 @@ Optimistic concurrency & staged undo:
 - New `DELETE` routes are idempotent and return `200 {ok: true, already_deleted: true}`
   when the target is already absent.
 
-The frontend keeps all types in `web/src/api/types.ts`; the backend mirrors
-them in `internal/model`. When the two disagree, this file wins.
+The frontend keeps all types in `web/app/api/types.ts`; the backend mirrors
+them in `src/model.rs`. When code and this file disagree, align both in the
+same change.
 
 Request rules (enforced by the backend):
 
-- Every `POST` and `PUT` must send `Content-Type: application/json`, even
-  with an empty body (an empty body counts as `{}`). The exceptions are
+- Every `POST`, `PUT`, and `PATCH` must send `Content-Type: application/json`,
+  even with an empty body (an empty body counts as `{}`). The exceptions are
   `.../scans`, which takes `multipart/form-data`, and `/import` and
   `/import/inspect`, which take the `.carrel` file (`application/zip`,
   `application/octet-stream`, `multipart/form-data` or no type). Other
   content types get `415`.
-- The `Host` header must be `127.0.0.1`, `localhost` or `[::1]` (any port),
-  and an `Origin` header, when present, must point to one of those hosts.
+- The `Host` header must be `127.0.0.1`, `localhost`, `::1`, or `[::1]` (any
+  port). An `Origin` header, when present, must point to one of those hosts
+  (`Origin: null` is rejected), and `Sec-Fetch-Site: cross-site` is rejected.
   Anything else gets `403`. The phone listener has its own rules, see
   [Phone access](#phone-access).
-- Every `/api` response has `Cache-Control: no-store`.
-- Status codes: `400` bad input, `404` unknown course, lesson, thread,
-  attempt or job, `409` when no library is open or a package conflicts,
-  `413` upload over the route limit, `415` wrong content type.
+- Every `/api` response has `Cache-Control: no-store` and
+  `X-Content-Type-Options: nosniff`.
+- Status codes: `400` bad input, `403` forbidden host/origin/permission, `404`
+  unknown course, lesson, thread, attempt or job, `409` when no library is
+  open, an edit is stale (`STALE_VERSION`), dependents exist (`HAS_DEPENDENTS`),
+  or a package/name/lock/schema conflicts, `413` upload over the route limit,
+  `415` wrong content type, `503` open library unavailable on disk.
 
 `serve` boots without a library when no explicit `--library` is given and no
 recent library opens. Then `GET /app` returns `library: null` and every
 library-dependent `/api` route answers `409 {"error":"no library open"}`.
-Routes Go serves without a library stay available: `/app`, `/app/settings`,
-`/app/library`, `/fs/dirs`, `/remote*`, `/tools*`, `/providers*`,
+Routes served without a library stay available: `/app`, `/app/settings`,
+`/app/library`, `/fs/dirs`, `/remote*`, `/tools*`, `/providers*`, `/undo/*`,
 `/debug/logs`, `/debug/client-error`, job/events/report/usage/analytics/
-changelog reads and job cancel. `POST /app/library` validates and opens the
-root, persists it as a recent library, and enables the gated routes.
+changelog reads, job cancel, and job delete. `POST /app/library` validates and
+opens the root, acquires `.carrel.lock`, persists it as a recent library, and
+enables the gated routes.
 
 ## App
 
@@ -169,18 +175,16 @@ includes it); `--lan-port N` and `--lan-bind ADDR` override that. With
 `remote.local_only` it listens on `127.0.0.1` only, for use behind
 `tailscale serve`.
 
-Port status: this section is the Go contract. Production `serve` installs
-`CliTailscaleProbe`, `CliTailscaleSetup` and `LiveListenerController`: Tailscale
-JSON status is read from the CLI (30 s cache, bypassed by `GET /remote?refresh=1`),
-setup/funnel run real `tailscale up`, `serve` and `funnel` commands with browser
-consent hooks, and `PUT /remote` opens or closes the live phone listener. The
-LAN host gate accepts loopback, the OS's primary local IP and the current
-`remote.hosts`. An `OsSnapshot` seam covers every interface, host name (and
-`.local`) and MagicDNS name, but is not installed in `serve`, so production
-`RemoteStatus.addresses` lists configured hosts and Tailscale URLs rather than
-enumerating all interfaces. When Tailscale is missing, the Rust setup opens the
-vendor download page and waits for the CLI instead of downloading and checking
-its Authenticode signature.
+Production `serve` installs `CliTailscaleProbe`, `CliTailscaleSetup`,
+`LiveListenerController`, and live `OsSnapshot::collect()` discovery (30 s TTL):
+Tailscale JSON status is read from the CLI (30 s cache, bypassed by
+`GET /remote?refresh=1`, executed outside the `RemoteState` lock with
+`spawn_blocking` on cache miss), setup/funnel run real `tailscale up`, `serve`,
+and `funnel` commands (with Windows Authenticode installer verification and
+browser consent hooks), and `PUT /remote` starts or stops the live phone
+listener. The LAN host gate accepts loopback, all discovered non-loopback
+interface addresses, hostname / `<hostname>.local`, Tailscale MagicDNS name,
+and `remote.hosts`.
 
 Away from home: `tailscale serve --bg http://127.0.0.1:<port>` exposes the
 phone listener as `https://<pc>.<tailnet>.ts.net/` inside the tailnet.
@@ -399,7 +403,7 @@ interface NewCourse {
 | DELETE | `/courses/:id/digests?path=` | | `DeleteResponse` (removes one PDF's digest markdown and index entry; staged undo; idempotent) |
 | GET | `/courses/:id/files` | | `{files: {path, size, role, by, why?, rule?, first_seen, planned, digest?, pages?}[], unplanned: string[], missing_files: string[], pending, restricted, scanned}` (rescans first; `missing_files` reports tracked files absent on disk) |
 | PUT | `/courses/:id/files/role` | `{path, role}` | same as GET (learner rule on a file or a `folder/`; role "" removes it) |
-| GET | `/courses/:id/file?path=` | | the file, with its content type (PDF opens in the browser viewer) |
+| GET | `/courses/:id/file?path=` | | course source file outside top-level `study/` (`study/...` rejected with `400` so exam secrets and app-owned files cannot leak; PDF opens inline; `.html`/`.htm` served as `text/plain`; `.svg` and `.xml` carry restrictive CSP headers, with `default-src 'none'; sandbox` on `.xml`) |
 | GET | `/courses/:id/glossary` | | `Glossary` (emits `ETag`) |
 | POST | `/courses/:id/glossary/terms` | `{id?, term, definition, lessons?, source?}` | `GlossaryTerm` |
 | PUT | `/courses/:id/glossary/terms/:tid` | `Partial<GlossaryTermInput>` (`If-Match` supported) | `GlossaryTerm` |
@@ -484,7 +488,7 @@ interface LessonProgress { status: "new" | "reading" | "done"; opened?: ISO; com
 | DELETE | `/courses/:id/lessons/:lid?force=` | | `DeleteResponse` (staged undo; `409 HAS_DEPENDENTS` if referenced by glossary/bank/threads unless `force=true`; idempotent) |
 | PUT | `/courses/:id/syllabus/modules/:mid` | `{title}` | `CourseDetail` |
 | DELETE | `/courses/:id/syllabus/modules/:mid?force=` | | `DeleteResponse` (staged undo; `409 HAS_DEPENDENTS` if module contains lessons unless `force=true`; idempotent) |
-| GET | `/courses/:id/lessons/:lid/asset?path=` | | file under the lesson folder (`diagrams/x.svg`) |
+| GET | `/courses/:id/lessons/:lid/asset?path=` | | file under the lesson folder (`diagrams/x.svg`; `progress.json` and `threads.json` rejected with `400`) |
 | GET | `/courses/:id/lessons/:lid/diagrams/:name/variants` | | `{active: string, variants: DiagramVariant[]}` (from `<name>.variants.json`, or a single `original` entry when absent) |
 | POST | `/courses/:id/lessons/:lid/diagrams/:name/redraw` | `{preset: "simplify"\|"redraw_clean"\|"step_by_step"\|"custom", note?: string, lang?: Lang}` | `Job` (`diagram.redraw`; `learn` scope) |
 | POST | `/courses/:id/lessons/:lid/diagrams/:name/drill` | `{mode?: "label_diagram"\|"hotspot", lang?: "fr"\|"en"\|"both"}` | `Attempt` (zero-token auto-graded drill built directly from the diagram's labels/regions; `learn` scope) |
@@ -784,10 +788,11 @@ only. Other content types get `415`.
 | DELETE | `/imports/pending?path=` | | `DeleteResponse` (removes a pending `.carrel` file; staged undo; idempotent) |
 
 `target` is `new` (a new course folder) or the folder name of a course.
-`overwrite` is `1` or `true`. An upload is limited to 300 MB. Raw bodies are
-buffered to that cap; multipart file parts over 1 MiB spill to temp files
-removed when the request ends, and repeated `target`/`name`/`overwrite` fields
-use the first value.
+`overwrite` is `1` or `true`. An upload is limited to 300 MB. Both raw bodies
+and multipart file parts over 1 MiB spill to owner-only temp files (removed
+when the request ends) and stream directly through `Read + Seek` without
+reloading into RAM; repeated `target`/`name`/`overwrite` fields use the first
+value.
 
 ```ts
 interface Inspected {

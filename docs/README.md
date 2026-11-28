@@ -1,32 +1,23 @@
-# Documentation index
+# Documentation Index (Project Memory)
 
-These docs were transferred verbatim from the Go reference implementation in
-`../_carrel`. Go-specific paths and component names describe that app, not the
-Rust crate.
+This folder is the persistent filesystem memory for `_carrel-rs`. Each living document owns one domain so facts live in one place instead of drifting across copies.
 
-## Authoritative contracts
+Before changing code, read the document that owns the area you are touching. Before finishing a task, update the owning document in the same commit if your change alters routes, file layouts, invariants, defaults, or failure behavior (see the Change -> Doc table in [../AGENTS.md](../AGENTS.md#project-memory--living-documentation-auto-maintenance)).
 
-- `api.md` — HTTP API contract.
-- `formats.md` — study-data file formats under each course's `study/` folder.
-- `visual-engine.md` — visual engine contract.
+## Living documents (maintained with code)
 
-## Architecture reference
+| Document | Owns | Update when changing... |
+|---|---|---|
+| [api.md](api.md) | HTTP API, security headers, SSE events, LAN/guest scopes, CLI output contracts | Routes, status/error codes, query/body/response types, CORS/Origin/CSP rules, guest isolation |
+| [formats.md](formats.md) | On-disk library and `<config>` files, JSON schemas, `schema_version`, hidden safety/cache files | File formats, lock/staging/cache files, schema migrations *(preserve `## ` headings: `src/agent/prompt.rs` slices them)* |
+| [engineering-guide.md](engineering-guide.md) | Crate module layering, Rust/Axum + Nuxt 4 patterns, locking/streaming rules, antipatterns, check gates | Module boundaries, concurrency/IO patterns, observability, build/check scripts, frontend conventions |
+| [DECISIONS.md](DECISIONS.md) | Architecture and implementation decisions ("why X and not Y") | Any non-obvious default, dependency choice, storage layout, or security/concurrency tradeoff |
+| [FAILURE_BEHAVIOR.md](FAILURE_BEHAVIOR.md) | Failure, drift, crash, concurrency, and security matrix with covering test names | Error handling, crash recovery, locking, timeouts, offline/retry behavior, or covering contract tests |
+| [design.md](design.md) | High-level architecture, learning loop, prompt registry, provider invocation, exam engine | Core architecture, `src/` component map, prompt placeholders, job budgets, packaging |
+| [visual-engine.md](visual-engine.md) | Two-tier visual engine, diagram schemas, semantic SVG tokens, visual exam formats | Diagram engines, validators, SVG attributes, redraw/drill contracts |
+| [provider-fallbacks.md](provider-fallbacks.md) | Supported AI CLIs, free pools, tier fallback routing | Provider list, CLI flags, fallback order, rate-limit detection |
 
-- `design.md` — architecture of the reference app.
-- `provider-fallbacks.md` — provider fallback behaviour.
+## Frozen historical snapshots (do not edit)
 
-## Contributor guidance
-
-- `engineering-guide.md` — guidance for contributing to this crate.
-
-## Go-era snapshots
-
-- `archive/` — historical docs from the Go implementation, kept for context,
-  including `README-go.md`, `web-DESIGN.md`, and `remarks-from-friends.md`.
-  Do not treat these as current behaviour for the Rust port.
-
-## Diagrams
-
-- `diagrams/` — C4 diagrams (`c4-1-context`, `c4-2-containers`,
-  `c4-3-components-binary`, in `.puml` and `.svg`). They still show Go and
-  `net/http`; redraw them once the Rust architecture settles.
+- `archive/` - Go-era reference snapshots kept for context (`README-go.md`, `web-DESIGN.md`, `cost-and-context.md`, `remarks-from-friends.md`, `roadmap-learning-and-programming.md`, `visual-architecture-v2.md`). Do not treat these as current behavior for `_carrel-rs`, except CSS design token guidance in `web-DESIGN.md` where still aligned with `web/app/assets/css/tokens.css`.
+- `diagrams/` - C4 PlantUML and SVG diagrams (`c4-1-context`, `c4-2-containers`, `c4-3-components-binary`). These still depict the original Go + `net/http` binary; redraw them when updating architecture visuals for Rust + Axum.

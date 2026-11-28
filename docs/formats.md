@@ -43,19 +43,25 @@ from course scans and `.carrel` exports:
 - `<library>/.carrel.lock` + `<library>/.carrel.instance.json`: OS advisory
   single-instance lock held while a library is open, plus `{pid, port, url, version, started}`
   metadata so a second launch redirects to the running instance.
+- `<config>/.carrel-cfg.lock`: non-blocking OS advisory lock protecting shared
+  `<config>` startup cleanup when multiple Carrel instances open different
+  libraries simultaneously.
 - `<library>/.carrel-staged/<token>/` (and `<config>/.carrel-staged/<token>/`):
   short-lived server-side Undo staging area (`meta.json` + `payload/`). Entries
   expire after 15 s or on next startup; entries left in `"state": "staging"` by
   a crash mid-delete are automatically rolled back on startup.
 - `<dir>/.carrel-backups/`: automatic pre-migration and corrupt-file backups.
-- `<config>/jobs/store.json`: persisted background job history (`schema_version: 1`).
-  Any job still `queued` or `running` on restart is marked `failed` with
-  `"app restarted"`.
+- `<config>/jobs/store.json`: persisted background job history (`schema_version: 1`,
+  capped at 500 finished jobs plus active jobs). Any job still `queued` or
+  `running` on restart is marked `failed` with `"app restarted"`.
+- `<config>/models-cache.json`: disk-persisted provider model catalog keyed by
+  provider id and binary fingerprint (size + mtime), refreshed automatically
+  when a CLI binary changes.
 
 ### Timestamps
 
 Carrel stamps the files it writes with `created` and `updated` RFC 3339 UTC
-strings (`time.Now().UTC().Format(time.RFC3339)`). All timestamp fields are
+strings (`timeutil::now_iso`). All timestamp fields are
 optional on read: files written before this convention stay valid, and a
 missing `created` is set on the next write while an existing one is preserved.
 
@@ -412,7 +418,7 @@ these changes:
 - `code_trace` is a zero-token closed format: `code` is the snippet to trace,
   `language` is optional, `match` is `""`/`trimmed` (default), `exact`,
   `collapsed` or `case_insensitive`, and `key` is one accepted trace string or
-  an array of them. Go normalizes CRLF and compares the typed answer (from
+  an array of them. Carrel normalizes CRLF and compares the typed answer (from
   `choice`, or `text` as fallback) to each accepted key. `options` are unused;
   `choice_points` is required and `rubric` stays empty.
 - `parsons` is a zero-token closed ordering format: `options` are the lines
@@ -427,21 +433,21 @@ these changes:
 
 ## Diagrams
 
-Carrel supports Tier A (pure-Go) and Tier B (browser-rendered) visual primitives
+Carrel supports Tier A (backend-rendered) and Tier B (browser-rendered) visual primitives
 (see [visual-engine.md](visual-engine.md) for full schemas and tokens):
 
-- **`d2`** (`<name>.d2`, optional `<name>.labels.json`): embedded pure-Go D2
+- **`d2`** (`<name>.d2`, optional `<name>.labels.json`): managed or system D2
   engine for nodes, flows, C4, UML, ER, sequences, states, pathways and
   legal/process maps.
-- **`plot`** (`<name>.fig.json`): pure-Go analytical curves, equilibria and
+- **`plot`** (`<name>.fig.json`): pure-Rust analytical curves, equilibria and
   shaded regions.
 - **`structure`** (`<name>.fig.json`): `timeline`, `pyramid`, `stack` and
   `strata` (with USGS rock patterns).
 - **`crop`** (`<name>.fig.json` + `<name>.crop.png`): cropped PDF figures
   (`carrel crop`) with vector callout pins.
-- **`atlas`** (`<name>.fig.json`): pure-Go curated biology, medicine and
+- **`atlas`** (`<name>.fig.json`): pure-Rust curated biology, medicine and
   anatomy SVG plates with semantic region highlights and callouts.
-- **`scene`** (`<name>.fig.json`): pure-Go 2D physics (free-body forces,
+- **`scene`** (`<name>.fig.json`): pure-Rust 2D physics (free-body forces,
   incline, springs, optics) and IEC electrical/logic circuit schematics.
 - **`chem`** (`<name>.fig.json`, Tier B): SMILES molecules and reaction schemes
   rendered lazily via SmilesDrawer in the browser.
