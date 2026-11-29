@@ -138,9 +138,7 @@ async fn second_lesson_open_does_not_publish_again() {
 #[tokio::test]
 async fn submit_publishes_changed_and_enqueues_only_when_auto_grade_is_on() {
     let cfg = tempfile::TempDir::new().unwrap();
-    unsafe {
-        std::env::set_var("CARREL_CONFIG_DIR", cfg.path());
-    }
+    let _env = AsyncConfigEnv::set(cfg.path()).await;
     let set_auto_grade = |enabled: bool| {
         std::fs::write(
             cfg.path().join("config.json"),

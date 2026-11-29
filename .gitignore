@@ -1,3 +1,6 @@
 /target
 /dist/
 **/dist/
+/.zed/
+.DS_Store
+Thumbs.db

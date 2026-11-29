@@ -1,6 +1,3 @@
-# This host has no MSVC linker, so default to the GNU target and its linker.
-[build]
-target = "x86_64-pc-windows-gnu"
-
+# On Windows GNU toolchains (hosts without MSVC), use MinGW GCC as the linker.
 [target.x86_64-pc-windows-gnu]
 linker = "x86_64-w64-mingw32-gcc"

@@ -3,7 +3,7 @@
 What changed in each version of Carrel, newest first. Carrel shows this
 page once after an update, and in Settings.
 
-## Unreleased
+## 0.2.0 (2026-11-29)
 
 ### New
 

@@ -1,6 +1,40 @@
-# Carrel (`_carrel-rs`)
+# Carrel
 
-Carrel is a local-first, single-binary Rust/Axum study app with an embedded Nuxt 4 SPA. Plain files in the learner's library folder store courses, lessons, exam banks, and study history. All embedded assets (`web/dist/`, `agent/`, `docs/`, `assets/`, `atlases/`) live in this crate so it builds and runs standalone without `../_carrel` (`--web-dir` remains an optional disk override).
+[![CI](https://github.com/NinjaShadowBoy/carrel/actions/workflows/ci.yml/badge.svg)](https://github.com/NinjaShadowBoy/carrel/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/NinjaShadowBoy/carrel)](https://github.com/NinjaShadowBoy/carrel/releases/latest)
+
+Carrel is a local-first, single-binary Rust/Axum study app with an embedded Nuxt 4 SPA. Plain files in your library folder store courses, lessons, exam banks, and study history—no cloud account, no database server, and zero runtime install required.
+
+## Download & Install
+
+Prebuilt standalone binaries for **Windows**, **macOS**, and **Linux** are published on the [GitHub Releases](https://github.com/NinjaShadowBoy/carrel/releases/latest) page:
+
+| Platform | Architecture | Archive |
+|---|---|---|
+| **Windows** | x86_64 | `carrel-vX.Y.Z-windows-x86_64.zip` |
+| **macOS** | Apple Silicon (M1–M4) | `carrel-vX.Y.Z-macos-aarch64.tar.gz` |
+| **macOS** | Intel (x86_64) | `carrel-vX.Y.Z-macos-x86_64.tar.gz` |
+| **Linux** | x86_64 | `carrel-vX.Y.Z-linux-x86_64.tar.gz` |
+| **Linux** | ARM64 (aarch64) | `carrel-vX.Y.Z-linux-aarch64.tar.gz` |
+
+### Quick start
+
+- **Windows:** Extract the `.zip` archive and double-click `carrel.exe` (or run `.\carrel.exe serve --library <DIR>` in PowerShell).
+- **Linux:**
+  ```bash
+  tar -xzf carrel-v*-linux-*.tar.gz
+  cd carrel-v*-linux-*
+  ./carrel
+  ```
+- **macOS:**
+  ```bash
+  tar -xzf carrel-v*-macos-*.tar.gz
+  cd carrel-v*-macos-*
+  xattr -d com.apple.quarantine ./carrel
+  ./carrel
+  ```
+
+Running `carrel` with no arguments starts the local server on `http://127.0.0.1:4517` and opens it in your browser. Verify checksums with `SHA256SUMS.txt` attached to each release.
 
 ## Capabilities
 
@@ -8,42 +42,54 @@ Carrel is a local-first, single-binary Rust/Axum study app with an embedded Nuxt
 - **AI jobs & providers:** Headless CLI execution (`claude`, `codex`, `antigravity`, `cursor`, `copilot`, `kiro`, `cline`, `opencode`, `kilo`) with tier routing, automatic fallback chains, structured grading output, per-lesson tutor sessions, and a disk-persisted provider model cache (`models-cache.json`) invalidated by binary fingerprint.
 - **Visual & PDF engines:** Pure-Rust Tier A renderers (`plot`, `structure`, `crop`, `atlas`, `scene`), managed D2/PlantUML rendering, Tier B browser engine validators (`chem`, `chart`, `geo`, `wave`), multi-domain SVG asset/icon resolution, and native PDFium with Poppler/mutool fallback.
 - **Remote & guest access:** Optional paired-device LAN/Tailscale listener (`--lan`) with scoped permissions, persistent hashed device/invite storage (`devices.json`), and isolated guest progress/exams under `<config>/guests/<learner>/`.
-- **Diagnostics & retrieval:** Live `carrel-rs doctor` health checks, rotating JSONL telemetry (`logs/carrel.jsonl`), usage analytics (`jobs/analytics.jsonl`), and local BM25 retrieval (`search` and `pages`, refusing restricted courses).
+- **Diagnostics & retrieval:** Live `carrel doctor` health checks, rotating JSONL telemetry (`logs/carrel.jsonl`), usage analytics (`jobs/analytics.jsonl`), and local BM25 retrieval (`search` and `pages`, refusing restricted courses).
 
-## Build and Run
+## CLI Commands
 
-`rust-toolchain.toml` pins `stable-x86_64-pc-windows-gnu` because this host lacks the MSVC linker. `build.rs` verifies `web/dist/index.html`, `agent/`, `docs/`, `assets/`, and `atlases/` before compiling.
-
-```powershell
-# Build the SPA once (or whenever web/ changes)
-bun --cwd=web install --frozen-lockfile
-bun --cwd=web run build
-
-# Run the full verification gate (fmt, check, test, strict clippy, frontend typecheck + tests)
-./scripts/check.ps1
-
-# Build the standalone Windows release binary into dist/carrel-windows-amd64.exe
-./scripts/build.ps1 [-SkipWeb] [-ForceWeb]
-```
-
-Common CLI commands:
-
-```powershell
-cargo run -- serve [--library <DIR>] [--port 4517] [--web-dir <DIR>] [--no-browser] [--lan]
-cargo run -- doctor
-cargo run -- validate <COURSE_DIR>
-cargo run -- search <COURSE_DIR> <QUERY> [--k 5] [--lessons]
-cargo run -- pages <COURSE_DIR> <FILE.pdf> <FROM>[-<TO>]
-cargo run -- render [--validate <FILE>] [--lang en|fr] <FILES...>
-cargo run -- crop [--box <BOX> | --auto] [--dpi 200] <COURSE_DIR> <PDF_REL> <PAGE> <OUT_BASE>
-cargo run -- recompute <COURSE_DIR>
-cargo run -- pending <COURSE_DIR>
-cargo run -- grade <COURSE_DIR> <ATTEMPT_ID> <GRADES_JSON>
-cargo run -- tools status | install <TARGETS...>
-cargo run -- version
+```bash
+carrel serve [--library <DIR>] [--port 4517] [--web-dir <DIR>] [--no-browser] [--lan]
+carrel doctor
+carrel validate <COURSE_DIR>
+carrel search <COURSE_DIR> <QUERY> [--k 5] [--lessons]
+carrel pages <COURSE_DIR> <FILE.pdf> <FROM>[-<TO>]
+carrel render [--validate <FILE>] [--lang en|fr] <FILES...>
+carrel crop [--box <BOX> | --auto] [--dpi 200] <COURSE_DIR> <PDF_REL> <PAGE> <OUT_BASE>
+carrel recompute <COURSE_DIR>
+carrel pending <COURSE_DIR>
+carrel grade <COURSE_DIR> <ATTEMPT_ID> <GRADES_JSON>
+carrel tools status | install <TARGETS...>
+carrel version
 ```
 
 Running the binary with no subcommand defaults to `serve`. Additional helper subcommands exist for agents: `asset`, `icon`, `guide`, `visual guide`, `glossary add`, and `bank add`.
+
+## Build from Source
+
+Requires **Rust 1.95+** (edition 2024) and **[Bun](https://bun.sh)**. `build.rs` verifies `web/dist/index.html`, `agent/`, `docs/`, `assets/`, and `atlases/` before compiling and embeds them into the single binary via `rust-embed` (`--web-dir` remains an optional disk override).
+
+```bash
+# 1. Build the embedded Nuxt 4 SPA
+bun --cwd=web install --frozen-lockfile
+bun --cwd=web run build
+
+# 2. Build the standalone release binary
+cargo build --release
+# Output: target/release/carrel-rs (or target/release/carrel-rs.exe on Windows)
+```
+
+On Windows PowerShell, helper scripts run the full verification gate and package the release binary:
+
+```powershell
+# Full verification gate (fmt, check, test, strict clippy, frontend typecheck + tests)
+./scripts/check.ps1
+
+# Build standalone Windows release binary into dist/carrel-windows-amd64.exe
+./scripts/build.ps1 [-SkipWeb] [-ForceWeb]
+```
+
+## Releases
+
+Tagged releases (`v*`) automatically trigger [`.github/workflows/release.yml`](.github/workflows/release.yml), which verifies and builds the embedded SPA once, compiles native release binaries for Windows (`x86_64`), Linux (`x86_64`, `aarch64`), and macOS (`aarch64`, `x86_64`), generates `SHA256SUMS.txt`, and publishes the GitHub Release.
 
 ## Living Documentation (Project Memory)
 

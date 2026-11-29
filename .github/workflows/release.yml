@@ -1,0 +1,264 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (defaults to v<Cargo.toml version>)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine tag and verify Cargo.toml version
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG_VERSION=$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="v${PKG_VERSION}"
+          fi
+          VERSION="${TAG#v}"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]] && [ "${VERSION}" != "${PKG_VERSION}" ]; then
+            echo "ERROR: Tag ${TAG} does not match Cargo.toml version ${PKG_VERSION}" >&2
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+  build-web:
+    name: Build embedded web UI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install, verify, and build SPA
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun run typecheck
+          bun run test
+          bun run check:structure
+          bun run build
+
+      - name: Upload web/dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 1
+
+  build:
+    name: Build (${{ matrix.label }})
+    needs: [prepare, build-web]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: zip
+            bin_ext: .exe
+            native_smoke: true
+          - label: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive: tar.gz
+            bin_ext: ""
+            native_smoke: true
+          - label: linux-aarch64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            archive: tar.gz
+            bin_ext: ""
+            native_smoke: true
+          - label: macos-aarch64
+            os: macos-14
+            target: aarch64-apple-darwin
+            archive: tar.gz
+            bin_ext: ""
+            native_smoke: true
+          - label: macos-x86_64
+            os: macos-14
+            target: x86_64-apple-darwin
+            archive: tar.gz
+            bin_ext: ""
+            native_smoke: false
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download built web/dist
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build release binary
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Smoke test and package (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          LABEL: ${{ matrix.label }}
+          TARGET: ${{ matrix.target }}
+          NATIVE_SMOKE: ${{ matrix.native_smoke }}
+        run: |
+          set -euo pipefail
+          BIN="target/${TARGET}/release/carrel-rs"
+          test -f "$BIN"
+          file "$BIN"
+          if [ "$NATIVE_SMOKE" = "true" ]; then
+            "$BIN" version
+            "$BIN" --help >/dev/null
+          fi
+          STAGE="dist/carrel-${TAG}-${LABEL}"
+          mkdir -p "$STAGE"
+          cp "$BIN" "${STAGE}/carrel"
+          chmod 755 "${STAGE}/carrel"
+          cp README.md CHANGELOG.md THIRD_PARTY_NOTICES.md "$STAGE/"
+          tar -C dist -czf "dist/carrel-${TAG}-${LABEL}.tar.gz" "carrel-${TAG}-${LABEL}"
+
+      - name: Smoke test and package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          LABEL: ${{ matrix.label }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bin = "target\$env:TARGET\release\carrel-rs.exe"
+          if (-not (Test-Path $bin)) { throw "Binary not found: $bin" }
+          & $bin version
+          if ($LASTEXITCODE -ne 0) { throw "carrel version failed" }
+          & $bin --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "carrel --help failed" }
+          $pkgName = "carrel-$env:TAG-$env:LABEL"
+          $stage = Join-Path "dist" $pkgName
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item $bin (Join-Path $stage "carrel.exe")
+          Copy-Item README.md, CHANGELOG.md, THIRD_PARTY_NOTICES.md $stage
+          Compress-Archive -Path $stage -DestinationPath "dist\$pkgName.zip" -Force
+
+      - name: Upload release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.label }}
+          path: dist/carrel-${{ needs.prepare.outputs.tag }}-${{ matrix.label }}.${{ matrix.archive }}
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum carrel-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Build release notes from CHANGELOG.md
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' > release-notes.md
+          import os, re
+          tag = os.environ["TAG"]
+          version = os.environ["VERSION"]
+          with open("CHANGELOG.md", encoding="utf-8") as f:
+              text = f.read()
+          pattern = rf"^## {re.escape(version)}\b.*?\n(.*?)(?=^## |\Z)"
+          m = re.search(pattern, text, flags=re.M | re.S)
+          notes = m.group(1).strip() if m else f"Release {tag}."
+          print(f"""## Downloads
+
+          | Platform | Architecture | Archive |
+          |---|---|---|
+          | **Windows** | x86_64 | `carrel-{tag}-windows-x86_64.zip` |
+          | **macOS** | Apple Silicon (M1–M4) | `carrel-{tag}-macos-aarch64.tar.gz` |
+          | **macOS** | Intel (x86_64) | `carrel-{tag}-macos-x86_64.tar.gz` |
+          | **Linux** | x86_64 | `carrel-{tag}-linux-x86_64.tar.gz` |
+          | **Linux** | ARM64 (aarch64) | `carrel-{tag}-linux-aarch64.tar.gz` |
+
+          Checksums are provided in `SHA256SUMS.txt`.
+
+          > **macOS note:** Prebuilt binaries are currently unsigned. On first launch, run `xattr -d com.apple.quarantine ./carrel` before running `./carrel`.
+
+          ---
+
+          ## What's Changed
+
+          {notes}
+          """)
+          PY
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --title "Carrel $TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "Carrel $TAG" \
+              --notes-file release-notes.md
+          fi

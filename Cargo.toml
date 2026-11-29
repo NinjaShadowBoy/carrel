@@ -1,7 +1,18 @@
 [package]
 name = "carrel-rs"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
+rust-version = "1.95"
+description = "Local-first, single-binary study app with an embedded Nuxt 4 SPA, multi-domain diagram engines, and AI tutoring"
+repository = "https://github.com/NinjaShadowBoy/carrel"
+readme = "README.md"
+keywords = ["study", "education", "learning", "local-first", "cli"]
+categories = ["command-line-utilities", "web-programming"]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
 
 [dependencies]
 axum = { version = "0.8", features = ["multipart"] }

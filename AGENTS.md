@@ -17,7 +17,7 @@ Carrel is a local-first, single-binary study app built with Rust (edition 2024),
 
 ## Toolchain and Mandatory Commands
 
-`rust-toolchain.toml` pins `stable-x86_64-pc-windows-gnu` and `.cargo/config.toml` sets the GNU linker. This host has no MSVC linker; do not switch targets or edit those files to "fix" link errors.
+Requires Rust 1.95+ (`edition = "2024"`) and Bun. `.cargo/config.toml` sets `linker = "x86_64-w64-mingw32-gcc"` specifically for `[target.x86_64-pc-windows-gnu]` so Windows hosts without MSVC (using `rustup default stable-x86_64-pc-windows-gnu`) link with MinGW while Linux, macOS, and Windows MSVC hosts build natively with their own stable toolchain. On a MinGW-only Windows host, keep `rustup default stable-x86_64-pc-windows-gnu` and do not switch targets to MSVC to "fix" link errors.
 
 ```powershell
 # Full verification gate (fmt, check, test, strict clippy, frontend typecheck + vitest)
