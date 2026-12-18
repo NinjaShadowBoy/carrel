@@ -2,5 +2,6 @@
 /dist/
 **/dist/
 /.zed/
+/.openidea/
 .DS_Store
 Thumbs.db
