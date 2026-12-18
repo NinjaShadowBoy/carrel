@@ -5,3 +5,7 @@
 /.openidea/
 .DS_Store
 Thumbs.db
+
+# Agent memory
+.memory/_tools/__pycache__/
+.memory/episodes/

@@ -83,3 +83,14 @@ Whenever a change alters behavior, contracts, file layouts, error codes, securit
 12. **Compose existing UI first.** Inspect `web/package.json` and `web/app/components/` before writing UI. Compose `@nuxt/ui`, `@ui-sdk/vue`, and `vccs` charts instead of hand-rolling controls or SVG charts; write custom markup only when nothing installed fits, matching `tokens.css` and `docs/archive/web-DESIGN.md`.
 
 See [docs/engineering-guide.md](docs/engineering-guide.md) for implementation details, patterns, and explicit antipatterns.
+
+<!-- agent-memory:start -->
+## Project Agent Memory (`.memory/`)
+
+This project maintains a filesystem-based agent memory in `.memory/` holding declarative knowledge (facts, decisions, traps) and validated procedures (skills).
+
+- **Retrieve before non-trivial work**: Run `python .memory/_tools/mem.py survey` once to see the map and one-line descriptions, then use `grep`, `search`, `toc`, or `section` to read only what applies. Prioritize trap/warning notes (`type: note`) over assumptions.
+- **Curate durable discoveries**: When you uncover non-obvious invariants, make architectural decisions, hit a subtle trap, or validate a reusable workflow, update `.memory/` (use `mem.py create` / `mem.py rename`, keep YAML frontmatter accurate, anchor dates to `YYYY-MM-DD`, and include source locators). Never dump raw transcripts.
+- **Hard skill rule**: Only *verified successful* workflows may create or extend `type: skill` entries. Failed attempts may only add a `type: note` (what-to-avoid) or fix a faulty step in place.
+- **Prevent drift**: Never leave superseded facts in present tense alongside updates. Periodically run `python .memory/_tools/mem.py check` and follow `.memory/_protocols/consolidate.md` without dropping concrete facts.
+<!-- agent-memory:end -->
