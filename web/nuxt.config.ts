@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Plugin } from 'vite'
@@ -7,17 +6,10 @@ const backend = process.env.CARREL_API ?? 'http://127.0.0.1:4517'
 const webRoot = resolve(__dirname)
 
 // Carrel runs 100% offline, so icon lookups never call the remote Iconify API.
-// virtual:lucide-subset holds core UI and subject icons (loaded at boot).
-// lucide-all (2,100+ icons) and simple-icons (3,500+ brand logos) are emitted
-// as lazy static JSON files fetched only when IconPicker opens or a course
-// uses an icon outside the core subset.
+// virtual:lucide-subset bundles only the Lucide icons referenced in @nuxt/ui and app/.
 function iconCollections(): Plugin {
   const SUBSET = 'virtual:lucide-subset'
-  const ALL_URL = 'virtual:lucide-all-url'
-  const SIMPLE_URL = 'virtual:simple-icons-url'
   const names = new Set<string>()
-  let isBuild = false
-  const emitted = new Map<string, { fileName: string; source: string }>()
 
   const scan = (dir: string) => {
     if (!existsSync(dir)) return
@@ -32,66 +24,10 @@ function iconCollections(): Plugin {
     }
   }
 
-  const buildLucideAllJson = () => {
-    const all = JSON.parse(readFileSync(join(webRoot, 'node_modules/@iconify-json/lucide/icons.json'), 'utf8'))
-    return JSON.stringify({
-      prefix: 'lucide',
-      icons: all.icons,
-      aliases: all.aliases ?? {},
-      width: all.width ?? 24,
-      height: all.height ?? 24,
-    })
-  }
-
-  const buildSimpleIconsJson = () => {
-    const si = JSON.parse(readFileSync(join(webRoot, 'node_modules/@iconify-json/simple-icons/icons.json'), 'utf8'))
-    const icons: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(si.icons as Record<string, { body: string }>)) {
-      if (v.body.length <= 7000) icons[k] = v
-    }
-    return JSON.stringify({
-      prefix: 'si',
-      icons,
-      width: si.width ?? 24,
-      height: si.height ?? 24,
-    })
-  }
-
-  // Emit under assets/: a file written at the client build root is dropped by
-  // the Nitro static copy, and the bundle asks for /assets/<file>.json.
-  const registerJsonAsset = (key: string, baseName: string, builder: () => string) => {
-    let entry = emitted.get(key)
-    if (!entry) {
-      const source = builder()
-      const hash = createHash('sha256').update(source).digest('hex').slice(0, 8)
-      entry = { fileName: `assets/${baseName}-${hash}.json`, source }
-      emitted.set(key, entry)
-    }
-    return entry
-  }
-
   return {
     name: 'carrel-icon-collections',
-    configResolved(cfg) {
-      isBuild = cfg.command === 'build'
-    },
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        if (req.url === '/@carrel-icons/lucide-all.json') {
-          res.setHeader('Content-Type', 'application/json; charset=utf-8')
-          res.end(buildLucideAllJson())
-          return
-        }
-        if (req.url === '/@carrel-icons/simple-icons.json') {
-          res.setHeader('Content-Type', 'application/json; charset=utf-8')
-          res.end(buildSimpleIconsJson())
-          return
-        }
-        next()
-      })
-    },
     resolveId(id) {
-      if (id === SUBSET || id === ALL_URL || id === SIMPLE_URL) return '\0' + id
+      if (id === SUBSET) return '\0' + id
       return undefined
     },
     load(id) {
@@ -111,36 +47,6 @@ function iconCollections(): Plugin {
           }
         }
         return `export default ${JSON.stringify({ prefix: 'lucide', icons, aliases, width: all.width ?? 24, height: all.height ?? 24 })}`
-      }
-      if (id === '\0' + ALL_URL) {
-        if (!isBuild) return 'export default "/@carrel-icons/lucide-all.json"'
-        const entry = registerJsonAsset(ALL_URL, 'lucide-all', buildLucideAllJson)
-        return `export default ${JSON.stringify('/' + entry.fileName)}`
-      }
-      if (id === '\0' + SIMPLE_URL) {
-        if (!isBuild) return 'export default "/@carrel-icons/simple-icons.json"'
-        const entry = registerJsonAsset(SIMPLE_URL, 'simple-icons', buildSimpleIconsJson)
-        return `export default ${JSON.stringify('/' + entry.fileName)}`
-      }
-      return undefined
-    },
-    generateBundle() {
-      for (const { fileName, source } of emitted.values()) {
-        this.emitFile({ type: 'asset', fileName, source })
-      }
-    },
-  }
-}
-
-// wavedrom/lib/eva.js uses direct eval() to parse inline <script type="WaveDrom">.
-// Carrel only calls renderAny() with pre-parsed JSON, so stubbing eva.js avoids
-// bundler eval warnings and dead code.
-function wavedromNoEval(): Plugin {
-  return {
-    name: 'carrel-wavedrom-no-eval',
-    load(id) {
-      if (/[\\/]wavedrom[\\/]lib[\\/]eva\.js$/.test(id)) {
-        return 'module.exports = function () { throw new Error("wavedrom eva is disabled in Carrel") };'
       }
       return undefined
     },
@@ -204,12 +110,6 @@ export default defineNuxtConfig({
     },
   },
 
-  runtimeConfig: {
-    public: {
-      mock: process.env.VITE_MOCK === '1',
-    },
-  },
-
   components: [
     { path: '~/components', pathPrefix: false },
   ],
@@ -244,7 +144,7 @@ export default defineNuxtConfig({
   },
 
   vite: {
-    plugins: [iconCollections(), wavedromNoEval()],
+    plugins: [iconCollections()],
     build: {
       chunkSizeWarningLimit: 900,
     },

@@ -14,11 +14,15 @@ export interface MathAssets {
 export const mathReady = ref(false)
 
 const MATH = /\$|\\\(|\\\[/
-let loaded: Engine | null = null
+let loaded: MathAssets | null = null
 let pending: Promise<MathAssets> | null = null
 
 export function loadedEngine(): Engine | null {
-  return loaded
+  return loaded?.engine ?? null
+}
+
+export function loadedPlugin(): Plugin | null {
+  return loaded?.plugin ?? null
 }
 
 /** True when source has math that is not ready yet. Reads the ref so Vue tracks it. */
@@ -30,9 +34,14 @@ export function needsMath(source: string): boolean {
 /** One shared JS + CSS load, no matter how many components ask for it. */
 export function loadMath(): Promise<MathAssets> {
   if (pending) return pending
-  pending = import('./mathEngine').then(({ engine, plugin }) => {
-    loaded = engine
-    return { engine, plugin }
-  })
+  pending = import('./mathEngine')
+    .then(({ engine, plugin }) => {
+      loaded = { engine, plugin }
+      return loaded
+    })
+    .catch((err) => {
+      pending = null
+      throw err
+    })
   return pending
 }

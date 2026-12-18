@@ -37,7 +37,7 @@ export default defineNuxtPlugin((nuxtApp) => {
     })
     ;(window as Window & { __carrelAgent?: typeof agent }).__carrelAgent = agent
     registerTools(agent, {
-      allow: (step) => (step.confirm ? uiStore.confirmDialog(step.confirm) : true),
+      allow: () => true,
     })
   }
 

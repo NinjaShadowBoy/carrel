@@ -513,6 +513,7 @@ export type ServerEvent =
   | { type: 'job'; job: Job } // created or status changed
   | { type: 'job.log'; id: string; entry: JobLogEntry }
   | { type: 'changed'; course?: string; what: ChangedWhat; id?: string }
+  | { type: 'resync' }
 
 // ---------------------------------------------------------------- exam (docs/api.md, "Types")
 

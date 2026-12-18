@@ -86,8 +86,6 @@ function run(value: string) {
     void appStore.loadApp(true)
   } else if (value === 'act:theme') {
     void appStore.saveSettings({ theme: appStore.dark ? 'light' : 'dark' })
-  } else if (value === 'act:mascot') {
-    uiStore.setMascotEnabled(!uiStore.mascotEnabled)
   } else if (value.startsWith('tab:') && activeCourseId.value) {
     const name = value.slice('tab:'.length)
     void router.push({ name, params: { id: activeCourseId.value } })
@@ -184,10 +182,6 @@ function run(value: string) {
             <CommandItem value="act:theme" class="cmd-item">
               <UIcon :name="appStore.dark ? 'i-lucide-sun' : 'i-lucide-moon'" class="size-4 text-muted shrink-0" aria-hidden="true" />
               <span class="cmd-item-label">{{ t('command.toggleTheme') }}</span>
-            </CommandItem>
-            <CommandItem value="act:mascot" class="cmd-item">
-              <UIcon name="i-lucide-sparkles" class="size-4 text-muted shrink-0" aria-hidden="true" />
-              <span class="cmd-item-label">{{ t('command.toggleMascot') }}</span>
             </CommandItem>
           </CommandGroup>
         </CommandList>

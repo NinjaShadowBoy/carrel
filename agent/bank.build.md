@@ -25,23 +25,19 @@ Rules:
 
 - Test the concept, not a sentence from the lesson. Rephrase, invert, change
   the scenario and its numbers.
-- Visual exam questions: concepts with central structure, flow, curves,
-  timelines, hierarchies, anatomy, molecules, data charts, circuits, maps,
-  waveforms or slides should include at least one visual variant using `diagram`
-  (and optionally `solution_diagram`). Reuse a lesson diagram
+- Visual exam questions: concepts with central structure, flow, timelines,
+  hierarchies, or key slides should include at least one visual variant using
+  `diagram` (and optionally `solution_diagram`). Reuse a lesson diagram
   (`"src": "lesson:<lesson-id>/<name>"`) with `"mask": ["id1", "id2", ...]` for
-  an auto-gradable `label_diagram` question (level 1; `atlas` is ideal for
-  zero-token `label_diagram` bio/anatomy questions), or with `"mask": ["*"]`,
+  an auto-gradable `label_diagram` question (level 1), or with `"mask": ["*"]`,
   `"targets": ["id1", "id2", ...]` and `"key": "<region-id>"` for an
-  auto-gradable click-the-region `hotspot` question (level 1; ideal on `atlas`,
-  `geo`, `scene`, `structure`, `d2` or `puml` diagrams). For `spot_error`, `exercise`,
-  `mcq` or `open` (levels 2–3), author a novel or modified exam diagram in
-  `study/exam/diagrams/<name>.{puml|d2|fig.json}` (`puml` default for anything
-   PlantUML can draw: UML 2.x class/sequence/activity/state/use case/component/
-   deployment/object/timing, C4, ER, mindmap, WBS, Gantt, network; `d2` only for
-   comparison/memory grids or animated steps; `plot`, `structure`,
-  `atlas`, `chem`, `chart`, `scene`, `geo`, `wave`, `crop`, rendered with
-  `{{carrel}} render`).
+  auto-gradable click-the-region `hotspot` question (level 1; supported on
+  `structure` and `d2` diagrams). For `spot_error`, `exercise`, `mcq`, or `open`
+  (levels 2-3), author a novel or modified exam diagram in
+  `study/exam/diagrams/<name>.{d2|fig.json}` (`d2` by default for architectures,
+  UML, sequences, ER, states, protocol flows, grids, and animated steps;
+  `structure` for timelines, pyramids, stacks, and strata; `crop` for
+  irreplaceable PDF slide figures; rendered with `{{carrel}} render`).
 - For zero-token grading include a `code_trace` variant (`code`, optional
   `language` and `match`: `""`/`trimmed`, `exact`, `collapsed`,
   `case_insensitive`; `key` is one accepted trace or an array of them) or a

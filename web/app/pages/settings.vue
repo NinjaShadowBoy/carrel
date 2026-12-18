@@ -11,7 +11,6 @@ import ProviderIcon from '~/components/ProviderIcon.vue'
 import { api } from '~/api/client'
 import type { Settings, Tier, UsageReport } from '~/api/types'
 import { app, loadApp, saveSettings } from '~/stores/app'
-import { useUiStore } from '~/stores/ui'
 import { useTrackedJob } from '~/composables/useTrackedJob'
 import { runDeleteWithUndo } from '~/composables/useLifecycle'
 import { reportError, toast } from '~/stores/toasts'
@@ -20,7 +19,6 @@ import { fmtUsage } from '~/lib/format'
 import { whatsNewOpen } from '~/stores/whatsnew'
 
 const { t } = useI18n()
-const uiStore = useUiStore()
 applyAccent(null)
 onMounted(() => {
   void refreshProviders()
@@ -257,14 +255,6 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
             size="xs"
             aria-labelledby="th-l"
             @update:model-value="set('theme', $event as Settings['theme'])"
-          />
-        </div>
-        <div class="mt-4">
-          <USwitch
-            :model-value="uiStore.mascotEnabled"
-            :label="$t('ux.mascotLabel')"
-            :description="$t('ux.mascotHint')"
-            @update:model-value="uiStore.setMascotEnabled($event)"
           />
         </div>
       </section>

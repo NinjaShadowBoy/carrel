@@ -1010,14 +1010,14 @@ async fn thread_answer_jobs_are_queued() {
     assert_eq!(queued_jobs(&router).await.len(), 2);
 }
 
-const ATLAS_FIG: &str = r#"{
+const STRUCTURE_FIG: &str = r#"{
     "version": 1,
-    "engine": "atlas",
-    "title": {"en": "Animal Cell", "fr": "Cellule animale"},
-    "spec": {"callouts": [
-        {"region": "nucleus", "label": {"en": "Nucleus", "fr": "Noyau"}},
-        {"region": "mitochondria", "label": {"en": "Mitochondria", "fr": "Mitochondrie"}},
-        {"region": "golgi", "label": {"en": "Golgi apparatus", "fr": "Appareil de Golgi"}}
+    "engine": "structure",
+    "title": {"en": "Protocol Stack", "fr": "Pile protocolaire"},
+    "spec": {"layout": "stack", "items": [
+        {"id": "app", "label": {"en": "Application", "fr": "Application"}},
+        {"id": "tcp", "label": {"en": "Transport", "fr": "Transport"}},
+        {"id": "ip", "label": {"en": "Network", "fr": "Réseau"}}
     ]}
 }"#;
 
@@ -1027,7 +1027,7 @@ async fn diagram_redraw_queues_job_and_drill_builds_attempt() {
     write(
         &root,
         "C/study/lessons/0001-a/diagrams/cell.fig.json",
-        ATLAS_FIG,
+        STRUCTURE_FIG,
     );
     let router = router(app_state(dir.path()));
     let base = "/api/courses/C/lessons/0001-a/diagrams/cell";
@@ -1078,7 +1078,7 @@ async fn diagram_redraw_queues_job_and_drill_builds_attempt() {
     assert_eq!(items[0]["n"], 1);
     assert_eq!(items[0]["concept"], "drill:0001-a:cell");
     assert_eq!(items[0]["topic"], "0001-a");
-    assert_eq!(items[0]["concept_title"]["en"], "Animal Cell");
+    assert_eq!(items[0]["concept_title"]["en"], "Protocol Stack");
     assert_eq!(items[0]["variant"], "drill-cell-label");
     assert_eq!(items[0]["points"], 3.0);
     assert_eq!(items[0]["q"]["format"], "label_diagram");
@@ -1134,8 +1134,8 @@ async fn diagram_drill_shuffle_matches_go_pcg_vectors() {
         "C/study/lessons/0001-a/diagrams/cell.fig.json",
         r#"{
             "version": 1,
-            "engine": "atlas",
-            "spec": {"callouts": [
+            "engine": "structure",
+            "spec": {"layout": "stack", "items": [
                 {"id": "g", "label": "G"},
                 {"id": "a", "label": "A"},
                 {"id": "f", "label": "F"},
@@ -1212,17 +1212,17 @@ async fn diagram_routes_validate_inputs() {
     write(
         &root,
         "C/study/lessons/0001-a/diagrams/cell.fig.json",
-        ATLAS_FIG,
+        STRUCTURE_FIG,
     );
     write(
         &root,
-        "C/study/lessons/0001-a/diagrams/chem.fig.json",
-        r#"{"version":1,"engine":"chem","labels":{"a":{"en":"A"},"b":{"en":"B"}}}"#,
+        "C/study/lessons/0001-a/diagrams/cropfig.fig.json",
+        r#"{"version":1,"engine":"crop","labels":{"a":{"en":"A"},"b":{"en":"B"}}}"#,
     );
     write(
         &root,
         "C/study/lessons/0001-a/diagrams/single.fig.json",
-        r#"{"version":1,"engine":"atlas","labels":{"only":{"en":"Only"}}}"#,
+        r#"{"version":1,"engine":"structure","labels":{"only":{"en":"Only"}}}"#,
     );
     let router = router(app_state(dir.path()));
     let redraw = "/api/courses/C/lessons/0001-a/diagrams/cell/redraw";
@@ -1277,7 +1277,7 @@ async fn diagram_routes_validate_inputs() {
             axum::http::StatusCode::BAD_REQUEST,
         ),
         (
-            "/api/courses/C/lessons/0001-a/diagrams/chem/drill",
+            "/api/courses/C/lessons/0001-a/diagrams/cropfig/drill",
             r#"{"mode":"hotspot"}"#,
             axum::http::StatusCode::BAD_REQUEST,
         ),

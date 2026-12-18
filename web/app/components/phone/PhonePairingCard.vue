@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import DOMPurify from 'dompurify'
 import CopyButton from '../ui/CopyButton.vue'
 import LoadingState from '../ui/LoadingState.vue'
 
-defineProps<{
+const props = defineProps<{
   justPaired: string
   pairUrl: string
   qrSvg: string
@@ -15,6 +17,9 @@ defineProps<{
   lan: boolean
 }>()
 const emit = defineEmits<{ pairAnother: []; copyInvite: []; selectAll: [event: Event] }>()
+const safeQrSvg = computed(() =>
+  props.qrSvg ? DOMPurify.sanitize(props.qrSvg, { USE_PROFILES: { svg: true } }) : '',
+)
 </script>
 
 <template>
@@ -25,8 +30,8 @@ const emit = defineEmits<{ pairAnother: []; copyInvite: []; selectAll: [event: E
   </section>
   <section v-else-if="pairUrl" class="qr-card">
     <div class="qr-frame">
-      <!-- eslint-disable-next-line vue/no-v-html -- SVG built locally by uqr from our own URL -->
-      <div class="qr" role="img" :aria-label="$t('phone.qrLabel')" v-html="qrSvg"></div>
+      <!-- eslint-disable-next-line vue/no-v-html -- sanitised with DOMPurify -->
+      <div class="qr" role="img" :aria-label="$t('phone.qrLabel')" v-html="safeQrSvg"></div>
     </div>
     <div class="qr-side">
       <p class="lead">{{ $t('phone.scanSimple') }}</p>

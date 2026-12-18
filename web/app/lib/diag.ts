@@ -38,10 +38,6 @@ function shouldSend(key: string, now: number): boolean {
 export function reportClientError(payload: ClientErrorPayload): void {
   console.error('[carrel:diag]', payload.kind, payload.message, payload.request_id || '')
 
-  if (import.meta.env.MODE === 'mock' || import.meta.env.VITE_MOCK === '1') {
-    return
-  }
-
   const now = Date.now()
   const key = `${payload.kind}:${payload.message}`
   if (!shouldSend(key, now)) {

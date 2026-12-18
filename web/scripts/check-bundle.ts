@@ -41,17 +41,6 @@ const files = walk(dist).map((p) => {
   }
 })
 
-// Brand logos and non-core Lucide icons are fetched lazily from /assets/*.json.
-// A missed emit leaves a dangling reference that the SPA fallback answers with
-// index.html, and every logo silently stays a blank square.
-const collectionRefs = new Set<string>()
-for (const file of walk(dist)) {
-  if (!file.endsWith('.js')) continue
-  for (const m of readFileSync(file, 'utf8').matchAll(/\/assets\/(?:lucide-all|simple-icons)-[0-9a-f]{8}\.json/g)) {
-    collectionRefs.add(m[0]!)
-  }
-}
-
 // Strip <template data-nuxt-prefetch> so only actual boot-loaded entry scripts,
 // modulepreloads, and stylesheets are counted in the entry set.
 const html = readFileSync(htmlPath, 'utf8').replace(/<template\s+data-nuxt-prefetch[\s\S]*?<\/template>/g, '')
@@ -68,12 +57,6 @@ const metrics = {
 }
 
 const heavyMarkers: Record<string, RegExp> = {
-  vega: /vega-lite|VegaLite|["']vega["']/i,
-  'vega-lite': /vega-lite|VegaLite/i,
-  'smiles-drawer': /smiles-drawer|SmilesDrawer/i,
-  wavedrom: /wavedrom|WaveDrom/i,
-  'd3-geo': /d3-geo|geoMercator|geoNaturalEarth1/i,
-  'world-atlas': /world-atlas|countries-110m/i,
   katex: /katex/i,
 }
 const heavyFound = new Map<string, string>()
@@ -93,16 +76,6 @@ for (const f of [...files].sort((a, b) => b.gzip - a.gzip).slice(0, 10)) {
 console.log(`BUNDLE heavy libs in entry: ${[...heavyFound].map(([lib, file]) => `${lib} (${file})`).join(', ') || 'none'}`)
 
 let failed = false
-if (!collectionRefs.size) {
-  console.error('FAIL [bundle] the bundle references no icon collection asset')
-  failed = true
-}
-for (const ref of collectionRefs) {
-  if (existsSync(join(dist, ref))) continue
-  console.error(`FAIL [bundle] ${ref} is missing; brand logos would never load`)
-  failed = true
-}
-if (collectionRefs.size) console.log(`PASS [bundle] ${collectionRefs.size} icon collection assets present`)
 
 if (update) {
   const next: Budget = {

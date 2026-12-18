@@ -6,7 +6,6 @@ use std::sync::Arc;
 use support::*;
 
 const JSON: &[(&str, &str)] = &[("content-type", "application/json")];
-const PLANTUML_VERSION: &str = "1.2026.2";
 
 /// Every id in Go's `model.DefaultTierModels` (the source of `ValidProvider`).
 const KNOWN_PROVIDERS: &[(&str, &str)] = &[
@@ -59,37 +58,6 @@ fn tree(root: &std::path::Path) -> Vec<String> {
     walk(root, root, &mut out);
     out.sort();
     out
-}
-
-#[tokio::test]
-async fn plantuml_install_queues_go_shaped_job() {
-    let (dir, _) = build_library();
-    let router = router(app_state(dir.path()));
-
-    let (status, body) = post(&router, "/api/tools/plantuml/install").await;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let job = value(&body);
-    assert_eq!(job["type"], "tools.plantuml");
-    assert_eq!(
-        job["title"],
-        format!("Installing PlantUML {PLANTUML_VERSION}")
-    );
-    assert_eq!(
-        job["params"],
-        serde_json::json!({"version": PLANTUML_VERSION})
-    );
-    assert_eq!(job["status"], "queued");
-    assert_eq!(job["course"], "");
-    assert!(job["id"].as_str().is_some_and(|id| id.starts_with("j-")));
-    assert!(job["created"].as_str().is_some_and(|s| s.contains('T')));
-    assert!(job.get("log").is_none());
-    assert!(job.get("error").is_none());
-
-    let (status, listed, _) = request(&router, "GET", "/api/jobs", &[], "").await;
-    assert_eq!(status, StatusCode::OK);
-    let jobs = value(&listed);
-    assert_eq!(jobs.as_array().map(Vec::len), Some(1));
-    assert_eq!(jobs[0]["id"], job["id"]);
 }
 
 #[tokio::test]

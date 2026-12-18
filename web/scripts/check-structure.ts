@@ -42,7 +42,19 @@ const results = {
   consoleLog: [] as string[],
   vhtml: [] as string[],
 }
-const safeVHtml = /renderInline|renderMarkdown|\bmd\(|sanitize|safeSvg|hydrated|scopedSvg|qrSvg|appQr|out\.html|inline\(/
+const SANITIZER_IMPORT =
+  /^\s*import\s+[\s\S]*?\b(?:DOMPurify|sanitizeDiagramSvg|sanitizeCourseSvg|renderCarrel|renderInline)\b[\s\S]*?\s+from\s+['"][^'"]+['"]/m
+const SANITIZER_CALL = /\b(?:DOMPurify\.sanitize|sanitizeDiagramSvg|sanitizeCourseSvg|renderCarrel|renderInline)\s*\(/
+
+function extractPropNames(scriptCode: string): Set<string> {
+  const out = new Set<string>()
+  const m = scriptCode.match(/defineProps\s*<\{([\s\S]*?)\}>\s*\(|defineProps\s*\(\s*\{([\s\S]*?)\}\s*\)/)
+  const body = m?.[1] ?? m?.[2] ?? ''
+  for (const pm of body.matchAll(/(?:^|[,;\n])\s*(\w+)\??\s*:/g)) {
+    if (pm[1]) out.add(pm[1])
+  }
+  return out
+}
 
 for (const p of walk(appDir)) {
   const name = relative(web, p).replaceAll('\\', '/')
@@ -56,11 +68,22 @@ for (const p of walk(appDir)) {
   const deep = (text.match(/(?:from|import\()\s*['"]\.\.[/\\]\.\.[/\\]\.\./g) ?? []).length
   if (deep > 0) results.deepImports[name] = deep
   if (/\bconsole\.log\s*\(/.test(text)) results.consoleLog.push(name)
-  for (const line of text.split(/\r?\n/)) {
-    const m = line.match(/v-html="([^"]*)"/)
-    if (!m) continue
-    const hasSanitizer = /DOMPurify|sanitize/i.test(text)
-    if (!hasSanitizer && !safeVHtml.test(m[1]!) && !results.vhtml.includes(name)) results.vhtml.push(name)
+
+  const scriptMatch = text.match(/<script\b[^>]*>([\s\S]*?)<\/script>/)
+  const scriptCode = (scriptMatch?.[1] ?? text)
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/[^\n]*/g, '')
+  const hasSanitizerImport = SANITIZER_IMPORT.test(scriptCode)
+  const hasScriptSanitizerCall = SANITIZER_CALL.test(scriptCode)
+  const propNames = extractPropNames(scriptCode)
+
+  for (const m of text.matchAll(/\bv-html\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    const expr = (m[1] ?? m[2] ?? '').trim()
+    const isDirectProp = /^props\.\w+$/.test(expr) || (/^\w+$/.test(expr) && propNames.has(expr))
+    const sanitizedHere = hasSanitizerImport && (hasScriptSanitizerCall || SANITIZER_CALL.test(expr))
+    if ((isDirectProp || !sanitizedHere) && !results.vhtml.includes(name)) {
+      results.vhtml.push(name)
+    }
   }
 }
 

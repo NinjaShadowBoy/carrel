@@ -123,7 +123,7 @@ function drop(ev: DragEvent) {
     </div>
 
     <template v-else-if="route.meta.bare">
-      <NuxtPage v-if="course" />
+      <NuxtPage v-if="course" :key="id" />
       <div v-else class="page narrow space-y-3">
         <USkeleton class="h-8 w-2/3" />
         <USkeleton class="h-4 w-full" />
@@ -191,7 +191,7 @@ function drop(ev: DragEvent) {
         </nav>
       </header>
       <div class="page tab-page">
-        <NuxtPage v-if="course" />
+        <NuxtPage v-if="course" :key="id" />
         <div v-else class="space-y-4">
           <USkeleton class="h-24 w-full rounded-[10px]" />
           <USkeleton class="h-48 w-full rounded-[10px]" />

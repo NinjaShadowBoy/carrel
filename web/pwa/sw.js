@@ -91,7 +91,11 @@ async function savedCopy(request) {
 
 function studyData(request) {
   const network = fetch(request).then(async (res) => {
-    if (res.ok) await caches.open(DATA).then((c) => c.put(request, res.clone()))
+    // Do not mask auth revocation (401/403) or missing resources (404) with cached copies;
+    // throw on other non-OK statuses (e.g. Tailscale 502 when PC is off) so savedCopy answers.
+    if (res.status === 401 || res.status === 403 || res.status === 404) return res
+    if (!res.ok) throw new Error('HTTP ' + res.status)
+    await caches.open(DATA).then((c) => c.put(request, res.clone()))
     return res
   })
   network.catch(() => {})

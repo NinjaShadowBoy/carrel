@@ -102,6 +102,7 @@ if (typeof window !== 'undefined') {
   net.browserOffline = typeof navigator !== 'undefined' && navigator.onLine === false
   window.addEventListener('online', () => {
     net.browserOffline = false
+    net.offline = false
   })
   window.addEventListener('offline', () => {
     net.browserOffline = true
@@ -137,9 +138,12 @@ export function clearEtags() {
 const inflightGets = new Map<string, Promise<unknown>>()
 const prefetchCache = new Map<string, { at: number; data: unknown }>()
 const PREFETCH_TTL_MS = 10_000
+let mutationEpoch = 0
 
 export function clearPrefetchCache() {
+  mutationEpoch++
   prefetchCache.clear()
+  inflightGets.clear()
 }
 
 interface RequestOptions {
@@ -166,8 +170,8 @@ async function request<T>(method: string, path: string, body?: unknown, opts?: R
     const pending = inflightGets.get(path)
     if (pending) return pending as Promise<T>
   } else {
-    // Any mutation invalidates prefetched reads.
-    prefetchCache.clear()
+    // Any mutation invalidates prefetched reads and any in-flight prefetches.
+    clearPrefetchCache()
   }
 
   const run = async (): Promise<T> => {
@@ -241,11 +245,13 @@ async function request<T>(method: string, path: string, body?: unknown, opts?: R
   }
 
   if (method === 'GET') {
-    const p = run().finally(() => inflightGets.delete(path))
+    const p = run().finally(() => {
+      if (inflightGets.get(path) === p) inflightGets.delete(path)
+    })
     inflightGets.set(path, p)
     return p
   }
-  return run()
+  return run().finally(() => clearPrefetchCache())
 }
 
 const get = <T>(p: string) => request<T>('GET', p)
@@ -257,9 +263,12 @@ const del = <T>(p: string, opts?: RequestOptions) => request<T>('DELETE', p, und
 export function prefetchPath(path: string) {
   if (net.offline || net.browserOffline) return
   if (prefetchCache.has(path) || inflightGets.has(path)) return
+  const epoch = mutationEpoch
   void get(path)
     .then((data) => {
-      prefetchCache.set(path, { at: Date.now(), data })
+      if (epoch === mutationEpoch) {
+        prefetchCache.set(path, { at: Date.now(), data })
+      }
     })
     .catch(() => {
       /* best-effort prefetch */
@@ -309,18 +318,10 @@ export function exportUrl(course: string, kind: PackageKind, lesson?: string): s
 
 /** Starts a download. A plain navigation keeps the server's file name. */
 export function downloadUrl(url: string) {
-  if (urlHooks.download?.(url)) return
   window.location.href = url
 }
 
-/** Dev hook: the mock layer serves lesson assets as data URLs (images bypass fetch). */
-export const urlHooks: {
-  asset?: (course: string, lesson: string, path: string) => string
-  download?: (url: string) => boolean
-} = {}
-
 export function lessonAssetUrl(course: string, lesson: string, path: string): string {
-  if (urlHooks.asset) return urlHooks.asset(course, lesson, path)
   return `${API_BASE}/${l(course, lesson)}/asset?path=${enc(path)}`
 }
 
@@ -470,10 +471,6 @@ export const api = {
     del<DiagramVariantsManifest>(`${l(course, lesson)}/diagrams/${enc(name)}/variants/${enc(vid)}`, { skipIfMatch: true }),
   drillDiagram: (course: string, lesson: string, name: string) =>
     post<Attempt>(`${l(course, lesson)}/diagrams/${enc(name)}/drill`),
-  cacheDiagramSvg: (
-    course: string,
-    body: { scope: 'lesson' | 'exam'; lesson?: string; name: string; svg: string },
-  ) => put<{ ok: boolean }>(`${c(course)}/diagrams/cache`, body, { skipIfMatch: true }),
 
   // exam
   examSummary: (id: string) => get<ExamSummary>(studyPaths.examSummary(id)),
@@ -535,9 +532,6 @@ export const api = {
   /** technical details for a problem report or idea email (?job= adds a task) */
   report: (job?: string) => get<{ to: string; tag: string; details: string }>(`report${job ? `?job=${enc(job)}` : ''}`),
   resumeJob: (jid: string, body: { provider?: string; model?: string } = {}) => post<Job>(`jobs/${enc(jid)}/resume`, body),
-  /** generate a custom 24x24 monochrome SVG icon for a course using the fast AI model */
-  generateIcon: (body: { title: string; short?: string; prompt?: string; course_id?: string }) =>
-    post<{ icon: string }>('icons/generate', body),
   /** recent structured server & client logs (owner only) */
   debugLogs: (params?: { level?: string; component?: string; limit?: number }) => {
     const q: string[] = []

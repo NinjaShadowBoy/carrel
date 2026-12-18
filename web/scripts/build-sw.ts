@@ -28,8 +28,7 @@ function walk(dir: string) {
       rel === 'index.html' ||
       rel === '200.html' ||
       rel === '404.html' ||
-      /\.(map|ttf|woff)$/.test(rel) ||
-      /(lucide-all|simple-icons)/.test(rel)
+      /\.(map|ttf|woff)$/.test(rel)
     ) {
       continue
     }
@@ -40,7 +39,18 @@ function walk(dir: string) {
 walk(dist)
 const list = [...files].sort()
 const template = readFileSync(templatePath, 'utf8')
-const version = createHash('sha256').update(list.join('\n')).update(template).digest('hex').slice(0, 12)
+const hash = createHash('sha256')
+hash.update(template)
+for (const rel of list) {
+  hash.update('\0')
+  hash.update(rel)
+  const filePath = rel === './' ? join(dist, 'index.html') : join(dist, rel)
+  if (existsSync(filePath) && statSync(filePath).isFile()) {
+    hash.update('\0')
+    hash.update(readFileSync(filePath))
+  }
+}
+const version = hash.digest('hex').slice(0, 12)
 const source = template
   .replace("'__VERSION__'", JSON.stringify(version))
   .replace('__PRECACHE__', JSON.stringify(list))

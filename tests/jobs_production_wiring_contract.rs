@@ -224,12 +224,11 @@ async fn production_tool_install_fails_with_error_log_and_no_writes() {
     let (router, hub, store) = production_router(state, Arc::new(OfflineProvider));
     let mut rx = hub.subscribe();
 
-    let (status, body, _) =
-        request(&router, "POST", "/api/tools/plantuml/install", JSON, "{}").await;
+    let (status, body, _) = request(&router, "POST", "/api/tools/d2/install", JSON, "{}").await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let job = value(&body);
-    let expected = "unsupported job type \"tools.plantuml\"";
-    assert_eq!(job["type"], "tools.plantuml");
+    let expected = "unsupported job type \"tools.d2\"";
+    assert_eq!(job["type"], "tools.d2");
     assert_eq!(job["status"], "failed");
     assert_eq!(job["error"], expected);
     assert!(job["result"].is_null());

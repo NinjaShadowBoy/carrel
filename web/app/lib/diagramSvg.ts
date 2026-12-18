@@ -15,8 +15,26 @@ const XHTML_NS = 'http://www.w3.org/1999/xhtml'
 
 export function sanitizeDiagramSvg(raw: string): string {
   return DOMPurify.sanitize(raw, {
-    USE_PROFILES: { svg: true, svgFilters: true },
-    ADD_TAGS: ['style', 'animate', 'animateTransform', 'title'],
+    USE_PROFILES: { html: true, svg: true, svgFilters: true, mathMl: true },
+    ADD_TAGS: ['style', 'animate', 'animateTransform', 'title', 'foreignObject', 'foreignobject', 'semantics', 'annotation'],
+    HTML_INTEGRATION_POINTS: { foreignobject: true },
+    FORBID_TAGS: [
+      'script',
+      'iframe',
+      'object',
+      'embed',
+      'img',
+      'audio',
+      'video',
+      'form',
+      'input',
+      'textarea',
+      'select',
+      'button',
+      'base',
+      'link',
+      'meta',
+    ],
     ADD_ATTR: [
       'data-carrel-engine',
       'data-carrel-theme',
@@ -25,6 +43,9 @@ export function sanitizeDiagramSvg(raw: string): string {
       'data-term',
       'data-math',
       'xlink:href',
+      'xmlns',
+      'aria-hidden',
+      'encoding',
     ],
   })
 }
@@ -42,14 +63,14 @@ export interface HydrateOptions {
 }
 
 export function hydrateDiagramSvg(
-  sanitizedSvg: string,
+  rawSvg: string,
   opts: HydrateOptions,
 ): { html: string; adaptive: boolean } {
   const parser = new DOMParser()
-  const doc = parser.parseFromString(sanitizedSvg, 'image/svg+xml')
+  const doc = parser.parseFromString(rawSvg, 'image/svg+xml')
   const svg = doc.documentElement
   if (!svg || svg.nodeName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) {
-    return { html: sanitizedSvg, adaptive: false }
+    return { html: sanitizeDiagramSvg(rawSvg), adaptive: false }
   }
 
   const adaptive = svg.getAttribute('data-carrel-theme') === 'adaptive'
@@ -166,7 +187,8 @@ export function hydrateDiagramSvg(
     upgradeTextWithKatex(doc, el, rawMath)
   }
 
-  const html = new XMLSerializer().serializeToString(svg)
+  const serialized = new XMLSerializer().serializeToString(svg)
+  const html = sanitizeDiagramSvg(serialized)
   return { html, adaptive }
 }
 
@@ -205,6 +227,10 @@ function replaceWithPin(doc: Document, el: Element, num: number) {
   el.replaceWith(g)
 }
 
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
+}
+
 function upgradeTextWithKatex(doc: Document, el: Element, raw: string) {
   if (needsMath(raw)) {
     void loadMath().then(() => { mathReady.value = true })
@@ -213,14 +239,23 @@ function upgradeTextWithKatex(doc: Document, el: Element, raw: string) {
   const k = loadedEngine()
   if (!k) return
   try {
-    const rendered = raw.replace(/\$([^$]+)\$/g, (_, tex: string) =>
-      k.renderToString(tex.trim(), { throwOnError: false, displayMode: false }),
-    )
+    let rendered = ''
+    let last = 0
+    const re = /\$([^$]+)\$/g
+    let match: RegExpExecArray | null
+    while ((match = re.exec(raw)) !== null) {
+      if (match.index > last) rendered += escapeHtml(raw.slice(last, match.index))
+      rendered += k.renderToString(match[1]!.trim(), { throwOnError: false, displayMode: false })
+      last = re.lastIndex
+    }
+    if (last < raw.length) rendered += escapeHtml(raw.slice(last))
+
     const x = parseFloat(el.getAttribute('x') ?? '0')
     const y = parseFloat(el.getAttribute('y') ?? '0')
     const anchor = el.getAttribute('text-anchor') ?? 'start'
     const fontSize = parseFloat(el.getAttribute('font-size') ?? '13') || 13
-    const fill = el.getAttribute('fill') ?? 'var(--diag-ink, #18181b)'
+    const rawFill = el.getAttribute('fill') ?? 'var(--diag-ink, #18181b)'
+    const fill = /^[#a-zA-Z0-9(),.\s%-]+$/.test(rawFill) ? rawFill : 'var(--diag-ink, #18181b)'
 
     const width = Math.max(80, raw.length * fontSize * 0.75)
     const height = Math.max(24, fontSize * 2)

@@ -121,26 +121,15 @@ terms.
 <!-- part:diagrams -->
 # Diagrams
 
-Draw when structure, flow, space, curves, timelines or hierarchy is the point. Put files in `lessons/<id>/diagrams/` or `exam/diagrams/`; never read the raw `.svg`. Keep labels concise (≤ 25 chars) and fix every `WARN` printed by `render` (aspect ratio, clipping, overlapping labels, missing legend).
-
-**Universal Plate-vs-Schematic Rule**: use symbolic engines below for formal/conceptual/data diagrams, and use `atlas` + `wiki:` (real Wikimedia Commons plates) for ANY real-world spatial subject (anatomy, physical/relief/climate geography, geology/tectonics, astronomy, art/architecture, historical maps, mechanical cutaways). Never substitute a D2 text-box grid or WBS tree for a spatial/physical diagram.
+Draw when structure, flow, timelines, or hierarchy is the point. Put files in `lessons/<id>/diagrams/` or `exam/diagrams/`; never read the raw `.svg`. Keep labels concise (<= 25 chars) and fix every `WARN` printed by `render` (aspect ratio, clipping, overlapping labels, missing legend).
 
 | If the diagram is... | Load guides together in one `{{carrel}} visual guide <path>...` call |
 |---|---|
-| **DEFAULT for CS / software / systems / networks** — ALL UML 2.x (class, sequence, use case, activity, state, component, deployment, object/metamodel, timing), C4 architecture, ER / crow's foot, mindmap, WBS, Gantt, network topology, JSON/YAML (`.puml`) | `puml`, then one leaf: `puml/class`, `puml/sequence`, `puml/usecase`, `puml/activity`, `puml/state`, `puml/component`, `puml/deployment`, `puml/object`, `puml/timing`, `puml/c4`, `puml/er`, `puml/mindmap`, `puml/wbs`, `puml/gantt`, `puml/nwdiag`, `puml/json` |
-| animated multi-step walkthroughs or memory/comparison grids that PlantUML cannot draw cleanly (D2 `.d2` — never use D2 for UML, C4, ER, sequence, or real-world spatial maps/anatomy) | `d2`, then one leaf: `d2/steps` or `d2/grid` |
-| analytical math, economics (supply/demand, DWL), physics or stats curves $f(x)$ | `plot` |
-| historical timeline, Kelsen/trophic pyramid, layered stack, geological strata | `structure` |
-| crop from a course PDF + vector callouts (histology, X-rays, dense slide figures) | `crop` |
-| real-world spatial plate across ANY field — bio/med/anatomy, physical/topographic/relief/climate geography, tectonics/astronomy, art/architecture/historical maps, mechanical cutaways | `atlas` (+ `{{carrel}} asset search --pack wiki\|servier\|bio "<topic>"`) |
-| organic/inorganic molecule or chemical reaction scheme (SMILES) | `chem` |
-| empirical/statistical dataset (bar, line, scatter, boxplot, histogram) | `chart` |
-| physics free-body/optics schematic or IEC/IEEE electrical/logic circuit | `scene` |
-| geopolitical, border, corridor, historical-state or choropleth map (`scope: "custom"` for a country + neighbors) | `geo` |
-| digital logic timing waveform or register/packet bitfield | `wave` |
-| icons/plates, tinting, batch fetch | `assets` |
+| **DEFAULT for CS / software / systems / networks** — architectures, C4, UML (class, state, component), sequences, ER / schemas, protocol flows, comparison/memory grids, animated multi-step walkthroughs (`.d2`) | `d2`, plus one leaf if needed: `d2/c4`, `d2/sequence`, `d2/er`, `d2/uml`, `d2/steps`, `d2/grid` |
+| timeline, pyramid, layered stack, or strata (`.fig.json`) | `structure` |
+| crop from a course PDF + vector callouts for irreplaceable slide figures (`.fig.json`) | `crop` |
 
-For real objects (vehicles, balls, people, animals, planets, tools), search `{{carrel}} asset search --pack illus "<thing>"` (or `wiki` for real photos/plates); never build them from primitive shapes. In scenes, use `{"type":"image","x":centerX,"y":centerY,"w":width,"h":height,"asset":"illus:<set>/<name>"}`. Render all diagrams in one `{{carrel}} render --validate <course-dir> <diagram-dir>` call; fix every `WARN`. Declare icon dependencies in D2 headers or batch them with `{{carrel}} asset resolve`; use semantic styles and a compact legend. Crop only when the PDF figure has irreplaceable fidelity.
+Render all diagrams in one `{{carrel}} render --validate "{{course_dir}}" <diagram-dir>` call; fix every `WARN`. Use D2 semantic classes (`focus`, `ok`, `warn`, `danger`, `external`, `c4_*`) and add a compact `# carrel: legend=...` on C4 diagrams. Crop only when the PDF figure has irreplaceable fidelity.
 
 <!-- /part -->
 

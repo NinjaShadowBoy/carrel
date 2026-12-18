@@ -2,7 +2,7 @@
 // A status row that expands to show details. Visual port of Beautiful UI's
 // TaskRows (MIT, beautifului.dev): status badge, label, meta, status pill,
 // chevron, and a detail panel that slides open under a guide line. The
-// #badge slot replaces the status badge (the drawer puts the butler there).
+// #badge slot optionally replaces the status badge.
 // Under the label, a second line carries the meta (course dot, course, time)
 // and, while the row is closed, one line of detail: what the task is doing
 // now, or how it ended.

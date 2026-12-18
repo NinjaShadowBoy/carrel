@@ -1850,11 +1850,11 @@ async fn wave7_tutor_diagrams_render_repair_and_drop_broken_blocks() {
     write_provider_config(dir.path());
     seed_thread(dir.path());
 
-    let valid_fig = r#"{"version":1,"engine":"plot","title":{"en":"Speedup"},"spec":{"x":{"min":0,"max":4},"y":{"min":0,"max":8},"curves":[{"id":"f","expr":"2*x"}]}}"#;
+    let valid_fig = r#"{"version":1,"engine":"structure","title":{"en":"Layers"},"spec":{"layout":"stack","items":[{"id":"a","label":{"en":"One"}},{"id":"b","label":{"en":"Two"}}]}}"#;
     let first_reply = format!(
-        "First look:\n```fig\n{valid_fig}\n```\nBroken plot:\n```fig\nnot-json\n```\nSecond broken:\n```fig\nalso-broken\n```\nEnd."
+        "First look:\n```fig\n{valid_fig}\n```\nBroken diagram:\n```fig\nnot-json\n```\nSecond broken:\n```fig\nalso-broken\n```\nEnd."
     );
-    let fixed_fig = r#"{"version":1,"engine":"plot","title":{"en":"Repaired"},"spec":{"x":{"min":0,"max":2},"y":{"min":0,"max":4},"curves":[{"id":"g","expr":"x*x"}]}}"#;
+    let fixed_fig = r#"{"version":1,"engine":"structure","title":{"en":"Repaired"},"spec":{"layout":"stack","items":[{"id":"x","label":{"en":"Fixed"}}]}}"#;
     let repair_reply = format!("```fig\n{fixed_fig}\n```");
 
     let provider =

@@ -92,18 +92,20 @@ fn guide_tree() {
     let all = visual::guide("all").unwrap();
     assert!(!all.is_empty());
     let names = visual::guide_engines();
-    assert!(names.len() >= 30);
+    assert!(names.len() >= 9);
     for name in names {
         let doc = visual::guide(name).unwrap();
         assert!(!doc.is_empty(), "empty guide for {name}");
         assert!(all.contains(name), "guide tree omits {name}");
     }
-    let err = visual::guide("nope").unwrap_err().to_string();
-    assert!(err.contains("unknown visual guide"), "{err}");
+    for removed in ["nope", "puml", "atlas", "scene", "plot", "geo", "assets"] {
+        let err = visual::guide(removed).unwrap_err().to_string();
+        assert!(err.contains("unknown visual guide"), "{removed}: {err}");
+    }
     let crop = visual::guide("crop").unwrap();
     assert!(crop.contains("carrel crop") && crop.contains("normalized"));
-    assert!(visual::guide("scene").unwrap().contains("resistor"));
-    assert!(!visual::guide("geo").unwrap().contains("conicConformal"));
+    assert!(visual::guide("d2").unwrap().contains("direction: right"));
+    assert!(visual::guide("structure").unwrap().contains("timeline"));
 }
 
 #[test]
@@ -254,18 +256,20 @@ fn tier_b_validation() {
 }
 
 #[test]
-fn cli_stubs_create_no_files() {
+fn structure_svg_renders_semantic_labels() {
     let tmp = tempfile::tempdir().unwrap();
-    let fig = tmp.path().join("diagram.fig.json");
-    let svg = tmp.path().join("diagram.svg");
-    let png = tmp.path().join("slide.crop.png");
-
-    let err = visual::render_unported(&fig).unwrap_err().to_string();
-    assert!(err.contains("unported in Rust port"), "{err}");
-    let err = visual::crop_unported(&png).unwrap_err().to_string();
-    assert!(err.contains("unported in Rust port"), "{err}");
-    assert!(!fig.exists() && !svg.exists() && !png.exists());
+    let fig_path = tmp.path().join("stack.fig.json");
+    let fig_data = br#"{"version":1,"engine":"structure","title":{"en":"Protocol Stack"},"spec":{"layout":"stack","items":[{"id":"app","label":{"en":"Application"}},{"id":"net","label":{"en":"Network"}}]}}"#;
+    write(&fig_path, fig_data);
+    let target = visual::render_single_file(&fig_path, Some("en"))
+        .unwrap()
+        .expect("structure must produce sibling svg");
+    let svg = std::fs::read_to_string(target).unwrap();
+    assert!(svg.contains(r#"data-carrel-engine="structure""#));
+    assert!(svg.contains(r#"data-label-id="app""#));
+    assert!(svg.contains(r#"data-region="net""#));
 }
+
 fn raster(w: u32, h: u32) -> Vec<u8> {
     let mut buf = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(w, h)
@@ -320,24 +324,6 @@ fn production_raster_cropper_uses_the_pdf_engine_seam() {
         vec!["render_png:slides/a.pdf:[2]@150".to_owned()]
     );
     assert!(cropper.crop("slides/a.pdf", 0, None).is_err());
-}
-
-#[test]
-fn atlas_bundles_normalized_crops() {
-    use carrel_rs::visual::{AtlasRegion, crop_atlas};
-
-    let regions = vec![
-        AtlasRegion::new("left", "0,0,0.5,1").unwrap(),
-        AtlasRegion::new("right", "0.5,0,0.5,1").unwrap(),
-    ];
-    let bundle = crop_atlas(&raster(100, 80), &regions).unwrap();
-    assert_eq!(bundle.crops.len(), 2);
-    assert_eq!((bundle.crops[0].2, bundle.crops[0].3), (50, 80));
-    assert_eq!((bundle.crops[1].2, bundle.crops[1].3), (50, 80));
-    let manifest: serde_json::Value = serde_json::from_str(&bundle.manifest()).unwrap();
-    assert_eq!(manifest[0]["name"], "left");
-    assert_eq!(manifest[1]["file"], "right.png");
-    assert!(AtlasRegion::new("bad", "1,0,0.2,0.2").is_err());
 }
 
 #[test]

@@ -11,8 +11,6 @@ import ResumeJob from './ResumeJob.vue'
 import ProviderIcon from './ProviderIcon.vue'
 import { openReport } from '../stores/report'
 import TaskRow from './ui/TaskRow.vue'
-import ButlerFigure from './ui/butler/ButlerFigure.vue'
-import { jobPose, loopOffset } from './ui/butler/poses'
 import type { Job } from '../api/types'
 import { api } from '../api/client'
 import { runDeleteWithUndo } from '../composables/useLifecycle'
@@ -155,11 +153,7 @@ watch(focusedJob, (jid) => {
             {{ t('lifecycle.clearFinishedJobs') }}
           </UButton>
         </div>
-        <UEmpty v-if="!jobList.length" :title="t('jobs.emptyTitle')" :description="t('jobs.none')" class="mt-6">
-          <template #leading>
-            <div class="mx-auto size-20"><ButlerFigure pose="tea" /></div>
-          </template>
-        </UEmpty>
+        <UEmpty v-if="!jobList.length" icon="i-lucide-list-checks" :title="t('jobs.emptyTitle')" :description="t('jobs.none')" class="mt-6" />
         <template v-for="group in groups" :key="group.k">
           <section v-if="group.list.length" class="mt-5 first:mt-1">
             <h3 class="mb-2 flex items-baseline gap-1.5 text-sm font-medium text-muted">
@@ -172,6 +166,7 @@ watch(focusedJob, (jid) => {
                 :state="j.status"
                 :label="j.title"
                 :meta="meta(j)"
+                :dot="courseColor(j.course) ?? undefined"
                 :meta-dot="courseColor(j.course) ?? undefined"
                 :detail="detail(j)?.text"
                 :detail-tone="detail(j)?.tone"
@@ -179,10 +174,6 @@ watch(focusedJob, (jid) => {
                 :open="open.has(j.id)"
                 @toggle="toggle(j)"
               >
-                <!-- the butler at work on each running or waiting task -->
-                <template v-if="isActive(j)" #badge>
-                  <ButlerFigure :pose="jobPose(j)" :delay="loopOffset(j.id, jobPose(j))" />
-                </template>
                 <p v-if="j.result?.summary" class="m-0 leading-relaxed text-default">{{ j.result.summary }}</p>
                 <p v-if="j.error" class="m-0 text-error">{{ j.error }}</p>
                 <JobLog :job="j" />

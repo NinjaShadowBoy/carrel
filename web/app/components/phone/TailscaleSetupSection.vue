@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import DOMPurify from 'dompurify'
 import type { RemoteStatus } from '../../api/types'
 import { api } from '../../api/client'
 import { useTrackedJob } from '../../composables/useTrackedJob'
@@ -10,6 +11,9 @@ import LoadingState from '../ui/LoadingState.vue'
 
 const props = defineProps<{ status: RemoteStatus; kind: 'phone' | 'guest'; phoneNames: string; appQr: string }>()
 const emit = defineEmits<{ statusUpdated: [status: RemoteStatus] }>()
+const safeAppQr = computed(() =>
+  props.appQr ? DOMPurify.sanitize(props.appQr, { USE_PROFILES: { svg: true } }) : '',
+)
 const ts = computed(() => props.status.tailscale)
 async function refresh() {
   try { emit('statusUpdated', await api.remote(true)) } catch (error) { reportError(error) }
@@ -49,7 +53,7 @@ function selectAll(event: Event) { (event.target as HTMLInputElement).select() }
       <ol class="steps">
         <li :class="{ done: ts.running }"><UIcon :name="ts.running ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="mark" /><div><strong>{{ $t('phone.tsStepPc') }}</strong><p v-if="ts.running && ts.account" class="small muted">{{ $t('phone.tsSignedInAs', { account: ts.account }) }}</p><p v-else-if="ts.installed && !ts.running" class="small muted">{{ $t('phone.tsInstalledNotSigned') }}</p></div></li>
         <li :class="{ done: ts.serving }"><UIcon :name="ts.serving ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="mark" /><div><strong>{{ $t('phone.tsStepHttps') }}</strong><p v-if="ts.serving" class="small muted mono url">{{ ts.url }}</p></div></li>
-        <li :class="{ done: ts.phones.length > 0 }"><UIcon :name="ts.phones.length ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="mark" /><div><strong>{{ $t('phone.tsStepPhone') }}</strong><p v-if="ts.phones.length" class="small muted">{{ phoneNames }}</p><div v-else-if="ts.running" class="phone-app"><!-- eslint-disable-next-line vue/no-v-html -- SVG built locally by uqr from a fixed URL --><div class="qr small-qr" role="img" :aria-label="$t('phone.tsAppQr')" v-html="appQr"></div><p class="small muted">{{ $t('phone.tsPhoneSteps', { account: ts.account || '' }) }}</p></div></div></li>
+        <li :class="{ done: ts.phones.length > 0 }"><UIcon :name="ts.phones.length ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="mark" /><div><strong>{{ $t('phone.tsStepPhone') }}</strong><p v-if="ts.phones.length" class="small muted">{{ phoneNames }}</p><div v-else-if="ts.running" class="phone-app"><!-- eslint-disable-next-line vue/no-v-html -- sanitised with DOMPurify --><div class="qr small-qr" role="img" :aria-label="$t('phone.tsAppQr')" v-html="safeAppQr"></div><p class="small muted">{{ $t('phone.tsPhoneSteps', { account: ts.account || '' }) }}</p></div></div></li>
       </ol>
       <template v-if="!ts.serving">
         <div v-if="setupActive" class="progress small"><LoadingState class="grow" :label="setupStep || $t('phone.tsStarting')" :since="setupJob?.started ?? setupJob?.created" /><UButton color="neutral" variant="ghost" size="xs" @click="setup.cancel().catch(reportError)">{{ $t('common.cancel') }}</UButton></div>

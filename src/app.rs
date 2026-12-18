@@ -23,10 +23,6 @@ fn offline_providers() -> InfoDetector {
     Arc::new(|_| json!([]))
 }
 
-fn offline_plantuml() -> InfoDetector {
-    Arc::new(|_| json!({"java": false, "jar": false}))
-}
-
 struct LibrarySnapshot {
     library: Arc<Library>,
     root_display: String,
@@ -80,7 +76,6 @@ pub struct AppState {
     lock_port: Arc<AtomicU16>,
     lock: Arc<Mutex<Option<LibraryLock>>>,
     providers: InfoDetector,
-    plantuml: InfoDetector,
     tools: Option<InfoDetector>,
     pub version: String,
 }
@@ -100,7 +95,6 @@ impl AppState {
             lock_port: Arc::new(AtomicU16::new(0)),
             lock: Arc::new(Mutex::new(None)),
             providers: offline_providers(),
-            plantuml: offline_plantuml(),
             tools: None,
             version: version.to_owned(),
         })
@@ -124,7 +118,6 @@ impl AppState {
             lock_port: Arc::new(AtomicU16::new(0)),
             lock: Arc::new(Mutex::new(None)),
             providers: offline_providers(),
-            plantuml: offline_plantuml(),
             tools: None,
             version: version.to_owned(),
         }
@@ -174,10 +167,9 @@ impl AppState {
         self.release_lock();
     }
 
-    /// Replace the offline detection seams with the real probes used by `serve`.
-    pub fn with_detectors(mut self, providers: InfoDetector, plantuml: InfoDetector) -> Self {
+    /// Replace the offline detection seam with the real provider probe used by `serve`.
+    pub fn with_detectors(mut self, providers: InfoDetector) -> Self {
         self.providers = providers;
-        self.plantuml = plantuml;
         self
     }
 
@@ -303,11 +295,10 @@ impl AppState {
         Ok(())
     }
 
-    /// Pre-warm provider, PlantUML and tool caches in background threads on boot,
-    /// matching Go's `App.WarmUp`, so initial page loads never wait on CLI probes.
+    /// Pre-warm provider and tool caches in background threads on boot,
+    /// so initial page loads never wait on CLI probes.
     pub fn warm_up(&self) {
         let providers = self.providers.clone();
-        let plantuml = self.plantuml.clone();
         let tools = self.tools.clone();
         let _ = std::thread::Builder::new()
             .name("carrel-warmup".into())
@@ -315,9 +306,6 @@ impl AppState {
                 std::thread::scope(|scope| {
                     scope.spawn(move || {
                         let _ = providers(true);
-                    });
-                    scope.spawn(move || {
-                        let _ = plantuml(true);
                     });
                     if let Some(tools) = tools {
                         scope.spawn(move || {
@@ -341,22 +329,18 @@ impl AppState {
                 name,
             }
         });
-        let (providers, plantuml, tools) = if refresh {
+        let (providers, tools) = if refresh {
             std::thread::scope(|scope| {
                 let p = scope.spawn(|| (self.providers)(true));
-                let pl = scope.spawn(|| (self.plantuml)(true));
                 let t = scope.spawn(|| self.tools.as_ref().map(|detector| detector(true)));
                 (
                     p.join().unwrap_or_else(|_| json!([])),
-                    pl.join()
-                        .unwrap_or_else(|_| json!({"java": false, "jar": false})),
                     t.join().unwrap_or(None),
                 )
             })
         } else {
             (
                 (self.providers)(false),
-                (self.plantuml)(false),
                 self.tools.as_ref().map(|detector| detector(false)),
             )
         };
@@ -374,7 +358,8 @@ impl AppState {
             recent_libraries: cfg.recent_libraries.clone(),
             settings: cfg.settings.clone(),
             providers,
-            plantuml,
+            // Kept for GET /api/app wire compatibility with settings UI.
+            plantuml: json!({"java": false, "jar": false}),
             tools,
             routing: RoutingInfo::defaults(),
         }

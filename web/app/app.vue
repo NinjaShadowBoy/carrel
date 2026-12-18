@@ -7,18 +7,15 @@ import ConfirmHost from '~/components/ConfirmHost.vue'
 import JobsDrawer from '~/components/JobsDrawer.vue'
 import ToastHost from '~/components/ToastHost.vue'
 import WhatsNew from '~/components/WhatsNew.vue'
-import Mascot from '~/components/ui/Mascot.vue'
 import { net } from '~/api/client'
 import { useAppStore } from '~/stores/app'
 import { useLibraryStore } from '~/stores/library'
-import { useUiStore } from '~/stores/ui'
 import { store } from '~/lib/storage'
 import { installApp, pwa, wasPairedDevice } from '~/lib/pwa'
 
 const { t } = useI18n()
 const appStore = useAppStore()
 const libraryStore = useLibraryStore()
-const uiStore = useUiStore()
 const pairedBefore = wasPairedDevice()
 const retrying = ref(false)
 
@@ -109,7 +106,6 @@ onMounted(() => {
     <WhatsNew />
     <ConfirmHost />
     <ToastHost />
-    <Mascot />
   </UApp>
 </template>
 

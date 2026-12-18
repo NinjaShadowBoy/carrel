@@ -7,7 +7,7 @@
 import markdownit from 'markdown-it'
 import type { MarkdownIt, Token } from 'markdown-it'
 import DOMPurify from 'dompurify'
-import { mathReady, loadMath, needsMath } from './mathAssets'
+import { mathReady, loadMath, loadedPlugin, needsMath } from './mathAssets'
 import { courseFileUrl, lessonAssetUrl } from '../api/client'
 import type { DiagramBlock, QuizBlock } from '../api/types'
 
@@ -322,13 +322,28 @@ function md(): MarkdownIt {
 }
 
 function startMath(source: string): void {
-  if (mathStarting || !needsMath(source)) return
+  // Always read mathReady.value before short-circuiting so every concurrent
+  // computed/render re-runs once KaTeX finishes loading.
+  void mathReady.value
+  if (!katexPlugin) {
+    const readyPlugin = loadedPlugin()
+    if (readyPlugin) {
+      katexPlugin = readyPlugin
+      instance = null
+      return
+    }
+  }
+  if (katexPlugin || !needsMath(source) || mathStarting) return
   mathStarting = true
-  void loadMath().then(({ plugin }) => {
-    katexPlugin = plugin
-    instance = null // rebuild so the plugin keeps its original rule order
-    mathReady.value = true
-  })
+  void loadMath()
+    .then(({ plugin }) => {
+      katexPlugin = plugin
+      instance = null // rebuild so the plugin keeps its original rule order
+      mathReady.value = true
+    })
+    .catch(() => {
+      mathStarting = false
+    })
 }
 
 const PURIFY = {

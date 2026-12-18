@@ -221,25 +221,8 @@ fn collect_fig_entries(fig: &Fig) -> Vec<DrillEntry> {
         }
     };
     match fig.engine.as_str() {
-        "atlas" => {
-            add_list("callouts", &mut add);
-            add_list("highlights", &mut add);
-        }
         "structure" => add_list("items", &mut add),
-        "plot" => {
-            add_list("curves", &mut add);
-            add_list("regions", &mut add);
-            add_list("points", &mut add);
-        }
         "crop" => add_list("callouts", &mut add),
-        "scene" => {
-            add_list("elements", &mut add);
-            add_list("components", &mut add);
-        }
-        "geo" => {
-            add_list("regions", &mut add);
-            add_list("markers", &mut add);
-        }
         _ => {}
     }
     entries
@@ -473,7 +456,7 @@ fn drill_items(
             "diagram has fewer than 2 labeled structures to drill".into(),
         ));
     }
-    let hotspot_ok = matches!(engine, "atlas" | "structure" | "geo" | "scene" | "d2");
+    let hotspot_ok = matches!(engine, "structure" | "d2");
     if mode == "hotspot" && !hotspot_ok {
         return Err(ApiError::BadRequest(format!(
             "diagram engine {engine:?} does not support hotspot drills"

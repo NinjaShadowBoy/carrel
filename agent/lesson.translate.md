@@ -12,7 +12,7 @@ glossary terms are already in `# Input` / `Context` — do not re-read them.
 - Technical terms: use the term the course materials use in that language;
   `glossary.json` gives both. The first time a term appears, put the other
   language's term in parentheses.
-- Diagrams stay as they are (do not translate `.puml` files).
+- Diagrams stay as they are (do not translate `.d2` or `.fig.json` source files).
 - Fill the missing language in `lesson.json` `title` and in this lesson's
   syllabus entry (`title`, `summary`).
 

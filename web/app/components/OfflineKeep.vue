@@ -36,10 +36,10 @@ async function forget() {
     <template v-else-if="kept">
       <UIcon name="i-lucide-circle-check" class="ok" />
       <span class="grow">{{ $t('offline.kept', { when: fmtRelative(kept.at) }) }}</span>
-      <UButton v-if="!net.offline" color="neutral" variant="ghost" size="xs" icon="i-lucide-refresh-cw" @click="keep">{{ $t('offline.update') }}</UButton>
+      <UButton v-if="!net.offline && !net.browserOffline" color="neutral" variant="ghost" size="xs" icon="i-lucide-refresh-cw" @click="keep">{{ $t('offline.update') }}</UButton>
       <UButton color="neutral" variant="ghost" size="xs" @click="forget">{{ $t('offline.remove') }}</UButton>
     </template>
-    <UButton v-else-if="!net.offline" color="neutral" size="sm" icon="i-lucide-download" @click="keep">{{ $t('offline.keep') }}</UButton>
+    <UButton v-else-if="!net.offline && !net.browserOffline" color="neutral" size="sm" icon="i-lucide-download" @click="keep">{{ $t('offline.keep') }}</UButton>
   </div>
 </template>
 

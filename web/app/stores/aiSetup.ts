@@ -8,21 +8,21 @@ import { reportError } from './toasts'
 
 export type FreeProvider = 'opencode' | 'kilo'
 
-let listenerRegistered = false
+let offJobListener: (() => void) | null = null
 
 export const useAiSetupStore = defineStore('aiSetup', () => {
   const installIds = reactive<Partial<Record<FreeProvider, string>>>({})
   const tests = reactive<Record<string, ProviderTest>>({})
   const testing = reactive<Record<string, boolean>>({})
 
-  if (!listenerRegistered) {
-    listenerRegistered = true
-    onJob((j, prev) => {
-      if (Object.values(installIds).includes(j.id) && prev && isActive(prev) && !isActive(j)) {
-        void useAppStore().loadApp(true)
-      }
-    })
-  }
+  // Store-scoped listener: pass autoCleanup=false so unmounting the first
+  // component that touches useAiSetupStore does not detach it.
+  offJobListener?.()
+  offJobListener = onJob((j, prev) => {
+    if (Object.values(installIds).includes(j.id) && prev && isActive(prev) && !isActive(j)) {
+      void useAppStore().loadApp(true)
+    }
+  }, false)
 
   const jobOf = (id: FreeProvider) => {
     const jid = installIds[id]

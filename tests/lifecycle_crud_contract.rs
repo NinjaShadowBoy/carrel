@@ -497,10 +497,11 @@ async fn threads_attempts_scans_pending_settings_jobs_tools_and_devices() {
     let (_dir, root) = build_library();
     // Seed a pending .carrel file at library root
     std::fs::write(root.join("sample.carrel"), b"PK\x03\x04dummy").unwrap();
-    // Seed a managed tool jar to verify DELETE /tools/plantuml removes it
+    // Seed a managed D2 binary to verify DELETE /tools/d2 removes it
     let tools_dir = cfg.path().join("tools");
-    std::fs::create_dir_all(&tools_dir).unwrap();
-    std::fs::write(tools_dir.join("plantuml.jar"), b"jar").unwrap();
+    let d2_dir = tools_dir.join("d2");
+    std::fs::create_dir_all(d2_dir.join("bin")).unwrap();
+    std::fs::write(d2_dir.join("bin").join("d2"), b"d2").unwrap();
 
     let state = app_state(&root);
     let router = router(state);
@@ -751,11 +752,11 @@ async fn threads_attempts_scans_pending_settings_jobs_tools_and_devices() {
     assert_eq!(parse_json(&b)["ok"], true);
 
     // 7. Tools uninstall + idempotency
-    let (s, b, _) = request(&router, "DELETE", "/api/tools/plantuml", &[], "").await;
+    let (s, b, _) = request(&router, "DELETE", "/api/tools/d2", &[], "").await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(parse_json(&b)["removed"], true);
-    assert!(!tools_dir.join("plantuml.jar").exists());
-    let (s, b, _) = request(&router, "DELETE", "/api/tools/plantuml", &[], "").await;
+    assert!(!d2_dir.exists());
+    let (s, b, _) = request(&router, "DELETE", "/api/tools/d2", &[], "").await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(parse_json(&b)["removed"], false);
 

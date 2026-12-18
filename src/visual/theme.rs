@@ -136,7 +136,7 @@ mod tests {
             semantic_attrs("c1", "c1", "2pc", "phase $T_1$"),
             r#" data-label-id="c1" data-region="c1" data-term="2pc" data-math="phase $T_1$""#
         );
-        assert!(svg_open(10.0, 20.0, "plot", true).contains("data-carrel-theme=\"adaptive\""));
+        assert!(svg_open(10.0, 20.0, "structure", true).contains("data-carrel-theme=\"adaptive\""));
         assert_eq!(tone("focus").stroke, ColorAccent);
         assert_eq!(theme_base64_encode(b"foo"), "Zm9v");
     }

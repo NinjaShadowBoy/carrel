@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { api, ApiError, net } from '~/api/client'
+import { api, ApiError, clearPrefetchCache, net } from '~/api/client'
 import type { AppInfo, Settings } from '~/api/types'
 import { setLocale } from '~/i18n'
 import { onPairedDevice } from '~/lib/pwa'
@@ -24,7 +24,9 @@ export const useAppStore = defineStore('app', () => {
 
   const onDevice = computed(() => !!info.value?.device)
   const isGuest = computed(() => info.value?.device?.scope === 'guest')
-  const canStudy = computed(() => !net.offline && (!info.value?.device || info.value.device.scope !== 'read'))
+  const canStudy = computed(
+    () => !net.offline && !net.browserOffline && (!info.value?.device || info.value.device.scope !== 'read'),
+  )
   const aiLeft = computed<number | null>(() => (isGuest.value ? (info.value?.guest_ai_left ?? 0) : null))
   const aiGone = computed(() => aiLeft.value === 0)
 
@@ -68,7 +70,7 @@ export const useAppStore = defineStore('app', () => {
       syncLocaleAndTheme()
       if (info.value.device) {
         onPairedDevice()
-        if (!net.offline) void refreshKept()
+        if (!net.offline && !net.browserOffline) void refreshKept()
       }
     } catch (e) {
       if (myLoad !== loadSeq) return info.value
@@ -113,7 +115,8 @@ export const useAppStore = defineStore('app', () => {
     const prevLib = info.value?.library
     info.value = next
     syncLocaleAndTheme()
-    if (prevLib && next.library !== prevLib) {
+    if (prevLib && next.library?.path !== prevLib.path) {
+      clearPrefetchCache()
       useLibraryStore().reset()
       useCourseStore().clearCache()
       useJobsStore().reset()
@@ -122,6 +125,7 @@ export const useAppStore = defineStore('app', () => {
 
   async function switchLibrary(path: string, create = false) {
     const next = await api.openLibrary(path, create)
+    clearPrefetchCache()
     useLibraryStore().reset()
     useCourseStore().clearCache()
     useJobsStore().reset()

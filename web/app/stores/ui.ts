@@ -3,7 +3,6 @@ import { reactive, ref } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import { createConfirm } from '@ui-sdk/vue/alert-dialog'
 import { ApiError } from '~/api/client'
-import { store } from '~/lib/storage'
 import { useAppStore } from './app'
 
 export interface ConfirmRequest {
@@ -23,30 +22,16 @@ export interface Toast {
   color?: string
 }
 
-export type BarRect = { top: number; left: number; width: number } | null
-
-const MASCOT_ENABLED_KEY = 'carrel.mascot.enabled'
 let toastSeq = 0
 
 export const uiConfirm = createConfirm<ConfirmRequest>()
 
 export const useUiStore = defineStore('ui', () => {
   const commandPaletteOpen = ref(false)
-  const mascotEnabled = ref(store.get<boolean>(MASCOT_ENABLED_KEY) ?? true)
-  const mascotBar = ref<BarRect>(null)
   const reportOpen = ref(false)
   const reportJob = ref<string | null>(null)
   const whatsNewOpen = ref(false)
   const toasts = reactive<Toast[]>([])
-
-  function setMascotEnabled(on: boolean) {
-    mascotEnabled.value = on
-    store.set(MASCOT_ENABLED_KEY, on)
-  }
-
-  function setMascotBar(rect: BarRect) {
-    mascotBar.value = rect
-  }
 
   function openReport(jobId: string | null = null) {
     reportJob.value = jobId
@@ -99,14 +84,10 @@ export const useUiStore = defineStore('ui', () => {
 
   return {
     commandPaletteOpen,
-    mascotEnabled,
-    mascotBar,
     reportOpen,
     reportJob,
     whatsNewOpen,
     toasts,
-    setMascotEnabled,
-    setMascotBar,
     openReport,
     pushToast,
     dismissToast,

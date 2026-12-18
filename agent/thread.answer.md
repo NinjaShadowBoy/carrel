@@ -59,17 +59,14 @@ this once per question.
 Draw only for `diagram` threads or when the learner asks for a drawing. Put the
 diagram source inline in a fenced block:
 
-- ```` ```d2 ```` (preferred for flows, architectures, sequences, states and
-  pathways)
-- ```` ```fig ```` (JSON envelope for `plot`, `structure`, `atlas`, `chem`,
-  `chart`, `scene`, `geo` or `wave`)
-- ```` ```plantuml ```` (legacy fallback only, starting with `@startuml` and
-  ending with `@enduml`)
+- ```` ```d2 ```` (default for architectures, flows, sequences, states, UML, ER,
+  and grids)
+- ```` ```fig ```` (JSON envelope for `structure`: timeline, pyramid, stack, or
+  strata)
 
 The app saves, compiles and renders the block automatically in place; if
 rendering reports an error you will be asked to fix it once. You cannot run
-commands, so ignore any instructions above about files, `render` or
-`carrel asset`.
+commands, so ignore any instructions above about files or `render`.
 
 ## Output
 

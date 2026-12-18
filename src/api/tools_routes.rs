@@ -7,7 +7,6 @@ use crate::agent::detect::{
 use crate::app::AppState;
 use crate::config::config_dir;
 use crate::fsutil;
-use crate::visual::render::PLANTUML_VERSION;
 use axum::{
     Extension, Json, Router,
     extract::Path,
@@ -23,7 +22,6 @@ use super::jobs::{Job, JobExecutor};
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/tools/plantuml/install", post(install_plantuml))
         .route("/tools/d2/install", post(install_d2_route))
         .route("/tools/pdf/install", post(install_pdf_route))
         .route("/tools/opencode/install", post(install_opencode))
@@ -50,22 +48,6 @@ fn queued_job(
         "tool install queued"
     );
     queued
-}
-
-async fn install_plantuml(Extension(executor): Extension<Arc<dyn JobExecutor>>) -> Json<Job> {
-    let params = [(
-        "version".to_owned(),
-        Value::String(PLANTUML_VERSION.to_owned()),
-    )]
-    .into_iter()
-    .collect();
-    Json(queued_job(
-        &executor,
-        "tools.plantuml",
-        format!("Installing PlantUML {PLANTUML_VERSION}"),
-        params,
-        "",
-    ))
 }
 
 async fn install_d2_route(Extension(executor): Extension<Arc<dyn JobExecutor>>) -> Json<Job> {
@@ -160,19 +142,6 @@ async fn uninstall_tool(
                 removed = true;
             }
             let _ = tokio::task::spawn_blocking(|| crate::visual::render::detect_d2(true)).await;
-        }
-        "plantuml" => {
-            if let Ok(entries) = std::fs::read_dir(&tools) {
-                for entry in entries.flatten() {
-                    let fname = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                    if fname.starts_with("plantuml") && fname.ends_with(".jar") {
-                        fsutil::remove_file_retry(&entry.path())?;
-                        removed = true;
-                    }
-                }
-            }
-            let _ =
-                tokio::task::spawn_blocking(|| crate::visual::render::detect_plantuml(true)).await;
         }
         "pdf" => {
             let dir = tools.join("poppler");

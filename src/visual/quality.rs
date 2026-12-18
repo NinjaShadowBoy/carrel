@@ -123,11 +123,7 @@ pub fn analyze_svg(svg: &[u8], engine: &str, src_hint: &str) -> Metrics {
     m.height = (h * 10.0).round() / 10.0;
     if w > 0.0 && h > 0.0 {
         m.aspect_ratio = ((w / h) * 100.0).round() / 100.0;
-        let wide_limit = if engine == "structure" || engine == "wave" {
-            3.60
-        } else {
-            2.50
-        };
+        let wide_limit = if engine == "structure" { 3.60 } else { 2.50 };
         if m.aspect_ratio < 0.60 {
             m.warnings.push(format!(
                 "very tall diagram ({:.0}x{:.0}, ratio {:.2}) — consider `direction: right` or `grid-columns: 2`",
@@ -145,7 +141,7 @@ pub fn analyze_svg(svg: &[u8], engine: &str, src_hint: &str) -> Metrics {
         let mut clipped_left = 0;
         let mut clipped_right = 0;
         let mut boxes = Vec::new();
-        let check_overlaps = matches!(engine, "plot" | "structure" | "scene" | "crop" | "geo");
+        let check_overlaps = matches!(engine, "structure" | "crop");
         let mut pos = 0;
         while let Some(rel) = s[pos..].find("<text") {
             let start = pos + rel;
@@ -235,18 +231,6 @@ pub fn analyze_svg(svg: &[u8], engine: &str, src_hint: &str) -> Metrics {
                     "possible overlapping text labels ({overlaps} pairs) — shorten labels or increase spacing"
                 ));
             }
-        }
-    }
-
-    let marker = "data-scene-warning=\"";
-    let mut rest = s.as_ref();
-    while let Some(pos) = rest.find(marker) {
-        rest = &rest[pos + marker.len()..];
-        if let Some(end) = rest.find('"') {
-            m.warnings.push(unescape(&rest[..end]));
-            rest = &rest[end + 1..];
-        } else {
-            break;
         }
     }
 

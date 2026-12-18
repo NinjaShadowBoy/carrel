@@ -23,7 +23,7 @@ pub fn command() -> i32 {
     0 // config_dir() cannot fail here, unlike Go's config.Dir().
 }
 
-/// Renders the live machine diagnostics (`d2`, `plantuml`, `pdf`, AI CLIs,
+/// Renders the live machine diagnostics (`d2`, `pdf`, AI CLIs,
 /// schema health, library lock, staged deletes, backups, and logs).
 pub fn render_live(
     config_dir: &Path,
@@ -92,29 +92,6 @@ pub fn render_live_for(
         "MISSING (auto-installs on first D2 diagram, or run: carrel tools install d2)".to_owned()
     };
     let _ = writeln!(out, "  {:<12} {d2_line}", "D2 engine:");
-
-    let puml = crate::visual::detect_plantuml(false);
-    let java_part = if puml.java {
-        if puml.java_version.is_empty() {
-            "Java OK".to_owned()
-        } else {
-            format!("Java {}", puml.java_version)
-        }
-    } else {
-        "Java missing".to_owned()
-    };
-    let jar_part = if puml.jar {
-        if puml.jar_version.is_empty() {
-            "jar OK".to_owned()
-        } else {
-            format!("jar {}", puml.jar_version)
-        }
-    } else if puml.java {
-        "jar missing (auto-installs on use, or run: carrel tools install plantuml)".to_owned()
-    } else {
-        "jar missing".to_owned()
-    };
-    let _ = writeln!(out, "  {:<12} {java_part}, {jar_part}", "PlantUML:");
 
     let pdf_info = crate::pdf::detect_pdf_tool(false);
     let pdf_line = if pdf_info.installed {

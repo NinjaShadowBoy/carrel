@@ -63,6 +63,7 @@ export function onPairedDevice() {
 
 /** Called when this device unpairs itself. */
 export async function onUnpairedDevice() {
+  registered = false
   store.del(PAIRED_KEY)
   // A revoked phone keeps no copy of the study data.
   await forgetAll()

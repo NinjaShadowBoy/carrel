@@ -5,11 +5,11 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import Icon from '~/components/Icon.vue'
 import CourseIcon from '~/components/CourseIcon.vue'
-import IconPicker from '~/components/IconPicker.vue'
+import IconGlyph from '~/components/IconGlyph.vue'
 import ColorSwatchPicker from '~/components/ColorSwatchPicker.vue'
 import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
 import PolishButton from '~/components/ui/PolishButton.vue'
-import { pickColor } from '~/lib/courseIcon'
+import { ICON_CHOICES, pickColor, suggestIcon } from '~/lib/courseIcon'
 import { api } from '~/api/client'
 import type { CourseCandidate, Lang, NewCourse } from '~/api/types'
 import { accentStyle, applyAccent, parseHex } from '~/lib/color'
@@ -105,6 +105,18 @@ const folderKindItems = computed(() => [
 const langItems = computed(() => buildLangItems(t))
 const primaryItems = computed(() => (['fr', 'en'] as const).map((l) => ({ label: t(`lang.${l}`), value: l })))
 const modeItems = computed(() => buildModeItems(t))
+const AUTO_ICON = '__carrel_auto__'
+const iconItems = computed(() => {
+  const auto = suggestIcon(f.title || folderName.value, f.short)
+  return [
+    { label: t('courseIcon.auto'), value: AUTO_ICON, icon: `i-lucide-${auto}` },
+    ...ICON_CHOICES.map((name) => ({
+      label: t(`courseIcon.subjects.${name}`),
+      value: name,
+      icon: `i-lucide-${name}`,
+    })),
+  ]
+})
 
 const steps = computed(() => [
   { k: 'folder', label: t('wizard.steps.folder'), ok: !!folderName.value && !/[\\/:*?"<>|]/.test(folderName.value) },
@@ -225,10 +237,20 @@ async function create() {
             </label>
           </div>
           <ColorSwatchPicker v-model="f.color" :label="$t('wizard.identity.color')" :custom-label="$t('wizard.identity.custom')" name="new-course-color" />
-          <fieldset class="field">
-            <legend class="label">{{ $t('courseIcon.label') }}</legend>
-            <IconPicker v-model="f.icon" :title="f.title || folderName" :short="f.short" />
-          </fieldset>
+          <label class="field">
+            <span class="label">{{ $t('courseIcon.label') }}</span>
+            <USelect
+              :model-value="f.icon || AUTO_ICON"
+              :items="iconItems"
+              class="w-full"
+              :aria-label="$t('courseIcon.label')"
+              @update:model-value="f.icon = $event === AUTO_ICON ? '' : String($event ?? '')"
+            >
+              <template #leading>
+                <IconGlyph :spec="f.icon || suggestIcon(f.title || folderName, f.short)" class="size-4" />
+              </template>
+            </USelect>
+          </label>
           <div class="preview accent-scope" :style="accentStyle(f.color)" aria-hidden="true">
             <CourseIcon :course="{ title: f.title || folderName, short: f.short, icon: f.icon }" :size="40" />
             <div>

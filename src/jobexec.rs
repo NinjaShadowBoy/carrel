@@ -304,7 +304,6 @@ fn usage_map(usage: BTreeMap<String, agent::stream::Usage>) -> Option<BTreeMap<S
 }
 
 pub trait ToolInstaller: Send + Sync {
-    fn install_plantuml(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String>;
     fn install_d2(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String>;
     fn install_pdf(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String>;
     fn install_opencode(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String>;
@@ -387,20 +386,6 @@ fn install_managed_provider(
 }
 
 impl ToolInstaller for LiveToolInstaller {
-    fn install_plantuml(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String> {
-        let tools_dir = crate::config::config_dir().join("tools");
-        std::fs::create_dir_all(&tools_dir).map_err(|e| e.to_string())?;
-        let downloader = crate::visual::render::HttpDownloader;
-        let progress = |msg: &str| log(msg);
-        crate::visual::render::install_plantuml_in(&tools_dir, &downloader, &progress)
-            .map_err(|e| e.to_string())?;
-        crate::visual::detect_plantuml(true);
-        Ok(format!(
-            "Installed PlantUML {}",
-            crate::visual::render::PLANTUML_VERSION
-        ))
-    }
-
     fn install_d2(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String> {
         let progress = |msg: &str| log(msg);
         let path = crate::visual::install_d2(&progress).map_err(|e| e.to_string())?;
@@ -684,25 +669,12 @@ impl JobRuntime {
         ctx: &TutorReplyCtx<'_>,
         reply: &mut ProviderReply,
     ) -> Result<(), String> {
-        fn is_missing_plantuml_prereq(err: &crate::visual::VisualError) -> bool {
-            let msg = err.to_string();
-            msg.starts_with("Java not found:") || msg.starts_with("PlantUML is not installed:")
-        }
         fn write_and_render(
             file: &Path,
-            lang_tag: &str,
             src: &str,
             render_lang: Option<&str>,
         ) -> Result<Option<PathBuf>, crate::visual::VisualError> {
-            let mut norm = src.trim().to_owned();
-            if lang_tag == "plantuml" {
-                if !norm.starts_with("@start") {
-                    norm = format!("@startuml\n{norm}");
-                }
-                if !norm.contains("@enduml") {
-                    norm.push_str("\n@enduml");
-                }
-            }
+            let norm = src.trim();
             std::fs::write(file, format!("{norm}\n"))?;
             crate::visual::render_single_file(file, render_lang)
         }
@@ -734,10 +706,9 @@ impl JobRuntime {
             let file_name = format!("{name}{ext}");
             let file = ddir.join(&file_name);
             let mut src = fence.src;
-            let mut rendered = write_and_render(&file, &fence.lang, &src, ctx.lang);
+            let mut rendered = write_and_render(&file, &src, ctx.lang);
 
             if let Err(ref err) = rendered
-                && !is_missing_plantuml_prereq(err)
                 && !repaired
             {
                 repaired = true;
@@ -785,7 +756,7 @@ impl JobRuntime {
                     if let Some(first) = tutor::find_diagram_fences(&fixed.text).into_iter().next()
                     {
                         src = first.src;
-                        rendered = write_and_render(&file, &fence.lang, &src, ctx.lang);
+                        rendered = write_and_render(&file, &src, ctx.lang);
                     }
                 }
             }
@@ -801,20 +772,6 @@ impl JobRuntime {
                         if !reply.changed.iter().any(|p| p == &rel_svg) {
                             reply.changed.push(rel_svg);
                         }
-                    }
-                    let (caption, kind) = tutor::tutor_diagram_meta(&fence.lang, &src);
-                    let tag = json!({ "src": name, "caption": caption, "kind": kind });
-                    out.push_str(&format!("```diagram\n{tag}\n```"));
-                }
-                Err(err) if is_missing_plantuml_prereq(&err) => {
-                    self.push_log(
-                        job,
-                        "info",
-                        &format!("Diagram saved but not rendered: {err}"),
-                    );
-                    let rel_src = format!("study/lessons/{lesson}/diagrams/{file_name}");
-                    if !reply.changed.iter().any(|p| p == &rel_src) {
-                        reply.changed.push(rel_src);
                     }
                     let (caption, kind) = tutor::tutor_diagram_meta(&fence.lang, &src);
                     let tag = json!({ "src": name, "caption": caption, "kind": kind });
@@ -1080,7 +1037,7 @@ impl JobRuntime {
     fn run(&self, job: &mut Job) -> Result<bool, String> {
         if matches!(
             job.kind.as_str(),
-            "tools.plantuml" | "tools.d2" | "tools.pdf" | "tools.opencode" | "tools.kilo"
+            "tools.d2" | "tools.pdf" | "tools.opencode" | "tools.kilo"
         ) && let Some(installer) = &self.tool_installer
         {
             let entries = std::sync::Mutex::new(Vec::<JobLogEntry>::new());
@@ -1098,7 +1055,6 @@ impl JobRuntime {
                     .push(entry);
             };
             let outcome = match job.kind.as_str() {
-                "tools.plantuml" => installer.install_plantuml(&log),
                 "tools.d2" => installer.install_d2(&log),
                 "tools.pdf" => installer.install_pdf(&log),
                 "tools.opencode" => installer.install_opencode(&log),
@@ -2068,7 +2024,6 @@ impl JobRuntime {
             params: job.params.clone(),
             today,
             ui_lang,
-            c4_style: crate::config::runtime_asset("carrel-c4.iuml"),
             context: Value::Null,
             materials: materials_text,
             attach,
@@ -2403,14 +2358,6 @@ mod tests {
 
         struct FakeInstaller(Mutex<Vec<String>>);
         impl super::ToolInstaller for FakeInstaller {
-            fn install_plantuml(
-                &self,
-                log: &(dyn Fn(&str) + Send + Sync),
-            ) -> Result<String, String> {
-                log("Downloading PlantUML");
-                self.0.lock().unwrap().push("plantuml".to_owned());
-                Ok("Installed PlantUML".to_owned())
-            }
             fn install_d2(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String> {
                 log("Downloading D2");
                 self.0.lock().unwrap().push("d2".to_owned());
@@ -2446,13 +2393,7 @@ mod tests {
             super::JobRuntime::new(state, store, events, Arc::new(super::OfflineProvider))
                 .with_tool_installer(installer.clone());
 
-        for kind in [
-            "tools.plantuml",
-            "tools.d2",
-            "tools.pdf",
-            "tools.opencode",
-            "tools.kilo",
-        ] {
+        for kind in ["tools.d2", "tools.pdf", "tools.opencode", "tools.kilo"] {
             let job = super::Job::new(kind, "", "Install", serde_json::Map::new());
             let done = runtime.enqueue(job);
             assert_eq!(done.status, "done", "kind={kind} err={:?}", done.error);
@@ -2460,7 +2401,7 @@ mod tests {
         }
         assert_eq!(
             *installer.0.lock().unwrap(),
-            vec!["plantuml", "d2", "pdf", "opencode", "kilo"]
+            vec!["d2", "pdf", "opencode", "kilo"]
         );
     }
 

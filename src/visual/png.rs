@@ -113,13 +113,6 @@ pub fn crop_to_box(
     ))
 }
 
-pub fn crop_with_box(
-    bytes: &[u8],
-    box_: CropBox,
-) -> Result<(Vec<u8>, u32, u32, CropBox), VisualError> {
-    crop_to_box(bytes, box_)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

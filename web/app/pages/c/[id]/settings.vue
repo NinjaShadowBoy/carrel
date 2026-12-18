@@ -18,7 +18,8 @@ import { runDeleteWithUndo } from '~/composables/useLifecycle'
 import { applyAccent, parseHex } from '~/lib/color'
 import ColorSwatchPicker from '~/components/ColorSwatchPicker.vue'
 import { buildLangItems, buildModeItems, langChoiceFromList, parseMaterialGlobs, resolveLanguages, type LangChoice } from '~/lib/courseForm'
-import IconPicker from '~/components/IconPicker.vue'
+import IconGlyph from '~/components/IconGlyph.vue'
+import { ICON_CHOICES, isCustomSvgIcon, suggestIcon } from '~/lib/courseIcon'
 import PolishButton from '~/components/ui/PolishButton.vue'
 
 const { t } = useI18n()
@@ -78,6 +79,25 @@ const globs = computed(() => parseMaterialGlobs(f.materials))
 const langItems = computed(() => buildLangItems(t).map(({ label, value }) => ({ label, value })))
 const primaryItems = computed(() => (['fr', 'en'] as const).map((l) => ({ label: t(`lang.${l}`), value: l })))
 const modeItems = computed(() => buildModeItems(t))
+const AUTO_ICON = '__carrel_auto__'
+const iconItems = computed(() => {
+  const auto = suggestIcon(f.title, f.short)
+  const items: { label: string; value: string; icon?: string }[] = [
+    { label: t('courseIcon.auto'), value: AUTO_ICON, icon: `i-lucide-${auto}` },
+    ...ICON_CHOICES.map((name) => ({
+      label: t(`courseIcon.subjects.${name}`),
+      value: name,
+      icon: `i-lucide-${name}`,
+    })),
+  ]
+  if (f.icon && !ICON_CHOICES.includes(f.icon)) {
+    items.splice(1, 0, {
+      label: isCustomSvgIcon(f.icon) ? t('courseIcon.generated') : f.icon,
+      value: f.icon,
+    })
+  }
+  return items
+})
 function setLangs(l: LangChoice) {
   f.langs = l
   if (l !== 'both') f.primary = l
@@ -181,10 +201,20 @@ async function replan() {
         <span class="hint">{{ $t('lifecycle.courseFolderHint') }}</span>
       </label>
       <ColorSwatchPicker v-model="f.color" :label="$t('wizard.identity.color')" :custom-label="$t('wizard.identity.custom')" name="course-settings-color" show-value />
-      <fieldset class="field">
-        <legend class="label">{{ $t('courseIcon.label') }}</legend>
-        <IconPicker v-model="f.icon" :title="f.title" :short="f.short" :course-id="id" />
-      </fieldset>
+      <label class="field">
+        <span class="label">{{ $t('courseIcon.label') }}</span>
+        <USelect
+          :model-value="f.icon || AUTO_ICON"
+          :items="iconItems"
+          class="w-full"
+          :aria-label="$t('courseIcon.label')"
+          @update:model-value="f.icon = $event === AUTO_ICON ? '' : String($event ?? '')"
+        >
+          <template #leading>
+            <IconGlyph :spec="f.icon || suggestIcon(f.title, f.short)" class="size-4" />
+          </template>
+        </USelect>
+      </label>
       <div class="two-col">
         <label class="field"><span class="label">{{ $t('wizard.mission.level') }}</span><UInput v-model="f.level" class="w-full" /></label>
         <label class="field"><span class="label">{{ $t('wizard.mission.examDate') }}</span><UInput v-model="f.exam_date" type="date" class="w-full" /></label>

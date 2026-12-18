@@ -180,7 +180,7 @@ fn event_from_job_maps_go_categories_and_derives_tokens_and_duration() {
         ("exam.grade", "exam"),
         ("materials.digest", "digest"),
         ("materials.classify", "digest"),
-        ("tools.plantuml", "other"),
+        ("tools.d2", "other"),
     ] {
         let mut variant = job.clone();
         variant.kind = task.to_owned();
@@ -270,8 +270,7 @@ async fn finished_jobs_reach_the_filtered_report() {
         "week starts on or before the event day"
     );
 
-    let (status, body, _) =
-        request(&router, "POST", "/api/tools/plantuml/install", JSON, "{}").await;
+    let (status, body, _) = request(&router, "POST", "/api/tools/d2/install", JSON, "{}").await;
     assert_eq!(status, StatusCode::OK);
     let failed = value(&body);
     assert_eq!(failed["status"], "failed");

@@ -133,55 +133,11 @@ pub fn runtime_name(version: &str) -> String {
         .collect()
 }
 
-/// `<config>/runtime/<version>`: embedded files extracted so that agents and
-/// PlantUML can read them by absolute path. Ports Go's `config.RuntimeDir`.
+/// `<config>/runtime/<version>`: versioned runtime scratch folder.
 pub fn runtime_dir() -> PathBuf {
     config_dir()
         .join("runtime")
         .join(runtime_name(env!("CARGO_PKG_VERSION")))
-}
-
-#[derive(rust_embed::RustEmbed)]
-#[folder = "assets"]
-struct EmbeddedAssets;
-
-/// Included PlantUML styles (`carrel-c4.iuml`, `carrel.iuml`), extracted on
-/// first use. Ports Go's `config.ExtractRuntime` for `assets/`: PlantUML
-/// resolves `!include carrel-c4.iuml` against this folder and the prompt's
-/// `{{c4_style}}` points inside it.
-pub fn runtime_assets_dir() -> PathBuf {
-    static DIR: OnceLock<PathBuf> = OnceLock::new();
-    DIR.get_or_init(|| {
-        let dir = runtime_dir().join("assets");
-        if let Err(error) = extract_assets(&dir) {
-            tracing::warn!(error = %error, path = %dir.display(), "cannot extract embedded diagram styles");
-        }
-        dir
-    })
-    .clone()
-}
-
-/// Absolute, forward-slashed path of one extracted asset, for prompt placeholders.
-pub fn runtime_asset(rel: &str) -> String {
-    runtime_assets_dir()
-        .join(rel)
-        .to_string_lossy()
-        .replace('\\', "/")
-}
-
-/// Writes every embedded asset, skipping files whose content is unchanged.
-fn extract_assets(dir: &Path) -> Result<(), String> {
-    for name in EmbeddedAssets::iter() {
-        let Some(file) = EmbeddedAssets::get(&name) else {
-            continue;
-        };
-        let target = dir.join(name.as_ref());
-        if std::fs::read(&target).is_ok_and(|old| old == file.data.as_ref()) {
-            continue;
-        }
-        fsutil::write_atomic(&target, file.data.as_ref()).map_err(|error| error.to_string())?;
-    }
-    Ok(())
 }
 
 fn defaults() -> Map<String, Value> {
@@ -522,21 +478,6 @@ mod tests {
     #[test]
     fn first_run_provider_matches_go() {
         assert_eq!(defaults()["provider"], "claude");
-    }
-
-    #[test]
-    fn embedded_diagram_styles_extract_and_refresh_when_stale() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let assets = dir.path().join("assets");
-        extract_assets(&assets).expect("extract");
-        let c4 = assets.join("carrel-c4.iuml");
-        let text = std::fs::read_to_string(&c4).expect("carrel-c4.iuml");
-        assert!(text.starts_with("' Carrel shared style"), "{text}");
-        assert!(assets.join("carrel.iuml").is_file());
-
-        std::fs::write(&c4, "stale").expect("stale write");
-        extract_assets(&assets).expect("re-extract");
-        assert_eq!(std::fs::read_to_string(&c4).expect("c4"), text);
     }
 
     #[test]

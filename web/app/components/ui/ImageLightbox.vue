@@ -5,6 +5,7 @@
 // never the underlying page.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { sanitizeDiagramSvg } from '../../lib/diagramSvg'
 
 const props = defineProps<{
   src: string
@@ -58,10 +59,11 @@ const svgBox = computed(() => {
 const scopedSvgHtml = computed(() => {
   const html = props.svgHtml
   if (!html) return ''
-  return html
+  const scoped = html
     .replace(/\bid="([^"]+)"/g, 'id="lb-$1"')
     .replace(/url\(#([^)]+)\)/g, 'url(#lb-$1)')
     .replace(/\b(xlink:)?href="#([^"]+)"/g, '$1href="#lb-$2"')
+  return sanitizeDiagramSvg(scoped)
 })
 
 const imgStyle = computed(() => ({

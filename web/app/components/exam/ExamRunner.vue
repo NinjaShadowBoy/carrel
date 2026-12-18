@@ -27,31 +27,52 @@ interface Draft {
 }
 const key = `carrel-exam-draft-${ctx.id.value}-${props.attempt.id}`
 const saved = store.get<Draft>(key)
-const draft = reactive<Draft>(saved ?? { answers: {}, times: {}, cur: 0 })
+function initialDraft(): Draft {
+  if (saved) return saved
+  const answers: Record<number, ItemAnswer> = {}
+  const times: Record<number, number> = {}
+  for (const item of props.attempt.items) {
+    if (item.answer) {
+      const { time_ms, ...rest } = item.answer
+      answers[item.n] = JSON.parse(JSON.stringify(rest)) as ItemAnswer
+      if (typeof time_ms === 'number' && time_ms > 0) times[item.n] = time_ms
+    }
+  }
+  return { answers, times, cur: 0 }
+}
+const draft = reactive<Draft>(initialDraft())
 const items = computed(() => props.attempt.items)
 const cur = ref(items.value.length ? Math.max(0, Math.min(draft.cur || 0, items.value.length - 1)) : 0)
 let shownAt = Date.now()
 const submitting = ref(false)
+let confirmingSubmit = false
 const draftSavedAt = ref(false)
 let savedBadgeTimer: ReturnType<typeof setTimeout> | null = null
 let serverSyncTimer: ReturnType<typeof setTimeout> | null = null
 const tp = computed(() => txProps(props.attempt.lang))
+
+function buildSubmitBody() {
+  return {
+    items: items.value.map((i) => ({
+      n: i.n,
+      answer: { ...(draft.answers[i.n] ?? {}), time_ms: Math.round(draft.times[i.n] ?? 0) },
+    })),
+  }
+}
+
+function syncDraftToServer() {
+  if (props.attempt.status !== 'in_progress' || submitting.value) return
+  void api.updateAttemptDraft(ctx.id.value, props.attempt.id, buildSubmitBody()).catch(() => {
+    /* localStorage holds the draft if offline or busy */
+  })
+}
 
 function scheduleServerDraftSync() {
   if (props.attempt.status !== 'in_progress' || submitting.value) return
   if (serverSyncTimer) clearTimeout(serverSyncTimer)
   serverSyncTimer = setTimeout(() => {
     serverSyncTimer = null
-    if (props.attempt.status !== 'in_progress' || submitting.value) return
-    const body = {
-      items: items.value.map((i) => ({
-        n: i.n,
-        answer: { ...(draft.answers[i.n] ?? {}), time_ms: Math.round(draft.times[i.n] ?? 0) },
-      })),
-    }
-    void api.updateAttemptDraft(ctx.id.value, props.attempt.id, body).catch(() => {
-      /* localStorage holds the draft if offline or busy */
-    })
+    syncDraftToServer()
   }, 1200)
 }
 
@@ -103,8 +124,15 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVis)
   window.removeEventListener('keydown', onKeydown)
   if (savedBadgeTimer) clearTimeout(savedBadgeTimer)
-  if (serverSyncTimer) clearTimeout(serverSyncTimer)
-  if (!submitting.value) flushTime()
+  const hadPendingSync = serverSyncTimer !== null
+  if (serverSyncTimer) {
+    clearTimeout(serverSyncTimer)
+    serverSyncTimer = null
+  }
+  if (!submitting.value) {
+    flushTime()
+    if (hadPendingSync) syncDraftToServer()
+  }
 })
 
 onBeforeRouteLeave(async () => {
@@ -136,11 +164,20 @@ function setConf(c: Confidence) {
 }
 
 async function submit(auto: boolean) {
+  if (submitting.value) return
+  if (!auto && confirmingSubmit) return
   flushTime()
   if (!auto) {
-    const missing = items.value.filter((i) => !isAnswered(i, draft.answers[i.n])).map((i) => i.n)
-    const msg = missing.length ? t('exam.confirmIncomplete', { list: missing.join(', ') }) : t('exam.confirmSubmit')
-    if (!(await confirmDialog({ title: msg, confirmLabel: t('exam.submit') }))) return
+    confirmingSubmit = true
+    let ok = false
+    try {
+      const missing = items.value.filter((i) => !isAnswered(i, draft.answers[i.n])).map((i) => i.n)
+      const msg = missing.length ? t('exam.confirmIncomplete', { list: missing.join(', ') }) : t('exam.confirmSubmit')
+      ok = await confirmDialog({ title: msg, confirmLabel: t('exam.submit') })
+    } finally {
+      confirmingSubmit = false
+    }
+    if (!ok || submitting.value) return
   }
   if (serverSyncTimer) {
     clearTimeout(serverSyncTimer)
@@ -148,13 +185,7 @@ async function submit(auto: boolean) {
   }
   submitting.value = true
   try {
-    const body = {
-      items: items.value.map((i) => ({
-        n: i.n,
-        answer: { ...(draft.answers[i.n] ?? {}), time_ms: Math.round(draft.times[i.n] ?? 0) },
-      })),
-    }
-    const a = await api.submitAttempt(ctx.id.value, props.attempt.id, body)
+    const a = await api.submitAttempt(ctx.id.value, props.attempt.id, buildSubmitBody())
     store.del(key)
     emit('update', a)
   } catch (e) {

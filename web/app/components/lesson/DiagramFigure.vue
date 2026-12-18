@@ -6,10 +6,8 @@ import { Tabs, TabsList, TabsTab } from '@ui-sdk/vue/tabs'
 import Icon from '../Icon.vue'
 import ImageLightbox from '../ui/ImageLightbox.vue'
 import type { DiagramBlock, DiagramCredit, DiagramRef, DiagramVariant, GlossaryTerm, Lang } from '../../api/types'
-import { api, ApiError, examAssetUrl, lessonAssetUrl } from '../../api/client'
+import { api, examAssetUrl, lessonAssetUrl } from '../../api/client'
 import { resolveText } from '../../lib/text'
-import { reportClientError } from '../../lib/diag'
-import { isTierBEngine, renderTierB, type TierBFigure } from '../../lib/engines'
 import {
   getCourseGlossary,
   hydrateDiagramSvg,
@@ -67,16 +65,17 @@ const activeVariantSrc = computed(() => {
   return found?.src ?? lessonBaseName.value
 })
 
+type SidecarPayload = DiagramSidecar & { spec?: { regions?: unknown } }
+
 interface ResolvedUrls {
   svg: string
   figJson: string
   labelsJson: string
-  cacheTarget: { scope: 'lesson' | 'exam'; lesson?: string; name: string } | null
 }
 
 const assetUrls = computed<ResolvedUrls>(() => {
   const s = rawSrc.value
-  if (!s) return { svg: '', figJson: '', labelsJson: '', cacheTarget: null }
+  if (!s) return { svg: '', figJson: '', labelsJson: '' }
 
   if (props.examMode) {
     const lessonMatch = /^lesson:([^/]+)\/(.+)$/.exec(s)
@@ -87,7 +86,6 @@ const assetUrls = computed<ResolvedUrls>(() => {
         svg: lessonAssetUrl(props.course, lid, `diagrams/${base}.svg`),
         figJson: lessonAssetUrl(props.course, lid, `diagrams/${base}.fig.json`),
         labelsJson: lessonAssetUrl(props.course, lid, `diagrams/${base}.labels.json`),
-        cacheTarget: { scope: 'lesson', lesson: lid, name: base },
       }
     }
     const base = s.replace(/^(exam\/)?diagrams\//, '').replace(/\.(svg|puml|d2|fig\.json)$/, '')
@@ -95,30 +93,27 @@ const assetUrls = computed<ResolvedUrls>(() => {
       svg: examAssetUrl(props.course, `diagrams/${base}.svg`),
       figJson: examAssetUrl(props.course, `diagrams/${base}.fig.json`),
       labelsJson: examAssetUrl(props.course, `diagrams/${base}.labels.json`),
-      cacheTarget: { scope: 'exam', name: base },
     }
   }
 
-  if (!props.lesson) return { svg: '', figJson: '', labelsJson: '', cacheTarget: null }
+  if (!props.lesson) return { svg: '', figJson: '', labelsJson: '' }
   const base = activeVariantSrc.value || lessonBaseName.value
   return {
     svg: lessonAssetUrl(props.course, props.lesson, `diagrams/${base}.svg`),
     figJson: lessonAssetUrl(props.course, props.lesson, `diagrams/${base}.fig.json`),
     labelsJson: lessonAssetUrl(props.course, props.lesson, `diagrams/${base}.labels.json`),
-    cacheTarget: { scope: 'lesson', lesson: props.lesson, name: base },
   }
 })
 
 // Fetch & hydration state
 const rawSvgText = ref<string | null>(null)
-const sidecar = ref<DiagramSidecar | null>(null)
+const sidecar = ref<SidecarPayload | null>(null)
 const failed = ref(false)
 const zoomed = ref(false)
 
 const hydrated = computed(() => {
   if (!rawSvgText.value) return { html: '', adaptive: false }
-  const sanitized = sanitizeDiagramSvg(rawSvgText.value)
-  return hydrateDiagramSvg(sanitized, {
+  const out = hydrateDiagramSvg(rawSvgText.value, {
     lang: activeLang.value,
     primaryLang: primaryLang.value,
     sidecar: sidecar.value,
@@ -129,6 +124,7 @@ const hydrated = computed(() => {
     correctRegion: props.correctRegion,
     paperMode: props.paperMode,
   })
+  return { html: sanitizeDiagramSvg(out.html), adaptive: out.adaptive }
 })
 
 const hydratedHtml = computed(() => hydrated.value.html)
@@ -160,12 +156,12 @@ async function loadSvgAndSidecar() {
   }
 
   // Fetch sidecar (.fig.json or .labels.json)
-  let loadedFig: TierBFigure | null = null
+  let loadedFig: SidecarPayload | null = null
   try {
     const r1 = await fetch(urls.figJson)
     if (seq !== fetchSeq) return
     if (r1.ok) {
-      loadedFig = (await r1.json()) as TierBFigure
+      loadedFig = (await r1.json()) as SidecarPayload
       sidecar.value = loadedFig
     }
   } catch {
@@ -176,42 +172,11 @@ async function loadSvgAndSidecar() {
       const r2 = await fetch(urls.labelsJson)
       if (seq !== fetchSeq) return
       if (r2.ok) {
-        const data = (await r2.json()) as DiagramSidecar
+        const data = (await r2.json()) as SidecarPayload
         if (seq === fetchSeq) sidecar.value = data
       }
     } catch {
       // ignore
-    }
-  }
-
-  // Tier B lazy browser rendering + silent SVG snapshot cache when .svg is missing
-  if (!rawSvgText.value && loadedFig && isTierBEngine(loadedFig.engine)) {
-    try {
-      const svg = await renderTierB(loadedFig, activeLang.value, primaryLang.value)
-      if (seq !== fetchSeq) return
-      if (svg) {
-        rawSvgText.value = svg
-        failed.value = false
-        if (
-          urls.cacheTarget &&
-          import.meta.env.MODE !== 'mock' &&
-          import.meta.env.VITE_MOCK !== '1'
-        ) {
-          void api
-            .cacheDiagramSvg(props.course, { ...urls.cacheTarget, svg })
-            .catch((err) => {
-              // Guests / read-only devices (401/403) and offline (0) render client-side only.
-              if (err instanceof ApiError && (err.status === 401 || err.status === 403 || err.status === 0)) {
-                return
-              }
-              const msg = err instanceof Error ? err.message : String(err)
-              reportClientError({ kind: 'diagram', message: `cacheDiagramSvg ${urls.cacheTarget?.name}: ${msg}` })
-            })
-        }
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      reportClientError({ kind: 'diagram', message: `renderTierB(${loadedFig.engine}): ${msg}` })
     }
   }
 }
@@ -424,9 +389,9 @@ const drillBusy = ref(false)
 const canDrill = computed(() => {
   if (props.examMode || !props.lesson || !lessonBaseName.value || !sidecar.value) return false
   if (Object.keys(sidecar.value.labels ?? {}).length >= 2) return true
-  const spec = (sidecar.value as TierBFigure).spec
+  const spec = sidecar.value.spec
   if (spec && typeof spec === 'object' && 'regions' in spec) {
-    const regions = (spec as { regions?: unknown }).regions
+    const regions = spec.regions
     if (Array.isArray(regions) && regions.length >= 2) return true
   }
   return false

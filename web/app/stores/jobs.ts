@@ -23,6 +23,9 @@ let watchdogTimer: ReturnType<typeof setInterval> | null = null
 let lastEventAt = 0
 let reconnectAttempt = 0
 let listenersBound = false
+let boundOnline: (() => void) | null = null
+let boundOffline: (() => void) | null = null
+let boundVisibility: (() => void) | null = null
 
 export function jobTarget(j: Job): RouteLocationRaw | null {
   const id = j.course
@@ -132,17 +135,31 @@ export const useJobsStore = defineStore('jobs', () => {
         }
       }
       for (const l of changedListeners) l(ev)
+    } else if (ev.type === 'resync') {
+      void resyncAfterReconnect()
     }
   }
 
   async function resyncAfterReconnect() {
+    const courseStore = useCourseStore()
+    const openCourseIds = Object.keys(courseStore.byId)
     clearEtags()
     clearPrefetchCache()
+    courseStore.clearCache()
     await useAppStore().loadApp()
     if (useAppStore().info?.library) {
       await Promise.allSettled([useLibraryStore().loadCourses(), loadJobs()])
     } else {
       await loadJobs()
+    }
+    if (openCourseIds.length > 0) {
+      for (const cid of openCourseIds) {
+        for (const what of ['course', 'lesson', 'exam', 'glossary', 'materials'] as const) {
+          for (const l of changedListeners) l({ course: cid, what })
+        }
+      }
+    } else {
+      for (const l of changedListeners) l({ what: 'course' })
     }
   }
 
@@ -187,6 +204,13 @@ export const useJobsStore = defineStore('jobs', () => {
     }
     es.onmessage = onMsg
     for (const name of ['job', 'job.log', 'changed']) es.addEventListener(name, onMsg as EventListener)
+    es.addEventListener('ping', () => {
+      lastEventAt = Date.now()
+    })
+    es.addEventListener('resync', () => {
+      lastEventAt = Date.now()
+      void resyncAfterReconnect()
+    })
     es.onopen = () => {
       const wasDown = sse.everConnected && !sse.connected
       sse.connected = true
@@ -207,19 +231,22 @@ export const useJobsStore = defineStore('jobs', () => {
     if (typeof window === 'undefined') return
     if (!listenersBound) {
       listenersBound = true
-      window.addEventListener('online', () => {
+      boundOnline = () => {
         if (!sse.connected) scheduleReconnect(true)
-      })
-      window.addEventListener('offline', () => {
+      }
+      boundOffline = () => {
         sse.connected = false
-      })
-      document.addEventListener('visibilitychange', () => {
+      }
+      boundVisibility = () => {
         if (document.visibilityState === 'visible') {
           if (!sse.connected || Date.now() - lastEventAt > 45_000) {
             scheduleReconnect(true)
           }
         }
-      })
+      }
+      window.addEventListener('online', boundOnline)
+      window.addEventListener('offline', boundOffline)
+      document.addEventListener('visibilitychange', boundVisibility)
       watchdogTimer = setInterval(() => {
         // Backend sends SSE heartbeats every 20s; reconnect after 50s of silence (e.g. laptop sleep).
         if (sse.connected && Date.now() - lastEventAt > 50_000) {
@@ -230,14 +257,39 @@ export const useJobsStore = defineStore('jobs', () => {
     if (!source && !reconnectTimer) openSource()
   }
 
+  function disconnectEvents() {
+    closeSource()
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
+    if (watchdogTimer) {
+      clearInterval(watchdogTimer)
+      watchdogTimer = null
+    }
+    if (listenersBound && typeof window !== 'undefined') {
+      if (boundOnline) window.removeEventListener('online', boundOnline)
+      if (boundOffline) window.removeEventListener('offline', boundOffline)
+      if (boundVisibility) document.removeEventListener('visibilitychange', boundVisibility)
+      boundOnline = null
+      boundOffline = null
+      boundVisibility = null
+      listenersBound = false
+    }
+    reconnectAttempt = 0
+    lastEventAt = 0
+    sse.connected = false
+    sse.everConnected = false
+    sse.reconnecting = false
+  }
+
   async function loadJobs() {
     try {
       const list = await api.jobs()
       const seen = new Set<string>()
       for (const j of list) {
         seen.add(j.id)
-        const prev = jobs[j.id]
-        jobs[j.id] = { ...(prev ?? {}), ...j }
+        upsert(j)
       }
       for (const id of Object.keys(jobs)) {
         if (!seen.has(id)) {
@@ -347,6 +399,7 @@ export const useJobsStore = defineStore('jobs', () => {
     activeJobs,
     openDrawer,
     connectEvents,
+    disconnectEvents,
     loadJobs,
     loadLog,
     startJob,
@@ -422,11 +475,19 @@ export function findJob(type: JobType, course: string, params: Record<string, un
   )
 }
 
-export function onChanged(fn: ChangedListener) {
+export function onChanged(fn: ChangedListener, autoCleanup = true) {
   changedListeners.add(fn)
-  if (getCurrentInstance()) onBeforeUnmount(() => changedListeners.delete(fn))
+  const off = () => {
+    changedListeners.delete(fn)
+  }
+  if (autoCleanup && getCurrentInstance()) onBeforeUnmount(off)
+  return off
 }
-export function onJob(fn: JobListener) {
+export function onJob(fn: JobListener, autoCleanup = true) {
   jobListeners.add(fn)
-  if (getCurrentInstance()) onBeforeUnmount(() => jobListeners.delete(fn))
+  const off = () => {
+    jobListeners.delete(fn)
+  }
+  if (autoCleanup && getCurrentInstance()) onBeforeUnmount(off)
+  return off
 }
