@@ -124,7 +124,7 @@ contain spaces; URLs encode it).
 ### `carrel.json` (library root, optional)
 
 ```json
-{ "restricted_folders": ["SSI", "5MMRAS-TP1"] }
+{ "restricted_folders": [] }
 ```
 
 A course whose folder is listed is created with `restricted: true`.
