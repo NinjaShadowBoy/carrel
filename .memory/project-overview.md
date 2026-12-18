@@ -70,5 +70,7 @@ On Windows PowerShell, `./scripts/check.ps1` runs the full mandatory gate and `.
 
 - Read trap and build notes before modifying core or build paths: see .memory/gotchas.md.
 - Read provider/roadmap guardrails before planning AI transport or learning/programming features: see .memory/roadmap-decisions.md.
+- Read the backend/frontend lifecycle map before changing job, exam, undo, remote, digest, or SSE states: see .memory/state-machines.md.
+- Read the 2026-12-18 verified bug, security, concurrency, and assumption audit before triaging fixes or refactoring: see .memory/architecture-audit.md.
 - Keep `.memory/` focused on operational discoveries, cross-cutting traps, and validated workflows rather than copying `docs/` specifications [AGENTS.md:L60].
 
