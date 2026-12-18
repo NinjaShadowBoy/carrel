@@ -85,7 +85,6 @@ function makeAppInfo(): AppInfo {
       max_parallel_jobs: 2,
     },
     providers: [],
-    plantuml: { java: false, jar: false },
   } as AppInfo
 }
 

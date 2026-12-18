@@ -444,6 +444,30 @@ pub fn cleanup_stale_temps(root: &Path) -> usize {
     removed
 }
 
+/// Copy a file into `<parent>/.carrel-backups/` before a destructive delete so
+/// accidental removals can still be recovered manually on disk.
+pub fn backup_file(path: &Path) -> Option<PathBuf> {
+    if !path.is_file() {
+        return None;
+    }
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "backup".to_owned());
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let backup_dir = parent.join(".carrel-backups");
+    let dest = if fs::create_dir_all(&backup_dir).is_ok() {
+        backup_dir.join(format!("{name}.deleted-{stamp}.bak"))
+    } else {
+        return None;
+    };
+    fs::copy(path, &dest).ok().map(|_| dest)
+}
+
 /// Move or copy a corrupted file aside into `.carrel-backups/` so data is never lost.
 pub fn backup_corrupt_file(path: &Path) -> Option<PathBuf> {
     if !path.is_file() {
@@ -494,49 +518,6 @@ pub fn read_json_recover<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, 
             })
         }
     }
-}
-
-/// Compute a strong quoted ETag (`"v1-<16hex>"`) from a sequence of byte slices.
-pub fn etag_for_bytes(parts: &[&[u8]]) -> String {
-    let mut hash = Sha256::new();
-    for part in parts {
-        hash.update((part.len() as u64).to_le_bytes());
-        hash.update(part);
-    }
-    let digest = hash.finalize();
-    let hex: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
-    format!("\"v1-{hex}\"")
-}
-
-/// Compute a strong quoted ETag across one or more files (missing files hash as empty).
-pub fn etag_for_files(paths: &[&Path]) -> String {
-    let mut hash = Sha256::new();
-    for path in paths {
-        let bytes = fs::read(path).unwrap_or_default();
-        hash.update((bytes.len() as u64).to_le_bytes());
-        hash.update(&bytes);
-    }
-    let digest = hash.finalize();
-    let hex: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
-    format!("\"v1-{hex}\"")
-}
-
-/// Compare an `If-Match` header value against a current ETag (handles weak prefixes, comma lists, `*`).
-pub fn etags_match(if_match: &str, current: &str) -> bool {
-    let trimmed = if_match.trim();
-    if trimmed == "*" {
-        return true;
-    }
-    fn normalize(tag: &str) -> &str {
-        let t = tag.trim();
-        let t = t
-            .strip_prefix("W/")
-            .or_else(|| t.strip_prefix("w/"))
-            .unwrap_or(t);
-        t.trim_matches('"')
-    }
-    let cur = normalize(current);
-    trimmed.split(',').any(|part| normalize(part) == cur)
 }
 
 /// Rewrite an existing file in place. Not crash-atomic; only used when the
@@ -1101,16 +1082,14 @@ pub fn is_low_integrity_process() -> bool {
 /// that refuses the mode all mean plain text.
 pub fn enable_ansi_console() -> bool {
     use std::io::IsTerminal as _;
-    if !std::io::stdout().is_terminal() || std::env::var_os("NO_COLOR").is_some() {
-        return false;
-    }
+    let enabled = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     #[cfg(windows)]
     {
-        enable_virtual_terminal()
+        enabled && enable_virtual_terminal()
     }
     #[cfg(not(windows))]
     {
-        true
+        enabled
     }
 }
 

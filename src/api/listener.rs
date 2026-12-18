@@ -4,7 +4,7 @@
 //! The LAN router shares the same routes but treats every request as remote:
 //! DNS-rebinding, same-origin and device-scope checks happen here, before
 //! `api_headers` sees the request. Forwarded headers are trusted only from a
-//! loopback TCP peer (a local proxy); there is still no Tailscale CLI.
+//! loopback TCP peer (a local Tailscale Serve proxy).
 
 use crate::api::http_util;
 use crate::remote::{DeviceInfo, OsSnapshot, RemoteState};
@@ -30,13 +30,12 @@ pub enum ListenerMode {
     Lan,
 }
 
-/// Go's `peerIP` → `viaProxy` → `fromInternet`/`clientIP`/`secure` chain,
-/// resolved once per request. A request without a TCP peer stays untrusted.
+/// Peer and forwarded-header trust resolved once per request.
+/// A request without a TCP peer stays untrusted.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RequestTrust {
     pub peer_ip: String,
     pub via_proxy: bool,
-    pub from_internet: bool,
     pub client_ip: String,
     pub secure: bool,
 }
@@ -57,7 +56,6 @@ impl RequestTrust {
         let forwarded_proto = header_str(headers, "x-forwarded-proto");
         let via_proxy =
             peer.ip().is_loopback() && (!forwarded_for.is_empty() || !forwarded_proto.is_empty());
-        let from_internet = via_proxy && header_str(headers, "tailscale-funnel-request") == "?1";
         let first_hop = forwarded_for.split(',').next().unwrap_or("").trim();
         let client_ip = if via_proxy && !first_hop.is_empty() {
             first_hop.to_owned()
@@ -69,7 +67,6 @@ impl RequestTrust {
         Self {
             peer_ip,
             via_proxy,
-            from_internet,
             client_ip,
             secure,
         }
@@ -79,7 +76,6 @@ impl RequestTrust {
     /// nothing, but the peer is still the caller's address for `last_ip`.
     fn direct(mut self) -> Self {
         self.via_proxy = false;
-        self.from_internet = false;
         self.secure = false;
         self.client_ip = self.peer_ip.clone();
         self
@@ -216,24 +212,20 @@ enum Scope {
     Read,
     Study,
     Owner,
-    LearnRead,
-    Learn,
 }
 
 impl Scope {
     fn may(self, device: &DeviceInfo) -> bool {
         match self {
             Self::Public => true,
-            Self::Read => !device.is_guest(),
-            Self::LearnRead => true,
+            Self::Read => true,
             Self::Study => device.scope == "study",
-            Self::Learn => device.scope == "study" || device.is_guest(),
             Self::Owner => false,
         }
     }
 }
 
-/// Go's `deviceJobs`: a study device may continue work, not plan the course.
+/// A study device may continue work, not plan the course.
 const DEVICE_JOBS: &[&str] = &[
     "lesson.create",
     "lesson.translate",
@@ -246,10 +238,10 @@ fn required_scope(method: &Method, path: &str) -> Scope {
         return Scope::Public;
     }
     if method == Method::DELETE && path == "/api/remote/session" {
-        return Scope::LearnRead;
+        return Scope::Read;
     }
     if method == Method::POST && path == "/api/debug/client-error" {
-        return Scope::LearnRead;
+        return Scope::Read;
     }
     if method == Method::POST && path == "/api/jobs" {
         return Scope::Study;
@@ -258,7 +250,7 @@ fn required_scope(method: &Method, path: &str) -> Scope {
     let job_tail = path.strip_prefix("/api/jobs/").unwrap_or_default();
     let job_parts: Vec<&str> = job_tail.split('/').collect();
     if method == Method::GET && job_parts.len() == 1 && !job_tail.is_empty() {
-        return Scope::LearnRead;
+        return Scope::Read;
     }
     if method == Method::POST && matches!(job_parts.as_slice(), [_, "cancel" | "resume"]) {
         return Scope::Study;
@@ -266,10 +258,8 @@ fn required_scope(method: &Method, path: &str) -> Scope {
 
     if method == Method::GET {
         return match path {
-            "/api/app" | "/api/courses" | "/api/changelog" | "/api/events" | "/api/jobs" => {
-                Scope::LearnRead
-            }
-            "/api/usage" | "/api/analytics" | "/api/report" => Scope::Read,
+            "/api/app" | "/api/courses" | "/api/changelog" | "/api/events" | "/api/jobs"
+            | "/api/usage" | "/api/analytics" | "/api/report" => Scope::Read,
             _ => course_scope(method, path),
         };
     }
@@ -286,7 +276,7 @@ fn course_scope(method: &Method, path: &str) -> Scope {
         return Scope::Owner;
     }
     match (method.as_str(), parts.as_slice()) {
-        ("GET", [_]) => Scope::LearnRead,
+        ("GET", [_]) => Scope::Read,
         (
             "GET",
             [
@@ -294,25 +284,14 @@ fn course_scope(method: &Method, path: &str) -> Scope {
                 "file" | "glossary" | "resources" | "reference" | "offline" | "materials"
                 | "digests" | "files" | "records",
             ],
-        ) => {
-            if parts
-                .get(1)
-                .is_some_and(|part| matches!(*part, "materials" | "digests" | "files" | "records"))
-            {
-                Scope::Read
-            } else {
-                Scope::LearnRead
-            }
-        }
-        ("GET", [_, "reference", _]) => Scope::LearnRead,
-        ("GET", [_, "lessons", _] | [_, "lessons", _, "asset"]) => Scope::LearnRead,
-        ("GET", [_, "lessons", _, "diagrams", _, "variants"]) => Scope::LearnRead,
-        ("GET", [_, "exam", "summary" | "asset"]) => Scope::LearnRead,
-        ("GET", [_, "exam", "attempts", _] | [_, "exam", "attempts", _, "scans"]) => {
-            Scope::LearnRead
-        }
-        ("POST", [_, "exam", "attempts"]) => Scope::Learn,
-        ("PUT", [_, "exam", "attempts", _]) => Scope::Learn,
+        ) => Scope::Read,
+        ("GET", [_, "reference", _]) => Scope::Read,
+        ("GET", [_, "lessons", _] | [_, "lessons", _, "asset"]) => Scope::Read,
+        ("GET", [_, "lessons", _, "diagrams", _, "variants"]) => Scope::Read,
+        ("GET", [_, "exam", "summary" | "asset"]) => Scope::Read,
+        ("GET", [_, "exam", "attempts", _] | [_, "exam", "attempts", _, "scans"]) => Scope::Read,
+        ("POST", [_, "exam", "attempts"]) => Scope::Study,
+        ("PUT", [_, "exam", "attempts", _]) => Scope::Study,
         (
             "POST",
             [
@@ -322,21 +301,21 @@ fn course_scope(method: &Method, path: &str) -> Scope {
                 _,
                 "start" | "submit" | "abandon" | "contest" | "scans" | "grade",
             ],
-        ) => Scope::Learn,
-        ("POST", [_, "lessons", _, "diagrams", _, "redraw" | "drill"]) => Scope::Learn,
+        ) => Scope::Study,
+        ("POST", [_, "lessons", _, "diagrams", _, "redraw" | "drill"]) => Scope::Study,
         ("POST", [_, "lessons", _, "threads"] | [_, "lessons", _, "threads", _, "messages"]) => {
-            Scope::Learn
+            Scope::Study
         }
         ("PUT", [_, "lessons", _, "progress"])
         | ("PUT", [_, "lessons", _, "threads", _])
-        | ("PUT", [_, "lessons", _, "diagrams", _, "active"]) => Scope::Learn,
+        | ("PUT", [_, "lessons", _, "diagrams", _, "active"]) => Scope::Study,
         ("PUT", [_, "diagrams", "cache"] | [_, "skipped"]) => Scope::Study,
         (
             "DELETE",
             [_, "lessons", _, "diagrams", _, "variants", _]
             | [_, "lessons", _, "threads", _]
             | [_, "lessons", _, "tutor"],
-        ) => Scope::Learn,
+        ) => Scope::Study,
         _ => Scope::Owner,
     }
 }
@@ -444,15 +423,6 @@ async fn lan_gate(
         }
         return lan_response(next.run(request).await);
     };
-
-    // The public guest address serves guests only; owner devices use the
-    // private tailnet or home address.
-    if trust.from_internet && !device.is_guest() {
-        return lan_response(json_error(
-            StatusCode::FORBIDDEN,
-            "this address is for guests; use your private address",
-        ));
-    }
 
     if !required_scope(&method, &path).may(&device) {
         return lan_response(json_error(

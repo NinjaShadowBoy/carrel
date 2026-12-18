@@ -95,7 +95,7 @@ const MIN_TEXT_LEN: usize = 40;
 
 fn box_key(b: BBox) -> String {
     let q = |x: f64| -> i64 { (x * 50.0 + 0.5).floor() as i64 };
-    format!("{}{}{}{}", q(b.l), q(b.b), q(b.r), q(b.t))
+    format!("{}:{}:{}:{}", q(b.l), q(b.b), q(b.r), q(b.t))
 }
 
 /// Normalize PDF text line endings, trailing whitespace, repeated blank lines,
@@ -153,6 +153,8 @@ pub fn analyze(pages: &[Page]) -> Vec<Verdict> {
     let mut paths: Vec<i32> = pages.iter().map(|p| p.paths).collect();
     paths.sort_unstable();
     let typical = paths.get(paths.len() / 2).copied().unwrap_or(0);
+    // Poppler/Mutool text extraction has no vector boxes or path counts.
+    let has_geometry = pages.iter().any(|p| !p.boxes.is_empty() || p.paths > 0);
 
     pages
         .iter()
@@ -168,7 +170,7 @@ pub fn analyze(pages: &[Page]) -> Vec<Verdict> {
                 }
             }
             let text_len = p.text.trim().len();
-            if text_len < MIN_TEXT_LEN && (own > 0.0 || p.paths > typical) {
+            if text_len < MIN_TEXT_LEN && (!has_geometry || own > 0.0 || p.paths > typical) {
                 v.no_text = true;
                 v.reason = "no text layer".to_owned();
             } else if own >= MIN_FIGURE_AREA {
@@ -1751,13 +1753,17 @@ mod tests {
         assert_eq!(installed, managed_poppler_bin_in(&tools_dir));
         assert!(installed.join("poppler.dll").is_file());
 
-        struct NoToolsRunner;
-        impl PdfRunner for NoToolsRunner {
-            fn run(&self, _spec: &CommandSpec) -> Result<CommandOutput, PdfError> {
-                Err(PdfError::Invalid("not installed".to_owned()))
+        assert!(installed.join("pdftotext.exe").is_file());
+        #[cfg(windows)]
+        {
+            struct NoToolsRunner;
+            impl PdfRunner for NoToolsRunner {
+                fn run(&self, _spec: &CommandSpec) -> Result<CommandOutput, PdfError> {
+                    Err(PdfError::Invalid("not installed".to_owned()))
+                }
             }
+            let detected = detect_backend_in(&tools_dir, &NoToolsRunner);
+            assert_eq!(detected, PdfBackend::PopplerDir(installed));
         }
-        let detected = detect_backend_in(&tools_dir, &NoToolsRunner);
-        assert_eq!(detected, PdfBackend::PopplerDir(installed));
     }
 }

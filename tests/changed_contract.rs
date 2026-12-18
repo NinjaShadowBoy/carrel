@@ -169,7 +169,7 @@ async fn scan_upload_publishes_changed_exam() {
         "POST",
         "/api/courses/C/exam/attempts",
         &[JSON],
-        r#"{"count":2,"lang":"both"}"#,
+        r#"{"count":2,"lang":"both","mode":"paper"}"#,
     )
     .await;
     assert_eq!(
@@ -402,7 +402,7 @@ async fn spilled_uploads_still_publish_changed_events() {
         "POST",
         "/api/courses/C/exam/attempts",
         &[JSON],
-        r#"{"count":2,"lang":"both"}"#,
+        r#"{"count":2,"lang":"both","mode":"paper"}"#,
     )
     .await;
     assert_eq!(

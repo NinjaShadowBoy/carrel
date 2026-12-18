@@ -4,10 +4,12 @@ use super::{MANIFEST_NAME, PResult, PackageError, util};
 use crate::app::AppState;
 use crate::model::{PackageCourseInfo, PackageFile, PackageManifest, PackagePdf};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{Cursor, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use tempfile::NamedTempFile;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -31,7 +33,7 @@ pub(crate) fn export(
     id: &str,
     kind: &str,
     lesson_id: Option<&str>,
-) -> PResult<(Vec<u8>, String)> {
+) -> PResult<(NamedTempFile, String)> {
     if !matches!(kind, "course" | "lesson" | "exam") {
         return Err(PackageError::BadRequest(
             "kind must be course, lesson or exam".to_owned(),
@@ -72,13 +74,14 @@ pub(crate) fn export(
     }
 
     let rels = collect(&study, kind, lid.unwrap_or(""))?;
-    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    let temp = NamedTempFile::new()?;
+    let mut writer = ZipWriter::new(temp);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let mut files = Vec::new();
     for rel in &rels {
         let name = format!("study/{rel}");
-        let data = fs::read(util::jailed(&study, rel)?)?;
-        add(&mut writer, &options, &name, &data, &mut files)?;
+        let src_path = util::jailed(&study, rel)?;
+        add_file(&mut writer, &options, &name, &src_path, &mut files)?;
     }
     if let Some(lid) = lid {
         for (name, data) in lesson_shared(&study, lid)? {
@@ -112,17 +115,52 @@ pub(crate) fn export(
         &manifest_bytes,
         &mut Vec::new(),
     )?;
-    let bytes = writer.finish()?.into_inner();
+    let mut temp = writer.finish()?;
+    temp.seek(SeekFrom::Start(0))?;
     let filename = file_name(&manifest);
-    Ok((bytes, filename))
+    Ok((temp, filename))
 }
 
 fn optional(value: String) -> Option<String> {
     if value.is_empty() { None } else { Some(value) }
 }
 
+fn add_file(
+    writer: &mut ZipWriter<NamedTempFile>,
+    options: &SimpleFileOptions,
+    name: &str,
+    path: &Path,
+    files: &mut Vec<PackageFile>,
+) -> PResult<()> {
+    let mut src = fs::File::open(path)?;
+    writer.start_file(name, *options)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut size = 0i64;
+    loop {
+        let n = src.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        writer.write_all(&buf[..n])?;
+        hasher.update(&buf[..n]);
+        size = size.saturating_add(n as i64);
+    }
+    let sha256: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    files.push(PackageFile {
+        path: name.to_owned(),
+        sha256,
+        size,
+    });
+    Ok(())
+}
+
 fn add(
-    writer: &mut ZipWriter<Cursor<Vec<u8>>>,
+    writer: &mut ZipWriter<NamedTempFile>,
     options: &SimpleFileOptions,
     name: &str,
     data: &[u8],

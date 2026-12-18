@@ -14,7 +14,6 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::path::Path;
 use std::sync::Arc;
 
 #[path = "system/mod.rs"]
@@ -81,18 +80,16 @@ async fn set_library(
                 .collect(),
         });
     }
-    if !active.is_empty() && body.force {
-        store.cancel_all(&hub);
-    }
     state
         .set_library(&body.path, body.create)
         .map_err(|error| match error {
             FsError::Locked { .. } => ApiError::from(error),
             other => ApiError::BadRequest(other.to_string()),
         })?;
-    let root = state.library_root_display();
-    if !root.is_empty() {
-        let _ = crate::trash::reconcile(Path::new(&root), true);
+    if !active.is_empty() && body.force {
+        for job in &active {
+            store.cancel_by_id(&job.id, &hub);
+        }
     }
     hub.publish(json!({ "type": "changed", "what": "library" }));
     let info_state = state.clone();

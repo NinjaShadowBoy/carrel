@@ -679,3 +679,72 @@ async fn lesson_import_counts_new_glossary_and_bank_items() {
     assert_eq!(bank["topics"].as_array().unwrap().len(), 3);
     assert_eq!(bank["concepts"].as_array().unwrap().len(), 3);
 }
+
+#[tokio::test]
+async fn lesson_import_skips_missing_pdf_mkdir_and_rewrites_renamed_bank_lessons() {
+    let (src_dir, src_root) = build_library();
+    write(&src_root, "C/sub/dir/missing.pdf", b"%PDF-1.4\nfake");
+    let mut bank: serde_json::Value = serde_json::from_str(BANK_JSON).unwrap();
+    bank["concepts"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": "c-renamed",
+            "topic": "m1",
+            "title": "C renamed",
+            "lessons": ["0001-a"],
+            "sources": [],
+            "variants": []
+        }));
+    write(
+        &src_root,
+        "C/study/exam/bank.json",
+        &serde_json::to_vec(&bank).unwrap(),
+    );
+    write(
+        &src_root,
+        "C/study/lessons/0001-a/lesson.json",
+        br#"{"id":"0001-a","module":"m1","title":"A","concepts":["c-renamed"],"sources":[{"file":"sub/dir/missing.pdf"}]}"#,
+    );
+
+    let src_api = router(app_state(src_dir.path()));
+    let (status, pkg, _) = request(
+        &src_api,
+        "GET",
+        "/api/courses/C/export?kind=lesson&lesson=0001-a",
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&pkg));
+
+    let (dst_dir, dst_root) = build_library();
+    let dst_api = router(app_state(dst_dir.path()));
+    let (status, body, _) = upload(
+        &dst_api,
+        "/api/import?target=C",
+        Some("application/zip"),
+        &pkg,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(json_field(&body, "lesson"), "0001-a-shared");
+    assert_eq!(json_field(&body, "renamed_from"), "0001-a");
+
+    // Checking missing_pdfs must NOT create empty parent directories.
+    assert!(
+        !dst_root.join("C/sub").exists(),
+        "missing_pdfs check must not call create_dir_all"
+    );
+
+    let dst_bank: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dst_root.join("C/study/exam/bank.json")).unwrap())
+            .unwrap();
+    let concept = dst_bank["concepts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "c-renamed")
+        .expect("renamed concept imported");
+    assert_eq!(concept["lessons"], serde_json::json!(["0001-a-shared"]));
+}

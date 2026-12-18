@@ -20,7 +20,7 @@ fn session(id: &str, stamp: &str, turns: i64) -> model::TutorSession {
 fn store_round_trip_and_missing_file() {
     let cfg = tempfile::tempdir().unwrap();
     let _env = ConfigEnv::set(cfg.path());
-    let key = tutor::key(Path::new("/lib/C"), "0001-a", "");
+    let key = tutor::key(Path::new("/lib/C"), "0001-a");
     let file = cfg.path().join("tutor-sessions.json");
 
     assert_eq!(tutor::get(&key).unwrap(), None);
@@ -48,7 +48,7 @@ fn bom_file_loads_and_malformed_file_is_empty() {
     let cfg = tempfile::tempdir().unwrap();
     let _env = ConfigEnv::set(cfg.path());
     let file = cfg.path().join("tutor-sessions.json");
-    let key = tutor::key(Path::new("/lib/C"), "0001-a", "");
+    let key = tutor::key(Path::new("/lib/C"), "0001-a");
 
     let doc = serde_json::json!({ key.clone(): {
         "provider": "claude",
@@ -95,18 +95,13 @@ fn stamp_invalidation_on_lesson_rewrite() {
 fn keys_are_isolated_per_course_and_lesson() {
     let cfg = tempfile::tempdir().unwrap();
     let _env = ConfigEnv::set(cfg.path());
-    let a = tutor::key(Path::new("/lib/C"), "0001-a", "");
-    let b = tutor::key(Path::new("/lib/C"), "0002-b", "");
-    let c = tutor::key(Path::new("/lib/D"), "0001-a", "");
-    let alice = tutor::key(Path::new("/lib/C"), "0001-a", "alice");
-    let bob = tutor::key(Path::new("/lib/C"), "0001-a", "bob");
+    let a = tutor::key(Path::new("/lib/C"), "0001-a");
+    let b = tutor::key(Path::new("/lib/C"), "0002-b");
+    let c = tutor::key(Path::new("/lib/D"), "0001-a");
 
     assert_ne!(a, b);
     assert_ne!(a, c);
-    assert_eq!(tutor::key(Path::new("/lib/c"), "0001-a", ""), a);
-    // Guest keys extend the owner key without changing it.
-    assert_eq!(alice, format!("{a}|alice"));
-    assert_eq!(bob, format!("{a}|bob"));
+    assert_eq!(tutor::key(Path::new("/lib/c"), "0001-a"), a);
     assert_eq!(
         a,
         format!(
@@ -118,15 +113,11 @@ fn keys_are_isolated_per_course_and_lesson() {
     tutor::put(&a, &session("a", "s", 1)).unwrap();
     tutor::put(&b, &session("b", "s", 1)).unwrap();
     tutor::put(&c, &session("c", "s", 1)).unwrap();
-    tutor::put(&alice, &session("alice", "s", 1)).unwrap();
-    tutor::put(&bob, &session("bob", "s", 1)).unwrap();
     assert!(tutor::delete(&a).unwrap());
 
     assert_eq!(tutor::get(&a).unwrap(), None);
     assert_eq!(tutor::get(&b).unwrap().unwrap().id, "b");
     assert_eq!(tutor::get(&c).unwrap().unwrap().id, "c");
-    assert_eq!(tutor::get(&alice).unwrap().unwrap().id, "alice");
-    assert_eq!(tutor::get(&bob).unwrap().unwrap().id, "bob");
 }
 
 #[test]

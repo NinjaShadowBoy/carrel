@@ -79,7 +79,7 @@ async function unpair() {
       <h1>{{ $t('phone.pairedTitle') }}</h1>
       <p>{{ $t('phone.pairedAs', { name: device.name }) }}</p>
       <p class="small muted">
-        {{ device.scope === 'guest' ? $t('guest.scopeHint') : device.scope === 'study' ? $t('phone.scopeStudyHint') : $t('phone.scopeReadHint') }}
+        {{ device.scope === 'study' ? $t('phone.scopeStudyHint') : $t('phone.scopeReadHint') }}
       </p>
       <div class="row">
         <UButton to="/" color="primary" size="lg">{{ $t('common.backHome') }}</UButton>

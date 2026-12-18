@@ -1,8 +1,7 @@
 use crate::{
-    api::{ApiError, course_cards, jobs::JobStore, listener::RequestTrust},
+    api::{ApiError, course_cards, jobs::JobStore},
     app::AppState,
     fsutil,
-    remote::RemoteState,
 };
 use axum::{
     Json,
@@ -11,7 +10,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
-use std::sync::Arc;
 
 #[derive(Deserialize)]
 pub struct FileQuery {
@@ -21,14 +19,10 @@ pub struct FileQuery {
 pub async fn list(
     State(state): State<AppState>,
     Extension(store): Extension<JobStore>,
-    Extension(remote): Extension<Arc<RemoteState>>,
-    headers: HeaderMap,
-    trust: Option<Extension<RequestTrust>>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let learner = super::lessons::request_learner(&headers, &remote, trust.as_ref());
     let mut cards = state.courses()?;
     for card in &mut cards {
-        course_cards::enrich_card_for(&state, card, &store, &learner);
+        course_cards::enrich_card(&state, card, &store);
     }
     Ok(Json(cards))
 }
@@ -36,23 +30,14 @@ pub async fn list(
 pub async fn detail(
     State(state): State<AppState>,
     Extension(store): Extension<JobStore>,
-    Extension(remote): Extension<Arc<RemoteState>>,
-    headers: HeaderMap,
-    trust: Option<Extension<RequestTrust>>,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let learner = super::lessons::request_learner(&headers, &remote, trust.as_ref());
     let Some(mut detail) = state.course_detail(&id)? else {
         return Err(ApiError::NotFound("unknown course"));
     };
-    course_cards::enrich_card_for(&state, &mut detail.card, &store, &learner);
-    detail.weak_concepts = course_cards::weak_concepts_for_learner(&state, &id, &learner);
-    let root_display = state.library_root_display();
-    let dir = fsutil::safe_join(std::path::Path::new(&root_display), &id)?;
-    Ok(super::json_with_etag(
-        detail,
-        &super::lifecycle_routes::course_etag(&dir),
-    ))
+    course_cards::enrich_card(&state, &mut detail.card, &store);
+    detail.weak_concepts = course_cards::weak_concepts_for(&state, &id);
+    Ok(Json(detail).into_response())
 }
 
 pub async fn file(

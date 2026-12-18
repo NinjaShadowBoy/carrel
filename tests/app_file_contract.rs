@@ -125,21 +125,9 @@ fn harness() -> (tempfile::TempDir, Router, Shared) {
 
 fn pair_study(remote: &RemoteState) -> (serde_json::Value, String) {
     remote.set_codes(["studycode"]);
-    let pairing = remote.new_pairing("study", "").unwrap();
+    let pairing = remote.new_pairing("study").unwrap();
     assert_eq!(pairing.code, "studycode");
-    let (device, cookie) = remote
-        .pair("studycode", "Phone", "test-agent", "", None)
-        .unwrap();
-    (serde_json::to_value(device).unwrap(), cookie)
-}
-
-fn pair_guest(remote: &RemoteState, learner: &str) -> (serde_json::Value, String) {
-    remote.set_codes(["guestcode"]);
-    let invite = remote.new_invite("guest", learner).unwrap();
-    assert_eq!(invite.code, "guestcode");
-    let (device, cookie) = remote
-        .pair("guestcode", "Phone", "test-agent", "", Some("guest"))
-        .unwrap();
+    let (device, cookie) = remote.pair("studycode", "Phone", "test-agent", "").unwrap();
     (serde_json::to_value(device).unwrap(), cookie)
 }
 
@@ -242,26 +230,6 @@ async fn study_device_app_shape_and_refreshed_cookie() {
     assert!(refreshed.contains("SameSite=Strict"));
     assert!(refreshed.contains("Max-Age=2592000"));
     assert!(!refreshed.contains("Secure"), "no trusted peer, no Secure");
-}
-
-#[tokio::test]
-async fn guest_device_app_shape_and_ai_left() {
-    let (_dir, router, remote) = harness();
-    let (device, cookie) = pair_guest(&remote, "alice");
-    let header = cookie_header(&cookie);
-    let hdrs = [("Cookie", header.as_str())];
-    let (status, body, headers) = request(&router, "GET", "/api/app", &hdrs, "").await;
-    assert_eq!(status, axum::http::StatusCode::OK);
-    let got = value(&body);
-    assert_eq!(got["device"]["id"], device["id"]);
-    assert_eq!(got["device"]["scope"], "guest");
-    assert_eq!(got["device"]["learner"], "alice");
-    assert_eq!(got["guest_ai_left"], 20);
-    assert_eq!(got["routing"], expected_routing());
-    assert_eq!(got["library"]["path"], "");
-    assert_eq!(got["recent_libraries"], serde_json::json!([]));
-    assert!(set_cookie(&headers).contains(&cookie));
-    assert!(!text(&body).contains(&cookie));
 }
 
 #[tokio::test]

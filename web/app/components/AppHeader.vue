@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch 
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import Icon from './Icon.vue'
-import { app, onDevice, isGuest, aiLeft, saveSettings } from '../stores/app'
+import { app, onDevice, saveSettings } from '../stores/app'
 import { reportError } from '../stores/toasts'
 import { net } from '../api/client'
 import { wasPairedDevice } from '../lib/pwa'
@@ -40,12 +40,6 @@ const uiStore = useUiStore()
 const courseId = computed(() => (typeof route.params.id === 'string' ? route.params.id : null))
 const course = computed(() => library.cards.find((c) => c.id === courseId.value))
 const running = computed(() => activeJobs.value.length)
-
-// The header keeps the guest's remaining AI in view; it only changes on reload.
-const guestLabel = computed(() => {
-  const n = aiLeft()
-  return n ? t('guest.aiLeft', { n }, n) : t('guest.aiNone')
-})
 
 const themeLabel = computed(() => (app.dark ? t('settings.themes.toLight') : t('settings.themes.toDark')))
 async function toggleTheme() {
@@ -88,9 +82,6 @@ async function toggleTheme() {
       <UBadge v-else-if="sse.everConnected && !sse.connected" color="warning" class="offline" role="status">
         {{ $t('app.offline') }}
       </UBadge>
-      <UBadge v-if="isGuest()" color="neutral" class="offline" role="status" :title="$t('guest.intro')">
-        {{ $t('guest.badge') }} · {{ guestLabel }}
-      </UBadge>
 
       <!-- An unpaired phone, or a phone whose PC is unreachable: no controls. -->
       <template v-if="!app.unpaired && !(pairedBefore && !app.info)">
@@ -124,7 +115,6 @@ async function toggleTheme() {
       <span class="header-sep" aria-hidden="true"></span>
       <div class="util-group">
         <UButton
-          v-if="!isGuest()"
           variant="ghost"
           color="neutral"
           square

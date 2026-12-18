@@ -24,7 +24,7 @@ pub fn command() -> i32 {
 }
 
 /// Renders the live machine diagnostics (`d2`, `pdf`, AI CLIs,
-/// schema health, library lock, staged deletes, backups, and logs).
+/// schema health, library lock, backups, and logs).
 pub fn render_live(
     config_dir: &Path,
     log_file: &str,
@@ -112,7 +112,7 @@ pub fn render_live_for(
 
     let _ = writeln!(out, "  {:<12} {}", "AI CLIs:", ready_clis(&RealProbe));
 
-    // Storage health: schemas, instance lock, staged deletes, and backups.
+    // Storage health: schemas, instance lock, and backups.
     let mut schema_items = Vec::new();
     for (label, path) in [
         ("config.json", config_dir.join("config.json")),
@@ -160,15 +160,6 @@ pub fn render_live_for(
         };
         let _ = writeln!(out, "  {:<12} {lock_line}", "Lock:");
     }
-
-    let pending_staged = crate::trash::count_pending(config_dir)
-        + library_root.map_or(0, crate::trash::count_pending);
-    let staged_line = if pending_staged == 0 {
-        "none".to_owned()
-    } else {
-        format!("{pending_staged} pending undo item(s)")
-    };
-    let _ = writeln!(out, "  {:<12} {staged_line}", "Staged:");
 
     let backups = count_backups(config_dir) + library_root.map_or(0, count_backups);
     let backups_line = if backups == 0 {

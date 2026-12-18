@@ -6,7 +6,7 @@ import { useAppStore } from './app'
 import { isActive, onJob, useJobsStore } from './jobs'
 import { reportError } from './toasts'
 
-export type FreeProvider = 'opencode' | 'kilo'
+export type FreeProvider = 'opencode'
 
 let offJobListener: (() => void) | null = null
 
@@ -56,9 +56,9 @@ export const useAiSetupStore = defineStore('aiSetup', () => {
     return !info.providers.find((p) => p.id === info.settings.provider)?.available
   })
 
-  async function installFree(id: FreeProvider) {
+  async function installFree(id: FreeProvider = 'opencode') {
     try {
-      const j = id === 'kilo' ? await api.installKilo() : await api.installOpenCode()
+      const j = await api.installOpenCode()
       installIds[id] = j.id
       useJobsStore().trackJob(j)
     } catch (e) {

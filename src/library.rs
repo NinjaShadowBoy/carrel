@@ -204,7 +204,7 @@ impl Library {
                 .cloned()
                 .unwrap_or_else(|| "en".into());
         }
-        course.restricted = self.restricted.contains(&id.to_ascii_lowercase());
+        course.restricted |= self.restricted.contains(&id.to_ascii_lowercase());
         Ok(Some(course))
     }
 
@@ -339,12 +339,7 @@ impl Library {
         dir.as_deref().map(threads_in).unwrap_or_default()
     }
 
-    pub fn lesson(
-        &self,
-        id: &str,
-        lid: &str,
-        learner: &str,
-    ) -> Result<Option<LessonDetail>, FsError> {
+    pub fn lesson(&self, id: &str, lid: &str) -> Result<Option<LessonDetail>, FsError> {
         let Some(course) = self.course_dir(id)? else {
             return Ok(None);
         };
@@ -372,27 +367,13 @@ impl Library {
             .and_then(Value::as_str)
             .unwrap_or("");
         let stamp = tutor::lesson_stamp(&dir);
-        let tutor = tutor::get(&tutor::key(&course, lid, learner))?
+        let tutor = tutor::get(&tutor::key(&course, lid))?
             .filter(|session| tutor::fresh(session, provider, &stamp));
-        // Guests' threads live with their progress, outside the library.
-        let threads_dir = if learner.is_empty() {
-            dir.clone()
-        } else {
-            if !fsutil::valid_name(learner) {
-                return Err(FsError::Invalid("invalid learner".into()));
-            }
-            crate::config::config_dir()
-                .join("guests")
-                .join(learner)
-                .join(id)
-                .join("lessons")
-                .join(lid)
-        };
         Ok(Some(LessonDetail {
             meta,
             status,
             content: Value::Object(content),
-            threads: threads_in(&threads_dir),
+            threads: threads_in(&dir),
             progress: progress_in(&dir),
             concepts: Vec::new(),
             tutor,
@@ -481,7 +462,7 @@ mod tests {
         assert_eq!(courses[0].primary_language, "fr");
         let syllabus = library.syllabus("GDGE").unwrap();
         assert_eq!(syllabus.modules[0].lessons[0].status, "ready");
-        let detail = library.lesson("GDGE", "0001-intro", "").unwrap().unwrap();
+        let detail = library.lesson("GDGE", "0001-intro").unwrap().unwrap();
         assert_eq!(detail.status, "ready");
         assert_eq!(detail.content["fr"], "# Intro");
         let card = serde_json::to_value(CourseCard {
@@ -491,5 +472,23 @@ mod tests {
         .unwrap();
         assert_eq!(card["id"], "GDGE");
         assert_eq!(card["stats"]["lessons_planned"], 0);
+    }
+
+    #[test]
+    fn course_json_restricted_flag_is_preserved_without_carrel_json_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let study = dir.path().join("SEC").join("study");
+        std::fs::create_dir_all(&study).unwrap();
+        std::fs::write(dir.path().join("carrel.json"), r#"{"restricted":[]}"#).unwrap();
+        std::fs::write(
+            study.join("course.json"),
+            r#"{"id":"SEC","title":"Security","restricted":true,"languages":["fr"],"primary_language":"fr"}"#,
+        )
+        .unwrap();
+
+        let library = Library::open(dir.path()).unwrap();
+        let courses = library.courses().unwrap();
+        assert_eq!(courses.len(), 1);
+        assert!(courses[0].restricted);
     }
 }

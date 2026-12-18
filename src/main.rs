@@ -1,7 +1,7 @@
 use axum::{Router, middleware};
 use carrel_rs::{
     agent, analytics, api, app, config, digest, doctor, exam, fsutil, jobexec, library, lock,
-    model, pdf, remote, search, telemetry, trash, visual,
+    model, pdf, remote, search, telemetry, visual,
 };
 use clap::{Parser, Subcommand};
 use std::{
@@ -237,13 +237,6 @@ fn tools_detector() -> app::InfoDetector {
             "pdf": pdf,
         })
     })
-}
-
-fn production_setup_hooks() -> remote::SetupHooks {
-    remote::SetupHooks {
-        log: Arc::new(|message| tracing::info!(tailscale = %message, "tailscale setup")),
-        open_url: Arc::new(fsutil::open_browser_url),
-    }
 }
 
 /// `None` means boot with no library, matching Go's nil `App.lib`.
@@ -571,25 +564,16 @@ async fn shutdown_signal() {
     info!("shutdown signal received; draining in-flight requests");
 }
 
-/// Run crash recovery (stale temp cleanup + staged delete reconciliation) only
-/// after this instance holds its exclusive library lock and has bound its port.
-/// Returns a held `ConfigLock` when this process is the sole config-dir holder
-/// (skipping destructive config recovery if another instance shares `cfg_dir`).
+/// Run crash recovery (stale temp cleanup) only after this instance holds its
+/// exclusive library lock and has bound its port. Returns a held `ConfigLock`
+/// when this process is the sole config-dir holder.
 fn run_startup_recovery(cfg_dir: &Path, library_root: Option<&Path>) -> Option<lock::ConfigLock> {
     let cfg_lock = lock::ConfigLock::try_acquire(cfg_dir);
     if cfg_lock.is_some() {
         let cleaned_cfg = fsutil::cleanup_stale_temps(cfg_dir);
-        let cfg_reconcile = trash::reconcile(cfg_dir, true);
-        if cleaned_cfg > 0
-            || cfg_reconcile.rolled_back > 0
-            || cfg_reconcile.restored > 0
-            || cfg_reconcile.finalized > 0
-        {
+        if cleaned_cfg > 0 {
             info!(
                 stale_temps = cleaned_cfg,
-                rolled_back = cfg_reconcile.rolled_back,
-                restored = cfg_reconcile.restored,
-                finalized = cfg_reconcile.finalized,
                 "startup config recovery complete"
             );
         }
@@ -602,18 +586,10 @@ fn run_startup_recovery(cfg_dir: &Path, library_root: Option<&Path>) -> Option<l
 
     if let Some(root) = library_root {
         let cleaned_lib = fsutil::cleanup_stale_temps(root);
-        let lib_reconcile = trash::reconcile(root, true);
-        if cleaned_lib > 0
-            || lib_reconcile.rolled_back > 0
-            || lib_reconcile.restored > 0
-            || lib_reconcile.finalized > 0
-        {
+        if cleaned_lib > 0 {
             info!(
                 library = %root.display(),
                 stale_temps = cleaned_lib,
-                rolled_back = lib_reconcile.rolled_back,
-                restored = lib_reconcile.restored,
-                finalized = lib_reconcile.finalized,
                 "startup library recovery complete"
             );
         }
@@ -810,9 +786,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }));
             remote.set_controller(Arc::new(remote::LiveListenerController::new(lan)));
             remote.set_tailscale_probe(Arc::new(remote::CliTailscaleProbe::new()));
-            remote.set_tailscale_setup(Arc::new(remote::CliTailscaleSetup::new(
-                production_setup_hooks(),
-            )));
             if start_lan {
                 tracing::info!(
                     bind = %remote.effective_bind(),
@@ -854,29 +827,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             });
 
-            // Reap expired server-side staged deletes every 5 seconds.
-            let reaper_state = state.clone();
-            let mut reaper_shutdown = shutdown_rx;
-            tokio::spawn(async move {
-                let mut interval = tokio::time::interval(Duration::from_secs(5));
-                loop {
-                    tokio::select! {
-                        _ = interval.tick() => {
-                            let s = reaper_state.clone();
-                            let _ = tokio::task::spawn_blocking(move || {
-                                let _ = trash::reconcile(&config::config_dir(), false);
-                                if s.has_library() {
-                                    let root = s.library_root_display();
-                                    if !root.is_empty() {
-                                        let _ = trash::reconcile(Path::new(&root), false);
-                                    }
-                                }
-                            }).await;
-                        }
-                        _ = reaper_shutdown.changed() => break,
-                    }
-                }
-            });
+            drop(shutdown_rx);
 
             // Opening runs off-thread so a slow shell hand-off (or a modal
             // "how do you want to open this?" dialog) cannot delay the server.

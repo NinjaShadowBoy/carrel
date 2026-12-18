@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import DOMPurify from 'dompurify'
-import CopyButton from '../ui/CopyButton.vue'
 import LoadingState from '../ui/LoadingState.vue'
 
 const props = defineProps<{
@@ -9,14 +8,11 @@ const props = defineProps<{
   pairUrl: string
   qrSvg: string
   via: string
-  kind: 'phone' | 'guest'
   readOnly: boolean
-  inviting: boolean
-  inviteLink: string
   hasAddress: boolean
   lan: boolean
 }>()
-const emit = defineEmits<{ pairAnother: []; copyInvite: []; selectAll: [event: Event] }>()
+const emit = defineEmits<{ pairAnother: [] }>()
 const safeQrSvg = computed(() =>
   props.qrSvg ? DOMPurify.sanitize(props.qrSvg, { USE_PROFILES: { svg: true } }) : '',
 )
@@ -36,17 +32,7 @@ const safeQrSvg = computed(() =>
     <div class="qr-side">
       <p class="lead">{{ $t('phone.scanSimple') }}</p>
       <p v-if="via" class="small muted">{{ via }}</p>
-      <p v-if="kind === 'guest'" class="small muted">{{ $t('phone.guestQrHint') }}</p>
-      <p v-else-if="readOnly" class="small muted">{{ $t('phone.scopeReadHint') }}</p>
-      <div class="link-box">
-        <div class="link-actions">
-          <UButton color="neutral" variant="outline" size="sm" icon="i-lucide-link" :loading="inviting" @click="emit('copyInvite')">{{ $t('phone.copyLink') }}</UButton>
-        </div>
-        <p class="small muted">{{ $t('phone.linkHint') }}</p>
-        <UInput v-if="inviteLink" :model-value="inviteLink" readonly class="w-full" :ui="{ base: 'font-mono text-xs pe-10' }" :aria-label="$t('phone.linkLabel')" @focus="emit('selectAll', $event)" @click="emit('selectAll', $event)">
-          <template #trailing><CopyButton :text="inviteLink" :aria-label="$t('phone.copy')" size="xs" /></template>
-        </UInput>
-      </div>
+      <p v-if="readOnly" class="small muted">{{ $t('phone.scopeReadHint') }}</p>
     </div>
   </section>
   <UAlert v-else-if="!hasAddress" color="error" icon="i-lucide-circle-alert" :description="lan ? $t('phone.noAddress') : $t('phone.noAddressLocal')" />
@@ -65,9 +51,6 @@ const safeQrSvg = computed(() =>
 .qr-side { flex: 1; min-width: 0; display: grid; gap: 6px; align-content: start; }
 .qr-side p { margin: 0; }
 .lead { font-weight: 600; color: var(--ink); font-size: var(--fs-ui); }
-.link-box { display: grid; gap: 6px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--rule); min-width: 0; }
-.link-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.link-box :deep(input) { min-width: 0; }
 .grow { flex: 1; min-width: 0; }
 @media (max-width: 560px) { .qr-card { flex-direction: column; align-items: center; text-align: left; } .qr-frame { align-self: center; } .qr-side { width: 100%; } }
 </style>

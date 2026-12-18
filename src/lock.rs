@@ -54,6 +54,7 @@ pub enum LockStatus {
 /// Holds an exclusive OS lock on `<library>/.carrel.lock` until dropped.
 #[derive(Debug)]
 pub struct LibraryLock {
+    #[allow(dead_code)] // Held for the OS advisory lock lifetime.
     file: File,
     lock_path: PathBuf,
     instance_path: PathBuf,
@@ -159,11 +160,31 @@ impl LibraryLock {
                 None => LockStatus::Free,
             };
         }
-        let Ok(file) = OpenOptions::new().read(true).write(true).open(&lock_path) else {
-            let holder = fsutil::read_json::<LockMetadata>(&instance_path)
-                .ok()
-                .flatten();
-            return LockStatus::Locked(holder);
+        let file = match OpenOptions::new().read(true).write(true).open(&lock_path) {
+            Ok(file) => file,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+                ) =>
+            {
+                return LockStatus::Unavailable(err.to_string());
+            }
+            Err(err) => {
+                // On Windows, a sharing violation (ERROR_SHARING_VIOLATION) reports a live lock.
+                #[cfg(windows)]
+                {
+                    let _ = err;
+                    let holder = fsutil::read_json::<LockMetadata>(&instance_path)
+                        .ok()
+                        .flatten();
+                    return LockStatus::Locked(holder);
+                }
+                #[cfg(not(windows))]
+                {
+                    return LockStatus::Unavailable(err.to_string());
+                }
+            }
         };
         match file.try_lock() {
             Ok(()) => {
@@ -190,8 +211,14 @@ impl LibraryLock {
 impl Drop for LibraryLock {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.instance_path);
-        let _ = self.file.unlock();
-        let _ = fs::remove_file(&self.lock_path);
+        // On Unix, do NOT unlink the lock file after unlocking: a concurrent opener
+        // holding the old inode would race against a new opener creating a fresh inode.
+        // Dropping `self.file` releases the OS advisory lock atomically.
+        #[cfg(windows)]
+        {
+            let _ = self.file.unlock();
+            let _ = fs::remove_file(&self.lock_path);
+        }
     }
 }
 
@@ -200,7 +227,9 @@ impl Drop for LibraryLock {
 /// shared config directory (so destructive crash recovery is safe).
 #[derive(Debug)]
 pub struct ConfigLock {
+    #[allow(dead_code)] // Held for the OS advisory lock lifetime.
     file: File,
+    #[allow(dead_code)]
     lock_path: PathBuf,
 }
 
@@ -224,8 +253,11 @@ impl ConfigLock {
 
 impl Drop for ConfigLock {
     fn drop(&mut self) {
-        let _ = self.file.unlock();
-        let _ = fs::remove_file(&self.lock_path);
+        #[cfg(windows)]
+        {
+            let _ = self.file.unlock();
+            let _ = fs::remove_file(&self.lock_path);
+        }
     }
 }
 
@@ -254,5 +286,23 @@ mod tests {
         assert_eq!(LibraryLock::inspect(dir.path()), LockStatus::Free);
         let second = LibraryLock::acquire(dir.path(), 4520, "0.1.0").unwrap();
         assert_eq!(second.metadata().port, 4520);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_drop_preserves_lock_inode_and_removes_instance_json() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join(LOCK_FILE);
+        let inst_path = dir.path().join(INSTANCE_FILE);
+
+        let guard = LibraryLock::acquire(dir.path(), 4517, "0.2.0").unwrap();
+        assert!(inst_path.is_file());
+        let inode_before = std::fs::metadata(&lock_path).unwrap().ino();
+
+        drop(guard);
+        assert!(!inst_path.exists());
+        let inode_after = std::fs::metadata(&lock_path).unwrap().ino();
+        assert_eq!(inode_before, inode_after);
     }
 }

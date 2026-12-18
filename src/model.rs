@@ -306,19 +306,15 @@ pub struct PublicDevice {
     pub last_ip: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_agent: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub learner: Option<String>,
 }
 
-/// `GET /api/app` from a paired device: `AppInfo` plus caller fields (Go `appInfo`).
+/// `GET /api/app` from a paired device: `AppInfo` plus caller device info.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct DeviceAppInfo {
     #[serde(flatten)]
     pub info: AppInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<PublicDevice>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub guest_ai_left: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

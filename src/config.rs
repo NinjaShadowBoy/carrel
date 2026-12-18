@@ -237,9 +237,15 @@ impl Config {
         }
     }
 
-    pub fn etag() -> String {
+    /// Hold the config file lock across a full `load_checked -> mutate -> persist` RMW cycle.
+    fn with_config_lock<T>(f: impl FnOnce(&mut Self) -> Result<T, FsError>) -> Result<T, FsError> {
         let path = config_dir().join("config.json");
-        fsutil::etag_for_files(&[&path])
+        fsutil::with_path_lock(&path, || {
+            let mut cfg = Self::load_checked()?;
+            let out = f(&mut cfg)?;
+            cfg.persist_locked(&path)?;
+            Ok(out)
+        })
     }
 
     fn document(&self) -> Value {
@@ -256,181 +262,177 @@ impl Config {
         Value::Object(fields)
     }
 
-    /// One atomic temp-file + fsync + rename write shared by every config mutation.
+    /// One atomic temp-file + fsync + rename write while the caller holds the config lock.
     /// Refuses to overwrite a config file written by a newer Carrel binary.
-    fn persist(&self) -> Result<(), FsError> {
-        let path = config_dir().join("config.json");
-        fsutil::with_path_lock(&path, || {
-            if let Ok(Some(existing)) = fsutil::read_json::<Value>(&path) {
-                let ver = crate::schema::check_schema_version(&path, &existing)?;
-                if ver < crate::schema::CURRENT_SCHEMA_VERSION {
-                    let _ = crate::schema::backup_before_migration(&path, ver);
-                }
+    fn persist_locked(&self, path: &Path) -> Result<(), FsError> {
+        if let Ok(Some(existing)) = fsutil::read_json::<Value>(path) {
+            let ver = crate::schema::check_schema_version(path, &existing)?;
+            if ver < crate::schema::CURRENT_SCHEMA_VERSION {
+                let _ = crate::schema::backup_before_migration(path, ver);
             }
-            let bytes = serde_json::to_vec(&self.document())
-                .map_err(|e| FsError::Invalid(e.to_string()))?;
-            fsutil::write_atomic(&path, &bytes)
-        })
+        }
+        let bytes =
+            serde_json::to_vec(&self.document()).map_err(|e| FsError::Invalid(e.to_string()))?;
+        fsutil::write_atomic(path, &bytes)
     }
 
     /// Save the phone-access settings, keeping settings and recent libraries.
     pub fn save_remote_config(remote: Option<Value>) -> Result<(), FsError> {
-        let mut cfg = Self::load_checked()?;
-        cfg.remote = remote;
-        cfg.persist()
+        Self::with_config_lock(|cfg| {
+            cfg.remote = remote;
+            Ok(())
+        })
     }
 
     /// Reset settings to factory defaults, returning `(previous_settings, defaults)`.
     pub fn reset_settings() -> Result<(Value, Value), FsError> {
-        let mut cfg = Self::load_checked()?;
-        let prev = cfg.settings.clone();
-        cfg.settings = Value::Object(defaults());
-        let next = cfg.settings.clone();
-        cfg.persist()?;
-        Ok((prev, next))
+        Self::with_config_lock(|cfg| {
+            let prev = cfg.settings.clone();
+            cfg.settings = Value::Object(defaults());
+            let next = cfg.settings.clone();
+            Ok((prev, next))
+        })
     }
 
-    /// Restore a saved settings object verbatim (used by server-side undo).
+    /// Restore a saved settings object verbatim.
     pub fn replace_settings(settings: Value) -> Result<Value, FsError> {
-        let mut cfg = Self::load_checked()?;
         if !settings.is_object() {
             return Err(FsError::Invalid("settings must be a JSON object".into()));
         }
-        cfg.settings = settings.clone();
-        cfg.persist()?;
-        Ok(settings)
+        Self::with_config_lock(|cfg| {
+            cfg.settings = settings.clone();
+            Ok(settings)
+        })
     }
 
     pub fn update_settings(body: &[u8]) -> Result<Value, FsError> {
-        let mut cfg = Self::load_checked()?;
-
-        // Parse partial JSON object.
+        // Parse partial JSON object before locking.
         let parsed: Value =
             serde_json::from_slice(body).map_err(|e| FsError::Invalid(e.to_string()))?;
         let obj = parsed
             .as_object()
             .ok_or_else(|| FsError::Invalid("settings must be a JSON object".to_string()))?;
 
-        // Ensure settings is an object.
-        if !cfg.settings.is_object() {
-            cfg.settings = Value::Object(defaults());
-        }
-        let Some(settings) = cfg.settings.as_object_mut() else {
-            return Err(FsError::Invalid(
-                "settings must be a JSON object".to_string(),
-            ));
-        };
-
-        // Capture prev provider/model for model-drop rule.
-        let prev_provider = settings
-            .get("provider")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let prev_model = settings
-            .get("model")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-
-        // Merge partial keys.
-        for (k, v) in obj {
-            settings.insert(k.clone(), v.clone());
-        }
-
-        // Model drop when provider changes and model unchanged.
-        let cur_provider = settings
-            .get("provider")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let cur_model = settings
-            .get("model")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        if cur_provider != prev_provider && cur_model == prev_model {
-            settings.insert("model".to_string(), Value::String(String::new()));
-        }
-
-        // Validate ui_lang.
-        if let Some(v) = settings.get("ui_lang") {
-            let s = v
-                .as_str()
-                .ok_or_else(|| FsError::Invalid("ui_lang must be fr or en".to_string()))?;
-            if s != "fr" && s != "en" {
-                return Err(FsError::Invalid("ui_lang must be fr or en".to_string()));
+        Self::with_config_lock(|cfg| {
+            // Ensure settings is an object.
+            if !cfg.settings.is_object() {
+                cfg.settings = Value::Object(defaults());
             }
-        } else {
-            settings.insert("ui_lang".to_string(), Value::String("en".to_string()));
-        }
-
-        // Validate theme.
-        if let Some(v) = settings.get("theme") {
-            let s = v.as_str().ok_or_else(|| {
-                FsError::Invalid("theme must be system, light or dark".to_string())
-            })?;
-            if s != "system" && s != "light" && s != "dark" {
+            let Some(settings) = cfg.settings.as_object_mut() else {
                 return Err(FsError::Invalid(
-                    "theme must be system, light or dark".to_string(),
+                    "settings must be a JSON object".to_string(),
                 ));
-            }
-        } else {
-            settings.insert("theme".to_string(), Value::String("system".to_string()));
-        }
+            };
 
-        // Validate max_parallel_jobs.
-        if let Some(v) = settings.get("max_parallel_jobs") {
-            let n = v.as_i64().ok_or_else(|| {
-                FsError::Invalid("max_parallel_jobs must be between 1 and 8".to_string())
-            })?;
-            if !(1..=8).contains(&n) {
-                return Err(FsError::Invalid(
-                    "max_parallel_jobs must be between 1 and 8".to_string(),
-                ));
-            }
-        } else {
-            settings.insert("max_parallel_jobs".to_string(), json!(2));
-        }
+            // Capture prev provider/model for model-drop rule.
+            let prev_provider = settings
+                .get("provider")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let prev_model = settings
+                .get("model")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
 
-        // Validate provider.
-        if let Some(v) = settings.get("provider") {
-            let s = v
-                .as_str()
-                .ok_or_else(|| FsError::Invalid("provider must be a string".to_string()))?;
-            if !s.is_empty() && !valid_provider(s) {
-                return Err(FsError::Invalid(format!(
-                    "provider must be one of {}",
-                    PROVIDER_IDS.join(", ")
-                )));
+            // Merge partial keys.
+            for (k, v) in obj {
+                settings.insert(k.clone(), v.clone());
             }
-        } else {
-            settings.insert("provider".to_string(), Value::String(String::new()));
-        }
 
-        let merged = cfg.settings.clone();
-        cfg.persist()?;
-        Ok(merged)
+            // Model drop when provider changes and model unchanged.
+            let cur_provider = settings
+                .get("provider")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let cur_model = settings
+                .get("model")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if cur_provider != prev_provider && cur_model == prev_model {
+                settings.insert("model".to_string(), Value::String(String::new()));
+            }
+
+            // Validate ui_lang.
+            if let Some(v) = settings.get("ui_lang") {
+                let s = v
+                    .as_str()
+                    .ok_or_else(|| FsError::Invalid("ui_lang must be fr or en".to_string()))?;
+                if s != "fr" && s != "en" {
+                    return Err(FsError::Invalid("ui_lang must be fr or en".to_string()));
+                }
+            } else {
+                settings.insert("ui_lang".to_string(), Value::String("en".to_string()));
+            }
+
+            // Validate theme.
+            if let Some(v) = settings.get("theme") {
+                let s = v.as_str().ok_or_else(|| {
+                    FsError::Invalid("theme must be system, light or dark".to_string())
+                })?;
+                if s != "system" && s != "light" && s != "dark" {
+                    return Err(FsError::Invalid(
+                        "theme must be system, light or dark".to_string(),
+                    ));
+                }
+            } else {
+                settings.insert("theme".to_string(), Value::String("system".to_string()));
+            }
+
+            // Validate max_parallel_jobs.
+            if let Some(v) = settings.get("max_parallel_jobs") {
+                let n = v.as_i64().ok_or_else(|| {
+                    FsError::Invalid("max_parallel_jobs must be between 1 and 8".to_string())
+                })?;
+                if !(1..=8).contains(&n) {
+                    return Err(FsError::Invalid(
+                        "max_parallel_jobs must be between 1 and 8".to_string(),
+                    ));
+                }
+            } else {
+                settings.insert("max_parallel_jobs".to_string(), json!(2));
+            }
+
+            // Validate provider.
+            if let Some(v) = settings.get("provider") {
+                let s = v
+                    .as_str()
+                    .ok_or_else(|| FsError::Invalid("provider must be a string".to_string()))?;
+                if !s.is_empty() && !valid_provider(s) {
+                    return Err(FsError::Invalid(format!(
+                        "provider must be one of {}",
+                        PROVIDER_IDS.join(", ")
+                    )));
+                }
+            } else {
+                settings.insert("provider".to_string(), Value::String(String::new()));
+            }
+
+            Ok(cfg.settings.clone())
+        })
     }
 
     /// Remember a library as the most recent one, capped like Go's 10 entries.
     pub fn add_recent_library(path: &str) -> Result<(), FsError> {
-        let mut cfg = Self::load_checked()?;
-        cfg.recent_libraries
-            .retain(|saved| !saved.is_empty() && !same_library_path(saved, path));
-        cfg.recent_libraries.insert(0, path.to_owned());
-        cfg.recent_libraries.truncate(10);
-        cfg.persist()
+        Self::with_config_lock(|cfg| {
+            cfg.recent_libraries
+                .retain(|saved| !saved.is_empty() && !same_library_path(saved, path));
+            cfg.recent_libraries.insert(0, path.to_owned());
+            cfg.recent_libraries.truncate(10);
+            Ok(())
+        })
     }
 
     /// Remove a path from `recent_libraries` (idempotent).
     pub fn remove_recent_library(path: &str) -> Result<Vec<String>, FsError> {
-        let mut cfg = Self::load_checked()?;
-        cfg.recent_libraries
-            .retain(|saved| !saved.is_empty() && !same_library_path(saved, path));
-        let out = cfg.recent_libraries.clone();
-        cfg.persist()?;
-        Ok(out)
+        Self::with_config_lock(|cfg| {
+            cfg.recent_libraries
+                .retain(|saved| !saved.is_empty() && !same_library_path(saved, path));
+            Ok(cfg.recent_libraries.clone())
+        })
     }
 }
 

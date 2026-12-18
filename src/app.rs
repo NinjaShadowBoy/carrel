@@ -75,6 +75,7 @@ pub struct AppState {
     lock_enabled: Arc<AtomicBool>,
     lock_port: Arc<AtomicU16>,
     lock: Arc<Mutex<Option<LibraryLock>>>,
+    switch_lock: Arc<Mutex<()>>,
     providers: InfoDetector,
     tools: Option<InfoDetector>,
     pub version: String,
@@ -94,6 +95,7 @@ impl AppState {
             lock_enabled: Arc::new(AtomicBool::new(false)),
             lock_port: Arc::new(AtomicU16::new(0)),
             lock: Arc::new(Mutex::new(None)),
+            switch_lock: Arc::new(Mutex::new(())),
             providers: offline_providers(),
             tools: None,
             version: version.to_owned(),
@@ -101,22 +103,21 @@ impl AppState {
     }
 
     /// Boot with no library open: the 409 gate keeps library routes off the
-    /// placeholder snapshot until `set_library` installs the real one.
+    /// empty placeholder snapshot until `set_library` installs the real one.
     pub fn new_without_library(version: &str) -> Self {
-        let root = std::env::temp_dir();
-        let library =
-            Arc::new(Library::open(&root).unwrap_or_else(|_| Library::empty(root.clone())));
-        let display = root.to_string_lossy().into_owned();
+        let root = std::path::PathBuf::new();
+        let library = Arc::new(Library::empty(root));
         Self {
             current: Arc::new(RwLock::new(LibrarySnapshot {
                 library,
-                root_display: display,
+                root_display: String::new(),
             })),
             preparer: Arc::new(DefaultMaterialPreparer),
             loaded: Arc::new(AtomicBool::new(false)),
             lock_enabled: Arc::new(AtomicBool::new(false)),
             lock_port: Arc::new(AtomicU16::new(0)),
             lock: Arc::new(Mutex::new(None)),
+            switch_lock: Arc::new(Mutex::new(())),
             providers: offline_providers(),
             tools: None,
             version: version.to_owned(),
@@ -163,7 +164,17 @@ impl AppState {
 
     /// Close the active library cleanly, releasing its OS lock.
     pub fn close_library(&self) {
+        let _switch_guard = self.switch_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self
+            .current
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = LibrarySnapshot {
+            library: Arc::new(Library::empty(std::path::PathBuf::new())),
+            root_display: String::new(),
+        };
         self.loaded.store(false, Ordering::SeqCst);
+        drop(guard);
         self.release_lock();
     }
 
@@ -216,6 +227,7 @@ impl AppState {
     /// Switch the active library only after the new root is validated, locked,
     /// opened and persisted, so a failure leaves the old snapshot and lock intact.
     pub fn set_library(&self, root: &str, create: bool) -> Result<(), FsError> {
+        let _switch_guard = self.switch_lock.lock().unwrap_or_else(|e| e.into_inner());
         if root.trim().is_empty() {
             return Err(FsError::Invalid("path is required".to_owned()));
         }
@@ -396,13 +408,8 @@ impl AppState {
         }))
     }
 
-    pub fn lesson_detail(
-        &self,
-        id: &str,
-        lid: &str,
-        learner: &str,
-    ) -> Result<Option<LessonDetail>, FsError> {
-        self.library().lesson(id, lid, learner)
+    pub fn lesson_detail(&self, id: &str, lid: &str) -> Result<Option<LessonDetail>, FsError> {
+        self.library().lesson(id, lid)
     }
 
     fn card(&self, course: Course, syllabus: &Syllabus) -> CourseCard {

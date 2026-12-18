@@ -543,12 +543,10 @@ impl JobRuntime {
         if job.kind == "thread.answer" {
             let course = job.course.clone();
             let lesson = param_str(&job.params, "lesson").to_owned();
-            let learner = param_str(&job.params, "learner").to_owned();
             match crate::api::content_routes::interactions::with_tutor_lock(
                 &self.state,
                 &course,
                 &lesson,
-                &learner,
                 || {
                     Ok(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
                         || self.run(job),
@@ -644,7 +642,6 @@ impl JobRuntime {
         }
         let lesson = param_str(&job.params, "lesson");
         let thread = param_str(&job.params, "thread");
-        let learner = param_str(&job.params, "learner");
         if lesson.is_empty() || thread.is_empty() {
             return Ok(());
         }
@@ -653,7 +650,6 @@ impl JobRuntime {
             &job.course,
             lesson,
             thread,
-            learner,
             &job.id,
             result,
             provider,
@@ -851,9 +847,8 @@ impl JobRuntime {
         }
     }
 
-    fn exam_store(&self, course_id: &str, learner: &str) -> Result<exam::Store, String> {
-        crate::api::exam::store_for_learner(&self.state, course_id, learner)
-            .map_err(|e| e.message().to_owned())
+    fn exam_store(&self, course_id: &str) -> Result<exam::Store, String> {
+        crate::api::exam::store_for(&self.state, course_id).map_err(|e| e.message().to_owned())
     }
 
     fn run_with_failover<F>(
@@ -1018,12 +1013,10 @@ impl JobRuntime {
             &format!("Could not continue the tutor session ({why}); starting a new one"),
         );
         let lesson = param_str(&job.params, "lesson");
-        let learner = param_str(&job.params, "learner");
         if let Err(error) = crate::api::content_routes::interactions::drop_tutor_session(
             &self.state,
             &job.course,
             lesson,
-            learner,
         ) {
             tracing::warn!(job_id = %job.id, error = ?error, "could not clear tutor session");
         }
@@ -1125,19 +1118,16 @@ impl JobRuntime {
         let mut context = BTreeMap::new();
         let mut single_no_tools = false;
         let mut grade_attempt_id = String::new();
-        let mut grade_learner = String::new();
         let mut grade_pending: Option<exam::PendingAttempt> = None;
 
         match job.kind.as_str() {
             "thread.answer" => {
                 let lesson = param_str(&job.params, "lesson");
-                let learner = param_str(&job.params, "learner");
                 if let Ok(Some(thread)) = crate::api::content_routes::interactions::thread_context(
                     &self.state,
                     &job.course,
                     lesson,
                     param_str(&job.params, "thread"),
-                    learner,
                 ) {
                     context.insert("thread".to_owned(), thread);
                 }
@@ -1145,7 +1135,6 @@ impl JobRuntime {
                     &self.state,
                     &job.course,
                     lesson,
-                    learner,
                     &provider,
                 ) {
                     session = id;
@@ -1157,9 +1146,8 @@ impl JobRuntime {
             }
             "exam.grade" => {
                 grade_attempt_id = param_str(&job.params, "attempt").to_owned();
-                grade_learner = param_str(&job.params, "learner").to_owned();
                 if !grade_attempt_id.is_empty()
-                    && let Ok(store) = self.exam_store(&job.course, &grade_learner)
+                    && let Ok(store) = self.exam_store(&job.course)
                 {
                     if !self.provider.is_offline()
                         && let Ok(attempt) = store.load_attempt(&grade_attempt_id)
@@ -1311,7 +1299,7 @@ impl JobRuntime {
                 } else {
                     if job.kind == "exam.grade"
                         && !grade_attempt_id.is_empty()
-                        && let Ok(store) = self.exam_store(&job.course, &grade_learner)
+                        && let Ok(store) = self.exam_store(&job.course)
                     {
                         let _ = store.mark_grading_error(
                             &grade_attempt_id,
@@ -1435,13 +1423,11 @@ impl JobRuntime {
 
             let (text, misconceptions) = take_misconceptions(&reply.text);
             if !misconceptions.is_empty() {
-                let recorded = self
-                    .exam_store(&job.course, param_str(&job.params, "learner"))
-                    .and_then(|store| {
-                        store
-                            .add_misconceptions(&misconceptions)
-                            .map_err(|error| format!("recording misconceptions: {error}"))
-                    });
+                let recorded = self.exam_store(&job.course).and_then(|store| {
+                    store
+                        .add_misconceptions(&misconceptions)
+                        .map_err(|error| format!("recording misconceptions: {error}"))
+                });
                 match recorded {
                     Ok(0) => {}
                     Ok(n) => {
@@ -1506,7 +1492,7 @@ impl JobRuntime {
                     }));
                 }
                 "exam.grade" if !grade_attempt_id.is_empty() => {
-                    let store = self.exam_store(&job.course, &grade_learner)?;
+                    let store = self.exam_store(&job.course)?;
                     let fail_grade = |msg: &str| -> Result<(String, bool), String> {
                         let _ = store.mark_grading_error(&grade_attempt_id, msg);
                         Err(msg.to_owned())

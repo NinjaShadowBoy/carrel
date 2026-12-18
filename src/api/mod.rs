@@ -30,7 +30,7 @@ use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Extension, Request, State},
     http::{
-        HeaderMap, HeaderValue, Method, StatusCode,
+        HeaderValue, Method, StatusCode,
         header::{self, CACHE_CONTROL},
     },
     middleware::{self, Next},
@@ -201,10 +201,6 @@ pub enum ApiError {
     LibraryUnavailable {
         path: String,
     },
-    StaleVersion {
-        message: String,
-        current_etag: String,
-    },
     HasDependents {
         message: String,
         dependents: Vec<DependentRef>,
@@ -217,36 +213,6 @@ impl From<FsError> for ApiError {
     fn from(value: FsError) -> Self {
         Self::Fs(value)
     }
-}
-
-/// Verify an optional `If-Match` request header against the entity's current ETag.
-/// Missing header is allowed for backward compatibility.
-pub fn check_if_match(headers: &HeaderMap, current_etag: &str) -> Result<(), ApiError> {
-    let Some(raw) = headers
-        .get(header::IF_MATCH)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-    else {
-        return Ok(());
-    };
-    if crate::fsutil::etags_match(raw, current_etag) {
-        Ok(())
-    } else {
-        Err(ApiError::StaleVersion {
-            message: "This item changed elsewhere.".to_owned(),
-            current_etag: current_etag.to_owned(),
-        })
-    }
-}
-
-/// Build a JSON 200 response carrying a strong `ETag` header.
-pub fn json_with_etag<T: Serialize>(value: T, etag: &str) -> Response {
-    let mut response = Json(value).into_response();
-    if let Ok(val) = HeaderValue::from_str(etag) {
-        response.headers_mut().insert(header::ETAG, val);
-    }
-    response
 }
 
 impl ApiError {
@@ -287,12 +253,6 @@ impl ApiError {
                 "LIBRARY_UNAVAILABLE",
                 format!("Library folder is unavailable: {path}"),
                 "Reconnect the drive or folder, or switch to another library.".to_owned(),
-            ),
-            Self::StaleVersion { message, .. } => (
-                StatusCode::CONFLICT,
-                "STALE_VERSION",
-                message.clone(),
-                "Refresh to load the latest changes, then reapply your edit.".to_owned(),
             ),
             Self::HasDependents { message, .. } => (
                 StatusCode::CONFLICT,
@@ -420,15 +380,9 @@ impl IntoResponse for ApiError {
         payload.insert("code".to_owned(), json!(code));
         payload.insert("message".to_owned(), json!(message));
         payload.insert("hint".to_owned(), json!(hint));
-        match &self {
-            Self::StaleVersion { current_etag, .. } => {
-                payload.insert("current_etag".to_owned(), json!(current_etag));
-            }
-            Self::HasDependents { dependents, .. } => {
-                payload.insert("count".to_owned(), json!(dependents.len()));
-                payload.insert("dependents".to_owned(), json!(dependents));
-            }
-            _ => {}
+        if let Self::HasDependents { dependents, .. } = &self {
+            payload.insert("count".to_owned(), json!(dependents.len()));
+            payload.insert("dependents".to_owned(), json!(dependents));
         }
 
         let mut response = (status, Json(serde_json::Value::Object(payload))).into_response();
@@ -530,7 +484,6 @@ fn library_free(method: &Method, path: &str) -> bool {
         || path.starts_with("/remote/")
         || path.starts_with("/tools/")
         || path.starts_with("/providers/")
-        || path.starts_with("/undo/")
         || (read_only && path.starts_with("/jobs/"))
 }
 

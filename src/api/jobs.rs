@@ -2,23 +2,18 @@
 
 use crate::api::event_hub::EventHub;
 use crate::api::lifecycle_routes::{DeleteQuery, DeleteResponse};
-use crate::api::listener::RequestTrust;
-use crate::api::remote_routes::guest_daily_ai;
 use crate::app::AppState;
-use crate::config::{self, Config};
+use crate::config::Config;
 use crate::fsutil::{self, valid_name};
 use crate::model::{
     AGENT_JOB_TYPES, JOB_TYPES, codex_effort_for, default_model_for, default_tier_for,
     valid_provider,
 };
-use crate::remote::{RemoteState, valid_learner};
 use crate::schema;
-use crate::trash::StagingTx;
 use axum::{
     Json,
     extract::rejection::JsonRejection,
-    extract::{Extension, Path, Query, State},
-    http::HeaderMap,
+    extract::{Path, Query, State},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -29,11 +24,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use super::lessons::learner_from_request;
 use super::{ApiError, DependentRef};
-
-pub(crate) const GUEST_AI_LIMIT_MESSAGE: &str =
-    "today's AI questions for guests are used up; they come back tomorrow";
 
 /// Go's `Settings.RouteFor` + `startJob`: resolve the provider, model, tier and
 /// effort a job runs with, so an offline reply does not leave them `unknown`.
@@ -532,28 +523,8 @@ impl JobStore {
         Some(updated)
     }
 
-    /// Jobs started today for one guest profile (`params.learner`).
-    pub fn count_today_for_learner(&self, learner: &str) -> usize {
-        let created = now_iso();
-        let day = created.split('T').next().unwrap_or("");
-        self.jobs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .filter(|job| {
-                job.created.starts_with(day)
-                    && job.params.get("learner").and_then(Value::as_str) == Some(learner)
-            })
-            .count()
-    }
-
-    /// Go's `FindActive` for the one job `GradeAttempt` deduplicates on.
-    pub(crate) fn find_active_grade(
-        &self,
-        course: &str,
-        attempt: &str,
-        learner: &str,
-    ) -> Option<Job> {
+    /// Find an active `exam.grade` job for deduplication.
+    pub(crate) fn find_active_grade(&self, course: &str, attempt: &str) -> Option<Job> {
         self.jobs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -563,17 +534,11 @@ impl JobStore {
                     && job.course == course
                     && matches!(job.status.as_str(), "queued" | "running")
                     && job.params.get("attempt").and_then(Value::as_str) == Some(attempt)
-                    && job
-                        .params
-                        .get("learner")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        == learner
             })
             .cloned()
     }
 
-    /// Go's `FindActive` for the per-file `materials.digest` deduplication.
+    /// Find an active `materials.digest` job for per-file deduplication.
     pub(crate) fn find_active_digest(&self, course: &str, file: &str) -> Option<Job> {
         self.jobs
             .lock()
@@ -587,19 +552,6 @@ impl JobStore {
             })
             .cloned()
     }
-}
-
-/// Go's `App.checkGuestAI`: only guests with no AI tasks left are refused.
-pub(crate) fn check_guest_ai(store: &JobStore, learner: &str) -> Result<(), ApiError> {
-    if learner.is_empty() {
-        return Ok(());
-    }
-    let used = store.count_today_for_learner(learner) as i64;
-    let left = (guest_daily_ai() - used).max(0);
-    if left == 0 {
-        return Err(ApiError::BadRequest(GUEST_AI_LIMIT_MESSAGE.to_owned()));
-    }
-    Ok(())
 }
 
 pub struct InProcessExecutor {
@@ -732,10 +684,6 @@ fn validate(request: &JobRequest) -> Result<(), ApiError> {
         }
         "thread.answer" => {
             require_name(&request.params, "thread")?;
-            let learner = param_str(&request.params, "learner");
-            if !learner.is_empty() && !valid_learner(learner) {
-                return Err(ApiError::BadRequest("invalid learner".into()));
-            }
         }
         "reference.create" if param_str(&request.params, "topic").is_empty() => {
             return Err(ApiError::BadRequest("topic is required".to_owned()));
@@ -754,24 +702,11 @@ pub struct JobsQuery {
 
 pub async fn list(
     axum::extract::Extension(store): axum::extract::Extension<JobStore>,
-    axum::extract::Extension(remote): axum::extract::Extension<Arc<RemoteState>>,
-    headers: HeaderMap,
-    trust: Option<Extension<RequestTrust>>,
     Query(query): Query<JobsQuery>,
 ) -> Json<Vec<Job>> {
     let mut jobs = store.list();
     if !query.course.is_empty() {
         jobs.retain(|job| job.course == query.course);
-    }
-    let client_ip = trust
-        .as_ref()
-        .map_or("", |Extension(trust)| trust.client_ip.as_str());
-    let learner = learner_from_request(&headers, &remote, client_ip);
-    if !learner.is_empty() {
-        // Guests (Go's `callerOf(r).learner()`) see only their own tasks.
-        jobs.retain(|job| {
-            job.params.get("learner").and_then(Value::as_str) == Some(learner.as_str())
-        });
     }
     Json(jobs)
 }
@@ -790,9 +725,6 @@ pub async fn create(
 ) -> Result<Json<Job>, ApiError> {
     let Json(request) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
     validate(&request)?;
-    if matches!(request.kind.as_str(), "thread.answer" | "exam.grade") {
-        check_guest_ai(&store, param_str(&request.params, "learner"))?;
-    }
     if state
         .library()
         .course(&request.course)
@@ -843,25 +775,12 @@ pub async fn create(
 
 pub async fn get(
     axum::extract::Extension(store): axum::extract::Extension<JobStore>,
-    axum::extract::Extension(remote): axum::extract::Extension<Arc<RemoteState>>,
-    headers: HeaderMap,
-    trust: Option<Extension<RequestTrust>>,
     Path(id): Path<String>,
 ) -> Result<Json<Job>, ApiError> {
     if !valid_name(&id) {
         return Err(ApiError::NotFound("unknown job"));
     }
     let mut job = store.get(&id).ok_or(ApiError::NotFound("unknown job"))?;
-    let client_ip = trust
-        .as_ref()
-        .map_or("", |Extension(trust)| trust.client_ip.as_str());
-    let learner = learner_from_request(&headers, &remote, client_ip);
-    if !learner.is_empty()
-        && job.params.get("learner").and_then(Value::as_str) != Some(learner.as_str())
-    {
-        return Err(ApiError::NotFound("unknown job"));
-    }
-    // Go's `Get` uses withLog=true: keep recorded entries, omit an empty log.
     if job.log.as_ref().is_some_and(Vec::is_empty) {
         job.log = None;
     }
@@ -1039,16 +958,10 @@ pub async fn resume(
     let prev = store.get(&id).ok_or(ApiError::NotFound("unknown job"))?;
     let next = resume_job(&prev, &body)?;
     if next.kind == "exam.grade"
-        && let Some(active) = store.find_active_grade(
-            &next.course,
-            param_str(&next.params, "attempt"),
-            param_str(&next.params, "learner"),
-        )
+        && let Some(active) =
+            store.find_active_grade(&next.course, param_str(&next.params, "attempt"))
     {
         return Ok(Json(active));
-    }
-    if matches!(next.kind.as_str(), "thread.answer" | "exam.grade") {
-        check_guest_ai(&store, param_str(&next.params, "learner"))?;
     }
     if next.kind == "thread.answer" {
         let lesson = param_str(&next.params, "lesson");
@@ -1057,7 +970,6 @@ pub async fn resume(
             &next.course,
             lesson,
             param_str(&next.params, "thread"),
-            param_str(&next.params, "learner"),
         )?;
         let mut event = json!({ "type": "changed", "course": next.course, "what": "threads" });
         if !lesson.is_empty() {
@@ -1097,28 +1009,11 @@ pub async fn delete_one(
         }
         store.cancel_by_id(&id, &hub);
     }
-    let Some(removed) = store.remove(&id) else {
+    let Some(_removed) = store.remove(&id) else {
         return Ok(Json(DeleteResponse::idempotent()));
     };
-    let mut tx = StagingTx::begin(
-        &config::config_dir(),
-        "config",
-        "job",
-        &removed.course,
-        &removed.id,
-        &removed.title,
-    )?;
-    if let Ok(job_val) = serde_json::to_value(&removed) {
-        tx.add_restore_job(job_val)?;
-    }
-    tx.add_changed_event(json!({ "type": "changed", "what": "jobs" }));
-    let staged = tx.commit()?;
     hub.publish(json!({ "type": "changed", "what": "jobs" }));
-    Ok(Json(DeleteResponse::staged(
-        staged.token,
-        staged.expires_at,
-        None,
-    )))
+    Ok(Json(DeleteResponse::permanent(None)))
 }
 
 pub async fn clear_finished_jobs(

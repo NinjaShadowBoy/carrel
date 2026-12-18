@@ -20,6 +20,5 @@ pub mod schema;
 pub mod search;
 pub mod telemetry;
 pub mod timeutil;
-pub mod trash;
 pub mod tutor;
 pub mod visual;

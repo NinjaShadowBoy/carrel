@@ -594,7 +594,7 @@ async fn thread_answer_persists_reply_session_and_one_changed_frame() {
     assert!(!messages[1]["at"].as_str().unwrap().is_empty());
 
     let sessions = value(&std::fs::read(cfg.path().join("tutor-sessions.json")).unwrap());
-    let key = tutor::key(&dir.path().canonicalize().unwrap().join("C"), "0001-a", "");
+    let key = tutor::key(&dir.path().canonicalize().unwrap().join("C"), "0001-a");
     let session = &sessions[key.as_str()];
     assert_eq!(session["provider"], "codex");
     assert_eq!(
@@ -611,94 +611,6 @@ async fn thread_answer_persists_reply_session_and_one_changed_frame() {
     assert_eq!(
         changed,
         vec![&json!({"type":"changed","course":"C","what":"threads","id":"0001-a"})]
-    );
-}
-
-#[tokio::test]
-async fn guest_thread_answer_writes_guest_thread_and_guest_tutor_session() {
-    let cfg = tempfile::tempdir().unwrap();
-    let _env = ConfigEnv::set(cfg.path());
-    write_provider_config(cfg.path());
-    let (dir, _) = build_library();
-    seed_thread(dir.path());
-    let guest_dir = cfg.path().join("guests/alice/C/lessons/0001-a");
-    std::fs::create_dir_all(&guest_dir).unwrap();
-    std::fs::write(
-        guest_dir.join("threads.json"),
-        r#"{"threads":[{"id":"t-test","kind":"ask","lang":"en","anchor":null,"status":"pending",
-        "messages":[{"role":"learner","text":"Why?","at":"2026-11-24T10:00:00Z"}],
-        "created":"2026-11-24T10:00:00Z"}]}"#,
-    )
-    .unwrap();
-    let course_dir = dir.path().canonicalize().unwrap().join("C");
-    let owner_key = tutor::key(&course_dir, "0001-a", "");
-    let owner_session = model::TutorSession {
-        provider: "codex".into(),
-        id: "owner-session".into(),
-        stamp: "old".into(),
-        turns: 3,
-        started: "2026-11-24T10:00:00Z".into(),
-        updated: "2026-11-24T10:05:00Z".into(),
-    };
-    tutor::put(&owner_key, &owner_session).unwrap();
-
-    let hub = Arc::new(EventHub::default());
-    let store = JobStore::default();
-    let provider = ScriptedProviderCli::with_reply(Ok(reply("guest answer")));
-    let state = app_state(dir.path());
-    let router = api::app_with_job_parts(
-        state.clone(),
-        web_dir(),
-        hub.clone(),
-        store.clone(),
-        Arc::new(runtime(state, &store, &hub, provider)),
-    );
-
-    let bad = THREAD_JOB.replace(
-        "\"thread\":\"t-test\"",
-        "\"thread\":\"t-test\",\"learner\":\"../evil\"",
-    );
-    let (status, _, _) = request(&router, "POST", "/api/jobs", JSON, &bad).await;
-    assert_eq!(
-        status,
-        StatusCode::BAD_REQUEST,
-        "invalid learner must be rejected"
-    );
-
-    let guest_job = THREAD_JOB.replace(
-        "\"thread\":\"t-test\"",
-        "\"thread\":\"t-test\",\"learner\":\"alice\"",
-    );
-    let (status, body, _) = request(&router, "POST", "/api/jobs", JSON, &guest_job).await;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let job = value(&body);
-    assert_eq!(job["status"], "done");
-    let id = job["id"].as_str().unwrap();
-    assert_eq!(job["params"]["learner"], "alice");
-
-    let guest_threads = value(&std::fs::read(guest_dir.join("threads.json")).unwrap());
-    let guest = &guest_threads["threads"][0];
-    assert_eq!(guest["status"], "answered");
-    assert_eq!(guest["messages"][1]["text"], "guest answer");
-    assert_eq!(guest["messages"][1]["job"], id);
-    let owner_threads =
-        value(&std::fs::read(dir.path().join("C/study/lessons/0001-a/threads.json")).unwrap());
-    assert_eq!(owner_threads["threads"][0]["status"], "pending");
-    assert_eq!(
-        owner_threads["threads"][0]["messages"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-
-    let sessions = value(&std::fs::read(cfg.path().join("tutor-sessions.json")).unwrap());
-    let guest_key = format!("{owner_key}|alice");
-    assert_eq!(sessions[guest_key.as_str()]["provider"], "codex");
-    assert_eq!(sessions[guest_key.as_str()]["turns"], 1);
-    assert_eq!(
-        sessions[owner_key.as_str()],
-        serde_json::to_value(&owner_session).unwrap()
     );
 }
 
@@ -1158,7 +1070,7 @@ async fn scripted_tutor_session_id_is_reused_and_turns_increment() {
     );
 
     let sessions = value(&std::fs::read(cfg.path().join("tutor-sessions.json")).unwrap());
-    let key = tutor::key(&dir.path().canonicalize().unwrap().join("C"), "0001-a", "");
+    let key = tutor::key(&dir.path().canonicalize().unwrap().join("C"), "0001-a");
     assert_eq!(sessions[key.as_str()]["id"], "ses-2");
     assert_eq!(sessions[key.as_str()]["turns"], 2);
     assert_eq!(sessions[key.as_str()]["provider"], "codex");
@@ -1274,19 +1186,13 @@ fn tutor_lock_is_per_lesson() {
         let first = {
             let state = state.clone();
             std::thread::spawn(move || {
-                api::content_routes::interactions::with_tutor_lock(
-                    &state,
-                    "C",
-                    "0001-a",
-                    "",
-                    || {
-                        started_tx.send(()).unwrap();
-                        release_rx
-                            .recv_timeout(std::time::Duration::from_secs(2))
-                            .unwrap();
-                        Ok(())
-                    },
-                )
+                api::content_routes::interactions::with_tutor_lock(&state, "C", "0001-a", || {
+                    started_tx.send(()).unwrap();
+                    release_rx
+                        .recv_timeout(std::time::Duration::from_secs(2))
+                        .unwrap();
+                    Ok(())
+                })
                 .unwrap();
             })
         };
@@ -1297,7 +1203,7 @@ fn tutor_lock_is_per_lesson() {
         let second = {
             let state = state.clone();
             std::thread::spawn(move || {
-                api::content_routes::interactions::with_tutor_lock(&state, "C", other, "", || {
+                api::content_routes::interactions::with_tutor_lock(&state, "C", other, || {
                     entered_tx.send(()).unwrap();
                     Ok(())
                 })
@@ -1320,7 +1226,7 @@ fn tutor_lock_is_per_lesson() {
 fn seed_fresh_session(dir: &std::path::Path) -> String {
     let course_dir = dir.canonicalize().unwrap().join("C");
     let lesson_dir = course_dir.join("study/lessons/0001-a");
-    let key = tutor::key(&course_dir, "0001-a", "");
+    let key = tutor::key(&course_dir, "0001-a");
     let session = model::TutorSession {
         provider: "codex".into(),
         id: "stale-session".into(),
@@ -1532,7 +1438,7 @@ async fn reply_provider_does_not_move_the_lesson_tutor_session() {
     assert_eq!(provider.calls()[0].provider, "claude");
 
     let sessions = value(&std::fs::read(cfg.path().join("tutor-sessions.json")).unwrap());
-    let key = tutor::key(&dir.path().canonicalize().unwrap().join("C"), "0001-a", "");
+    let key = tutor::key(&dir.path().canonicalize().unwrap().join("C"), "0001-a");
     assert_eq!(
         sessions[key.as_str()]["provider"],
         "claude",

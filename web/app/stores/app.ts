@@ -23,15 +23,12 @@ export const useAppStore = defineStore('app', () => {
   const unpaired = ref(false)
 
   const onDevice = computed(() => !!info.value?.device)
-  const isGuest = computed(() => info.value?.device?.scope === 'guest')
   const canStudy = computed(
     () => !net.offline && !net.browserOffline && (!info.value?.device || info.value.device.scope !== 'read'),
   )
-  const aiLeft = computed<number | null>(() => (isGuest.value ? (info.value?.guest_ai_left ?? 0) : null))
-  const aiGone = computed(() => aiLeft.value === 0)
 
   function canStart(type: string) {
-    return !info.value?.device || (canStudy.value && !isGuest.value && DEVICE_JOBS.has(type))
+    return !info.value?.device || (canStudy.value && DEVICE_JOBS.has(type))
   }
 
   function applyTheme() {
@@ -141,10 +138,7 @@ export const useAppStore = defineStore('app', () => {
     dark,
     unpaired,
     onDevice,
-    isGuest,
     canStudy,
-    aiLeft,
-    aiGone,
     canStart,
     applyTheme,
     syncLocaleAndTheme,
@@ -170,10 +164,7 @@ export const app = {
 }
 
 export const onDevice = () => useAppStore().onDevice
-export const isGuest = () => useAppStore().isGuest
 export const canStudy = () => useAppStore().canStudy
-export const aiLeft = () => useAppStore().aiLeft
-export const aiGone = () => useAppStore().aiGone
 export const canStart = (type: string) => useAppStore().canStart(type)
 export const loadApp = (refresh = false) => useAppStore().loadApp(refresh)
 export const saveSettings = (patch: Partial<Settings>) => useAppStore().saveSettings(patch)

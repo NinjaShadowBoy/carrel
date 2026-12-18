@@ -14,9 +14,8 @@ import type { Attempt, Job } from '~/api/types'
 import { itemDone, itemRatio } from '~/components/exam/common'
 import { useCourse } from '~/stores/course'
 import { findActiveJob, jobList, trackJob } from '~/stores/jobs'
-import { app, aiGone } from '~/stores/app'
+import { app } from '~/stores/app'
 import { reportError, toast } from '~/stores/toasts'
-import { runDeleteWithUndo } from '~/composables/useLifecycle'
 import { fmtDate, fmtNumber } from '~/lib/format'
 import { shrinkImage } from '~/lib/image'
 
@@ -93,9 +92,14 @@ async function addFiles(list: File[]) {
   const ok = list.filter((f) => /^image\//.test(f.type) || f.type === 'application/pdf')
   preparing.value += ok.length
   for (const f of ok) {
-    const file = await shrinkImage(f)
-    pages.value.push({ key: ++pageKey, file, thumb: file.type.startsWith('image/') ? URL.createObjectURL(file) : '' })
-    preparing.value--
+    try {
+      const file = await shrinkImage(f)
+      pages.value.push({ key: ++pageKey, file, thumb: file.type.startsWith('image/') ? URL.createObjectURL(file) : '' })
+    } catch (e) {
+      reportError(e)
+    } finally {
+      preparing.value--
+    }
   }
 }
 function pick(ev: Event) {
@@ -132,29 +136,29 @@ onMounted(loadScans)
 
 async function removeUploadedScan(file: string) {
   const prev = [...uploaded.value]
-  await runDeleteWithUndo({
-    label: file,
-    onOptimistic: () => {
-      uploaded.value = uploaded.value.filter((f) => f !== file)
-    },
-    onRollback: () => {
-      uploaded.value = prev
-    },
-    action: () => api.deleteScan(id.value, a.value.id, file),
-    onRestored: () => loadScans(),
-  })
+  uploaded.value = uploaded.value.filter((f) => f !== file)
+  try {
+    const res = await api.deleteScan(id.value, a.value.id, file)
+    if (!res.already_deleted) toast({ kind: 'ok', title: t('lifecycle.deletedToast', { label: file }) })
+  } catch (e) {
+    uploaded.value = prev
+    reportError(e)
+  }
 }
 
 async function upload() {
   if (!pages.value.length) return
   uploading.value = true
   try {
-    // page-01, page-02... after the pages sent earlier: the grader reads
-    // the scans in name order.
-    const start = uploaded.value.length
+    // page-01, page-02... after the highest existing page number so deleting
+    // an earlier page never causes a filename collision.
+    const maxExisting = uploaded.value.reduce((max, name) => {
+      const m = /^page-(\d+)\b/i.exec(name)
+      return m ? Math.max(max, Number.parseInt(m[1]!, 10)) : max
+    }, 0)
     const named = pages.value.map((p, i) => {
       const ext = (p.file.name.match(/\.[^.]+$/)?.[0] ?? (p.file.type === 'application/pdf' ? '.pdf' : '.jpg')).toLowerCase()
-      return new File([p.file], `page-${String(start + i + 1).padStart(2, '0')}${ext}`, { type: p.file.type })
+      return new File([p.file], `page-${String(maxExisting + i + 1).padStart(2, '0')}${ext}`, { type: p.file.type })
     })
     const r = await api.uploadScans(id.value, a.value.id, named)
     uploaded.value = [...uploaded.value, ...r.files]
@@ -214,7 +218,7 @@ const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'pract
         </template>
       </template>
       <template v-if="!gradeJob" #actions>
-        <JobButton :job="null" :label="$t('exam.gradeNow')" variant="primary" icon="check" :disabled="aiGone()" @start="grade" />
+        <JobButton :job="null" :label="$t('exam.gradeNow')" variant="primary" icon="check" @start="grade" />
       </template>
     </UAlert>
 
@@ -287,7 +291,7 @@ const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'pract
         >
           {{ pages.length ? $t('exam.uploadPages', pages.length) : $t('exam.upload') }}
         </UButton>
-        <JobButton :job="gradeJob" :label="$t('exam.gradeNow')" :running-label="$t('exam.grading')" variant="primary" :disabled="files.length > 0 || aiGone()" @start="grade" />
+        <JobButton :job="gradeJob" :label="$t('exam.gradeNow')" :running-label="$t('exam.grading')" variant="primary" :disabled="files.length > 0" @start="grade" />
       </div>
     </section>
 
@@ -300,7 +304,7 @@ const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'pract
       :description="$t('exam.gradeErrors', { list: gradeErrors.map((i) => i.n).join(', ') }, gradeErrors.length)"
     >
       <template #actions>
-        <JobButton :job="gradeJob" :label="$t('exam.regrade')" :running-label="$t('exam.grading')" variant="small" :disabled="aiGone()" @start="grade" />
+        <JobButton :job="gradeJob" :label="$t('exam.regrade')" :running-label="$t('exam.grading')" variant="small" @start="grade" />
       </template>
     </UAlert>
     <UAlert

@@ -1,6 +1,6 @@
 mod support;
 
-use axum::http::{StatusCode, header};
+use axum::http::StatusCode;
 use carrel_rs::{
     api::jobs::JobStore,
     api::listener,
@@ -10,7 +10,6 @@ use carrel_rs::{
     fsutil::{self, FsError},
     lock::{LibraryLock, LibraryLockError},
     schema,
-    trash::{self, RestoreOp, UndoManifest},
 };
 use serde_json::{Value, json};
 use support::*;
@@ -20,142 +19,6 @@ const JSON: &[(&str, &str)] = &[("Content-Type", "application/json")];
 
 fn parse_json(body: &[u8]) -> Value {
     serde_json::from_slice(body).expect("valid json")
-}
-
-fn etag_of(headers: &axum::http::HeaderMap) -> String {
-    headers
-        .get(header::ETAG)
-        .and_then(|v| v.to_str().ok())
-        .expect("ETag present")
-        .to_owned()
-}
-
-#[tokio::test]
-async fn multi_client_concurrent_edit_409() {
-    let cfg = TempDir::new().unwrap();
-    let _env = AsyncConfigEnv::set(cfg.path()).await;
-    let (_dir, root) = build_library();
-    let state = app_state(&root);
-    let router = router(state);
-
-    // Both Tab A and Tab B read the same course & lesson
-    let (s, _, h_course) = request(&router, "GET", "/api/courses/C", &[], "").await;
-    assert_eq!(s, StatusCode::OK);
-    let course_etag = etag_of(&h_course);
-
-    let (s, _, h_lesson) = request(&router, "GET", "/api/courses/C/lessons/0001-a", &[], "").await;
-    assert_eq!(s, StatusCode::OK);
-    let lesson_etag = etag_of(&h_lesson);
-
-    // Tab A updates course with matching ETag -> succeeds
-    let (s, _, h_new) = request(
-        &router,
-        "PUT",
-        "/api/courses/C",
-        &[
-            ("Content-Type", "application/json"),
-            ("If-Match", &course_etag),
-        ],
-        r#"{"title":"Tab A Title"}"#,
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let fresh_course_etag = etag_of(&h_new);
-    assert_ne!(fresh_course_etag, course_etag);
-
-    // Tab B tries to save using stale ETag -> 409 STALE_VERSION with current_etag & hint
-    let (s, body, _) = request(
-        &router,
-        "PUT",
-        "/api/courses/C",
-        &[
-            ("Content-Type", "application/json"),
-            ("If-Match", &course_etag),
-        ],
-        r#"{"title":"Tab B Stale"}"#,
-    )
-    .await;
-    assert_eq!(s, StatusCode::CONFLICT);
-    let err = parse_json(&body);
-    assert_eq!(err["code"], "STALE_VERSION");
-    assert_eq!(err["current_etag"], fresh_course_etag);
-    assert!(err["hint"].as_str().is_some_and(|h| !h.is_empty()));
-
-    // Verify Tab A's edit was NOT silently overwritten
-    let (_, body, _) = request(&router, "GET", "/api/courses/C", &[], "").await;
-    assert_eq!(parse_json(&body)["title"], "Tab A Title");
-
-    // Tab B refreshes using current_etag and retries -> succeeds
-    let (s, body, _) = request(
-        &router,
-        "PUT",
-        "/api/courses/C",
-        &[
-            ("Content-Type", "application/json"),
-            ("If-Match", &fresh_course_etag),
-        ],
-        r#"{"title":"Tab B Merged"}"#,
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(parse_json(&body)["title"], "Tab B Merged");
-
-    // Same concurrency check on lesson edits
-    let (s, _, _) = request(
-        &router,
-        "PUT",
-        "/api/courses/C/lessons/0001-a",
-        &[
-            ("Content-Type", "application/json"),
-            ("If-Match", &lesson_etag),
-        ],
-        r##"{"markdown":"# A\nTab A edit.\n"}"##,
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-
-    let (s, body, _) = request(
-        &router,
-        "PUT",
-        "/api/courses/C/lessons/0001-a",
-        &[
-            ("Content-Type", "application/json"),
-            ("If-Match", &lesson_etag),
-        ],
-        r##"{"markdown":"# A\nTab B stale edit.\n"}"##,
-    )
-    .await;
-    assert_eq!(s, StatusCode::CONFLICT);
-    assert_eq!(parse_json(&body)["code"], "STALE_VERSION");
-
-    // Same concurrency check on settings
-    let (_, _, h_app) = request(&router, "GET", "/api/app", &[], "").await;
-    let app_etag = etag_of(&h_app);
-    let (s, _, _) = request(
-        &router,
-        "PUT",
-        "/api/app/settings",
-        &[
-            ("Content-Type", "application/json"),
-            ("If-Match", &app_etag),
-        ],
-        r#"{"theme":"dark"}"#,
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let (s, body, _) = request(
-        &router,
-        "PUT",
-        "/api/app/settings",
-        &[
-            ("Content-Type", "application/json"),
-            ("If-Match", &app_etag),
-        ],
-        r#"{"theme":"light"}"#,
-    )
-    .await;
-    assert_eq!(s, StatusCode::CONFLICT);
-    assert_eq!(parse_json(&body)["code"], "STALE_VERSION");
 }
 
 #[tokio::test]
@@ -421,107 +284,11 @@ async fn port_in_use_fallback() {
 }
 
 #[tokio::test]
-async fn fault_injection_crash_recovery() {
+async fn fault_injection_job_recovery() {
     let cfg = TempDir::new().unwrap();
     let _env = AsyncConfigEnv::set(cfg.path()).await;
-    let dir = TempDir::new().unwrap();
-    let root = dir.path();
 
-    // 1. Interrupted delete ("staging") -> must roll back and restore file
-    let staged_root = trash::staged_root(root);
-    let e_staging = staged_root.join("u-crash-staging");
-    std::fs::create_dir_all(e_staging.join("payload")).unwrap();
-    std::fs::write(e_staging.join("payload/move-1"), "precious data").unwrap();
-    fsutil::write_json_atomic(
-        &e_staging.join("meta.json"),
-        &UndoManifest {
-            schema_version: schema::CURRENT_SCHEMA_VERSION,
-            token: "u-crash-staging".into(),
-            scope: "library".into(),
-            kind: "record".into(),
-            course: "C".into(),
-            target_id: "r1".into(),
-            label: "R1".into(),
-            created: "2026-11-26T00:00:00Z".into(),
-            expires_at: 9_999_999_999,
-            state: "staging".into(),
-            ops: vec![RestoreOp::MoveBack {
-                slot: "move-1".into(),
-                orig_rel: "C/study/records/r1.md".into(),
-            }],
-            changed_events: Vec::new(),
-        },
-    )
-    .unwrap();
-
-    // 2. Interrupted undo ("restoring") -> must complete restoration
-    let e_restoring = staged_root.join("u-crash-restoring");
-    std::fs::create_dir_all(e_restoring.join("payload")).unwrap();
-    std::fs::write(e_restoring.join("payload/move-1"), "restored data").unwrap();
-    fsutil::write_json_atomic(
-        &e_restoring.join("meta.json"),
-        &UndoManifest {
-            schema_version: schema::CURRENT_SCHEMA_VERSION,
-            token: "u-crash-restoring".into(),
-            scope: "library".into(),
-            kind: "record".into(),
-            course: "C".into(),
-            target_id: "r2".into(),
-            label: "R2".into(),
-            created: "2026-11-26T00:00:00Z".into(),
-            expires_at: 9_999_999_999,
-            state: "restoring".into(),
-            ops: vec![RestoreOp::MoveBack {
-                slot: "move-1".into(),
-                orig_rel: "C/study/records/r2.md".into(),
-            }],
-            changed_events: Vec::new(),
-        },
-    )
-    .unwrap();
-
-    // 3. Committed delete ("staged") -> finalized on next startup
-    let e_staged = staged_root.join("u-crash-staged");
-    std::fs::create_dir_all(e_staged.join("payload")).unwrap();
-    std::fs::write(e_staged.join("payload/move-1"), "deleted data").unwrap();
-    fsutil::write_json_atomic(
-        &e_staged.join("meta.json"),
-        &UndoManifest {
-            schema_version: schema::CURRENT_SCHEMA_VERSION,
-            token: "u-crash-staged".into(),
-            scope: "library".into(),
-            kind: "record".into(),
-            course: "C".into(),
-            target_id: "r3".into(),
-            label: "R3".into(),
-            created: "2026-11-26T00:00:00Z".into(),
-            expires_at: 9_999_999_999,
-            state: "staged".into(),
-            ops: vec![RestoreOp::MoveBack {
-                slot: "move-1".into(),
-                orig_rel: "C/study/records/r3.md".into(),
-            }],
-            changed_events: Vec::new(),
-        },
-    )
-    .unwrap();
-
-    let report = trash::reconcile(root, true);
-    assert_eq!(report.rolled_back, 1);
-    assert_eq!(report.restored, 1);
-    assert_eq!(report.finalized, 1);
-    assert_eq!(
-        std::fs::read_to_string(root.join("C/study/records/r1.md")).unwrap(),
-        "precious data"
-    );
-    assert_eq!(
-        std::fs::read_to_string(root.join("C/study/records/r2.md")).unwrap(),
-        "restored data"
-    );
-    assert!(!root.join("C/study/records/r3.md").exists());
-    assert_eq!(trash::count_pending(root), 0);
-
-    // 4. Persisted active jobs recover as failed ("app restarted")
+    // Persisted active jobs recover as failed ("app restarted")
     let jobs_dir = cfg.path().join("jobs");
     std::fs::create_dir_all(&jobs_dir).unwrap();
     std::fs::write(
@@ -581,44 +348,30 @@ async fn doctor_live_health_reports_storage_and_locks() {
     assert!(report.contains("Schemas:"));
     assert!(report.contains("Lock:"));
     assert!(report.contains("LOCKED by PID"));
-    assert!(report.contains("Staged:"));
+    assert!(report.contains("Backups:"));
 }
 
 #[tokio::test]
-async fn instance_and_config_locks_protect_in_flight_temps_and_staged_entries() {
+async fn instance_and_config_locks_protect_in_flight_temps() {
     let cfg = TempDir::new().unwrap();
     let _env = AsyncConfigEnv::set(cfg.path()).await;
     let (_dir, root) = build_library();
 
-    // Simulate a live Carrel instance holding both the library lock and config lock,
-    // with an in-flight temp write and a live Undo entry.
     let holder = LibraryLock::acquire(&root, 4517, "test").unwrap();
     let cfg_holder = carrel_rs::lock::ConfigLock::try_acquire(cfg.path())
         .expect("first config lock must succeed");
     let live_tmp = root.join(".in-flight.tmp");
     std::fs::write(&live_tmp, "writing").unwrap();
-    let mut tx =
-        trash::StagingTx::begin(&root, "library", "record", "C", "r1", "Live undo").unwrap();
-    std::fs::write(root.join("live.md"), "hello").unwrap();
-    tx.move_path("live.md").unwrap();
-    let manifest = tx.commit().unwrap();
 
-    // A second instance attempting to lock the same library fails before running recovery.
     let second_state = app_state(&root);
     assert!(second_state.enable_instance_lock(4517).is_err());
-    // A second instance sharing cfg_dir sees the config lock is held.
     assert!(carrel_rs::lock::ConfigLock::try_acquire(cfg.path()).is_none());
-    // Neither the in-flight temp file nor the live staged entry was touched.
     assert!(live_tmp.is_file());
-    assert!(trash::staged_root(&root).join(&manifest.token).is_dir());
 
-    // Once the first instance exits, locks succeed and startup recovery cleans up.
     drop(holder);
     drop(cfg_holder);
     second_state.enable_instance_lock(4517).unwrap();
     assert!(carrel_rs::lock::ConfigLock::try_acquire(cfg.path()).is_some());
     assert_eq!(fsutil::cleanup_stale_temps(&root), 1);
-    assert_eq!(trash::reconcile(&root, true).finalized, 1);
     assert!(!live_tmp.exists());
-    assert_eq!(trash::count_pending(&root), 0);
 }

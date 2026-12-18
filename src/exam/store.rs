@@ -29,7 +29,6 @@ pub struct Store {
     pub bank_dir: PathBuf,
     pub course: String,
     pub primary: String,
-    is_guest: bool,
 }
 
 impl Store {
@@ -39,25 +38,6 @@ impl Store {
             dir,
             course,
             primary,
-            is_guest: false,
-        }
-    }
-
-    /// Guest exam store: reads shared `bank.json` and diagram assets from
-    /// `bank_dir` inside the library while isolating all writable state
-    /// (`attempts/`, `scans/`, `progress.json`) under `<config>/guests/...`.
-    pub fn new_for_guest(
-        data_dir: PathBuf,
-        bank_dir: PathBuf,
-        course: String,
-        primary: String,
-    ) -> Self {
-        Self {
-            dir: data_dir,
-            bank_dir,
-            course,
-            primary,
-            is_guest: true,
         }
     }
 
@@ -212,14 +192,14 @@ impl Store {
             }
             Err(e) => return Err(e.into()),
         };
-        let v: Value = serde_json::from_slice(&bytes)?;
+        let v: Value = serde_json::from_slice(fsutil::strip_bom(&bytes))?;
         Ok(v)
     }
 
     /// Append misconceptions to bank concepts by exact id, mirroring Go's
     /// `Store.AddMisconceptions`; returns how many entries were added.
     pub fn add_misconceptions(&self, entries: &[(String, String)]) -> Result<usize, FsError> {
-        if self.is_guest || entries.is_empty() {
+        if entries.is_empty() {
             return Ok(0);
         }
         fsutil::with_path_lock(&self.bank_dir, || {
@@ -334,7 +314,7 @@ impl Store {
             }
             Err(e) => return Err(e.into()),
         };
-        let a: Attempt = serde_json::from_slice(&bytes)?;
+        let a: Attempt = serde_json::from_slice(fsutil::strip_bom(&bytes))?;
         Ok(a)
     }
 
@@ -370,7 +350,19 @@ impl Store {
                 continue;
             }
             let bytes = fs::read(entry.path())?;
-            let a: Attempt = serde_json::from_slice(&bytes)?;
+            let a: Attempt = match serde_json::from_slice(fsutil::strip_bom(&bytes)) {
+                Ok(attempt) => attempt,
+                Err(err) => {
+                    let backup = fsutil::backup_corrupt_file(&entry.path());
+                    tracing::warn!(
+                        path = %entry.path().display(),
+                        backup = ?backup,
+                        error = %err,
+                        "corrupt exam attempt file backed up and skipped"
+                    );
+                    continue;
+                }
+            };
             out.push(a);
         }
         out.sort_by(|a, b| a.created.cmp(&b.created));
@@ -626,6 +618,10 @@ impl Store {
             if a.status == "in_progress" {
                 let path = self.attempt_path(id)?;
                 let _ = fsutil::remove_if_exists(&path);
+                let scans_dir = self.dir.join("scans").join(id);
+                if scans_dir.is_dir() {
+                    let _ = fsutil::remove_dir_all_retry(&scans_dir);
+                }
             }
             Ok(())
         })
@@ -1003,5 +999,51 @@ mod tests {
         assert!(bank["created"].as_str().unwrap().len() == 20);
         assert!(bank["updated"].as_str().unwrap().len() == 20);
         assert!(bank["concepts"][1].get("misconceptions").is_none());
+    }
+
+    #[test]
+    fn load_attempts_backs_up_corrupt_file_and_abandon_removes_scans() {
+        let dir = tempfile::tempdir().unwrap();
+        let exam = dir.path().join("exam");
+        let attempts = exam.join("attempts");
+        std::fs::create_dir_all(&attempts).unwrap();
+        std::fs::write(
+            exam.join("bank.json"),
+            r#"{"course":"C","version":1,"topics":[{"id":"t1"}],"concepts":[{"id":"c1","topic":"t1","title":"C1","questions":[{"id":"q1","type":"mcq","prompt":{"en":"P"},"options":["a","b"],"key":"a"}]}]}"#,
+        )
+        .unwrap();
+
+        let store = Store::new(exam.clone(), "C".to_owned(), "en".to_owned());
+        let attempt = store
+            .new_attempt(NewOpts {
+                count: 1,
+                mode: "paper".to_owned(),
+                ..NewOpts::default()
+            })
+            .unwrap();
+        let scan_dir = exam.join("scans").join(&attempt.id);
+        std::fs::create_dir_all(&scan_dir).unwrap();
+        std::fs::write(scan_dir.join("page1.png"), b"png").unwrap();
+
+        // Corrupt sibling attempt file must be backed up and skipped.
+        let corrupt = attempts.join("bad.json");
+        std::fs::write(&corrupt, b"{broken").unwrap();
+        let loaded = store.load_attempts().unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].id, attempt.id);
+        let backups: Vec<_> = std::fs::read_dir(attempts.join(".carrel-backups"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            backups
+                .iter()
+                .any(|name| name.starts_with("bad.json.corrupt-") && name.ends_with(".bak")),
+            "expected corrupt backup in {backups:?}"
+        );
+
+        store.abandon(&attempt.id).unwrap();
+        assert!(!scan_dir.exists());
     }
 }

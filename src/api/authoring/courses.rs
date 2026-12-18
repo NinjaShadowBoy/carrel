@@ -11,7 +11,6 @@ use crate::{
 use axum::{
     Json,
     extract::{Extension, Path, State, rejection::JsonRejection},
-    http::HeaderMap,
     response::Response,
 };
 use serde::{Deserialize, Serialize};
@@ -325,7 +324,6 @@ pub async fn put(
     State(state): State<AppState>,
     Extension(store): Extension<JobStore>,
     Extension(events): Extension<Arc<EventHub>>,
-    headers: HeaderMap,
     Path(id): Path<String>,
     payload: Result<Json<Value>, JsonRejection>,
 ) -> Result<Response, ApiError> {
@@ -336,7 +334,6 @@ pub async fn put(
     let root = StdPath::new(&root_display);
     let mut active_id = id.clone();
     let mut dir = fsutil::safe_join(root, &id)?;
-    crate::api::check_if_match(&headers, &crate::api::lifecycle_routes::course_etag(&dir))?;
 
     let Json(body) = payload.map_err(|error| ApiError::BadRequest(error.body_text()))?;
     let fields = body
@@ -437,8 +434,5 @@ pub async fn put(
     if active_id != id {
         events.publish(json!({ "type": "changed", "course": id, "what": "course" }));
     }
-    Ok(crate::api::json_with_etag(
-        detail,
-        &crate::api::lifecycle_routes::course_etag(&dir),
-    ))
+    Ok(axum::response::IntoResponse::into_response(Json(detail)))
 }

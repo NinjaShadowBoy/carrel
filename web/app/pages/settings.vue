@@ -12,7 +12,7 @@ import { api } from '~/api/client'
 import type { Settings, Tier, UsageReport } from '~/api/types'
 import { app, loadApp, saveSettings } from '~/stores/app'
 import { useTrackedJob } from '~/composables/useTrackedJob'
-import { runDeleteWithUndo } from '~/composables/useLifecycle'
+import { confirmDialog } from '~/stores/confirm'
 import { reportError, toast } from '~/stores/toasts'
 import { applyAccent } from '~/lib/color'
 import { fmtUsage } from '~/lib/format'
@@ -25,7 +25,6 @@ onMounted(() => {
   void loadUsage()
 })
 // POST /tools/*/install return Jobs tracked by id.
-const { job: plantJob, track: trackPlantJob } = useTrackedJob({ onComplete: () => void loadApp() })
 const { job: d2Job, track: trackD2Job } = useTrackedJob({ onComplete: () => void loadApp(true) })
 const { job: pdfJob, track: trackPdfJob } = useTrackedJob({ onComplete: () => void loadApp(true) })
 
@@ -67,14 +66,6 @@ async function set<K extends keyof Settings>(k: K, v: Settings[K]) {
     reportError(e, t('settings.saveFailed'))
   }
 }
-async function installPlantuml() {
-  try {
-    const j = await api.installPlantuml()
-    trackPlantJob(j)
-  } catch (e) {
-    reportError(e)
-  }
-}
 async function installD2() {
   try {
     const j = await api.installD2()
@@ -92,7 +83,7 @@ async function installPdf() {
   }
 }
 const uninstalling = ref('')
-async function uninstallTool(name: 'plantuml' | 'd2' | 'pdf') {
+async function uninstallTool(name: 'd2' | 'pdf') {
   uninstalling.value = name
   try {
     await api.uninstallTool(name)
@@ -105,16 +96,19 @@ async function uninstallTool(name: 'plantuml' | 'd2' | 'pdf') {
   }
 }
 async function resetAllSettings() {
-  await runDeleteWithUndo({
-    label: t('settings.title'),
-    confirmBefore: {
-      title: t('lifecycle.confirmResetSettings'),
-      confirmLabel: t('lifecycle.resetSettings'),
-    },
-    action: () => api.resetSettings(),
-    onDeleted: () => loadApp(false),
-    onRestored: () => loadApp(false),
+  const ok = await confirmDialog({
+    title: t('lifecycle.confirmResetSettings'),
+    confirmLabel: t('lifecycle.resetSettings'),
+    danger: true,
   })
+  if (!ok) return
+  try {
+    await api.resetSettings()
+    await loadApp(false)
+    toast({ kind: 'ok', title: t('lifecycle.deletedToast', { label: t('settings.title') }) })
+  } catch (e) {
+    reportError(e)
+  }
 }
 function commitModel() {
   if (model.value.trim() !== (s.value?.model ?? '')) void set('model', model.value.trim())
@@ -442,21 +436,6 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
           </CollapsibleTrigger>
           <CollapsiblePanel class="adv-panel">
             <ul class="reqs mt-3">
-              <li>
-                <b>Java</b>
-                <UBadge :color="app.info!.plantuml.java ? 'success' : 'error'" variant="soft" size="sm">
-                  {{ app.info!.plantuml.java ? $t('settings.ok') : $t('settings.missing') }}<template v-if="app.info!.plantuml.java_version"> · {{ app.info!.plantuml.java_version }}</template>
-                </UBadge>
-                <span v-if="!app.info!.plantuml.java" class="req-hint small muted">{{ $t('settings.javaHint') }}</span>
-              </li>
-              <li>
-                <b>PlantUML</b>
-                <UBadge :color="app.info!.plantuml.jar ? 'success' : 'warning'" variant="soft" size="sm">
-                  {{ app.info!.plantuml.jar ? $t('settings.ok') : $t('settings.missing') }}<template v-if="app.info!.plantuml.jar_version"> · {{ app.info!.plantuml.jar_version }}</template>
-                </UBadge>
-                <JobButton v-if="!app.info!.plantuml.jar" class="req-action" :job="plantJob" :label="$t('settings.installPlantuml')" :running-label="$t('settings.installing')" variant="small" icon="download" @start="installPlantuml" />
-                <UButton v-else class="req-action" size="xs" variant="ghost" color="neutral" icon="i-lucide-trash-2" :loading="uninstalling === 'plantuml'" @click="uninstallTool('plantuml')">{{ $t('lifecycle.uninstall') }}</UButton>
-              </li>
               <template v-if="app.info!.tools">
                 <li>
                   <b>D2</b>

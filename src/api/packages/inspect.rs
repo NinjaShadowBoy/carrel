@@ -11,12 +11,14 @@ use std::path::Path;
 use zip::ZipArchive;
 
 /// A verified package: every entry is in the manifest and matches its digest.
+#[cfg(test)]
 pub(crate) struct Package {
+    #[allow(dead_code)]
     pub(crate) manifest: PackageManifest,
     pub(crate) entries: BTreeMap<String, Vec<u8>>,
 }
 
-type Meta = BTreeMap<String, (u64, bool)>; // name -> (uncompressed size, regular file)
+pub(crate) type Meta = BTreeMap<String, (u64, bool)>; // name -> (uncompressed size, regular file)
 
 pub(crate) fn inspect_reader<R: Read + Seek>(state: &AppState, reader: R) -> PResult<Inspected> {
     let manifest = verify_manifest_only(reader)?;
@@ -24,7 +26,7 @@ pub(crate) fn inspect_reader<R: Read + Seek>(state: &AppState, reader: R) -> PRe
     Ok(Inspected { manifest, targets })
 }
 
-fn open_archive_and_manifest<R: Read + Seek>(
+pub(crate) fn open_archive_and_manifest<R: Read + Seek>(
     reader: R,
 ) -> PResult<(ZipArchive<R>, PackageManifest, Meta)> {
     let mut archive = ZipArchive::new(reader)
@@ -132,6 +134,7 @@ pub(crate) fn verify_manifest_only<R: Read + Seek>(reader: R) -> PResult<Package
 }
 
 /// Open, verify, and collect every non-manifest entry in a single decompression pass.
+#[cfg(test)]
 pub(crate) fn open_package<R: Read + Seek>(reader: R) -> PResult<Package> {
     let (mut archive, manifest, meta) = open_archive_and_manifest(reader)?;
     let entries = verify_and_collect(&mut archive, &manifest, &meta)?;
@@ -259,6 +262,7 @@ fn allowed_entry(kind: &str, lid: &str, name: &str) -> bool {
     kind == "lesson" && export::SHARED_FILES.contains(&name)
 }
 
+#[cfg(test)]
 fn verify_and_collect<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     manifest: &PackageManifest,

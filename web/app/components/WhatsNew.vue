@@ -19,6 +19,8 @@ import { whatsNewOpen } from '../stores/whatsnew'
 const CarrelMarkdown = defineAsyncComponent(() => import('./CarrelMarkdown.vue'))
 
 const md = ref('')
+const loading = ref(false)
+const loadError = ref<string | null>(null)
 const open = computed({ get: () => whatsNewOpen.value, set: (v: boolean) => (whatsNewOpen.value = v) })
 
 interface ReleaseEntry {
@@ -54,14 +56,19 @@ watch(
   open,
   async (o) => {
     if (o && !md.value) {
+      loading.value = true
+      loadError.value = null
       try {
         // The dialog title already says what this is: drop the file's own
         // "# Changelog" heading and intro, start at the first version.
         const m = (await api.changelog()).markdown
         const i = m.indexOf('\n## ')
         md.value = i >= 0 ? m.slice(i + 1) : m
-      } catch {
+      } catch (e) {
         md.value = ''
+        loadError.value = e instanceof Error ? e.message : String(e)
+      } finally {
+        loading.value = false
       }
     }
     if (!o) void markSeen()
@@ -86,7 +93,15 @@ async function markSeen() {
     :ui="{ content: 'max-w-2xl max-h-[80vh]', body: 'overflow-y-auto', title: 'pe-8' }"
   >
     <template #body>
-      <div v-if="!md" class="space-y-2.5 py-2" aria-busy="true">
+      <UAlert
+        v-if="loadError"
+        color="error"
+        icon="i-lucide-circle-alert"
+        role="alert"
+        :title="$t('whatsNew.loadFailed')"
+        :description="loadError"
+      />
+      <div v-else-if="loading || !md" class="space-y-2.5 py-2" aria-busy="true">
         <USkeleton class="h-5 w-1/3" />
         <USkeleton class="h-4 w-full" />
         <USkeleton class="h-4 w-5/6" />

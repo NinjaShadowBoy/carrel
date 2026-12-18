@@ -6,13 +6,11 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { renderSVG } from 'uqr'
 import { api } from '../api/client'
-import type { DeviceScope, GuestInfo, InviteInfo, Pairing, RemoteStatus } from '../api/types'
+import type { DeviceScope, Pairing, RemoteStatus } from '../api/types'
 import { onChanged } from '../stores/jobs'
 import { reportError, toast } from '../stores/toasts'
-import { app, saveSettings } from '../stores/app'
 import LoadingState from './ui/LoadingState.vue'
 import Disclosure from './ui/Disclosure.vue'
-import CarrelSegmented from './ui/CarrelSegmented.vue'
 import PhonePairingCard from './phone/PhonePairingCard.vue'
 import PairedDevicesList from './phone/PairedDevicesList.vue'
 import TailscaleSetupSection from './phone/TailscaleSetupSection.vue'
@@ -28,15 +26,9 @@ const pairing = ref<Pairing | null>(null)
 const now = ref(Date.now())
 let tick: ReturnType<typeof setInterval> | null = null
 
-// phone (this owner's own device, study or read) vs a guest's device
-const kind = ref<'phone' | 'guest'>('phone')
-const guests = ref<GuestInfo[]>([])
-const guestLearner = ref('') // '' = a new guest
-
 async function load() {
   try {
     status.value = await api.remote()
-    guests.value = (await api.guests()).guests
   } catch (e) {
     reportError(e)
   }
@@ -59,15 +51,10 @@ watch(addresses, (as) => {
   const pick = (tsReady && as.find((a) => a.kind === 'tailscale-https')) || as.find((a) => a.kind === 'lan') || as[0]
   addrUrl.value = pick?.url ?? ''
 })
-// Guests use the public guest address (Tailscale Funnel) when it is open:
-// it works from anywhere, without Tailscale on their side.
-const viaFunnel = computed(() => kind.value === 'guest' && !!status.value?.tailscale.funnel_url)
-const baseUrl = computed(() => (viaFunnel.value ? status.value!.tailscale.funnel_url! : addrUrl.value))
 function linkFor(code: string) {
-  return `${baseUrl.value.replace(/\/$/, '')}/#/pair?code=${encodeURIComponent(code)}`
+  return `${addrUrl.value.replace(/\/$/, '')}/#/pair?code=${encodeURIComponent(code)}`
 }
 const via = computed(() => {
-  if (viaFunnel.value) return t('phone.viaFunnel')
   const a = addresses.value.find((x) => x.url === addrUrl.value)
   if (!a) return ''
   if (a.kind === 'tailscale-https') return t('phone.viaTailscale')
@@ -75,47 +62,7 @@ const via = computed(() => {
   return t('phone.viaOther', { name: a.interface })
 })
 
-const pairUrl = computed(() => (pairing.value && baseUrl.value ? linkFor(pairing.value.code) : ''))
-
-// Invite link: a separate single-use code that lasts 7 days, for a
-// computer or a phone without a camera. It is sent by message, so the QR
-// code on screen (5 minutes) would expire before it is opened.
-const inviteLink = ref('')
-const inviting = ref(false)
-async function copyInvite() {
-  inviting.value = true
-  try {
-    const g = kind.value === 'guest'
-    const inv = await api.newInvite(g ? 'guest' : scope.value, g ? guestLearner.value || undefined : undefined)
-    inviteLink.value = linkFor(inv.code)
-    status.value = await api.remote()
-    try {
-      await navigator.clipboard.writeText(inviteLink.value)
-      toast({ kind: 'ok', title: t('phone.linkCopied') })
-    } catch {
-      // no clipboard: the link shows selected below the QR code
-    }
-  } catch (e) {
-    reportError(e)
-  } finally {
-    inviting.value = false
-  }
-}
-function selectAll(e: Event) {
-  ;(e.target as HTMLInputElement).select()
-}
-async function cancelInvite(id: string) {
-  try {
-    status.value = await api.cancelInvite(id)
-  } catch (e) {
-    reportError(e)
-  }
-}
-function inviteFor(i: InviteInfo) {
-  if (i.scope !== 'guest') return i.scope === 'study' ? t('phone.scopeStudy') : t('phone.scopeRead')
-  const g = guests.value.find((x) => x.learner === i.learner)
-  return i.learner ? t('phone.inviteGuestOf', { name: g?.devices[0]?.name || i.learner }) : t('phone.inviteNewGuest')
-}
+const pairUrl = computed(() => (pairing.value && addrUrl.value ? linkFor(pairing.value.code) : ''))
 const qrSvg = computed(() =>
   pairUrl.value ? renderSVG(pairUrl.value, { border: 2, ecc: 'M', whiteColor: '#fff', blackColor: '#000' }) : '',
 )
@@ -170,8 +117,7 @@ async function setEnabled(on: boolean) {
 
 async function showCode() {
   try {
-    const g = kind.value === 'guest'
-    pairing.value = await api.newPairing(g ? 'guest' : scope.value, g ? guestLearner.value || undefined : undefined)
+    pairing.value = await api.newPairing(scope.value)
     now.value = Date.now()
   } catch (e) {
     reportError(e)
@@ -179,7 +125,7 @@ async function showCode() {
 }
 
 // The QR code shows as soon as phone access is on, and a new one replaces
-// it when it expires or when who it is for changes.
+// it when it expires or when the scope changes.
 const justPaired = ref('')
 watch(
   () => open.value && !!status.value?.running && !!addrUrl.value && !pairing.value && !justPaired.value,
@@ -190,8 +136,7 @@ watch(
 watch(expired, (e) => {
   if (e && open.value) void showCode()
 })
-watch([scope, kind, guestLearner], () => {
-  inviteLink.value = ''
+watch(scope, () => {
   if (pairing.value) void showCode()
 })
 function pairAnother() {
@@ -223,49 +168,6 @@ async function renameDevice(id: string, name: string) {
   }
 }
 
-// Removing a guest revokes their devices and deletes their progress.
-const guestConfirm = ref<string | null>(null)
-const guestBusy = ref(false)
-async function removeGuest(learner: string) {
-  guestConfirm.value = null
-  guestBusy.value = true
-  try {
-    await api.removeGuest(learner)
-    await load()
-  } catch (e) {
-    reportError(e)
-  } finally {
-    guestBusy.value = false
-  }
-}
-
-// "Continue an existing guest": label a profile by its first device name.
-const guestItems = computed(() => [
-  { label: t('phone.guestNew'), value: '' },
-  ...guests.value.map((g) => ({ label: g.devices[0]?.name || g.learner, value: g.learner })),
-])
-const guestContinue = computed<string>({
-  get: () => guestLearner.value,
-  set: (v) => (guestLearner.value = String(v ?? '')),
-})
-const kindTab = computed<string | number>({
-  get: () => kind.value,
-  set: (v) => (kind.value = v as 'phone' | 'guest'),
-})
-const kindItems = computed(() => [
-  { label: t('phone.kindPhone'), value: 'phone', icon: 'i-lucide-smartphone' },
-  { label: t('phone.kindGuest'), value: 'guest', icon: 'i-lucide-user-plus' },
-])
-
-// settings.guest_daily_ai: missing means the backend default (20), 0 = none.
-const dailyAi = computed({
-  get: () => app.info?.settings.guest_daily_ai ?? 20,
-  set: (v: number | undefined) => {
-    if (v === undefined) return
-    void saveSettings({ guest_daily_ai: v }).catch(reportError)
-  },
-})
-
 // A phone paired (or unpaired itself): refresh, and close the QR code.
 onChanged(async (e) => {
   if (e.what !== 'devices' || !open.value) return
@@ -282,12 +184,10 @@ onChanged(async (e) => {
 watch(open, (o) => {
   if (o) {
     void load()
-    // a setup started earlier keeps showing its progress
     tick = setInterval(() => (now.value = Date.now()), 1000)
   } else {
     void hideCode()
     justPaired.value = ''
-    inviteLink.value = ''
     if (tick) clearInterval(tick)
     tick = null
   }
@@ -324,80 +224,40 @@ const readOnly = computed({
         </section>
         <!-- On -->
         <template v-else>
-          <!-- Mode switcher + active status -->
-          <div v-if="!justPaired" class="top-bar">
-            <CarrelSegmented
-              :model-value="String(kindTab)"
-              :items="kindItems"
-              size="sm"
-              :aria-label="$t('phone.title')"
-              @update:model-value="kindTab = $event"
-            />
-            <span v-if="via" class="via-pill" :class="{ secure: https || viaFunnel }">
-              <UIcon :name="viaFunnel ? 'i-lucide-globe' : https ? 'i-lucide-lock' : 'i-lucide-wifi'" class="w-3.5 h-3.5 shrink-0" />
-              <span class="truncate">{{ viaFunnel ? $t('phone.funnelOn').replace(/:$/, '') : https ? 'Tailscale' : 'Wi-Fi' }}</span>
+          <div v-if="!justPaired && via" class="top-bar">
+            <span class="via-pill" :class="{ secure: https }">
+              <UIcon :name="https ? 'i-lucide-lock' : 'i-lucide-wifi'" class="w-3.5 h-3.5 shrink-0" />
+              <span class="truncate">{{ https ? 'Tailscale' : 'Wi-Fi' }}</span>
             </span>
           </div>
 
-          <!-- Guest profile picker: only shown when existing guests exist -->
-          <label v-if="!justPaired && kind === 'guest' && guests.length > 0" class="field compact-field">
-            <span class="label">{{ $t('phone.guestContinue') }}</span>
-            <USelect v-model="guestContinue" :items="guestItems" class="w-full" />
-            <span class="hint">{{ $t('phone.guestContinueHint') }}</span>
-          </label>
-
-          <!-- Primary pairing surface (unbroken v-if / v-else-if / v-else chain) -->
           <PhonePairingCard
             :just-paired="justPaired"
             :pair-url="pairUrl"
             :qr-svg="qrSvg"
             :via="via"
-            :kind="kind"
             :read-only="readOnly"
-            :inviting="inviting"
-            :invite-link="inviteLink"
             :has-address="!!addrItems.length"
             :lan="status.lan"
             @pair-another="pairAnother"
-            @copy-invite="copyInvite"
-            @select-all="selectAll"
           />
-
-          <TailscaleSetupSection
-            v-if="kind === 'guest' && !justPaired"
-            :status="status"
-            kind="guest"
-            :phone-names="phoneNames"
-            :app-qr="appQr"
-            @status-updated="status = $event"
-          />
-
         </template>
         <UAlert v-if="status.error" color="error" icon="i-lucide-circle-alert" role="alert" :description="status.error" />
 
-        <!-- Paired devices (shown on phone tab, or whenever off and devices exist) -->
         <PairedDevicesList
           :status="status"
-          :guests="guests"
-          :kind="kind"
           v-model:confirming="confirming"
-          v-model:guest-confirm="guestConfirm"
-          v-model:daily-ai="dailyAi"
-          :guest-busy="guestBusy"
-          :invite-for="inviteFor"
           @revoke="revoke"
           @rename="renameDevice"
-          @cancel-invite="cancelInvite"
-          @remove-guest="removeGuest"
         />
 
-        <!-- Tailscale setup and network options -->
+        <!-- Tailscale status and network options -->
         <div v-if="status.running" class="disclosures">
-          <TailscaleSetupSection v-if="kind === 'phone' && !justPaired" :status="status" kind="phone" :phone-names="phoneNames" :app-qr="appQr" @status-updated="status = $event" />
+          <TailscaleSetupSection v-if="!justPaired" :status="status" :phone-names="phoneNames" :app-qr="appQr" @status-updated="status = $event" />
 
           <Disclosure class="more" tone="strong" :label="$t('phone.moreOptions')">
             <div class="opts">
-              <UCheckbox v-if="kind !== 'guest'" v-model="readOnly" :label="$t('phone.readOnlyOption')" :description="$t('phone.scopeReadHint')" />
+              <UCheckbox v-model="readOnly" :label="$t('phone.readOnlyOption')" :description="$t('phone.scopeReadHint')" />
               <label v-if="addrItems.length > 1" class="field">
                 <span class="label">{{ $t('phone.address') }}</span>
                 <USelect v-model="addrUrl" :items="addrItems" class="w-full" />
@@ -432,10 +292,9 @@ const readOnly = computed({
 .off-icon { display: grid; place-items: center; width: 38px; height: 38px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--rule); color: var(--primary); flex: none; }
 .off-body { display: grid; gap: 12px; justify-items: start; min-width: 0; }
 .off-lead { margin: 0; color: var(--ink-2); line-height: 1.5; }
-.top-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.top-bar { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
 .via-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--rule); background: var(--surface-2); color: var(--muted); font-size: var(--fs-xs); font-weight: 500; max-width: 100%; }
 .via-pill.secure { border-color: color-mix(in srgb, var(--ok) 32%, var(--rule)); background: var(--ok-soft); color: var(--ok); }
-.compact-field { margin: 0; }
 .disclosures { display: grid; gap: 10px; border-top: 1px solid var(--rule); padding-top: 12px; }
 .more { border-top: 0; padding-top: 0; }
 .opts { display: grid; gap: 14px; padding-top: 4px; }

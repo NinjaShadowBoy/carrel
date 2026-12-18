@@ -11,7 +11,7 @@ import type { Lang, ReferenceEntry, ReferenceSheet } from '~/api/types'
 import { useCourse } from '~/stores/course'
 import { isActive, jobList, onChanged, onJob, startJob } from '~/stores/jobs'
 import { reportError, toast } from '~/stores/toasts'
-import { runDeleteWithUndo } from '~/composables/useLifecycle'
+import { confirmDialog } from '~/stores/confirm'
 
 const { t } = useI18n()
 const ctx = useCourse()
@@ -129,7 +129,7 @@ async function saveSheetEdit() {
     toast({ kind: 'ok', title: t('lifecycle.sheetSaved') })
   } catch (e) {
     sheet.value = prev
-    reportError(e, undefined, loadSheet)
+    reportError(e)
   } finally {
     savingSheet.value = false
   }
@@ -139,25 +139,19 @@ async function removeSheet() {
   const targetSlug = sheet.value.slug
   const targetLang = sheet.value.lang
   const label = entry.value?.title || targetSlug
+  const ok = await confirmDialog({ title: t('lifecycle.delete'), description: label, confirmLabel: t('lifecycle.delete'), danger: true })
+  if (!ok) return
   const prevList = [...list.value]
-  await runDeleteWithUndo({
-    label,
-    onOptimistic: () => {
-      list.value = list.value.filter((e) => e.slug !== targetSlug)
-    },
-    onRollback: () => {
-      list.value = prevList
-    },
-    action: () => api.deleteReference(id.value, targetSlug, targetLang),
-    onDeleted: async () => {
-      await loadList()
-      await router.replace({ name: 'reference', params: { id: id.value } })
-    },
-    onRestored: async () => {
-      await loadList()
-      await router.replace({ name: 'reference', params: { id: id.value, slug: targetSlug } })
-    },
-  })
+  list.value = list.value.filter((e) => e.slug !== targetSlug)
+  try {
+    const res = await api.deleteReference(id.value, targetSlug, targetLang)
+    await loadList()
+    await router.replace({ name: 'reference', params: { id: id.value } })
+    if (!res.already_deleted) toast({ kind: 'ok', title: t('lifecycle.deletedToast', { label }) })
+  } catch (e) {
+    list.value = prevList
+    reportError(e)
+  }
 }
 </script>
 

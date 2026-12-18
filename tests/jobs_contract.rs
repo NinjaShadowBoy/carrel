@@ -1,18 +1,16 @@
-use carrel_rs::{api, remote};
+use carrel_rs::api;
 mod support;
 
 use axum::{
     Router,
     body::{Body, BodyDataStream},
     http::{Request, StatusCode, header},
-    middleware::{self, Next},
-    response::Response,
 };
 use carrel_rs::api::event_hub::EventHub;
 use carrel_rs::api::jobs::{InProcessExecutor, Job, JobStore};
 use carrel_rs::app::AppState;
-use std::{net::SocketAddr, path::PathBuf, sync::Arc};
-use support::{AsyncConfigEnv as ConfigEnv, *};
+use std::{path::PathBuf, sync::Arc};
+use support::*;
 use tokio_stream::StreamExt;
 use tower::ServiceExt;
 
@@ -30,29 +28,6 @@ fn router_with_events(state: AppState, hub: Arc<EventHub>) -> Router {
         .join("web")
         .join("dist");
     api::app_with_events(state, web_dir, hub)
-}
-
-fn peer(ip: &str) -> SocketAddr {
-    format!("{ip}:51000").parse().unwrap()
-}
-
-/// The listener gate inserts this in production; the direct test router must
-/// do the same so ConnectInfo and forwarded headers drive the trust decision.
-async fn inject_trust(mut request: axum::extract::Request, next: Next) -> Response {
-    let trust = api::listener::RequestTrust::from_request(&request);
-    request.extensions_mut().insert(trust);
-    next.run(request).await
-}
-
-fn router_with_trust(state: AppState, remote: Arc<remote::RemoteState>) -> Router {
-    let web_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("_carrel")
-        .join("web")
-        .join("dist");
-    api::app_with_shared(state, web_dir, Arc::new(EventHub::default()), remote)
-        .layer(middleware::from_fn(inject_trust))
 }
 
 fn router_with_store(state: AppState, store: JobStore) -> Router {
@@ -257,67 +232,6 @@ async fn post_job_invalid_input_400() {
         let (status, _, _) = request(&router, "POST", "/api/jobs", JSON, payload).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "case: {label}");
     }
-}
-
-#[tokio::test]
-async fn post_job_exam_grade_over_guest_cap_is_bad_request() {
-    let config = tempfile::tempdir().unwrap();
-    std::fs::write(
-        config.path().join("config.json"),
-        r#"{"settings":{"guest_daily_ai":1}}"#,
-    )
-    .unwrap();
-    let _config_env = ConfigEnv::set(config.path()).await;
-
-    let (dir, _) = build_library();
-    let store = JobStore::default();
-    let mut seed = seeded_job("j-seed", "C", &api::jobs::now_iso());
-    seed.params
-        .insert("learner".to_owned(), serde_json::json!("alice"));
-    store.insert(seed);
-    let router = router_with_store(app_state(dir.path()), store);
-
-    let payload =
-        r#"{"type":"exam.grade","course":"C","params":{"attempt":"att-1","learner":"alice"}}"#;
-    let (status, body, _) = request(&router, "POST", "/api/jobs", JSON, payload).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        value(&body)["error"],
-        "today's AI questions for guests are used up; they come back tomorrow"
-    );
-
-    let (status, body, _) = request(&router, "GET", "/api/jobs", &[], "").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(value(&body).as_array().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn resume_job_over_guest_cap_is_bad_request() {
-    let config = tempfile::tempdir().unwrap();
-    std::fs::write(
-        config.path().join("config.json"),
-        r#"{"settings":{"guest_daily_ai":1}}"#,
-    )
-    .unwrap();
-    let _config_env = ConfigEnv::set(config.path()).await;
-
-    let (dir, _) = build_library();
-    let store = JobStore::default();
-    let mut failed = seeded_job("j-failed", "C", &api::jobs::now_iso());
-    failed.kind = "exam.grade".to_owned();
-    failed.status = "failed".to_owned();
-    failed
-        .params
-        .insert("learner".to_owned(), serde_json::json!("alice"));
-    store.insert(failed);
-    let router = router_with_store(app_state(dir.path()), store);
-
-    let (status, body, _) = request(&router, "POST", "/api/jobs/j-failed/resume", JSON, "{}").await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        value(&body)["error"],
-        "today's AI questions for guests are used up; they come back tomorrow"
-    );
 }
 
 #[tokio::test]
@@ -644,87 +558,4 @@ async fn resume_thread_answer_resets_thread_and_publishes_changed() {
             == &serde_json::json!({"type":"changed","course":"C","what":"threads","id":"0001-a"})),
         "expected a threads changed event, got {changed:?}"
     );
-}
-
-#[tokio::test]
-async fn trusted_forwarded_ip_refreshes_guest_last_ip_after_job_post() {
-    let (dir, _) = build_library();
-    let remote = Arc::new(remote::RemoteState::default());
-    let router = router_with_trust(app_state(dir.path()), remote.clone());
-
-    remote
-        .set_runtime(remote::RuntimeUpdate {
-            enabled: Some(true),
-            ..Default::default()
-        })
-        .unwrap();
-    remote.set_codes(["guestcode"]);
-    remote.new_invite("guest", "alice").unwrap();
-    let (device, cookie) = remote
-        .pair(
-            "guestcode",
-            "Phone",
-            "test-agent",
-            "100.64.0.1",
-            Some("guest"),
-        )
-        .unwrap();
-    let cookie_header = format!("{}={}", api::remote_routes::DEVICE_COOKIE, cookie);
-    let last_ip = || {
-        remote
-            .status()
-            .devices
-            .iter()
-            .find(|item| item.id == device.id)
-            .and_then(|item| item.last_ip.clone())
-    };
-
-    let payload =
-        r#"{"type":"lesson.create","course":"C","params":{"lesson":"0001-a","learner":"alice"}}"#;
-    let (status, _, _) = request_from(
-        peer("127.0.0.1"),
-        &router,
-        "POST",
-        "/api/jobs",
-        &[
-            ("Content-Type", "application/json"),
-            ("Cookie", cookie_header.as_str()),
-            ("x-forwarded-for", "198.51.100.2"),
-        ],
-        payload,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-
-    let (status, body, _) = request_from(
-        peer("127.0.0.1"),
-        &router,
-        "GET",
-        "/api/jobs",
-        &[
-            ("Cookie", cookie_header.as_str()),
-            ("x-forwarded-for", "198.51.100.2"),
-        ],
-        "",
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(value(&body).as_array().map(Vec::len), Some(1));
-    assert_eq!(last_ip().as_deref(), Some("198.51.100.2"));
-
-    // A LAN peer cannot borrow the forwarded address; its own IP is recorded.
-    let (status, _, _) = request_from(
-        peer("192.168.1.20"),
-        &router,
-        "GET",
-        "/api/jobs",
-        &[
-            ("Cookie", cookie_header.as_str()),
-            ("x-forwarded-for", "203.0.113.9"),
-        ],
-        "",
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(last_ip().as_deref(), Some("192.168.1.20"));
 }

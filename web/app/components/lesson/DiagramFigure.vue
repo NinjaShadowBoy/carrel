@@ -8,6 +8,7 @@ import ImageLightbox from '../ui/ImageLightbox.vue'
 import type { DiagramBlock, DiagramCredit, DiagramRef, DiagramVariant, GlossaryTerm, Lang } from '../../api/types'
 import { api, examAssetUrl, lessonAssetUrl } from '../../api/client'
 import { resolveText } from '../../lib/text'
+import { safeHttpUrl } from '../../lib/paths'
 import {
   getCourseGlossary,
   hydrateDiagramSvg,
@@ -557,7 +558,7 @@ onBeforeUnmount(() => {
     <p v-if="credits.length" class="credits">
       <template v-for="(cr, i) in credits" :key="cr.asset + i">
         <span v-if="i > 0"> · </span>
-        <a v-if="cr.url" :href="cr.url" target="_blank" rel="noopener">{{ cr.author || cr.asset }}</a>
+        <a v-if="safeHttpUrl(cr.url)" :href="safeHttpUrl(cr.url)!" target="_blank" rel="noopener">{{ cr.author || cr.asset }}</a>
         <span v-else>{{ cr.author || cr.asset }}</span>
         <span v-if="cr.license"> ({{ cr.license }})</span>
       </template>

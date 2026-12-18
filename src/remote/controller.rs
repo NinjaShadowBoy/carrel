@@ -68,7 +68,8 @@ impl LiveListenerController {
         self.state.lock().unwrap_or_else(|error| error.into_inner())
     }
 
-    fn stop_locked(&self, state: &mut State) {
+    fn stop_locked(&self, state: &mut State) -> bool {
+        let had_listener = state.running || state.shutdown.is_some() || state.task.is_some();
         state.running = false;
         state.address = None;
         if let Some(shutdown) = state.shutdown.take() {
@@ -81,6 +82,7 @@ impl LiveListenerController {
                 task.abort();
             });
         }
+        had_listener
     }
 }
 
@@ -92,10 +94,29 @@ impl ListenerController for LiveListenerController {
         }
         state.generation += 1;
         let generation = state.generation;
-        self.stop_locked(&mut state);
+        let had_listener = self.stop_locked(&mut state);
 
         let target = format!("{}:{}", listen_host(bind), port);
-        let std_listener = match std::net::TcpListener::bind(&target) {
+        // After stop_locked(), the previous accept task may need a few milliseconds
+        // to release the socket before rebinding the same port.
+        let std_listener = if had_listener && port != 0 {
+            let deadline = std::time::Instant::now() + Duration::from_secs(1);
+            loop {
+                match std::net::TcpListener::bind(&target) {
+                    Ok(listener) => break Ok(listener),
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::AddrInUse
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                    Err(error) => break Err(error),
+                }
+            }
+        } else {
+            std::net::TcpListener::bind(&target)
+        };
+        let std_listener = match std_listener {
             Ok(listener) => listener,
             Err(error) => {
                 state.error = Some(format!("cannot listen on {target}: {error}"));

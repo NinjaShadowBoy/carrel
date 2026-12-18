@@ -119,36 +119,6 @@ async fn pair(h: &Harness, scope: &str, code: &str) -> String {
     cookie(&headers)
 }
 
-/// Pair a guest with a fixed learner, returning the device cookie.
-async fn pair_guest(h: &Harness, learner: &str, code: &str) -> String {
-    h.remote.set_codes([code]);
-    let body = format!(r#"{{"scope":"guest","learner":"{learner}"}}"#);
-    let (status, body, _) = request(&h.owner, "POST", "/api/remote/pairing", &[JSON], &body).await;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-
-    let body = format!(r#"{{"code":"{code}","name":"Phone"}}"#);
-    let extra = [JSON, X_CARREL];
-    let (status, body, headers) = request(
-        &h.lan,
-        "POST",
-        "/api/remote/pair",
-        &lan_headers(&extra),
-        &body,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    cookie(&headers)
-}
-
-async fn post_job_for(h: &Harness, learner: &str) -> String {
-    let body =
-        format!(r#"{{"type":"lesson.create","course":"C","params":{{"learner":"{learner}"}}}}"#);
-    let (status, body, _) = request(&h.owner, "POST", "/api/jobs", &[JSON], &body).await;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let job: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    job["id"].as_str().unwrap().to_owned()
-}
-
 fn value(body: &[u8]) -> serde_json::Value {
     serde_json::from_slice(body).unwrap()
 }
@@ -413,101 +383,6 @@ async fn spoofed_forwarded_headers_from_lan_peer_are_ignored() {
 }
 
 #[tokio::test]
-async fn funnel_from_loopback_peer_is_guest_only() {
-    let h = harness();
-    let study_code = owner_code(&h, "/api/remote/pairing", r#"{"scope":"study"}"#).await;
-    let guest_code = owner_code(&h, "/api/remote/invites", r#"{"scope":"guest"}"#).await;
-    let extra = [
-        JSON,
-        X_CARREL,
-        ("x-forwarded-for", "100.64.0.7"),
-        ("x-forwarded-proto", "https"),
-        ("tailscale-funnel-request", "?1"),
-    ];
-
-    let body = format!(r#"{{"code":"{study_code}","name":"Study"}}"#);
-    let (status, body, _) = request_from(
-        peer("127.0.0.1"),
-        &h.lan,
-        "POST",
-        "/api/remote/pair",
-        &lan_headers(&extra),
-        &body,
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::FORBIDDEN,
-        "{}",
-        String::from_utf8_lossy(&body)
-    );
-    // PairAs rejects a non-guest code in the guest bucket, leaving the guest
-    // invite below usable.
-    assert!(String::from_utf8_lossy(&body).contains("pairing code"));
-
-    let body = format!(r#"{{"code":"{guest_code}","name":"Guest"}}"#);
-    let (status, body, headers) = request_from(
-        peer("127.0.0.1"),
-        &h.lan,
-        "POST",
-        "/api/remote/pair",
-        &lan_headers(&extra),
-        &body,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let device = value(&body);
-    assert_eq!(device["scope"], "guest");
-    assert_eq!(device["last_ip"], "100.64.0.7");
-    assert!(
-        headers[axum::http::header::SET_COOKIE]
-            .to_str()
-            .unwrap()
-            .contains("Secure")
-    );
-}
-
-#[tokio::test]
-async fn non_guest_device_cannot_use_funnel_address() {
-    let h = harness();
-    let device_cookie = pair(&h, "study", "lan-private-code").await;
-    let extra = [
-        ("Cookie", device_cookie.as_str()),
-        ("x-forwarded-for", "100.64.0.7"),
-        ("tailscale-funnel-request", "?1"),
-    ];
-    let (status, body, _) = request_from(
-        peer("127.0.0.1"),
-        &h.lan,
-        "GET",
-        "/api/app",
-        &lan_headers(&extra),
-        "",
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::FORBIDDEN,
-        "{}",
-        String::from_utf8_lossy(&body)
-    );
-    assert!(String::from_utf8_lossy(&body).contains("guests"));
-
-    // The same device still works from its private address.
-    let extra = [("Cookie", device_cookie.as_str())];
-    let (status, _, _) = request_from(
-        peer(LAN_PEER_IP),
-        &h.lan,
-        "GET",
-        "/api/app",
-        &lan_headers(&extra),
-        "",
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-}
-
-#[tokio::test]
 async fn trusted_forwarded_ip_is_recorded_as_last_ip() {
     let h = harness();
     let code = owner_code(&h, "/api/remote/pairing", r#"{"scope":"study"}"#).await;
@@ -551,25 +426,22 @@ async fn trusted_forwarded_ip_is_recorded_as_last_ip() {
 #[tokio::test]
 async fn secure_cookie_only_with_trusted_forwarded_https() {
     let h = harness();
-    let mut codes = Vec::new();
-    for _ in 0..3 {
-        codes.push(owner_code(&h, "/api/remote/invites", r#"{"scope":"guest"}"#).await);
-    }
     let https = [
         JSON,
         X_CARREL,
         ("x-forwarded-for", "100.64.0.9"),
         ("x-forwarded-proto", "https"),
     ];
-    let pair = |code: &str| format!(r#"{{"code":"{code}","name":"Guest"}}"#);
+    let pair = |code: &str| format!(r#"{{"code":"{code}","name":"Phone"}}"#);
 
+    let code = owner_code(&h, "/api/remote/pairing", r#"{"scope":"study"}"#).await;
     let (status, body, headers) = request_from(
         peer("127.0.0.1"),
         &h.lan,
         "POST",
         "/api/remote/pair",
         &lan_headers(&https),
-        &pair(&codes[0]),
+        &pair(&code),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
@@ -580,13 +452,14 @@ async fn secure_cookie_only_with_trusted_forwarded_https() {
             .contains("Secure")
     );
 
+    let code = owner_code(&h, "/api/remote/pairing", r#"{"scope":"study"}"#).await;
     let (status, body, headers) = request_from(
         peer(LAN_PEER_IP),
         &h.lan,
         "POST",
         "/api/remote/pair",
         &lan_headers(&https),
-        &pair(&codes[1]),
+        &pair(&code),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
@@ -603,13 +476,14 @@ async fn secure_cookie_only_with_trusted_forwarded_https() {
         ("x-forwarded-for", "100.64.0.9"),
         ("x-forwarded-proto", "http"),
     ];
+    let code = owner_code(&h, "/api/remote/pairing", r#"{"scope":"study"}"#).await;
     let (status, body, headers) = request_from(
         peer("127.0.0.1"),
         &h.lan,
         "POST",
         "/api/remote/pair",
         &lan_headers(&http),
-        &pair(&codes[2]),
+        &pair(&code),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
@@ -726,69 +600,19 @@ async fn owner_router_stays_owner_only() {
 }
 
 #[tokio::test]
-async fn guest_job_list_is_scoped_to_own_learner() {
-    let h = harness();
-    let alice = pair_guest(&h, "alice", "alice-job-code").await;
-    let bob = pair_guest(&h, "bob", "bob-job-code").await;
-    post_job_for(&h, "alice").await;
-    post_job_for(&h, "bob").await;
-
-    for (cookie, learner) in [(&alice, "alice"), (&bob, "bob")] {
-        let extra = [("Cookie", cookie.as_str())];
-        let (status, body, _) = request(&h.lan, "GET", "/api/jobs", &lan_headers(&extra), "").await;
-        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-        let jobs = value(&body);
-        let listed = jobs.as_array().expect("job list is an array");
-        assert_eq!(listed.len(), 1, "guest {learner} sees only their own job");
-        assert_eq!(listed[0]["params"]["learner"], learner);
-    }
-
-    let (status, body, _) = request(&h.owner, "GET", "/api/jobs", &[], "").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(value(&body).as_array().map(Vec::len), Some(2));
-}
-
-#[tokio::test]
-async fn guest_job_detail_of_other_learner_is_404() {
-    let h = harness();
-    let alice = pair_guest(&h, "alice", "alice-detail-code").await;
-    let _ = pair_guest(&h, "bob", "bob-detail-code").await;
-    let alice_id = post_job_for(&h, "alice").await;
-    let bob_id = post_job_for(&h, "bob").await;
-
-    let alice_headers = [("Cookie", alice.as_str())];
-
-    // Alice cannot read Bob's job: 404 with an error body.
-    let (status, body, _) = request(
-        &h.lan,
-        "GET",
-        &format!("/api/jobs/{bob_id}"),
-        &lan_headers(&alice_headers),
-        "",
-    )
-    .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert!(String::from_utf8_lossy(&body).contains("error"));
-
-    // The owner and the job's own learner can still read it.
-    let (status, _, _) = request(&h.owner, "GET", &format!("/api/jobs/{bob_id}"), &[], "").await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, body, _) = request(
-        &h.lan,
-        "GET",
-        &format!("/api/jobs/{alice_id}"),
-        &lan_headers(&alice_headers),
-        "",
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-}
-
-#[tokio::test]
 async fn lan_job_detail_and_cancel_use_real_paths_for_scope() {
     let h = harness();
     let study = pair(&h, "study", "lan-job-scope-code").await;
-    let id = post_job_for(&h, "alice").await;
+    let (status, body, _) = request(
+        &h.owner,
+        "POST",
+        "/api/jobs",
+        &[JSON],
+        r#"{"type":"lesson.create","course":"C"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let id = value(&body)["id"].as_str().unwrap().to_owned();
 
     let extra = [("Cookie", study.as_str())];
     let (status, body, _) = request(
@@ -813,23 +637,6 @@ async fn lan_job_detail_and_cancel_use_real_paths_for_scope() {
     .await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     assert_eq!(value(&body)["status"], "cancelled");
-}
-
-#[tokio::test]
-async fn study_device_job_list_stays_unfiltered() {
-    let h = harness();
-    let _ = pair_guest(&h, "alice", "alice-study-code").await;
-    let _ = pair_guest(&h, "bob", "bob-study-code").await;
-    post_job_for(&h, "alice").await;
-    post_job_for(&h, "bob").await;
-    let study = pair(&h, "study", "study-job-code").await;
-
-    let extra = [("Cookie", study.as_str())];
-    let (status, body, _) = request(&h.lan, "GET", "/api/jobs", &lan_headers(&extra), "").await;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let jobs = value(&body);
-    let listed = jobs.as_array().expect("job list is an array");
-    assert_eq!(listed.len(), 2, "study devices see every learner's job");
 }
 
 fn snapshot() -> OsSnapshot {
@@ -949,8 +756,6 @@ async fn tailscale_fixture_feeds_status_addresses_and_host_gate() {
     assert_eq!(ts["dns_name"], "pc.tail1234.ts.net");
     assert_eq!(ts["serving"], true);
     assert_eq!(ts["url"], "https://pc.tail1234.ts.net/");
-    assert_eq!(ts["funnel"], true);
-    assert_eq!(ts["funnel_url"], "https://pc.tail1234.ts.net:8443/");
     assert_eq!(ts["phones"][0]["name"], "alice-phone");
     assert_eq!(ts["phones"][1]["name"], "bob-ipad");
     assert_eq!(ts["phones"].as_array().unwrap().len(), 2);
@@ -970,56 +775,6 @@ async fn tailscale_fixture_feeds_status_addresses_and_host_gate() {
         1,
         "host gate reused the cache"
     );
-}
-
-#[tokio::test]
-async fn paired_guest_cannot_read_study_files_via_course_file_route() {
-    let h = harness();
-    let code = owner_code(
-        &h,
-        "/api/remote/invites",
-        r#"{"scope":"guest","learner":"alice"}"#,
-    )
-    .await;
-    let pair_headers = lan_headers(&[JSON, X_CARREL]);
-    let (status, _, resp_headers) = request_from(
-        peer(LAN_PEER_IP),
-        &h.lan,
-        "POST",
-        "/api/remote/pair",
-        &pair_headers,
-        &format!(r#"{{"code":"{code}","name":"Phone"}}"#),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let device_cookie = cookie(&resp_headers);
-    let cookie_hdr = [("Cookie", device_cookie.as_str())];
-    let auth_headers = lan_headers(&cookie_hdr);
-
-    let (status, body, _) = request_from(
-        peer(LAN_PEER_IP),
-        &h.lan,
-        "GET",
-        "/api/courses/C/file?path=study/exam/bank.json",
-        &auth_headers,
-        "",
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(!String::from_utf8_lossy(&body).contains("model_answer"));
-
-    // Regular course files outside study/ still work for guests.
-    let (status, body, _) = request_from(
-        peer(LAN_PEER_IP),
-        &h.lan,
-        "GET",
-        "/api/courses/C/file?path=notes.pdf",
-        &auth_headers,
-        "",
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, b"%PDF");
 }
 
 #[test]
@@ -1060,9 +815,9 @@ fn tailscale_probe_does_not_block_remote_state_and_is_single_flight() {
         })
         .unwrap();
     remote.set_codes(["probe-test"]);
-    remote.new_pairing("study", "").unwrap();
+    remote.new_pairing("study").unwrap();
     let (device, raw_cookie) = remote
-        .pair("probe-test", "Phone", "ua", "127.0.0.1", None)
+        .pair("probe-test", "Phone", "ua", "127.0.0.1")
         .unwrap();
 
     let entered = Arc::new(Barrier::new(2));

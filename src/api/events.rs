@@ -2,7 +2,6 @@
 
 use crate::api::event_hub::EventHub;
 use crate::api::http_util::{DEVICE_COOKIE, cookie_value};
-use crate::api::jobs::JobStore;
 use crate::api::listener::RequestTrust;
 use crate::remote::RemoteState;
 use axum::{
@@ -11,38 +10,15 @@ use axum::{
     http::{HeaderMap, HeaderValue, header},
     response::{IntoResponse, Response},
 };
-use serde_json::Value;
 use std::{convert::Infallible, sync::Arc};
 use tokio_stream::{
     StreamExt,
     wrappers::{BroadcastStream, errors::BroadcastStreamRecvError},
 };
 
-/// Go's `guestSees`: course changes, plus only that guest's own tasks.
-fn guest_sees(event: &Value, learner: &str, store: &JobStore) -> bool {
-    match event.get("type").and_then(Value::as_str) {
-        Some("changed") => true,
-        Some("job") => {
-            event
-                .get("job")
-                .and_then(|job| job.get("params"))
-                .and_then(|params| params.get("learner"))
-                .and_then(Value::as_str)
-                == Some(learner)
-        }
-        Some("job.log") => event
-            .get("id")
-            .and_then(Value::as_str)
-            .and_then(|id| store.get(id))
-            .is_some_and(|job| job.params.get("learner").and_then(Value::as_str) == Some(learner)),
-        _ => false,
-    }
-}
-
 pub async fn stream(
     Extension(hub): Extension<Arc<EventHub>>,
     Extension(remote): Extension<Arc<RemoteState>>,
-    Extension(store): Extension<JobStore>,
     headers: HeaderMap,
     trust: Option<Extension<RequestTrust>>,
 ) -> Response {
@@ -52,10 +28,6 @@ pub async fn stream(
         .map_or("", |Extension(trust)| trust.client_ip.as_str());
     let caller = cookie_value(&headers, DEVICE_COOKIE)
         .and_then(|cookie| remote.authenticate(&cookie, client_ip));
-    let learner = caller
-        .as_ref()
-        .filter(|device| device.is_guest())
-        .and_then(|device| device.learner.clone());
     let device_id = caller.as_ref().map(|device| device.id.clone());
 
     let ping_remote = remote.clone();
@@ -82,14 +54,6 @@ pub async fn stream(
                 // A lagging subscriber skips stale frames rather than breaking.
                 return None;
             };
-            if let Some(learner) = learner.as_deref() {
-                let Ok(event) = serde_json::from_str::<Value>(&payload) else {
-                    return None;
-                };
-                if !guest_sees(&event, learner, &store) {
-                    return None;
-                }
-            }
             Some(Some(Bytes::from(format!("data: {payload}\n\n"))))
         },
     );

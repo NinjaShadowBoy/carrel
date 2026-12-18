@@ -11,7 +11,7 @@ import { onDevice } from '~/stores/app'
 import { useCourse } from '~/stores/course'
 import { findJob, isActive, onChanged, onJob, startJob } from '~/stores/jobs'
 import { reportError, toast } from '~/stores/toasts'
-import { runDeleteWithUndo } from '~/composables/useLifecycle'
+import { confirmDialog } from '~/stores/confirm'
 
 const { t } = useI18n()
 const ctx = useCourse()
@@ -52,25 +52,24 @@ async function saveResources() {
     toast({ kind: 'ok', title: t('lifecycle.resourcesSaved') })
   } catch (e) {
     md.value = prev
-    reportError(e, undefined, load)
+    reportError(e)
   } finally {
     saving.value = false
   }
 }
 async function clearResources() {
+  const ok = await confirmDialog({ title: t('lifecycle.clearResources'), confirmLabel: t('lifecycle.delete'), danger: true })
+  if (!ok) return
   const prev = md.value
-  await runDeleteWithUndo({
-    label: t('tabs.sources'),
-    onOptimistic: () => {
-      md.value = ''
-      editing.value = false
-    },
-    onRollback: () => {
-      md.value = prev
-    },
-    action: () => api.deleteResources(id.value),
-    onRestored: () => load(),
-  })
+  md.value = ''
+  editing.value = false
+  try {
+    const res = await api.deleteResources(id.value)
+    if (!res.already_deleted) toast({ kind: 'ok', title: t('lifecycle.deletedToast', { label: t('tabs.sources') }) })
+  } catch (e) {
+    md.value = prev
+    reportError(e)
+  }
 }
 </script>
 

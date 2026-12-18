@@ -1,5 +1,5 @@
 // Offline contract for the `/api/events` SSE transport: framing, manual
-// heartbeat, guest filtering and revoked-device cutoff. No timers or network.
+// heartbeat, and revoked-device cutoff. No timers or network.
 
 use carrel_rs::api;
 mod support;
@@ -21,9 +21,6 @@ const SECRET: &str = "SECRET-MUST-NOT-LEAK";
 
 fn web_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("_carrel")
         .join("web")
         .join("dist")
 }
@@ -65,13 +62,6 @@ async fn frame(frames: &mut BodyDataStream) -> String {
     }
 }
 
-fn assert_secret_free(payload: &Value) {
-    assert!(
-        !serde_json::to_string(payload).unwrap().contains(SECRET),
-        "secret leaked into guest SSE payload: {payload}"
-    );
-}
-
 async fn data_frame(frames: &mut BodyDataStream) -> Value {
     let frame = frame(frames).await;
     assert!(frame.starts_with("data: "), "unexpected frame: {frame:?}");
@@ -83,11 +73,11 @@ async fn data_frame(frames: &mut BodyDataStream) -> Value {
 
 /// Pair a device through the router so the test never builds RemoteState by
 /// hand. Returns the cookie value and the device id.
-async fn pair(router: &Router, scope: &str, learner: &str) -> (String, String) {
+async fn pair(router: &Router, scope: &str) -> (String, String) {
     let (status, _, _) =
         request(router, "PUT", "/api/remote", &[JSON], r#"{"enabled":true}"#).await;
     assert_eq!(status, StatusCode::OK);
-    let body = format!(r#"{{"scope":"{scope}","learner":"{learner}"}}"#);
+    let body = format!(r#"{{"scope":"{scope}"}}"#);
     let (status, bytes, _) = request(router, "POST", "/api/remote/pairing", &[JSON], &body).await;
     assert_eq!(
         status,
@@ -117,17 +107,9 @@ async fn pair(router: &Router, scope: &str, learner: &str) -> (String, String) {
     (cookie, device["id"].as_str().unwrap().to_owned())
 }
 
-async fn post_job(router: &Router, learner: &str) -> String {
-    // A secret-looking param on the unrelated job only: the guest must never
-    // receive it, while the owner is allowed to see the full job payload.
-    let secret = if learner == "bob" {
-        format!(r#","model_answer":"{SECRET}""#)
-    } else {
-        String::new()
-    };
-    let body = format!(
-        r#"{{"type":"bank.build","course":"C","params":{{"learner":"{learner}"{secret}}}}}"#
-    );
+async fn post_job(router: &Router) -> String {
+    let body =
+        format!(r#"{{"type":"bank.build","course":"C","params":{{"model_answer":"{SECRET}"}}}}"#);
     let (status, bytes, _) = request(router, "POST", "/api/jobs", &[JSON], &body).await;
     assert_eq!(
         status,
@@ -157,50 +139,13 @@ async fn connected_ping_and_event_frames_have_sse_shape() {
 }
 
 #[tokio::test]
-async fn guest_sees_changed_and_own_job_but_not_unrelated_job() {
-    let (dir, _) = build_library();
-    let hub = Arc::new(EventHub::default());
-    let router = api::app_with_events(app_state(dir.path()), web_dir(), hub.clone());
-    let (cookie, _) = pair(&router, "guest", "alice").await;
-    let mut frames = open_stream(&router, Some(&cookie)).await;
-
-    hub.publish(json!({"type": "changed", "what": "devices", "id": "dev-1"}));
-    let changed = data_frame(&mut frames).await;
-    assert_eq!(changed["type"], "changed");
-    assert_eq!(changed["what"], "devices");
-    assert_secret_free(&changed);
-
-    let other_id = post_job(&router, "bob").await;
-    hub.publish(json!({"type": "job.log", "id": other_id, "entry": {"text": SECRET}}));
-    // The sentinel is published after the drops: receiving it proves the
-    // guest never saw the bob job or its log, without waiting on a timer.
-    hub.publish(json!({"type": "changed", "what": "syllabus"}));
-    let sentinel = data_frame(&mut frames).await;
-    assert_eq!(sentinel["what"], "syllabus");
-    assert_secret_free(&sentinel);
-
-    let own_id = post_job(&router, "alice").await;
-    let own = data_frame(&mut frames).await;
-    assert_eq!(own["type"], "job");
-    assert_eq!(own["job"]["params"]["learner"], "alice");
-    assert_eq!(own["job"]["id"], own_id);
-    assert_secret_free(&own);
-
-    hub.publish(json!({"type": "job.log", "id": own_id, "entry": {"text": "ok"}}));
-    let log = data_frame(&mut frames).await;
-    assert_eq!(log["type"], "job.log");
-    assert_eq!(log["id"], own_id);
-    assert_secret_free(&log);
-}
-
-#[tokio::test]
 async fn owner_stream_sees_all_job_and_changed_events() {
     let (dir, _) = build_library();
     let hub = Arc::new(EventHub::default());
     let router = api::app_with_events(app_state(dir.path()), web_dir(), hub.clone());
     let mut frames = open_stream(&router, None).await;
 
-    let job_id = post_job(&router, "bob").await;
+    let job_id = post_job(&router).await;
     let job = data_frame(&mut frames).await;
     assert_eq!(job["type"], "job");
     assert_eq!(job["job"]["id"], job_id);
@@ -216,12 +161,13 @@ async fn owner_stream_sees_all_job_and_changed_events() {
 }
 
 #[tokio::test]
-async fn revoked_device_stream_closes_on_tick() {
+async fn revoked_device_stream_closes_on_tick_and_publishes_changed() {
     let (dir, _) = build_library();
     let hub = Arc::new(EventHub::default());
     let router = api::app_with_events(app_state(dir.path()), web_dir(), hub.clone());
-    let (cookie, id) = pair(&router, "study", "").await;
+    let (cookie, id) = pair(&router, "study").await;
     let mut frames = open_stream(&router, Some(&cookie)).await;
+    let mut rx = hub.subscribe();
 
     let (status, bytes, _) = request(
         &router,
@@ -237,6 +183,8 @@ async fn revoked_device_stream_closes_on_tick() {
         "{}",
         String::from_utf8_lossy(&bytes)
     );
+    let evt: Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+    assert_eq!(evt, json!({"type": "changed", "what": "devices", "id": id}));
 
     hub.ping();
     assert!(

@@ -20,7 +20,6 @@ export interface AppInfo {
   recent_libraries: string[]
   settings: Settings
   providers: ProviderInfo[]
-  plantuml: { java: boolean; java_version?: string; jar: boolean; jar_version?: string }
   tools?: {
     d2: { installed: boolean; managed?: boolean; version?: string; path?: string }
     pdf: { installed: boolean; backend?: string; managed?: boolean; version?: string; auto_installable?: boolean; hint?: string }
@@ -28,8 +27,6 @@ export interface AppInfo {
   routing?: RoutingInfo
   /** only on a paired device (the phone listener); absent on the PC */
   device?: DeviceInfo
-  /** only from a guest device: its AI questions left today */
-  guest_ai_left?: number
 }
 
 // ---------------------------------------------------------------- phone access
@@ -39,7 +36,7 @@ export interface OfflineManifest {
   lessons: { id: string; assets: string[] }[]
   references: ReferenceEntry[]
 }
-export type DeviceScope = 'read' | 'study' | 'guest'
+export type DeviceScope = 'read' | 'study'
 export interface DeviceInfo {
   id: string
   name: string
@@ -48,21 +45,6 @@ export interface DeviceInfo {
   last_seen: string
   last_ip?: string
   user_agent?: string
-  /** guest profile (guest devices only) */
-  learner?: string
-}
-/** A guest and what they keep on this PC (GET /remote/guests). */
-export interface GuestInfo {
-  learner: string
-  devices: DeviceInfo[]
-  ai_used_today: number
-  /** progress kept on this PC */
-  has_data: boolean
-}
-/** GET /remote/guests: the guests and their daily AI cap. */
-export interface GuestsList {
-  guests: GuestInfo[]
-  daily_ai: number
 }
 export interface RemoteAddress {
   url: string
@@ -90,9 +72,6 @@ export interface TailscaleInfo {
   url?: string
   /** the command that sets up serving (the learner runs it) */
   command?: string
-  /** tailscale funnel publishes https://dns_name:8443/ to the internet, for guests */
-  funnel: boolean
-  funnel_url?: string
 }
 export interface RemoteStatus {
   enabled: boolean
@@ -107,29 +86,13 @@ export interface RemoteStatus {
   addresses: RemoteAddress[]
   tailscale: TailscaleInfo
   devices: DeviceInfo[]
-  /** invite links not opened yet */
-  invites: InviteInfo[]
-}
-/** A pairing code sent as a link: single use, valid 7 days. */
-export interface InviteInfo {
-  id: string
-  scope: DeviceScope
-  learner?: string
-  created: string
-  expires: string
-}
-/** POST /remote/invites: the code shows only here. */
-export interface NewInvite extends InviteInfo {
-  code: string
 }
 export interface Pairing {
   code: string
   scope: DeviceScope
   expires: string
-  /** guest scope: the profile the guest continues, so they find their progress */
-  learner?: string
 }
-export type ProviderId = 'claude' | 'codex' | 'antigravity' | 'copilot' | 'opencode' | 'kilo' | 'cursor' | 'cline' | 'kiro'
+export type ProviderId = 'claude' | 'codex' | 'opencode'
 export type Tier = 'fast' | 'balanced' | 'deep'
 /** One step in a tier's ordered provider/model fallback chain (docs/provider-fallbacks.md). */
 export interface FallbackStep {
@@ -167,8 +130,6 @@ export interface Settings {
   /** version whose changelog the learner last saw ("What's new" shows once after an update) */
   seen_version?: string
   max_parallel_jobs: number // default 2
-  /** AI tasks per guest and day; missing = 20, 0 = none */
-  guest_daily_ai?: number
 }
 export interface ProviderInfo {
   id: ProviderId
@@ -415,7 +376,6 @@ export type JobType =
   | 'materials.digest'
   | 'materials.classify'
   | 'diagram.redraw'
-  | 'tools.plantuml' // POST /tools/plantuml/install, course ""
   | 'tools.d2' // POST /tools/d2/install, course ""
   | 'tools.pdf' // POST /tools/pdf/install, course ""
 export type MaterialRole = 'course' | 'exercise' | 'notes' | 'work' | 'ignore'
@@ -774,7 +734,7 @@ export interface DebugLogsResponse {
   total: number
 }
 
-// ---------------------------------------------------------------- lifecycle / undo
+// ---------------------------------------------------------------- lifecycle
 
 export interface DependentRef {
   kind: string
@@ -785,19 +745,7 @@ export interface DependentRef {
 export interface DeleteResponse {
   ok: boolean
   already_deleted?: boolean
-  undo_token?: string
-  expires_at?: number
   removed_dependents?: number
-}
-
-export interface UndoResponse {
-  ok: boolean
-  restored: {
-    kind: string
-    course: string
-    id: string
-    label: string
-  }
 }
 
 export interface RepairResponse {

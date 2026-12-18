@@ -14,33 +14,9 @@ fn read_json(path: &Path) -> Option<Value> {
 /// Concepts listed by the lesson's own `lesson.json`, in that order. Titles come
 /// from the exam bank with a plain-ID fallback; `box`/`due` come from exam
 /// progress and are only present for IDs that have a state.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(super) fn concepts(course_dir: &Path, lid: &str, meta: &Value) -> Vec<Value> {
-    concepts_for_learner(course_dir, "", lid, meta, "")
-}
-
-pub(super) fn concepts_for_learner(
-    course_dir: &Path,
-    course_id: &str,
-    _lid: &str,
-    meta: &Value,
-    learner: &str,
-) -> Vec<Value> {
+pub(super) fn concepts(course_dir: &Path, course_id: &str, _lid: &str, meta: &Value) -> Vec<Value> {
     let bank_dir = course_dir.join("study").join("exam");
-    let learner = learner.trim();
-    let store = if !learner.is_empty()
-        && crate::remote::valid_learner(learner)
-        && fsutil::valid_name(course_id)
-    {
-        let data_dir = crate::config::config_dir()
-            .join("guests")
-            .join(learner)
-            .join(course_id)
-            .join("exam");
-        Store::new_for_guest(data_dir, bank_dir, course_id.to_owned(), String::new())
-    } else {
-        Store::new(bank_dir, course_id.to_owned(), String::new())
-    };
+    let store = Store::new(bank_dir, course_id.to_owned(), String::new());
     let titles: HashMap<String, Value> = store
         .load_bank()
         .ok()
@@ -157,7 +133,7 @@ mod tests {
             r#"{"concepts":[{"id":"c1","title":"One"},{"id":"c2","title":"Two"},{"id":"c3","title":"Three"}]}"#,
         );
         let meta: Value = serde_json::from_str(r#"{"concepts":["c2","c1","ghost"]}"#).unwrap();
-        let got = concepts(&f.root, "0001-a", &meta);
+        let got = concepts(&f.root, "", "0001-a", &meta);
         assert_eq!(got.len(), 3);
         assert_eq!(got[0]["id"], "c2");
         assert_eq!(got[0]["title"], "Two");
@@ -175,7 +151,7 @@ mod tests {
             r#"{"concepts":[{"id":"c1","title":{"fr":"Un","en":"One"}}]}"#,
         );
         let meta: Value = serde_json::from_str(r#"{"concepts":["c1"]}"#).unwrap();
-        let got = concepts(&f.root, "0001-a", &meta);
+        let got = concepts(&f.root, "", "0001-a", &meta);
         assert_eq!(got[0]["title"], json!({"fr": "Un", "en": "One"}));
     }
 
@@ -191,7 +167,7 @@ mod tests {
             r#"{"concepts":{"c1":{"box":0,"due":"2026-12-01"},"c2":{"box":3,"due":""}}}"#,
         );
         let meta: Value = serde_json::from_str(r#"{"concepts":["c1","c2","c3"]}"#).unwrap();
-        let got = concepts(&f.root, "0001-a", &meta);
+        let got = concepts(&f.root, "", "0001-a", &meta);
         assert_eq!(got[0]["box"], 0);
         assert_eq!(got[0]["due"], "2026-12-01");
         assert_eq!(got[1]["box"], 3);
@@ -204,7 +180,7 @@ mod tests {
         let f = fixture();
         progress(&f, r#"{"concepts":{"c1":null}}"#);
         let meta: Value = serde_json::from_str(r#"{"concepts":["c1","c2"]}"#).unwrap();
-        let got = concepts(&f.root, "0001-a", &meta);
+        let got = concepts(&f.root, "", "0001-a", &meta);
         assert_eq!(got[0]["title"], "c1");
         assert_eq!(got[1]["title"], "c2");
         assert!(got[0].get("box").is_none());

@@ -153,16 +153,6 @@ async fn pair_with_code(
     (value(&body), cookie(&headers))
 }
 
-async fn new_invite_code(router: &Router, shared: &Shared, code: &str, learner: &str) -> Value {
-    shared.set_codes([code]);
-    let body = format!(r#"{{"scope":"guest","learner":"{learner}"}}"#);
-    let (status, body, _) = post(router, "/api/remote/invites", &body, &[]).await;
-    assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    let invite = value(&body);
-    assert_eq!(invite["code"], code);
-    invite
-}
-
 #[tokio::test]
 async fn missing_file_starts_empty_and_pair_writes_hash_only_json() {
     let _guard = lock_config_env().await;
@@ -174,7 +164,6 @@ async fn missing_file_starts_empty_and_pair_writes_hash_only_json() {
     let initial = shared.status();
     assert!(initial.error.is_none());
     assert!(initial.devices.is_empty());
-    assert!(initial.invites.is_empty());
 
     enable(&shared);
     let (device, issued) = pair_with_code(&router, &shared, "persistpair", "study", None).await;
@@ -200,60 +189,6 @@ async fn missing_file_starts_empty_and_pair_writes_hash_only_json() {
 }
 
 #[tokio::test]
-async fn restart_keeps_devices_invites_guest_and_codes() {
-    let config = tempfile::tempdir().unwrap();
-    let _config_env = AsyncConfigEnv::set(config.path()).await;
-    let (lib, _) = build_library();
-    let path = devices_path(lib.path());
-    let (router, shared, _) = harness(&lib, &path);
-    enable(&shared);
-
-    let (device, issued) = pair_with_code(&router, &shared, "qrold", "guest", Some("alice")).await;
-    let invite = new_invite_code(&router, &shared, "guestinvite", "alice").await;
-    assert_eq!(shared.status().invites.len(), 1);
-    drop(router);
-    drop(shared);
-
-    let (router, shared, _) = harness(&lib, &path);
-    let (status, body, _) = request(&router, "GET", "/api/remote", &[], "").await;
-    assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    let snapshot = value(&body);
-    assert!(snapshot.get("error").is_none_or(Value::is_null));
-    assert_eq!(snapshot["devices"].as_array().unwrap().len(), 1);
-    assert_eq!(snapshot["invites"].as_array().unwrap().len(), 1);
-    assert_eq!(snapshot["invites"][0]["id"], invite["id"]);
-
-    let (_, body, _) = request(&router, "GET", "/api/remote/guests", &[], "").await;
-    let guests = value(&body);
-    let list = guests["guests"].as_array().unwrap();
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0]["learner"], "alice");
-    assert_eq!(list[0]["devices"].as_array().unwrap().len(), 1);
-
-    let headers = auth_headers(&issued);
-    let (status, body, _) =
-        request(&router, "GET", "/api/app", &borrow_headers(&headers), "").await;
-    assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    let app = value(&body);
-    assert_eq!(app["device"]["id"], device["id"]);
-    assert_eq!(app["device"]["learner"], "alice");
-
-    let (status, body, _) = post(
-        &router,
-        "/api/remote/pair",
-        r#"{"code":"guestinvite","name":"Tablet"}"#,
-        &[],
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    assert_eq!(value(&body)["learner"], "alice");
-
-    let (status, body, _) = post(&router, "/api/remote/pair", r#"{"code":"qrold"}"#, &[]).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{}", text(&body));
-    assert_eq!(shared.status().invites.len(), 0);
-}
-
-#[tokio::test]
 async fn corrupt_store_fails_closed_and_bom_invalid_records_load() {
     let _guard = lock_config_env().await;
     let (lib, _) = build_library();
@@ -270,11 +205,11 @@ async fn corrupt_store_fails_closed_and_bom_invalid_records_load() {
     );
     assert!(broken.devices.is_empty());
     assert!(matches!(
-        shared.new_invite("study", ""),
+        shared.new_pairing("study"),
         Err(remote::RemoteError::Store)
     ));
     assert!(matches!(
-        shared.delete_guest("alice"),
+        shared.revoke_device("abc"),
         Err(remote::RemoteError::Store)
     ));
     let (status, body, _) = post(&router, "/api/remote/pair", r#"{"code":"any"}"#, &[]).await;
@@ -365,281 +300,6 @@ async fn revoked_device_stays_revoked_after_restart_and_sse_ends() {
 }
 
 #[tokio::test]
-async fn guest_delete_revokes_devices_and_invites_across_restart() {
-    let config = tempfile::tempdir().unwrap();
-    let _config_env = AsyncConfigEnv::set(config.path()).await;
-    let (lib, _) = build_library();
-    let path = devices_path(lib.path());
-    let (router, shared, _) = harness(&lib, &path);
-    enable(&shared);
-
-    let (_, alice_cookie) =
-        pair_with_code(&router, &shared, "alicepair", "guest", Some("alice")).await;
-    let alice_invite = new_invite_code(&router, &shared, "aliceinvite", "alice").await;
-    let bob_invite = new_invite_code(&router, &shared, "bobinvite", "bob").await;
-
-    let (status, body, _) = request(&router, "DELETE", "/api/remote/guests/alice", &[], "").await;
-    assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    assert_eq!(value(&body)["ok"], true);
-    let (_, body, _) = request(&router, "GET", "/api/remote", &[], "").await;
-    let snapshot = value(&body);
-    assert_eq!(snapshot["devices"].as_array().unwrap().len(), 0);
-    assert_eq!(snapshot["invites"].as_array().unwrap().len(), 1);
-    assert_eq!(snapshot["invites"][0]["id"], bob_invite["id"]);
-    let saved = text(&std::fs::read(&path).unwrap());
-    assert!(!saved.contains(alice_invite["id"].as_str().unwrap()));
-    assert!(saved.contains(bob_invite["id"].as_str().unwrap()));
-
-    drop(router);
-    drop(shared);
-    let (router, _, _) = harness(&lib, &path);
-    let (_, body, _) = request(&router, "GET", "/api/remote/guests", &[], "").await;
-    assert_eq!(value(&body)["guests"].as_array().unwrap().len(), 0);
-
-    let headers = auth_headers(&alice_cookie);
-    let (status, body, _) =
-        request(&router, "GET", "/api/app", &borrow_headers(&headers), "").await;
-    assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    assert!(value(&body).get("device").is_none());
-
-    let (status, _, _) = post(
-        &router,
-        "/api/remote/pair",
-        r#"{"code":"aliceinvite"}"#,
-        &[],
-    )
-    .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, body, _) = post(&router, "/api/remote/pair", r#"{"code":"bobinvite"}"#, &[]).await;
-    assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    assert_eq!(value(&body)["learner"], "bob");
-}
-
-#[tokio::test]
-async fn auto_generated_guest_id_passes_the_full_guest_path() {
-    let config = tempfile::tempdir().unwrap();
-    let _config_env = AsyncConfigEnv::set(config.path()).await;
-
-    let (lib, _) = build_library();
-    let path = devices_path(lib.path());
-    let (router, shared, _) = harness(&lib, &path);
-    enable(&shared);
-
-    let (device, cookie) = pair_with_code(&router, &shared, "autoguestcode", "guest", None).await;
-    let learner = device["learner"].as_str().unwrap().to_owned();
-    assert!(remote::valid_learner(&learner), "{learner}");
-    assert!(learner.starts_with("g-"));
-    assert_eq!(learner.len(), 14);
-
-    let headers = auth_headers(&cookie);
-    let borrowed = borrow_headers(&headers);
-    let (status, body, _) = request(&router, "GET", "/api/app", &borrowed, "").await;
-    assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    let app = value(&body);
-    assert_eq!(app["device"]["scope"], "guest");
-    assert_eq!(app["device"]["learner"], learner);
-
-    // The generated id must also survive as a real guest profile path.
-    let write_headers = vec![
-        ("Cookie", cookie_header(&cookie)),
-        ("Content-Type", "application/json".to_owned()),
-    ];
-    let borrowed = borrow_headers(&write_headers);
-    let (status, body, _) = request(
-        &router,
-        "PUT",
-        "/api/courses/C/lessons/0001-a/progress",
-        &borrowed,
-        r#"{"status":"reading"}"#,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    assert_eq!(value(&body)["status"], "reading");
-
-    let (_, body, _) = request(&router, "GET", "/api/remote/guests", &[], "").await;
-    let guests = value(&body);
-    let list = guests["guests"].as_array().unwrap();
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0]["learner"], learner);
-    assert_eq!(list[0]["has_data"], true);
-
-    let uri = format!("/api/remote/guests/{learner}");
-    let (status, body, _) = request(&router, "DELETE", &uri, &[], "").await;
-    assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    assert_eq!(value(&body)["ok"], true);
-}
-
-#[tokio::test]
-async fn failed_guest_delete_save_still_removes_profile_data() {
-    let config = tempfile::tempdir().unwrap();
-    let _config_env = AsyncConfigEnv::set(config.path()).await;
-
-    let (lib, _) = build_library();
-    let path = devices_path(lib.path());
-    let (router, shared, _) = harness(&lib, &path);
-    enable(&shared);
-    let (device, _) = pair_with_code(&router, &shared, "deletefail", "guest", Some("alice")).await;
-
-    let data_dir = config.path().join("guests").join("alice");
-    std::fs::create_dir_all(&data_dir).unwrap();
-    std::fs::write(data_dir.join("progress.json"), "{}").unwrap();
-
-    // Make the next save fail: devices.json is now a directory, so the
-    // atomic rename cannot replace it.
-    std::fs::remove_file(&path).unwrap();
-    std::fs::create_dir(&path).unwrap();
-
-    assert!(matches!(
-        shared.delete_guest("alice"),
-        Err(remote::RemoteError::Store)
-    ));
-    assert!(
-        !data_dir.exists(),
-        "guest data was orphaned by a failed save"
-    );
-    let (_, body, _) = request(&router, "GET", "/api/remote", &[], "").await;
-    let devices = value(&body)["devices"].as_array().unwrap().clone();
-    assert_eq!(devices.len(), 1);
-    assert_eq!(devices[0]["id"], device["id"]);
-}
-
-fn job(learner: &str, created: &str) -> api::jobs::Job {
-    let mut params = serde_json::Map::new();
-    params.insert("learner".to_owned(), Value::String(learner.to_owned()));
-    api::jobs::Job {
-        id: format!("j-{learner}-{created}"),
-        kind: "lesson.create".to_owned(),
-        course: "C".to_owned(),
-        params,
-        title: String::new(),
-        status: "queued".to_owned(),
-        created: created.to_owned(),
-        started: None,
-        finished: None,
-        provider: String::new(),
-        model: String::new(),
-        tier: None,
-        effort: None,
-        after: None,
-        result: None,
-        error: None,
-        log: None,
-        usage: None,
-        usage_by_provider: None,
-        usage_by_model: None,
-    }
-}
-
-#[tokio::test]
-async fn settings_driven_daily_ai_and_guest_ai_left_use_todays_jobs() {
-    let config = tempfile::tempdir().unwrap();
-    let _config_env = AsyncConfigEnv::set(config.path()).await;
-    let config_file = config.path().join("config.json");
-    std::fs::write(&config_file, r#"{"settings":{"guest_daily_ai":3}}"#).unwrap();
-
-    let (lib, _) = build_library();
-    let path = devices_path(lib.path());
-    let (router, shared, _) = harness(&lib, &path);
-    enable(&shared);
-    let (_, alice_cookie) =
-        pair_with_code(&router, &shared, "aicode", "guest", Some("alice")).await;
-    let (_, bob_cookie) = pair_with_code(&router, &shared, "bobcode", "guest", Some("bob")).await;
-
-    for learner in ["alice", "alice", "bob"] {
-        let body = format!(
-            r#"{{"type":"lesson.create","course":"C","params":{{"learner":"{learner}"}}}}"#
-        );
-        let (status, body, _) = post(&router, "/api/jobs", &body, &[]).await;
-        assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    }
-
-    let (_, body, _) = request(&router, "GET", "/api/remote/guests", &[], "").await;
-    let guests = value(&body);
-    assert_eq!(guests["daily_ai"], 3);
-    let list = guests["guests"].as_array().unwrap();
-    assert_eq!(list[0]["learner"], "alice");
-    assert_eq!(list[0]["ai_used_today"], 2);
-    assert_eq!(list[1]["learner"], "bob");
-    assert_eq!(list[1]["ai_used_today"], 1);
-
-    for (cookie, left) in [(&alice_cookie, 1), (&bob_cookie, 2)] {
-        let headers = auth_headers(cookie);
-        let (status, body, _) =
-            request(&router, "GET", "/api/app", &borrow_headers(&headers), "").await;
-        assert_eq!(status, StatusCode::OK, "{}", text(&body));
-        let app = value(&body);
-        assert_eq!(app["device"]["scope"], "guest");
-        assert_eq!(app["guest_ai_left"], left);
-    }
-
-    std::fs::write(&config_file, r#"{"settings":{"guest_daily_ai":-5}}"#).unwrap();
-    let (_, body, _) = request(&router, "GET", "/api/remote/guests", &[], "").await;
-    assert_eq!(value(&body)["daily_ai"], 0);
-    let headers = auth_headers(&alice_cookie);
-    let (_, body, _) = request(&router, "GET", "/api/app", &borrow_headers(&headers), "").await;
-    assert_eq!(value(&body)["guest_ai_left"], 0);
-
-    let store = api::jobs::JobStore::default();
-    let today = api::jobs::now_iso();
-    store.insert(job("alice", "2000-01-01T00:00:00Z"));
-    store.insert(job("alice", &today));
-    assert_eq!(store.count_today_for_learner("alice"), 1);
-    assert_eq!(store.count_today_for_learner("bob"), 0);
-}
-
-#[tokio::test]
-async fn fourth_guest_question_is_refused_and_owner_still_enqueues() {
-    let config = tempfile::tempdir().unwrap();
-    let _config_env = AsyncConfigEnv::set(config.path()).await;
-    std::fs::write(
-        config.path().join("config.json"),
-        r#"{"settings":{"guest_daily_ai":3}}"#,
-    )
-    .unwrap();
-
-    let (lib, _) = build_library();
-    let path = devices_path(lib.path());
-    let (router, shared, _) = harness(&lib, &path);
-    enable(&shared);
-    let (_, alice_cookie) =
-        pair_with_code(&router, &shared, "quotaalice", "guest", Some("alice")).await;
-    let headers = auth_headers(&alice_cookie);
-    let borrowed = borrow_headers(&headers);
-    let question = r#"{"type":"thread.answer","course":"C","params":{"lesson":"0001-a","thread":"t-quota","learner":"alice"}}"#;
-
-    for _ in 0..3 {
-        let (status, body, _) = post(&router, "/api/jobs", question, &borrowed).await;
-        assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    }
-
-    let (status, body, _) = post(&router, "/api/jobs", question, &borrowed).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{}", text(&body));
-    assert_eq!(
-        value(&body)["error"],
-        "today's AI questions for guests are used up; they come back tomorrow"
-    );
-
-    let (status, body, _) = request(&router, "GET", "/api/jobs", &borrowed, "").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        value(&body).as_array().unwrap().len(),
-        3,
-        "the refused question must not be queued"
-    );
-
-    let owner_question =
-        r#"{"type":"thread.answer","course":"C","params":{"lesson":"0001-a","thread":"t-owner"}}"#;
-    let (status, body, _) = post(&router, "/api/jobs", owner_question, &[]).await;
-    assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    let (_, body, _) = request(&router, "GET", "/api/jobs", &[], "").await;
-    assert_eq!(
-        value(&body).as_array().unwrap().len(),
-        4,
-        "the owner is not subject to the guest quota"
-    );
-}
-
-#[tokio::test]
 async fn pair_publishes_changed_devices_with_paired_device_id() {
     let _guard = lock_config_env().await;
     let (lib, _) = build_library();
@@ -698,86 +358,6 @@ async fn session_delete_publishes_changed_devices_with_caller_device_id() {
     assert!(
         drain(&mut rx).is_empty(),
         "revoked retry should not publish"
-    );
-}
-
-#[tokio::test]
-async fn guest_delete_publishes_changed_devices_for_each_revoked_device() {
-    let _guard = lock_config_env().await;
-    let (lib, _) = build_library();
-    let path = devices_path(lib.path());
-    let (router, shared, events) = harness(&lib, &path);
-    enable(&shared);
-
-    let (alice1, _) = pair_with_code(&router, &shared, "alicecode1", "guest", Some("alice")).await;
-    let (alice2, _) = pair_with_code(&router, &shared, "alicecode2", "guest", Some("alice")).await;
-    let (bob, _) = pair_with_code(&router, &shared, "bobcode1", "guest", Some("bob")).await;
-    let alice1_id = alice1["id"].as_str().unwrap().to_owned();
-    let alice2_id = alice2["id"].as_str().unwrap().to_owned();
-    let bob_id = bob["id"].as_str().unwrap().to_owned();
-    let mut rx = events.subscribe();
-
-    let (status, body, _) = request(&router, "DELETE", "/api/remote/guests/alice", &[], "").await;
-    assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    let published = drain(&mut rx);
-    assert_eq!(published.len(), 2, "unexpected events: {published:?}");
-    let mut ids: Vec<&str> = published
-        .iter()
-        .map(|event| event["id"].as_str().unwrap())
-        .collect();
-    ids.sort_unstable();
-    let mut expected = vec![alice1_id.as_str(), alice2_id.as_str()];
-    expected.sort_unstable();
-    assert_eq!(ids, expected);
-    for event in &published {
-        let id = event["id"].as_str().unwrap().to_owned();
-        assert_device_event(event, &id);
-    }
-    assert!(!ids.contains(&bob_id.as_str()), "bob's id must not publish");
-
-    let (status, body, _) = request(&router, "DELETE", "/api/remote/guests/nobody", &[], "").await;
-    assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    assert_eq!(value(&body)["ok"], true);
-    assert!(
-        drain(&mut rx).is_empty(),
-        "unknown guest should not publish"
-    );
-}
-
-#[tokio::test]
-async fn invite_and_owner_device_revoke_publish_no_devices_event() {
-    let _guard = lock_config_env().await;
-    let (lib, _) = build_library();
-    let path = devices_path(lib.path());
-    let (router, shared, events) = harness(&lib, &path);
-    enable(&shared);
-    let (device, _) = pair_with_code(&router, &shared, "ownercode", "study", None).await;
-    let mut rx = events.subscribe();
-
-    let invite = new_invite_code(&router, &shared, "invitecode", "alice").await;
-    assert!(drain(&mut rx).is_empty(), "invite should not publish");
-
-    let (status, body, _) = request(
-        &router,
-        "DELETE",
-        &format!("/api/remote/invites/{}", invite["id"].as_str().unwrap()),
-        &[],
-        "",
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    let (status, body, _) = request(
-        &router,
-        "DELETE",
-        &format!("/api/remote/devices/{}", device["id"].as_str().unwrap()),
-        &[],
-        "",
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    assert!(
-        drain(&mut rx).is_empty(),
-        "invite revoke and owner device revoke must not publish"
     );
 }
 
@@ -872,31 +452,4 @@ async fn put_remote_rolls_back_runtime_when_config_write_fails() {
     assert_eq!(after.port, before.port);
     assert_eq!(after.hosts, before.hosts);
     assert_eq!(after.local_only, before.local_only);
-}
-
-#[tokio::test]
-async fn guest_directory_is_listed_with_data_and_deleted() {
-    let config = tempfile::tempdir().unwrap();
-    let _config_env = AsyncConfigEnv::set(config.path()).await;
-    let guests_dir = config.path().join("guests");
-    std::fs::create_dir_all(guests_dir.join("alice")).unwrap();
-    std::fs::create_dir_all(guests_dir.join("Bad_Name")).unwrap();
-    std::fs::write(guests_dir.join("bob"), "not a directory").unwrap();
-
-    let state = remote::RemoteState::default();
-    let listed = state.guests();
-    assert_eq!(listed.len(), 1, "{listed:?}");
-    assert_eq!(listed[0].learner, "alice");
-    assert!(listed[0].has_data);
-    assert!(listed[0].devices.is_empty());
-
-    let (lib, _) = build_library();
-    let (router, _, _) = harness(&lib, &devices_path(lib.path()));
-    let (status, body, _) = request(&router, "DELETE", "/api/remote/guests/alice", &[], "").await;
-    assert_eq!(status, StatusCode::OK, "{}", text(&body));
-    assert_eq!(value(&body)["ok"], true);
-    assert!(!guests_dir.join("alice").exists());
-    assert!(state.guests().is_empty());
-    assert!(guests_dir.join("Bad_Name").is_dir());
-    assert!(guests_dir.join("bob").is_file());
 }

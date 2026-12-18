@@ -164,7 +164,7 @@ pub(crate) fn export(
     state: &crate::app::AppState,
     id: &str,
     query: ExportQuery,
-) -> PResult<(Vec<u8>, String)> {
+) -> PResult<(tempfile::NamedTempFile, String)> {
     export::export(
         state,
         id,

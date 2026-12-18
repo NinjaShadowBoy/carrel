@@ -3,7 +3,6 @@ import { reactive, ref } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import { createConfirm } from '@ui-sdk/vue/alert-dialog'
 import { ApiError } from '~/api/client'
-import { useAppStore } from './app'
 
 export interface ConfirmRequest {
   title: string
@@ -51,20 +50,7 @@ export const useUiStore = defineStore('ui', () => {
     if (i >= 0) toasts.splice(i, 1)
   }
 
-  function reportError(e: unknown, title?: string, onRefresh?: () => void): null {
-    if (e instanceof ApiError && e.status === 403 && useAppStore().isGuest) return null
-    if (e instanceof ApiError && e.code === 'STALE_VERSION') {
-      pushToast({
-        kind: 'error',
-        title: e.message || 'This changed elsewhere',
-        body: e.hint ?? 'Refresh to load the latest changes, then try again.',
-        link: {
-          label: 'Refresh',
-          action: onRefresh ?? (() => window.location.reload()),
-        },
-      })
-      return null
-    }
+  function reportError(e: unknown, title?: string): null {
     const msg = e instanceof Error ? e.message : String(e)
     const hint = e instanceof ApiError ? e.hint : undefined
     const body = title

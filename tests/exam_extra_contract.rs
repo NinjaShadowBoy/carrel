@@ -1,6 +1,6 @@
 mod support;
 
-use support::{AsyncConfigEnv as ConfigEnv, *};
+use support::*;
 
 use axum::extract::Extension;
 use carrel_rs::api::upload::{PartData, ScriptedSpill, TempUploadSpill, UploadSpill};
@@ -66,6 +66,17 @@ async fn create_attempt(router: &axum::Router) -> String {
         router,
         "/api/courses/C/exam/attempts",
         r#"{"count":2,"lang":"both"}"#,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    value["id"].as_str().expect("attempt id").to_owned()
+}
+
+async fn create_paper_attempt(router: &axum::Router) -> String {
+    let (status, value) = post_json(
+        router,
+        "/api/courses/C/exam/attempts",
+        r#"{"count":2,"lang":"both","mode":"paper"}"#,
     )
     .await;
     assert_eq!(status, axum::http::StatusCode::OK);
@@ -432,7 +443,7 @@ async fn exam_scans_upload_persists_bytes_at_go_path() {
     let (dir, root) = build_library();
     let state = app_state(dir.path());
     let router = router(state);
-    let aid = create_attempt(&router).await;
+    let aid = create_paper_attempt(&router).await;
     let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
     let body = multipart(&[
         ("files[]", Some("page-1.png"), "PNG-BYTES"),
@@ -470,7 +481,7 @@ async fn exam_scans_rejects_non_multipart_content_type() {
     let (dir, _) = build_library();
     let state = app_state(dir.path());
     let router = router(state);
-    let aid = create_attempt(&router).await;
+    let aid = create_paper_attempt(&router).await;
     let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
 
     for headers in [&[JSON][..], &[][..]] {
@@ -507,7 +518,7 @@ async fn exam_scans_rejects_traversal_filenames() {
     let (dir, root) = build_library();
     let state = app_state(dir.path());
     let router = router(state);
-    let aid = create_attempt(&router).await;
+    let aid = create_paper_attempt(&router).await;
     let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
 
     for name in ["../escape.png", "..\\escape.png", "C:/secret.png"] {
@@ -541,7 +552,7 @@ async fn exam_scans_response_exposes_no_exam_secrets() {
     let (dir, _) = build_library();
     let state = app_state(dir.path());
     let router = router(state);
-    let aid = create_attempt(&router).await;
+    let aid = create_paper_attempt(&router).await;
     let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
     let body = multipart(&[
         ("key", None, "1"),
@@ -553,7 +564,12 @@ async fn exam_scans_response_exposes_no_exam_secrets() {
     ]);
 
     let (status, bytes, _) = request(&router, "POST", &uri, &[SCAN_CT], &body).await;
-    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
     let text = String::from_utf8_lossy(&bytes);
     assert_eq!(text.trim(), r#"{"files":["safe.png"]}"#);
     for secret in [
@@ -571,134 +587,43 @@ async fn exam_scans_response_exposes_no_exam_secrets() {
 }
 
 #[tokio::test]
-async fn guest_grade_and_contest_respect_the_daily_ai_cap() {
-    let config = tempfile::tempdir().unwrap();
-    std::fs::write(
-        config.path().join("config.json"),
-        r#"{"settings":{"guest_daily_ai":1}}"#,
-    )
-    .unwrap();
-    let _config_env = ConfigEnv::set(config.path()).await;
+async fn exam_scans_rejected_for_non_paper_and_graded_attempts() {
+    let (dir, _root) = build_library();
+    let router = router(app_state(dir.path()));
 
-    let (dir, _) = build_library();
-    let remote = std::sync::Arc::new(carrel_rs::remote::RemoteState::default());
-    remote
-        .set_runtime(carrel_rs::remote::RuntimeUpdate {
-            enabled: Some(true),
-            ..Default::default()
-        })
-        .unwrap();
-    remote.set_codes(["gradequota"]);
-    remote.new_invite("guest", "alice").unwrap();
-    let (_device, cookie) = remote
-        .pair(
-            "gradequota",
-            "Phone",
-            "test-agent",
-            "127.0.0.1",
-            Some("guest"),
-        )
-        .unwrap();
-    let cookie_header = format!(
-        "{}={}",
-        carrel_rs::api::remote_routes::DEVICE_COOKIE,
-        cookie
-    );
-    let headers = [JSON, ("Cookie", cookie_header.as_str())];
-    let web_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("_carrel/web/dist");
-    let router = carrel_rs::api::app_with_shared(
-        app_state(dir.path()),
-        web_dir,
-        std::sync::Arc::new(carrel_rs::api::event_hub::EventHub::default()),
-        remote,
-    );
-
-    // One job for alice today already spends the whole cap.
-    let (status, bytes, _) = request(
+    // Non-paper (typed) attempt rejects scan upload and delete with 400.
+    let (status, typed) = post_json(
         &router,
-        "POST",
-        "/api/jobs",
-        &headers,
-        r#"{"type":"lesson.create","course":"C","params":{"learner":"alice"}}"#,
-    )
-    .await;
-    assert_eq!(
-        status,
-        axum::http::StatusCode::OK,
-        "{}",
-        String::from_utf8_lossy(&bytes)
-    );
-
-    let (status, bytes, _) = request(
-        &router,
-        "POST",
         "/api/courses/C/exam/attempts",
-        &headers,
-        r#"{"count":2,"lang":"both"}"#,
+        r#"{"count":2,"lang":"both","mode":"typed"}"#,
     )
     .await;
-    assert_eq!(
-        status,
-        axum::http::StatusCode::OK,
-        "{}",
-        String::from_utf8_lossy(&bytes)
-    );
-    let created: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    let aid = created["id"].as_str().unwrap().to_owned();
-    let answers =
-        r#"{"items":[{"n":1,"answer":{"choice":1,"text":"x"}},{"n":2,"answer":{"text":"M"}}]}"#;
-    let submit_uri = format!("/api/courses/C/exam/attempts/{aid}/submit");
-    let (status, bytes, _) = request(&router, "POST", &submit_uri, &headers, answers).await;
-    assert_eq!(
-        status,
-        axum::http::StatusCode::OK,
-        "{}",
-        String::from_utf8_lossy(&bytes)
-    );
-    assert!(
-        grade_jobs_for(&router, &aid).await.is_empty(),
-        "auto-grade must be skipped for a capped guest"
-    );
-
-    let grade_uri = format!("/api/courses/C/exam/attempts/{aid}/grade");
-    let (status, bytes, _) = request(&router, "POST", &grade_uri, &headers, "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let typed_id = typed["id"].as_str().unwrap().to_owned();
+    let typed_uri = format!("/api/courses/C/exam/attempts/{typed_id}/scans");
+    let body = multipart(&[("files[]", Some("a.png"), "PNG")]);
+    let (status, _, _) = request(&router, "POST", &typed_uri, &[SCAN_CT], &body).await;
     assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
-    assert_eq!(
-        json_error(&bytes).as_deref(),
-        Some("today's AI questions for guests are used up; they come back tomorrow")
-    );
-    assert!(grade_jobs_for(&router, &aid).await.is_empty());
+    let (status, _, _) = request(&router, "DELETE", &format!("{typed_uri}/a.png"), &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
 
-    let contest_uri = format!("/api/courses/C/exam/attempts/{aid}/contest");
-    let (status, bytes, _) = request(
-        &router,
-        "POST",
-        &contest_uri,
-        &headers,
-        r#"{"n":1,"note":"I was right"}"#,
-    )
-    .await;
-    assert_eq!(
-        status,
-        axum::http::StatusCode::OK,
-        "{}",
-        String::from_utf8_lossy(&bytes)
-    );
-    let attempt: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(attempt["status"], "submitted");
-    assert_eq!(attempt["items"][0]["contest"]["note"], "I was right");
-    assert!(
-        grade_jobs_for(&router, &aid).await.is_empty(),
-        "a capped guest's contest must not enqueue a grade job"
-    );
-}
-
-fn json_error(bytes: &[u8]) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-    value["error"].as_str().map(str::to_owned)
+    // Graded paper attempt rejects scan upload and delete with 409.
+    let paper_id = create_paper_attempt(&router).await;
+    let paper_uri = format!("/api/courses/C/exam/attempts/{paper_id}/scans");
+    let (status, _, _) = request(&router, "POST", &paper_uri, &[SCAN_CT], &body).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let attempt_path = dir
+        .path()
+        .join("C/study/exam/attempts")
+        .join(format!("{paper_id}.json"));
+    let mut attempt: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&attempt_path).unwrap()).unwrap();
+    attempt["status"] = serde_json::json!("graded");
+    std::fs::write(&attempt_path, serde_json::to_vec(&attempt).unwrap()).unwrap();
+    let (status, _, _) = request(&router, "POST", &paper_uri, &[SCAN_CT], &body).await;
+    assert_eq!(status, axum::http::StatusCode::CONFLICT);
+    let (status, _, _) = request(&router, "DELETE", &format!("{paper_uri}/a.png"), &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::CONFLICT);
 }
 
 #[tokio::test]
@@ -706,7 +631,7 @@ async fn exam_scan_over_32mib_is_accepted() {
     let (dir, root) = build_library();
     let state = app_state(dir.path());
     let router = router(state);
-    let aid = create_attempt(&router).await;
+    let aid = create_paper_attempt(&router).await;
     let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
     // The scan route's 200 MiB limit overrides the API-wide 32 MiB default.
     let big = "x".repeat(33 * 1024 * 1024);
@@ -736,7 +661,7 @@ async fn exam_scan_over_32mib_is_accepted() {
 async fn exam_scans_duplicate_names_get_go_number_suffixes() {
     let (dir, root) = build_library();
     let router = router(app_state(dir.path()));
-    let aid = create_attempt(&router).await;
+    let aid = create_paper_attempt(&router).await;
     let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
     let body = multipart(&[
         ("files[]", Some("dup.png"), "ONE"),
@@ -772,7 +697,7 @@ async fn exam_scans_duplicate_names_get_go_number_suffixes() {
 async fn exam_scans_group_bracketed_fields_before_plain_fields() {
     let (dir, root) = build_library();
     let router = router(app_state(dir.path()));
-    let aid = create_attempt(&router).await;
+    let aid = create_paper_attempt(&router).await;
     let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
     // Plain parts arrive first on the wire; Go still saves files[] first and
     // numbers the scan-N fallback over that grouped order.
@@ -807,7 +732,7 @@ async fn exam_scans_group_bracketed_fields_before_plain_fields() {
 async fn exam_scans_accept_files_field_without_brackets() {
     let (dir, root) = build_library();
     let router = router(app_state(dir.path()));
-    let aid = create_attempt(&router).await;
+    let aid = create_paper_attempt(&router).await;
     let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
     let body = multipart(&[("files", Some("plain.txt"), "PLAIN")]);
 
@@ -838,7 +763,7 @@ async fn exam_scans_use_the_32mib_spill_threshold() {
     let scripted = Arc::new(ScriptedSpill::default());
     let spill: Arc<dyn UploadSpill> = scripted.clone();
     let router = router(app_state(dir.path())).layer(Extension(spill));
-    let aid = create_attempt(&router).await;
+    let aid = create_paper_attempt(&router).await;
     let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
 
     // 1 MiB would spill on the package route but must stay in memory here.
@@ -870,7 +795,7 @@ async fn exam_scan_parts_share_one_spill_budget() {
     let scripted = Arc::new(ScriptedSpill::default());
     let spill: Arc<dyn UploadSpill> = scripted.clone();
     let router = router(app_state(dir.path())).layer(Extension(spill));
-    let aid = create_attempt(&router).await;
+    let aid = create_paper_attempt(&router).await;
     let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
     // Each part is below Go's 32 MiB file budget, but together they exceed it.
     let first = "x".repeat(17 << 20);
@@ -919,7 +844,7 @@ async fn exam_scan_over_32mib_spills_streams_and_cleans_up_on_drop() {
     let spill = Arc::new(TempUploadSpill::new(spill_dir.path()));
     let injected: Arc<dyn UploadSpill> = spill.clone();
     let router = router(app_state(dir.path())).layer(Extension(injected));
-    let aid = create_attempt(&router).await;
+    let aid = create_paper_attempt(&router).await;
     let uri = format!("/api/courses/C/exam/attempts/{aid}/scans");
 
     let big = "S".repeat(33 * 1024 * 1024);

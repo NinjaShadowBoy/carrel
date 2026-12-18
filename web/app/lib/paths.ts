@@ -13,3 +13,10 @@ export function baseName(p: string) {
   const parts = p.split(/[\\/]/).filter(Boolean)
   return parts[parts.length - 1] ?? p
 }
+
+/** Allow only http(s) URLs for external links (blocks javascript:/data:/etc.). */
+export function safeHttpUrl(url?: string | null): string | null {
+  if (!url) return null
+  const trimmed = url.trim()
+  return /^https?:\/\//i.test(trimmed) ? trimmed : null
+}

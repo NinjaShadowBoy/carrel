@@ -24,7 +24,6 @@ function mockAppInfo(overrides: Partial<AppInfo> = {}): AppInfo {
       max_parallel_jobs: 2,
     },
     providers: [],
-    plantuml: { java: false, jar: false },
     ...overrides,
   } as AppInfo
 }

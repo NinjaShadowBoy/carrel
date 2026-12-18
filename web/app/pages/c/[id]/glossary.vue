@@ -1,6 +1,6 @@
 <script setup lang="ts">
 definePageMeta({ name: 'glossary', tab: true })
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import Tx from '~/components/Tx.vue'
@@ -10,8 +10,8 @@ import type { Glossary, GlossaryTerm, Lang } from '~/api/types'
 import { onDevice } from '~/stores/app'
 import { useCourse } from '~/stores/course'
 import { onChanged } from '~/stores/jobs'
-import { reportError } from '~/stores/toasts'
-import { runDeleteWithUndo } from '~/composables/useLifecycle'
+import { reportError, toast } from '~/stores/toasts'
+import { confirmDialog } from '~/stores/confirm'
 import { renderInline } from '~/lib/markdown'
 import { searchable, tx } from '~/lib/text'
 
@@ -39,6 +39,16 @@ onBeforeUnmount(() => {
 const error = ref<string | null>(null)
 const drilling = ref(false)
 watch(() => route.query.drill, (v) => { if (v === '1') drilling.value = true }, { immediate: true })
+const highlightedId = computed(() => {
+  const qTerm = typeof route.query.term === 'string' ? route.query.term : ''
+  if (qTerm) return qTerm
+  return route.hash.startsWith('#term-') ? route.hash.slice(6) : ''
+})
+watch([highlightedId, g], async ([hid]) => {
+  if (!hid || !g.value) return
+  await nextTick()
+  document.getElementById(`term-${hid}`)?.scrollIntoView({ block: 'center' })
+})
 
 const formOpen = ref(false)
 const editingId = ref<string | null>(null)
@@ -108,7 +118,7 @@ async function saveTerm() {
     formOpen.value = false
     editingId.value = null
   } catch (e) {
-    reportError(e, undefined, load)
+    reportError(e)
   } finally {
     savingTerm.value = false
   }
@@ -116,19 +126,18 @@ async function saveTerm() {
 
 async function removeTerm(item: GlossaryTerm) {
   if (!g.value) return
-  const prev = [...g.value.terms]
   const label = tx(item.term, ctx.lang.value, ctx.primary.value) || item.id
-  await runDeleteWithUndo({
-    label,
-    onOptimistic: () => {
-      if (g.value) g.value.terms = g.value.terms.filter((x) => x.id !== item.id)
-    },
-    onRollback: () => {
-      if (g.value) g.value.terms = prev
-    },
-    action: () => api.deleteGlossaryTerm(id.value, item.id),
-    onRestored: () => load(),
-  })
+  const ok = await confirmDialog({ title: t('lifecycle.delete'), description: label, confirmLabel: t('lifecycle.delete'), danger: true })
+  if (!ok) return
+  const prev = [...g.value.terms]
+  g.value.terms = g.value.terms.filter((x) => x.id !== item.id)
+  try {
+    const res = await api.deleteGlossaryTerm(id.value, item.id)
+    if (!res.already_deleted) toast({ kind: 'ok', title: t('lifecycle.deletedToast', { label }) })
+  } catch (e) {
+    if (g.value) g.value.terms = prev
+    reportError(e)
+  }
 }
 
 async function load() {
@@ -254,7 +263,7 @@ const sourceHref = (s: string) => {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="item in terms" :key="item.id" :id="`term-${item.id}`">
+          <tr v-for="item in terms" :key="item.id" :id="`term-${item.id}`" :class="{ highlighted: highlightedId === item.id }">
             <td v-for="(l, i) in langs" :key="l" class="term" :class="{ first: i === 0 }" :lang="l" :data-lang="$t(`lang.${l}`)">
               {{ termIn(item, l) || '–' }}
             </td>
@@ -296,7 +305,7 @@ const sourceHref = (s: string) => {
 }
 a.src { color: var(--primary); background: var(--primary-soft); }
 a.src:hover { background: color-mix(in srgb, var(--primary) 16%, var(--surface)); }
-tr:target { background: var(--primary-soft); }
+tr.highlighted { background: var(--primary-soft); }
 /* Phone: each term becomes a card (terms side by side with their
    language, then the definition), so nothing scrolls sideways. */
 @media (max-width: 640px) {

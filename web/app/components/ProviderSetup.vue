@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Every AI provider with its state and the action that gets it working:
-// OpenCode and Kilo are installed by Carrel (free models); the others are installed
+// OpenCode is installed by Carrel (free models); the others are installed
 // with their own command, then signed in from a terminal Carrel opens.
 // With v-model, each row is also the radio that picks the provider Carrel
 // uses; a provider that is not installed cannot be picked.

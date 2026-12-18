@@ -8,10 +8,9 @@ use super::{
 };
 use crate::app::AppState;
 use crate::fsutil;
-use crate::trash::StagingTx;
 use axum::{
     Json, Router,
-    body::Body,
+    body::{Body, Bytes},
     extract::{DefaultBodyLimit, Extension, FromRequest, Multipart, Path, Query, Request, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
@@ -19,9 +18,10 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::json;
+use std::io::Read as _;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tokio_stream::StreamExt as _;
+use tokio_stream::{StreamExt as _, wrappers::ReceiverStream};
 
 #[path = "packages/mod.rs"]
 mod packages;
@@ -55,15 +55,39 @@ pub async fn export(
     Path(id): Path<String>,
     Query(query): Query<ExportQuery>,
 ) -> Result<Response, ApiError> {
-    let (bytes, filename) = packages::export(&state, &id, query)?;
+    let (mut temp, filename) =
+        tokio::task::spawn_blocking(move || packages::export(&state, &id, query))
+            .await
+            .map_err(|err| ApiError::BadRequest(format!("export failed: {err}")))??;
     let disposition = format!("attachment; filename=\"{filename}\"");
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(4);
+    tokio::task::spawn_blocking(move || {
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            match temp.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if tx
+                        .blocking_send(Ok(Bytes::copy_from_slice(&buf[..n])))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    let _ = tx.blocking_send(Err(err));
+                    break;
+                }
+            }
+        }
+    });
     Ok((
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, "application/zip"),
             (header::CONTENT_DISPOSITION, disposition.as_str()),
         ],
-        Body::from(bytes),
+        Body::from_stream(ReceiverStream::new(rx)),
     )
         .into_response())
 }
@@ -188,7 +212,10 @@ pub async fn inspect(
     let spill = from_extension(spill);
     let (part, _) = package_body(req, &state, spill.as_ref()).await?;
     let reader = part.into_reader()?;
-    let inspected = packages::inspect_reader(&state, reader).map_err(ApiError::from)?;
+    let inspected = tokio::task::spawn_blocking(move || packages::inspect_reader(&state, reader))
+        .await
+        .map_err(|err| ApiError::BadRequest(format!("inspect failed: {err}")))?
+        .map_err(ApiError::from)?;
     Ok(Json(inspected).into_response())
 }
 
@@ -227,13 +254,21 @@ pub async fn import(
     let (part, fields) = package_body(req, &state, spill.as_ref()).await?;
     let input = packages::Input::from_query_and_form(query, fields);
     let reader = part.into_reader()?;
-    let result = packages::import_reader(&state, input, reader).map_err(ApiError::from)?;
+    let result =
+        tokio::task::spawn_blocking(move || packages::import_reader(&state, input, reader))
+            .await
+            .map_err(|err| ApiError::BadRequest(format!("import failed: {err}")))?
+            .map_err(ApiError::from)?;
     publish_import(&hub, &result);
     Ok(Json(result).into_response())
 }
 
 pub async fn pending(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
-    Ok(Json(packages::pending(&state)?))
+    let items = tokio::task::spawn_blocking(move || packages::pending(&state))
+        .await
+        .map_err(|err| ApiError::BadRequest(format!("pending scan failed: {err}")))?
+        .map_err(ApiError::from)?;
+    Ok(Json(items))
 }
 
 pub async fn import_pending(
@@ -241,7 +276,10 @@ pub async fn import_pending(
     Extension(hub): Extension<Arc<EventHub>>,
     Json(input): Json<crate::model::PendingImportRequest>,
 ) -> Result<Response, ApiError> {
-    let result = packages::import_pending(&state, input).map_err(ApiError::from)?;
+    let result = tokio::task::spawn_blocking(move || packages::import_pending(&state, input))
+        .await
+        .map_err(|err| ApiError::BadRequest(format!("import failed: {err}")))?
+        .map_err(ApiError::from)?;
     publish_import(&hub, &result);
     Ok(Json(result).into_response())
 }
@@ -277,14 +315,11 @@ pub async fn delete_pending(
     if !target.is_file() {
         return Ok(Json(DeleteResponse::idempotent()));
     }
-    let mut tx = StagingTx::begin(&root, "library", "package", "", &clean, &clean)?;
-    tx.add_changed_event(json!({ "type": "changed", "what": "course" }));
-    tx.move_path(&clean)?;
-    let staged = tx.commit()?;
+    fsutil::with_path_lock(&target, || -> Result<(), ApiError> {
+        let _ = fsutil::backup_file(&target);
+        fsutil::remove_if_exists(&target)?;
+        Ok(())
+    })?;
     hub.publish(json!({ "type": "changed", "what": "course" }));
-    Ok(Json(DeleteResponse::staged(
-        staged.token,
-        staged.expires_at,
-        None,
-    )))
+    Ok(Json(DeleteResponse::permanent(None)))
 }

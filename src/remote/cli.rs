@@ -92,6 +92,7 @@ pub fn run_cli(binary: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 #[derive(Clone)]
 pub struct CliTailscaleProbe {
     binary: Option<PathBuf>,
+    dynamic: bool,
     runner: CliRunner,
 }
 
@@ -114,12 +115,20 @@ impl CliTailscaleProbe {
     /// Production constructor, exposed for Wave E to install on `RemoteState`.
     #[allow(dead_code)]
     pub fn new() -> Self {
-        Self::with_runner(find_tailscale_binary(), Arc::new(run_cli))
+        Self {
+            binary: find_tailscale_binary(),
+            dynamic: true,
+            runner: Arc::new(run_cli),
+        }
     }
 
     /// Offline constructor: inject the binary path and command results.
     pub fn with_runner(binary: Option<PathBuf>, runner: CliRunner) -> Self {
-        Self { binary, runner }
+        Self {
+            binary,
+            dynamic: false,
+            runner,
+        }
     }
 }
 
@@ -129,7 +138,12 @@ impl TailscaleProbe for CliTailscaleProbe {
             command: Some(format!("tailscale serve --bg http://127.0.0.1:{port}")),
             ..Default::default()
         };
-        let Some(binary) = &self.binary else {
+        let discovered = if self.binary.is_none() && self.dynamic {
+            find_tailscale_binary()
+        } else {
+            None
+        };
+        let Some(binary) = self.binary.as_deref().or(discovered.as_deref()) else {
             return base;
         };
         let status = match (self.runner)(binary, &["status", "--json"]) {

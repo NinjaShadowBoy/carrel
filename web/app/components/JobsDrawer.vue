@@ -12,10 +12,11 @@ import ProviderIcon from './ProviderIcon.vue'
 import { openReport } from '../stores/report'
 import TaskRow from './ui/TaskRow.vue'
 import type { Job } from '../api/types'
-import { api } from '../api/client'
-import { runDeleteWithUndo } from '../composables/useLifecycle'
-import { cancelJob, drawerOpen, focusedJob, isActive, jobList, jobTarget, loadJobs, loadLog, logs, useJobsStore } from '../stores/jobs'
-import { canStart, isGuest } from '../stores/app'
+import { api, ApiError } from '../api/client'
+import { confirmDependents } from '../stores/confirm'
+import { reportError, toast } from '../stores/toasts'
+import { cancelJob, drawerOpen, focusedJob, isActive, jobList, jobTarget, loadLog, logs, useJobsStore } from '../stores/jobs'
+import { canStart } from '../stores/app'
 import { courseColor, courseShort } from '../stores/library'
 import { elapsed, fmtClock, fmtRelative } from '../lib/format'
 import { useNow } from '../lib/now'
@@ -26,18 +27,24 @@ const jobsStore = useJobsStore()
 const now = useNow(1000)
 
 async function removeJob(j: Job) {
-  let snap: ReturnType<typeof jobsStore.removeLocalJob> = null
-  await runDeleteWithUndo({
-    label: j.title,
-    action: (force) => api.deleteJob(j.id, force),
-    onOptimistic: () => {
-      snap = jobsStore.removeLocalJob(j.id)
-    },
-    onRollback: () => {
-      jobsStore.restoreLocalJob(snap)
-    },
-    onRestored: () => loadJobs(),
-  })
+  const snap = jobsStore.removeLocalJob(j.id)
+  try {
+    try {
+      await api.deleteJob(j.id, false)
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'HAS_DEPENDENTS' && e.dependents?.length) {
+        jobsStore.restoreLocalJob(snap)
+        if (!(await confirmDependents(j.title, e))) return
+        await api.deleteJob(j.id, true)
+      } else {
+        throw e
+      }
+    }
+    toast({ kind: 'ok', title: t('lifecycle.deletedToast', { label: j.title }) })
+  } catch (e) {
+    jobsStore.restoreLocalJob(snap)
+    reportError(e)
+  }
 }
 const open = ref<Set<string>>(new Set())
 // v-model for the slide-over (drawerOpen is a store ref)
@@ -181,7 +188,7 @@ watch(focusedJob, (jid) => {
                   <UButton v-if="isActive(j)" size="xs" color="error" variant="soft" icon="i-lucide-square" @click="cancelJob(j.id)">{{ t('jobs.cancel') }}</UButton>
                   <UButton v-if="j.status === 'done' && jobTarget(j)" size="xs" trailing-icon="i-lucide-arrow-right" @click="go(j)">{{ t('jobs.open') }}</UButton>
                   <ResumeJob v-if="resumable(j)" :job="j" />
-                  <UButton v-if="j.status === 'failed' && !isGuest()" size="xs" variant="ghost" icon="i-lucide-message-square-warning" @click="openReport(j.id)">{{ t('report.thisTask') }}</UButton>
+                  <UButton v-if="j.status === 'failed'" size="xs" variant="ghost" icon="i-lucide-message-square-warning" @click="openReport(j.id)">{{ t('report.thisTask') }}</UButton>
                   <UButton v-if="!isActive(j)" size="xs" variant="ghost" color="neutral" icon="i-lucide-trash-2" :aria-label="t('lifecycle.deleteJob')" @click="removeJob(j)">{{ t('lifecycle.delete') }}</UButton>
                   <span class="ms-auto text-[11.5px] text-dimmed tabular-nums">
                     <template v-if="!isActive(j)">{{ t('jobs.took', { d: dur(j) }) }} · </template><ProviderIcon :provider="j.provider" :size="12" class="me-1 -mt-px" />{{ j.provider }}<template v-if="j.model"> · {{ j.model }}</template><template v-if="j.effort"> · {{ j.effort }}</template>

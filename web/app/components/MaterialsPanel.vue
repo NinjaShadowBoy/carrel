@@ -21,7 +21,7 @@ import type { MaterialFile, MaterialRole, MaterialsOverview } from '../api/types
 import { onDevice } from '../stores/app'
 import { findJob, isActive, jobList, onChanged, onJob, startJob, trackJob } from '../stores/jobs'
 import { reportError, toast } from '../stores/toasts'
-import { runDeleteWithUndo } from '../composables/useLifecycle'
+import { confirmDialog } from '../stores/confirm'
 
 const props = defineProps<{ course: string }>()
 const { t } = useI18n()
@@ -112,19 +112,18 @@ async function repairMissing() {
   }
 }
 async function removeDigest(f: MaterialFile) {
+  const ok = await confirmDialog({ title: t('lifecycle.delete'), description: f.path, confirmLabel: t('lifecycle.delete'), danger: true })
+  if (!ok) return
   const prevState = f.digest
-  await runDeleteWithUndo({
-    label: f.path,
-    onOptimistic: () => {
-      f.digest = 'missing'
-    },
-    onRollback: () => {
-      f.digest = prevState
-    },
-    action: () => api.deleteDigest(props.course, f.path),
-    onDeleted: () => load(),
-    onRestored: () => load(),
-  })
+  f.digest = 'missing'
+  try {
+    const res = await api.deleteDigest(props.course, f.path)
+    await load()
+    if (!res.already_deleted) toast({ kind: 'ok', title: t('lifecycle.deletedToast', { label: f.path }) })
+  } catch (e) {
+    f.digest = prevState
+    reportError(e)
+  }
 }
 const byLabel = (f: MaterialFile) => t(`files.by.${f.by}`)
 const roleItems = computed(() => ROLES.map((r) => ({ label: t(`files.role.${r}`), value: r })))

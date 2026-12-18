@@ -5,17 +5,14 @@ use crate::{
     api::{
         ApiError,
         jobs::{Job, JobExecutor},
-        listener::RequestTrust,
     },
     app::AppState,
     exam::{Attempt, Item, public_attempt},
     fsutil::{self, FsError},
-    remote::RemoteState,
 };
 use axum::{
     Json,
     extract::{Extension, Path, Query, State},
-    http::HeaderMap,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -574,13 +571,9 @@ fn drill_items(
 /// Go's postDiagramDrill builds a zero-token Attempt locally; it queues no job.
 pub async fn post_drill(
     State(state): State<AppState>,
-    Extension(remote): Extension<Arc<RemoteState>>,
-    headers: HeaderMap,
-    trust: Option<Extension<RequestTrust>>,
     Path((id, lid, name)): Path<(String, String, String)>,
     body: String,
 ) -> Result<Json<Value>, ApiError> {
-    let learner = crate::api::lessons::request_learner(&headers, &remote, trust.as_ref());
     let lesson = support::lesson_dir(&state, &id, &lid)?;
     if !fsutil::valid_name(&name) {
         return Err(ApiError::BadRequest("invalid diagram name".into()));
@@ -632,7 +625,7 @@ pub async fn post_drill(
         items,
         score: None,
     };
-    let store = crate::api::exam::store_for_learner(&state, &id, &learner)?;
+    let store = crate::api::exam::store_for(&state, &id)?;
     store.save_attempt(&attempt).map_err(ApiError::Fs)?;
     tracing::info!(
         attempt_id = %attempt.id,

@@ -6,19 +6,20 @@ import { useI18n } from 'vue-i18n'
 import CarrelMarkdown from '~/components/CarrelMarkdown.vue'
 import Icon from '~/components/Icon.vue'
 import JobButton from '~/components/JobButton.vue'
-import { canStart, canStudy, aiGone, onDevice } from '~/stores/app'
+import { canStart, canStudy, onDevice } from '~/stores/app'
 import LangToggle from '~/components/LangToggle.vue'
 import Tx from '~/components/Tx.vue'
 import SelectionToolbar from '~/components/lesson/SelectionToolbar.vue'
 import PromptBar from '~/components/ui/PromptBar.vue'
 import ThreadCard from '~/components/lesson/ThreadCard.vue'
 import type { QuizCtx } from '~/components/lesson/quiz'
-import { api, courseFileUrl, downloadUrl, exportUrl } from '~/api/client'
+import { api, ApiError, courseFileUrl, downloadUrl, exportUrl } from '~/api/client'
 import type { Lang, LessonDetail, QuizBlock, TextQuoteAnchor, Thread, ThreadKind } from '~/api/types'
 import { useCourse } from '~/stores/course'
 import { findActiveJob, isActive, onChanged, onJob, startJob } from '~/stores/jobs'
 import { reportError, toast } from '~/stores/toasts'
-import { runDeleteWithUndo } from '~/composables/useLifecycle'
+import { confirmDependents, confirmDialog } from '~/stores/confirm'
+import { safeHttpUrl } from '~/lib/paths'
 import { fmtDate } from '~/lib/format'
 import { tx } from '~/lib/text'
 import type { TocEntry } from '~/lib/markdown'
@@ -107,7 +108,8 @@ const nextJob = computed(() =>
 const primarySource = computed(() => {
   const ps = d.value?.meta.primary_source
   if (!ps) return null
-  const href = ps.url.startsWith('source:') ? courseFileUrl(id.value, ps.url.slice(7)) : ps.url
+  const href = ps.url.startsWith('source:') ? courseFileUrl(id.value, ps.url.slice(7)) : safeHttpUrl(ps.url)
+  if (!href) return null
   return { title: ps.title, href }
 })
 
@@ -210,7 +212,7 @@ function threadCardBindings(th: Thread, collapsible = true) {
     expanded: isThreadExpanded(th),
     onActivate: () => { activeThread.value = th.id },
     onToggle: () => toggleThread(th.id),
-    onReply: (text: string) => reply(th, text),
+    onReplied: (up: Thread) => replaceThread(up),
     onEdit: (text: string) => editThread(th, text),
     onRemove: () => removeThread(th),
   }
@@ -230,14 +232,6 @@ async function createThread(kind: ThreadKind, text: string, anchor: TextQuoteAnc
     return th
   } catch (e) {
     return reportError(e, t('threads.createFailed'))
-  }
-}
-async function reply(th: Thread, text: string) {
-  try {
-    const up = await api.replyThread(id.value, lid.value, th.id, text)
-    replaceThread(up)
-  } catch (e) {
-    reportError(e)
   }
 }
 const resettingTutor = ref(false)
@@ -263,24 +257,22 @@ async function editThread(th: Thread, text: string) {
     replaceThread(up)
   } catch (e) {
     th.messages = prev
-    reportError(e, undefined, load)
+    reportError(e)
   }
 }
 
 async function removeThread(th: Thread) {
   if (!d.value) return
+  const label = t(`threads.kind.${th.kind}`)
   const prev = [...d.value.threads]
-  await runDeleteWithUndo({
-    label: t(`threads.kind.${th.kind}`),
-    onOptimistic: () => {
-      if (d.value) d.value.threads = d.value.threads.filter((x) => x.id !== th.id)
-    },
-    onRollback: () => {
-      if (d.value) d.value.threads = prev
-    },
-    action: () => api.deleteThread(id.value, lid.value, th.id),
-    onRestored: () => load(),
-  })
+  d.value.threads = d.value.threads.filter((x) => x.id !== th.id)
+  try {
+    const res = await api.deleteThread(id.value, lid.value, th.id)
+    if (!res.already_deleted) toast({ kind: 'ok', title: t('lifecycle.deletedToast', { label }) })
+  } catch (e) {
+    if (d.value) d.value.threads = prev
+    reportError(e)
+  }
 }
 
 const editingLesson = ref(false)
@@ -321,7 +313,7 @@ async function saveLessonEdit() {
       d.value.meta.title = prevTitle
       if (prevMd !== undefined) d.value.content[lang] = prevMd
     }
-    reportError(e, undefined, load)
+    reportError(e)
   } finally {
     savingLesson.value = false
   }
@@ -329,17 +321,26 @@ async function saveLessonEdit() {
 async function deleteCurrentLesson() {
   if (!d.value) return
   const label = tx(d.value.meta.title, headLang.value, ctx.primary.value) || lid.value
-  await runDeleteWithUndo({
-    label,
-    action: (force) => api.deleteLesson(id.value, lid.value, force),
-    onDeleted: async () => {
-      await ctx.reload()
-      await router.replace({ name: 'learn', params: { id: id.value } })
-    },
-    onRestored: async () => {
-      await ctx.reload()
-    },
-  })
+  const ok = await confirmDialog({ title: t('lifecycle.deleteLesson'), description: label, confirmLabel: t('lifecycle.delete'), danger: true })
+  if (!ok) return
+  try {
+    let res
+    try {
+      res = await api.deleteLesson(id.value, lid.value, false)
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'HAS_DEPENDENTS' && e.dependents?.length) {
+        if (!(await confirmDependents(label, e))) return
+        res = await api.deleteLesson(id.value, lid.value, true)
+      } else {
+        throw e
+      }
+    }
+    await ctx.reload()
+    await router.replace({ name: 'learn', params: { id: id.value } })
+    if (!res.already_deleted) toast({ kind: 'ok', title: t('lifecycle.deletedToast', { label }) })
+  } catch (e) {
+    reportError(e)
+  }
 }
 function replaceThread(up: Thread) {
   if (!d.value) return
@@ -615,8 +616,8 @@ onBeforeUnmount(() => {
           </div>
           <div v-if="canStudy()" class="ask-box">
             <label class="mb-2 block text-sm font-medium text-highlighted" for="ask-lesson">{{ $t('lesson.askLesson') }}</label>
-            <PromptBar id="ask-lesson" v-model="question" :disabled="aiGone()" :placeholder="$t('lesson.askLessonPh')" :send-label="$t('threads.send')" @submit="askLesson" />
-            <p class="mt-1.5 text-xs text-muted">{{ aiGone() ? $t('guest.aiNone') : $t('lesson.selectHint') }}</p>
+            <PromptBar id="ask-lesson" v-model="question" :placeholder="$t('lesson.askLessonPh')" :send-label="$t('threads.send')" @submit="askLesson" />
+            <p class="mt-1.5 text-xs text-muted">{{ $t('lesson.selectHint') }}</p>
           </div>
         </section>
       </footer>

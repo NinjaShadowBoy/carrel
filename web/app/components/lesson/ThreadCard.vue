@@ -5,8 +5,10 @@ import CarrelMarkdown from '../CarrelMarkdown.vue'
 import Icon from '../Icon.vue'
 import ThinkingState from '../ui/ThinkingState.vue'
 import PromptBar from '../ui/PromptBar.vue'
+import { api } from '../../api/client'
 import type { Thread } from '../../api/types'
 import { isActive, jobList } from '../../stores/jobs'
+import { reportError } from '../../stores/toasts'
 import { fmtRelative } from '../../lib/format'
 
 const props = defineProps<{
@@ -19,7 +21,7 @@ const props = defineProps<{
   collapsible?: boolean
   expanded?: boolean
 }>()
-const emit = defineEmits<{ reply: [text: string]; edit: [text: string]; remove: []; activate: []; toggle: [] }>()
+const emit = defineEmits<{ replied: [thread: Thread]; edit: [text: string]; remove: []; activate: []; toggle: [] }>()
 const { t } = useI18n()
 const draft = ref('')
 const sending = ref(false)
@@ -60,12 +62,18 @@ const thinking = computed(() => props.thread.status === 'pending')
 
 async function send() {
   const text = draft.value.trim()
-  if (!text) return
+  if (!text || sending.value) return
   sending.value = true
-  emit('reply', text)
-  draft.value = ''
-  replyOpen.value = false
-  sending.value = false
+  try {
+    const up = await api.replyThread(props.course, props.lesson, props.thread.id, text)
+    emit('replied', up)
+    draft.value = ''
+    replyOpen.value = false
+  } catch (e) {
+    reportError(e)
+  } finally {
+    sending.value = false
+  }
 }
 function remove() {
   emit('remove')

@@ -4,17 +4,16 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
-import { confirmDialog } from '~/stores/confirm'
+import { confirmDependents, confirmDialog } from '~/stores/confirm'
 import JobButton from '~/components/JobButton.vue'
 import MaterialsBrowser from '~/components/MaterialsBrowser.vue'
-import { api } from '~/api/client'
+import { api, ApiError } from '~/api/client'
 import type { Course, Lang } from '~/api/types'
 import { onDevice } from '~/stores/app'
 import { useCourse } from '~/stores/course'
 import { findJob, startJob } from '~/stores/jobs'
 import { loadCourses, rememberCourse } from '~/stores/library'
 import { reportError, toast } from '~/stores/toasts'
-import { runDeleteWithUndo } from '~/composables/useLifecycle'
 import { applyAccent, parseHex } from '~/lib/color'
 import ColorSwatchPicker from '~/components/ColorSwatchPicker.vue'
 import { buildLangItems, buildModeItems, langChoiceFromList, parseMaterialGlobs, resolveLanguages, type LangChoice } from '~/lib/courseForm'
@@ -146,7 +145,7 @@ async function save() {
     fill()
     toast({ kind: 'ok', title: t('courseSettings.saved') })
   } catch (e) {
-    reportError(e, t('courseSettings.saveFailed'), () => void ctx.reload())
+    reportError(e, t('courseSettings.saveFailed'))
   } finally {
     saving.value = false
   }
@@ -154,27 +153,35 @@ async function save() {
 async function deleteCourse() {
   const c = ctx.course.value
   if (!c) return
+  const ok = await confirmDialog({
+    title: t('lifecycle.confirmDeleteCourse', { title: c.title }),
+    description: t('lifecycle.deleteCourseHint'),
+    confirmLabel: t('lifecycle.deleteCourse'),
+    danger: true,
+  })
+  if (!ok) return
   deleting.value = true
   try {
-    const ok = await runDeleteWithUndo({
-      label: c.title,
-      confirmBefore: {
-        title: t('lifecycle.confirmDeleteCourse', { title: c.title }),
-        description: t('lifecycle.deleteCourseHint'),
-        confirmLabel: t('lifecycle.deleteCourse'),
-      },
-      action: (force) => api.deleteCourse(c.id, { force, delete_folder: deleteFolderAlso.value }),
-      onDeleted: async () => {
-        await loadCourses()
-        await router.replace({ name: 'home' })
-      },
-      onRestored: async () => {
-        await loadCourses()
-      },
-    })
-    if (!ok) deleting.value = false
-  } catch {
+    let res
+    try {
+      res = await api.deleteCourse(c.id, { force: false, delete_folder: deleteFolderAlso.value })
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'HAS_DEPENDENTS' && e.dependents?.length) {
+        if (!(await confirmDependents(c.title, e))) {
+          deleting.value = false
+          return
+        }
+        res = await api.deleteCourse(c.id, { force: true, delete_folder: deleteFolderAlso.value })
+      } else {
+        throw e
+      }
+    }
+    await loadCourses()
+    await router.replace({ name: 'home' })
+    if (!res.already_deleted) toast({ kind: 'ok', title: t('lifecycle.deletedToast', { label: c.title }) })
+  } catch (e) {
     deleting.value = false
+    reportError(e)
   }
 }
 function addGlob(path: string) {

@@ -87,14 +87,9 @@ fn save(path: &Path, sessions: &BTreeMap<String, TutorSession>) -> Result<(), Fs
     fsutil::write_atomic(path, &bytes)
 }
 
-/// Go's `tutorKey`: the owner keeps the legacy key, guests append `|learner`.
-pub fn key(course_dir: &Path, lid: &str, learner: &str) -> String {
-    let base = format!("{}|{lid}", course_dir.to_string_lossy().to_lowercase());
-    if learner.is_empty() {
-        base
-    } else {
-        format!("{base}|{learner}")
-    }
+/// Key identifying a lesson's machine-local tutor session.
+pub fn key(course_dir: &Path, lid: &str) -> String {
+    format!("{}|{lid}", course_dir.to_string_lossy().to_lowercase())
 }
 
 /// `lang:modTimeUnixNanos:size` per lesson file, sorted like Go's `lessonStamp`.

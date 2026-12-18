@@ -6,17 +6,17 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import JobButton from '~/components/JobButton.vue'
-import { canStart, canStudy, aiGone, isGuest } from '~/stores/app'
+import { canStart, canStudy } from '~/stores/app'
 import ReviewInsight from '~/components/exam/ReviewInsight.vue'
 import Tx from '~/components/Tx.vue'
 import Disclosure from '~/components/ui/Disclosure.vue'
 import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
-import { api } from '~/api/client'
+import { api, ApiError } from '~/api/client'
 import type { AttemptLang, AttemptSummary, Confidence, ExamSummary, Job } from '~/api/types'
 import { useCourse } from '~/stores/course'
 import { findActiveJob, findJob, onChanged, startJob, trackJob } from '~/stores/jobs'
 import { reportError, toast } from '~/stores/toasts'
-import { runDeleteWithUndo } from '~/composables/useLifecycle'
+import { confirmDependents, confirmDialog } from '~/stores/confirm'
 import { download } from '~/lib/storage'
 import { fmtDate, fmtNumber, fmtPct } from '~/lib/format'
 
@@ -181,19 +181,30 @@ async function importData(ev: Event) {
 
 async function removeAttempt(a: AttemptSummary) {
   if (!s.value) return
+  const label = `${t(`exam.kind.${a.kind}`)} (${fmtDate(a.created)})`
+  const ok = await confirmDialog({ title: t('lifecycle.deleteAttempt'), description: label, confirmLabel: t('lifecycle.delete'), danger: true })
+  if (!ok) return
   const prev = [...s.value.attempts]
-  await runDeleteWithUndo({
-    label: `${t(`exam.kind.${a.kind}`)} (${fmtDate(a.created)})`,
-    onOptimistic: () => {
-      if (s.value) s.value.attempts = s.value.attempts.filter((x) => x.id !== a.id)
-    },
-    onRollback: () => {
-      if (s.value) s.value.attempts = prev
-    },
-    action: (force) => api.deleteAttempt(id.value, a.id, force),
-    onDeleted: () => load(),
-    onRestored: () => load(),
-  })
+  s.value.attempts = s.value.attempts.filter((x) => x.id !== a.id)
+  try {
+    let res
+    try {
+      res = await api.deleteAttempt(id.value, a.id, false)
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'HAS_DEPENDENTS' && e.dependents?.length) {
+        if (s.value) s.value.attempts = prev
+        if (!(await confirmDependents(label, e))) return
+        res = await api.deleteAttempt(id.value, a.id, true)
+      } else {
+        throw e
+      }
+    }
+    await load()
+    if (!res.already_deleted) toast({ kind: 'ok', title: t('lifecycle.deletedToast', { label }) })
+  } catch (e) {
+    if (s.value) s.value.attempts = prev
+    reportError(e)
+  }
 }
 </script>
 
@@ -217,7 +228,7 @@ async function removeAttempt(a: AttemptSummary) {
           <RouterLink :to="{ name: 'attempt', params: { id, aid: a.id } }">{{ $t('practice.openReview') }}</RouterLink>
         </template>
         <template #actions>
-          <JobButton :job="gradeJob(a.id)" :label="$t('exam.gradeNow')" :running-label="$t('exam.grading')" variant="small" :disabled="aiGone()" @start="grade(a.id)" />
+          <JobButton :job="gradeJob(a.id)" :label="$t('exam.gradeNow')" :running-label="$t('exam.grading')" variant="small" @start="grade(a.id)" />
         </template>
       </UAlert>
 
@@ -435,7 +446,7 @@ async function removeAttempt(a: AttemptSummary) {
                 <th class="num text-right">{{ $t('practice.time') }}</th>
                 <th class="num text-right">{{ $t('practice.score') }}</th>
                 <th>{{ $t('practice.statusCol') }}</th>
-                <th v-if="!isGuest()" class="w-10"><span class="sr-only">{{ $t('lifecycle.delete') }}</span></th>
+                <th class="w-10"><span class="sr-only">{{ $t('lifecycle.delete') }}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -449,7 +460,7 @@ async function removeAttempt(a: AttemptSummary) {
                   <UBadge :color="statusTag(a)[0]">{{ statusTag(a)[1] }}</UBadge>
                   <span v-if="gradeJob(a.id)" class="spin" style="margin-left: 6px; width: 11px; height: 11px; color: var(--primary)" :aria-label="$t('exam.grading')"></span>
                 </td>
-                <td v-if="!isGuest()" class="text-right">
+                <td class="text-right">
                   <UButton
                     variant="ghost"
                     color="neutral"
@@ -467,8 +478,8 @@ async function removeAttempt(a: AttemptSummary) {
         </div>
       </template>
 
-      <!-- data (owner's export files: a guest answers 403 here) -->
-      <template v-if="!isGuest()">
+      <!-- data (owner's export files) -->
+      <template v-if="true">
         <div class="section-head"><h2>{{ $t('practice.data') }}</h2></div>
         <p class="small muted measure">{{ $t('practice.dataHint') }}</p>
         <div class="row">

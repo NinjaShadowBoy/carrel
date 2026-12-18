@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, getCurrentInstance, onBeforeUnmount, reactive, ref } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
-import { api, clearEtags, clearPrefetchCache, EVENTS_URL } from '~/api/client'
+import { api, clearPrefetchCache, EVENTS_URL } from '~/api/client'
 import type { ChangedWhat, Job, JobLogEntry, JobType, ServerEvent } from '~/api/types'
 import { i18n } from '~/i18n'
 import { useAppStore } from './app'
@@ -116,7 +116,6 @@ export const useJobsStore = defineStore('jobs', () => {
     } else if (ev.type === 'changed') {
       clearPrefetchCache()
       if (ev.what === 'library') {
-        clearEtags()
         useLibraryStore().reset()
         useCourseStore().clearCache()
         reset()
@@ -143,7 +142,6 @@ export const useJobsStore = defineStore('jobs', () => {
   async function resyncAfterReconnect() {
     const courseStore = useCourseStore()
     const openCourseIds = Object.keys(courseStore.byId)
-    clearEtags()
     clearPrefetchCache()
     courseStore.clearCache()
     await useAppStore().loadApp()

@@ -28,7 +28,6 @@ const PROXY: [(&str, &str); 2] = [
 fn forwarded_headers_need_loopback_peer() {
     let lan = RequestTrust::from_peer_and_headers(peer("192.168.1.30"), &headers(&PROXY));
     assert!(!lan.via_proxy);
-    assert!(!lan.from_internet);
     assert!(!lan.secure);
     assert_eq!(lan.client_ip, "192.168.1.30");
 
@@ -36,36 +35,6 @@ fn forwarded_headers_need_loopback_peer() {
     assert!(local.via_proxy);
     assert_eq!(local.client_ip, "100.64.0.9");
     assert!(local.secure);
-}
-
-#[test]
-fn funnel_header_without_proxy_headers_is_ignored() {
-    let trust = RequestTrust::from_peer_and_headers(
-        peer("127.0.0.1"),
-        &headers(&[("tailscale-funnel-request", "?1")]),
-    );
-    assert!(!trust.via_proxy);
-    assert!(!trust.from_internet);
-    assert!(!trust.secure);
-    assert_eq!(trust.client_ip, "127.0.0.1");
-}
-
-#[test]
-fn funnel_header_must_match_exactly() {
-    for value in ["1", "?2", "?1 ", " ?1"] {
-        let forwarded = [
-            ("x-forwarded-for", "100.64.0.7"),
-            ("tailscale-funnel-request", value),
-        ];
-        let trust = RequestTrust::from_peer_and_headers(peer("127.0.0.1"), &headers(&forwarded));
-        assert!(!trust.from_internet, "accepted {value:?}");
-    }
-    let forwarded = [
-        ("x-forwarded-for", "100.64.0.7"),
-        ("tailscale-funnel-request", "?1"),
-    ];
-    let trust = RequestTrust::from_peer_and_headers(peer("127.0.0.1"), &headers(&forwarded));
-    assert!(trust.from_internet);
 }
 
 #[test]

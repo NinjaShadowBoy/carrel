@@ -38,6 +38,36 @@ struct WebRoot(Option<PathBuf>);
 /// 404. Answering the shell instead hands the browser an HTML document under a
 /// JSON or JS URL: the parse error is swallowed by the caller and the feature
 /// silently disappears, which is how the missing icon collections hid.
+fn has_windows_drive_prefix(rel: &str) -> bool {
+    let b = rel.as_bytes();
+    b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+}
+
+fn is_safe_static_rel(rel: &str) -> bool {
+    !rel.starts_with('/')
+        && !rel.starts_with('\\')
+        && !rel.contains('\\')
+        && !rel.contains('\0')
+        && !has_windows_drive_prefix(rel)
+        && !rel
+            .split('/')
+            .any(|segment| segment == ".." || segment == ".")
+}
+
+fn web_dir_contains_file(dir: &std::path::Path, rel: &str) -> bool {
+    if !is_safe_static_rel(rel) {
+        return false;
+    }
+    let Ok(canon_dir) = dir.canonicalize() else {
+        return false;
+    };
+    let candidate = dir.join(rel);
+    let Ok(canon_file) = candidate.canonicalize() else {
+        return false;
+    };
+    canon_file.starts_with(&canon_dir) && canon_file.is_file()
+}
+
 async fn reject_missing_files(
     State(root): State<WebRoot>,
     request: Request<Body>,
@@ -47,20 +77,27 @@ async fn reject_missing_files(
     let rel = percent_encoding::percent_decode_str(path.trim_start_matches('/'))
         .decode_utf8()
         .ok();
-    if let Some(rel) = rel
-        && looks_like_file(&rel)
-    {
-        let present = match &root.0 {
-            Some(dir) => !rel.contains("..") && dir.join(&*rel).is_file(),
-            None => EmbeddedWeb::get(&rel).is_some(),
-        };
-        if !present {
-            tracing::warn!(path, "static file missing from the build");
+    if let Some(rel) = rel {
+        if !is_safe_static_rel(&rel) {
             let mut response = (StatusCode::NOT_FOUND, "not found").into_response();
             response
                 .headers_mut()
                 .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             return response;
+        }
+        if looks_like_file(&rel) {
+            let present = match &root.0 {
+                Some(dir) => web_dir_contains_file(dir, &rel),
+                None => EmbeddedWeb::get(&rel).is_some(),
+            };
+            if !present {
+                tracing::warn!(path, "static file missing from the build");
+                let mut response = (StatusCode::NOT_FOUND, "not found").into_response();
+                response
+                    .headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                return response;
+            }
         }
     }
     next.run(request).await
@@ -286,5 +323,27 @@ mod tests {
             .unwrap();
         assert_eq!(route.status(), StatusCode::OK);
         assert_eq!(route.headers()[header::CACHE_CONTROL], "no-cache");
+    }
+
+    #[tokio::test]
+    async fn explicit_web_dir_blocks_encoded_absolute_and_traversal_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("index.html"), "<html>app</html>").unwrap();
+        let app = service(dir.path().to_path_buf());
+
+        for uri in [
+            "/%2Fetc%2Fpasswd",
+            "/%5Cetc%5Cpasswd",
+            "/C:%5CWindows%5Cwin.ini",
+            "/..%2Fsecret.txt",
+        ] {
+            let res = app
+                .clone()
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "uri={uri}");
+            assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+        }
     }
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 definePageMeta({ name: 'home' })
 import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import Tx from '~/components/Tx.vue'
 import AiSetupCard from '~/components/AiSetupCard.vue'
 import AgentCommandsChoice from '~/components/AgentCommandsChoice.vue'
@@ -14,7 +15,10 @@ import { library, loadCourses } from '~/stores/library'
 import { activeJobs, onChanged, onJob } from '~/stores/jobs'
 import { accentStyle, applyAccent } from '~/lib/color'
 import { daysUntil, fmtDate, fmtNumber, fmtPct } from '~/lib/format'
-import { runDeleteWithUndo } from '~/composables/useLifecycle'
+import { confirmDialog } from '~/stores/confirm'
+import { reportError } from '~/stores/toasts'
+
+const { t } = useI18n()
 
 applyAccent(null)
 
@@ -47,18 +51,17 @@ function openPending(p: PendingPackage) {
   pkgOpen.value = true
 }
 async function dismissPending(p: PendingPackage) {
+  const label = p.title ?? p.name
+  const ok = await confirmDialog({ title: t('lifecycle.dismiss'), description: label, confirmLabel: t('lifecycle.delete'), danger: true })
+  if (!ok) return
   const snapshot = [...pending.value]
-  await runDeleteWithUndo({
-    label: p.title ?? p.name,
-    action: () => api.deletePendingImport(p.path),
-    onOptimistic: () => {
-      pending.value = pending.value.filter((item) => item.path !== p.path)
-    },
-    onRollback: () => {
-      pending.value = snapshot
-    },
-    onRestored: () => loadPending(),
-  })
+  pending.value = pending.value.filter((item) => item.path !== p.path)
+  try {
+    await api.deletePendingImport(p.path)
+  } catch (e) {
+    pending.value = snapshot
+    reportError(e)
+  }
 }
 function pick(ev: Event) {
   const input = ev.target as HTMLInputElement

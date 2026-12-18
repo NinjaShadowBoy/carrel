@@ -541,29 +541,23 @@ pub async fn files(
 pub async fn glossary(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<axum::response::Response, ApiError> {
+) -> Result<Json<Value>, ApiError> {
     let course = support::course_dir(&state, &id)?;
     let path = course.join("study/glossary.json");
     let value: Value = fsutil::read_json(&path)
         .map_err(|_| ApiError::from(FsError::Invalid("glossary.json is not valid JSON".into())))?
         .unwrap_or_else(|| json!({"terms": []}));
-    Ok(crate::api::json_with_etag(
-        value,
-        &fsutil::etag_for_files(&[&path]),
-    ))
+    Ok(Json(value))
 }
 
 pub async fn resources(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<axum::response::Response, ApiError> {
+) -> Result<Json<Value>, ApiError> {
     let course = support::course_dir(&state, &id)?;
     let path = course.join("study/resources.md");
     let markdown = support::read_text(&path);
-    Ok(crate::api::json_with_etag(
-        json!({ "markdown": markdown }),
-        &fsutil::etag_for_files(&[&path]),
-    ))
+    Ok(Json(json!({ "markdown": markdown })))
 }
 
 pub async fn records(
@@ -648,14 +642,11 @@ pub async fn reference(
         }
         let path = fsutil::safe_join(&course.join("study/reference"), &file)?;
         if path.is_file() {
-            return Ok(crate::api::json_with_etag(
-                ReferenceDoc {
-                    slug,
-                    lang: lang.to_owned(),
-                    markdown: support::read_text(&path),
-                },
-                &fsutil::etag_for_files(&[&path]),
-            ));
+            return Ok(Json(ReferenceDoc {
+                slug,
+                lang: lang.to_owned(),
+                markdown: support::read_text(&path),
+            }));
         }
     }
     Err(ApiError::NotFound("reference not found"))

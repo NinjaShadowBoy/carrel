@@ -6,19 +6,18 @@ import { useI18n } from 'vue-i18n'
 import CarrelMarkdown from '~/components/CarrelMarkdown.vue'
 import Icon from '~/components/Icon.vue'
 import JobButton from '~/components/JobButton.vue'
-import { canStart, canStudy, isGuest, onDevice } from '~/stores/app'
+import { canStart, canStudy, onDevice } from '~/stores/app'
 import JobLog from '~/components/JobLog.vue'
 import LoadingState from '~/components/ui/LoadingState.vue'
 import Disclosure from '~/components/ui/Disclosure.vue'
 import Tx from '~/components/Tx.vue'
 import AttachPanel from '~/components/AttachPanel.vue'
-import { api } from '~/api/client'
+import { api, ApiError } from '~/api/client'
 import type { ExamSummary, LearningRecord, LessonStatus, SyllabusLesson } from '~/api/types'
 import { reportError, toast } from '~/stores/toasts'
-import { confirmDialog } from '~/stores/confirm'
+import { confirmDependents, confirmDialog } from '~/stores/confirm'
 import { useCourse } from '~/stores/course'
 import { findActiveJob, findJob, isActive, jobList, onChanged, startJob } from '~/stores/jobs'
-import { runDeleteWithUndo } from '~/composables/useLifecycle'
 import { fmtDate } from '~/lib/format'
 import { tx } from '~/lib/text'
 
@@ -183,8 +182,6 @@ const statusLabel = (s: LessonStatus) => t(`lessonStatus.${s}`)
 const doneCount = (ls: SyllabusLesson[]) => ls.filter((l) => l.status === 'done').length
 
 async function loadRecords() {
-  // The records are the owner's own progress: a guest answers 403 here.
-  if (isGuest()) return
   try {
     records.value = await api.records(id.value)
   } catch {
@@ -253,7 +250,7 @@ async function saveModuleRename(m: Mod) {
     ctx.course.value = updated
     editingModId.value = ''
   } catch (e) {
-    reportError(e, undefined, () => void ctx.reload())
+    reportError(e)
   } finally {
     savingMod.value = false
   }
@@ -261,38 +258,58 @@ async function saveModuleRename(m: Mod) {
 
 async function removeModule(m: Mod) {
   const label = tx(m.title, ctx.lang.value, ctx.primary.value) || m.id
+  const ok = await confirmDialog({ title: t('lifecycle.delete'), description: label, confirmLabel: t('lifecycle.delete'), danger: true })
+  if (!ok) return
   const prevMods = ctx.course.value?.syllabus?.modules ? [...ctx.course.value.syllabus.modules] : null
-  await runDeleteWithUndo({
-    label,
-    onOptimistic: () => {
-      if (ctx.course.value?.syllabus) {
-        ctx.course.value.syllabus.modules = ctx.course.value.syllabus.modules.filter((x) => x.id !== m.id)
+  if (ctx.course.value?.syllabus) {
+    ctx.course.value.syllabus.modules = ctx.course.value.syllabus.modules.filter((x) => x.id !== m.id)
+  }
+  try {
+    let res
+    try {
+      res = await api.deleteModule(id.value, m.id, false)
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'HAS_DEPENDENTS' && e.dependents?.length) {
+        if (ctx.course.value?.syllabus && prevMods) ctx.course.value.syllabus.modules = prevMods
+        if (!(await confirmDependents(label, e))) return
+        res = await api.deleteModule(id.value, m.id, true)
+      } else {
+        throw e
       }
-    },
-    onRollback: () => {
-      if (ctx.course.value?.syllabus && prevMods) ctx.course.value.syllabus.modules = prevMods
-    },
-    action: (force) => api.deleteModule(id.value, m.id, force),
-    onDeleted: () => ctx.reload(),
-    onRestored: () => ctx.reload(),
-  })
+    }
+    await ctx.reload()
+    if (!res.already_deleted) toast({ kind: 'ok', title: t('lifecycle.deletedToast', { label }) })
+  } catch (e) {
+    if (ctx.course.value?.syllabus && prevMods) ctx.course.value.syllabus.modules = prevMods
+    reportError(e)
+  }
 }
 
 async function removeLesson(m: Mod, l: SyllabusLesson) {
   const label = tx(l.title, ctx.lang.value, ctx.primary.value) || l.id
+  const ok = await confirmDialog({ title: t('lifecycle.deleteLesson'), description: label, confirmLabel: t('lifecycle.delete'), danger: true })
+  if (!ok) return
   const prev = [...m.lessons]
-  await runDeleteWithUndo({
-    label,
-    onOptimistic: () => {
-      m.lessons = m.lessons.filter((x) => x.id !== l.id)
-    },
-    onRollback: () => {
-      m.lessons = prev
-    },
-    action: (force) => api.deleteLesson(id.value, l.id, force),
-    onDeleted: () => ctx.reload(),
-    onRestored: () => ctx.reload(),
-  })
+  m.lessons = m.lessons.filter((x) => x.id !== l.id)
+  try {
+    let res
+    try {
+      res = await api.deleteLesson(id.value, l.id, false)
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'HAS_DEPENDENTS' && e.dependents?.length) {
+        m.lessons = prev
+        if (!(await confirmDependents(label, e))) return
+        res = await api.deleteLesson(id.value, l.id, true)
+      } else {
+        throw e
+      }
+    }
+    await ctx.reload()
+    if (!res.already_deleted) toast({ kind: 'ok', title: t('lifecycle.deletedToast', { label }) })
+  } catch (e) {
+    m.lessons = prev
+    reportError(e)
+  }
 }
 
 const showNewRecord = ref(false)
@@ -333,24 +350,24 @@ async function saveRecord() {
     showNewRecord.value = false
     editingRecordId.value = ''
   } catch (e) {
-    reportError(e, undefined, loadRecords)
+    reportError(e)
   } finally {
     savingRecord.value = false
   }
 }
 async function removeRecord(r: LearningRecord) {
+  const label = r.title || r.id
+  const ok = await confirmDialog({ title: t('lifecycle.delete'), description: label, confirmLabel: t('lifecycle.delete'), danger: true })
+  if (!ok) return
   const prev = [...records.value]
-  await runDeleteWithUndo({
-    label: r.title || r.id,
-    onOptimistic: () => {
-      records.value = records.value.filter((x) => x.id !== r.id)
-    },
-    onRollback: () => {
-      records.value = prev
-    },
-    action: () => api.deleteRecord(id.value, r.id),
-    onRestored: () => loadRecords(),
-  })
+  records.value = records.value.filter((x) => x.id !== r.id)
+  try {
+    const res = await api.deleteRecord(id.value, r.id)
+    if (!res.already_deleted) toast({ kind: 'ok', title: t('lifecycle.deletedToast', { label }) })
+  } catch (e) {
+    records.value = prev
+    reportError(e)
+  }
 }
 </script>
 
@@ -614,10 +631,10 @@ async function removeRecord(r: LearningRecord) {
       </section>
 
       <!-- records -->
-      <section v-if="records.length || (!isGuest() && !onDevice())" class="records" aria-labelledby="rec-h">
+      <section v-if="records.length || !onDevice()" class="records" aria-labelledby="rec-h">
         <div class="section-head">
           <h2 id="rec-h">{{ $t('learn.records') }}</h2>
-          <UButton v-if="!isGuest() && !onDevice()" variant="ghost" size="xs" icon="i-lucide-plus" @click="openNewRecord">
+          <UButton v-if="!onDevice()" variant="ghost" size="xs" icon="i-lucide-plus" @click="openNewRecord">
             {{ $t('lifecycle.addRecord') }}
           </UButton>
         </div>
@@ -640,7 +657,7 @@ async function removeRecord(r: LearningRecord) {
             <span class="grow">{{ r.title }}</span>
             <span class="small muted font-normal">{{ fmtDate(r.date, 'date') }}</span>
           </template>
-          <div v-if="!isGuest() && !onDevice()" class="mb-2 flex justify-end gap-1">
+          <div v-if="!onDevice()" class="mb-2 flex justify-end gap-1">
             <UButton variant="ghost" size="xs" icon="i-lucide-pencil" @click="openEditRecord(r)">{{ $t('lifecycle.edit') }}</UButton>
             <UButton variant="ghost" color="error" size="xs" icon="i-lucide-trash-2" @click="removeRecord(r)">{{ $t('lifecycle.delete') }}</UButton>
           </div>
