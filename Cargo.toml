@@ -1,8 +1,8 @@
 [package]
 name = "carrel-rs"
-version = "0.2.0"
-edition = "2024"
-rust-version = "1.95"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 description = "Local-first, single-binary study app with an embedded Nuxt 4 SPA, multi-domain diagram engines, and AI tutoring"
 repository = "https://github.com/NinjaShadowBoy/carrel"
 readme = "README.md"
@@ -53,3 +53,8 @@ tower = { version = "0.5", features = ["util"] }
 [workspace]
 members = ["src-tauri"]
 resolver = "3"
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.95"

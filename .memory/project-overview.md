@@ -23,7 +23,7 @@ metadata:
 - `web/` — Nuxt 4 SPA source (`web/app/`) and built static output (`web/dist/`), plus 9 Vitest suites (`51` tests) under `web/tests/` including `app-chat.test.ts`, `code-editor.test.ts`, `jobs-store.test.ts`, `diagram-figure.test.ts`, and `sandbox-ui.test.ts`.
 - `agent/` — Embedded agent job prompts (including `agent/app.chat.md` and 2-variant `agent/lesson.create.md`) [build.rs:L5-L6].
 - `docs/` — Authoritative living documentation (see index below) [docs/README.md:L1-L24].
-- `scripts/` — Windows PowerShell verification (`check.ps1`) and release packaging (`build.ps1`) scripts [scripts/check.ps1:L1-L32] [scripts/build.ps1:L1-L77].
+- `scripts/` — verification and packaging scripts for Windows (`check.ps1`, `build.ps1`) and Linux/macOS (`check.sh`, `build.sh`, `dev.sh`) [scripts/check.ps1:L1-L32] [scripts/build.ps1:L1-L77].
 
 ## Verified Commands
 
@@ -52,7 +52,7 @@ bun --cwd=web run check:structure
 
 Sources: [AGENTS.md:L20-L35], [README.md:L50-L92], [scripts/check.ps1:L8-L29], [web/package.json:L6-L16], [web/nuxt.config.ts:L6-L266].
 
-On Windows PowerShell, `./scripts/check.ps1` runs the full mandatory gate and `./scripts/build.ps1 [-SkipWeb] [-ForceWeb]` builds `dist/carrel-windows-amd64.exe` [scripts/check.ps1:L1-L32] [scripts/build.ps1:L1-L77].
+On Linux/macOS, `./scripts/check.sh` runs the same gate. On Windows PowerShell, `./scripts/check.ps1` runs the full mandatory gate and `./scripts/build.ps1 [-SkipWeb] [-ForceWeb]` builds `dist/carrel-windows-amd64.exe` [scripts/check.ps1:L1-L32] [scripts/build.ps1:L1-L77].
 
 ## Existing Living Documentation (Do Not Duplicate)
 
@@ -65,7 +65,7 @@ On Windows PowerShell, `./scripts/check.ps1` runs the full mandatory gate and `.
 - `docs/engineering-guide.md` — Module DAG, locking/concurrency, `LiveJobBuffer`/`CancelToken`, observability, streaming uploads, CM6 lazy guard, sandbox boundary, check gates.
 - `docs/DECISIONS.md` — Architecture and default tradeoffs.
 - `docs/FAILURE_BEHAVIOR.md` — Failure/recovery/security matrix mapped to automated test names.
-- `docs/design.md`, `docs/visual-engine.md`, `docs/provider-fallbacks.md`, `docs/roadmap.md` — Core learning loop, D2/`crop`/`structure` diagrams, 3 CLIs + `ureq` HTTP runner, and shipped Phase 0–4 roadmap.
+- `docs/design.md`, `docs/visual-engine.md`, `docs/provider-fallbacks.md`, `docs/roadmap.md` — Core learning loop, D2/`crop`/`structure` diagrams, native CLIs + `ureq` HTTP runner, and shipped Phase 0–4 roadmap.
 
 ## Memory Store Notes
 

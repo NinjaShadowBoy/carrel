@@ -303,38 +303,7 @@ pub(crate) fn cap_persisted_logs(log: &mut Vec<JobLogEntry>) {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(default)]
-pub struct JobUsage {
-    pub input_tokens: i64,
-    pub output_tokens: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cache_read_tokens: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cache_write_tokens: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cached_output: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub turns: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub llm_trips: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tool_calls: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub duration_ms: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cost_usd: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cost_estimated: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub diagrams_rendered: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub diagrams_redrawn: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub lessons_in_syllabus: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub jobs: Option<i64>,
-}
+pub use crate::model::JobUsage;
 
 impl JobUsage {
     pub fn add_from(&mut self, src: &Self) {

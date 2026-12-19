@@ -37,6 +37,21 @@ pub fn valid_provider(id: &str) -> bool {
     PROVIDER_IDS.contains(&id)
 }
 
+/// Providers whose CLI adapter accepts a resume flag and whose stream parser
+/// round-trips a session id (`api::chat::supports_cli_resume`).
+pub const RESUMABLE_CLI_PROVIDERS: &[&str] = &[
+    "claude",
+    "codex",
+    "antigravity",
+    "copilot",
+    "cursor",
+    "cline",
+    "opencode",
+    "kilo",
+    "qwen",
+    "grok",
+];
+
 /// Jobs that may run as single-shot `no_tools` calls on the direct HTTP provider.
 pub fn is_http_single_shot_job(kind: &str) -> bool {
     matches!(
@@ -841,6 +856,41 @@ pub struct PendingImportRequest {
     pub target: Option<String>,
     pub name: Option<String>,
     pub overwrite: bool,
+}
+
+/// Token/cost counters reported by a provider run. Wire type shared by the
+/// job store, the API, and the analytics bridge.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct JobUsage {
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cached_output: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turns: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub llm_trips: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_estimated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagrams_rendered: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagrams_redrawn: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lessons_in_syllabus: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jobs: Option<i64>,
 }
 
 #[cfg(test)]

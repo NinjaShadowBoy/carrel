@@ -217,18 +217,7 @@ pub fn status(course_dir: &Path, globs: &[String]) -> Result<Vec<File>, DigestEr
 }
 
 pub fn course_is_restricted(library_root: &Path, course_id: &str) -> Result<bool, DigestError> {
-    if !fsutil::valid_name(course_id) {
-        return Err(DigestError::Invalid("invalid course id".to_owned()));
-    }
-    let root = fsutil::safe_join(library_root, ".")?;
-    if fsutil::restricted_folders(&root).contains(&course_id.to_ascii_lowercase()) {
-        return Ok(true);
-    }
-    let course = fsutil::safe_join(&root, course_id)?;
-    Ok(json_in(&course, "study/course.json")
-        .get("restricted")
-        .and_then(Value::as_bool)
-        .unwrap_or(false))
+    Ok(fsutil::course_is_restricted(library_root, course_id)?)
 }
 
 /// Restricted courses return an empty list and never have their PDFs read.

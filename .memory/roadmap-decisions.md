@@ -1,6 +1,6 @@
 ---
 name: roadmap-decisions
-description: "Shipped Phase 0-4 decisions (2026-12-19) and enduring guardrails: 3 CLIs + ureq HTTP (no ACP), live agent queue, FSRS-5 + CM6, unified app chat, and hardened OCI presets."
+description: "Shipped Phase 0-4 decisions (2026-12-19) and enduring guardrails: native CLI adapters + ureq HTTP (no ACP), live agent queue, FSRS-5 + CM6, unified app chat, and hardened OCI presets."
 metadata:
   type: decision
   status: active
@@ -24,7 +24,7 @@ Authoritative details live in `docs/roadmap.md` and `docs/DECISIONS.md`. All fiv
 
 ## Enduring Guardrails (Do Not Violate)
 
-- **No ACP migration for core runners:** Keep 3 native CLIs (`claude`, `codex`, `opencode`) + 1 `ureq` HTTP runner (`src/agent/http.rs`). ACP lacks native `--tools ""`, strict JSON-schema, and `--setting-sources ""` (~70k token savings on Claude) [docs/DECISIONS.md:L28].
+- **No ACP migration for core runners:** Keep native CLI adapters + 1 `ureq` HTTP runner (`src/agent/http.rs`). ACP lacks native `--tools ""`, strict JSON-schema, and `--setting-sources ""` (~70k token savings on Claude) [docs/DECISIONS.md:L28].
 - **No unsandboxed host compiler execution over HTTP:** `POST .../run` stays `Scope::Owner`, opt-in (`practical_runner_enabled: false`), zero host fallback, zero `-v` bind mounts (stdin-tar), hardened OCI flags, 128-bit nonce.
 - **No heavy WASM runtimes or custom tool downloaders:** Do not bundle Pyodide/DuckDB-WASM or `sql.js`; `sql` reuses `python:3.12-slim` + stdlib `sqlite3`.
 - **No mini-IDE, persistent devcontainers, PTY shell, LSP, or `carrel-rs tp` CLI tutor.**

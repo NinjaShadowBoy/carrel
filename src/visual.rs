@@ -312,7 +312,7 @@ pub fn crop_command(
         .and_then(|name| name.to_str())
         .ok_or_else(|| VisualError::Invalid("course folder has no name".to_owned()))?;
     let root = course.parent().unwrap_or_else(|| Path::new("."));
-    if crate::digest::course_is_restricted(root, id)
+    if crate::fsutil::course_is_restricted(root, id)
         .map_err(|error| VisualError::Invalid(error.to_string()))?
     {
         return Err(VisualError::Invalid(

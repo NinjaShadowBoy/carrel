@@ -38,8 +38,9 @@ else
     echo "Skipping Tauri shell check (webkit2gtk-4.1 dev packages / pkg-config not installed)"
 fi
 
-echo "Running frontend typecheck & tests: bun run typecheck && bun run test"
+echo "Running frontend typecheck, tests & structure ratchet"
 bun --cwd="$web" run typecheck
 bun --cwd="$web" run test
+bun --cwd="$web" run check:structure
 
 echo "all checks passed"

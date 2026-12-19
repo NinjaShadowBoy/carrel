@@ -5,6 +5,7 @@ pub mod app;
 pub mod config;
 pub mod digest;
 pub mod doctor;
+pub mod download;
 pub mod event_hub;
 pub mod exam;
 pub mod fsutil;

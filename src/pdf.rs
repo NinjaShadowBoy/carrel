@@ -1012,8 +1012,8 @@ pub fn detect_pdf_tool(force: bool) -> PdfToolInfo {
 /// Download and unpack prebuilt Windows Poppler binaries (`poppler-windows`) into `tools_dir/poppler`.
 pub fn install_poppler_windows_in(
     tools_dir: &Path,
-    downloader: &dyn crate::visual::render::Downloader,
-    progress: &dyn crate::visual::render::Progress,
+    downloader: &dyn crate::download::Downloader,
+    progress: &dyn crate::download::Progress,
 ) -> Result<PathBuf, PdfError> {
     let _guard = PDF_INSTALL_LOCK
         .get_or_init(|| std::sync::Mutex::new(()))
@@ -1149,9 +1149,7 @@ pub fn install_poppler_windows_in(
     Ok(bin_dir)
 }
 
-pub fn install_pdf_tools(
-    progress: &dyn crate::visual::render::Progress,
-) -> Result<PathBuf, PdfError> {
+pub fn install_pdf_tools(progress: &dyn crate::download::Progress) -> Result<PathBuf, PdfError> {
     if !cfg!(windows) {
         return Err(PdfError::Invalid(if cfg!(target_os = "macos") {
             "automatic PDF tool download is Windows-only; on macOS run: brew install poppler"
@@ -1163,7 +1161,7 @@ pub fn install_pdf_tools(
     }
     install_poppler_windows_in(
         &crate::config::config_dir().join("tools"),
-        &crate::visual::render::HttpDownloader,
+        &crate::download::HttpDownloader,
         progress,
     )
 }
@@ -1702,12 +1700,12 @@ mod tests {
             release: Vec<u8>,
             archive: Vec<u8>,
         }
-        impl crate::visual::render::Downloader for FakePdfDl {
+        impl crate::download::Downloader for FakePdfDl {
             fn get(
                 &self,
                 url: &str,
                 _accept: Option<&str>,
-            ) -> Result<Vec<u8>, crate::visual::VisualError> {
+            ) -> Result<Vec<u8>, crate::download::DownloadError> {
                 if url.contains("releases/latest") {
                     Ok(self.release.clone())
                 } else {

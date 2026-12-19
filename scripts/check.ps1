@@ -39,6 +39,8 @@ bun "--cwd=$web" run typecheck
 if ($LASTEXITCODE -ne 0) { Write-Host 'ERROR: frontend typecheck failed'; exit $LASTEXITCODE }
 bun "--cwd=$web" run test
 if ($LASTEXITCODE -ne 0) { Write-Host 'ERROR: frontend tests failed'; exit $LASTEXITCODE }
+bun "--cwd=$web" run check:structure
+if ($LASTEXITCODE -ne 0) { Write-Host 'ERROR: frontend structure ratchet failed'; exit $LASTEXITCODE }
 
 Write-Host 'all checks passed'
 exit 0

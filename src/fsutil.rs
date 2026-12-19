@@ -822,6 +822,27 @@ pub fn restricted_folders(root: &Path) -> HashSet<String> {
         .unwrap_or_default()
 }
 
+/// True when a course is marked restricted in `study/course.json` or listed in
+/// `carrel.json` `restricted_folders`. Restricted courses never have their
+/// PDFs read, searched, or cropped autonomously.
+pub fn course_is_restricted(library_root: &Path, course_id: &str) -> Result<bool, FsError> {
+    if !valid_name(course_id) {
+        return Err(FsError::ReservedName(course_id.to_owned()));
+    }
+    let root = safe_join(library_root, ".")?;
+    if restricted_folders(&root).contains(&course_id.to_ascii_lowercase()) {
+        return Ok(true);
+    }
+    let course = safe_join(&root, course_id)?;
+    Ok(safe_join(&course, "study/course.json")
+        .ok()
+        .and_then(|path| read_json_value(&path))
+        .unwrap_or(serde_json::Value::Null)
+        .get("restricted")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false))
+}
+
 pub fn home_dir() -> Option<PathBuf> {
     let primary = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var_os(primary)

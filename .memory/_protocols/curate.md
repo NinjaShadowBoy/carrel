@@ -26,4 +26,4 @@ Skip ephemeral scratch state, trivial chatter, and anything trivially derivable 
    - When a fact/decision changes over time, record the new current state and mark the old claim as superseded with its date — never leave contradictory present-tense claims side by side.
    - Preserve strong constraints and exact failure signatures verbatim; never flatten critical warnings into vague bullets.
    - Attach inline source locators beside concrete facts and outcome provenance (`sources`) on skills.
-4. **Maintain structure immediately**: If an edit makes a file exceed ~20KB, causes heading depth >4, or makes siblings confusable, split/merge/rename now via `mem.py rename` and verify with `python .memory/_tools/mem.py check`.
+4. **Maintain structure immediately**: If an edit makes a file exceed ~20KB, causes heading depth >4, or makes siblings confusable, split/merge/rename now via `mem.py rename` and verify with `python3 .memory/_tools/mem.py check`.

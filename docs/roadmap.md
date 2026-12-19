@@ -35,7 +35,7 @@ Roughly 40% of [archive/roadmap-learning-and-programming.md](archive/roadmap-lea
 
 ### Non-Negotiable Architectural Guardrails (Do Not Build)
 
-1. **No ACP migration for core provider runners:** Carrel's highest-frequency jobs need `--tools ""`, strict JSON schemas, and `--setting-sources ""` (~70k token savings on Claude). ACP targets interactive IDE sessions and requires external bridges for Claude Code and Codex. Keep 3 native CLIs (`claude`, `codex`, `opencode`) + 1 direct OpenAI-compatible `ureq` HTTP runner (see [DECISIONS.md](DECISIONS.md)).
+1. **No ACP migration for core provider runners:** Carrel's highest-frequency jobs need `--tools ""`, strict JSON schemas, and `--setting-sources ""` (~70k token savings on Claude). ACP targets interactive IDE sessions and requires external bridges for Claude Code and Codex. Keep native CLI adapters + 1 direct OpenAI-compatible `ureq` HTTP runner (see [DECISIONS.md](DECISIONS.md)).
 2. **No unsandboxed host-OS compiler execution over HTTP:** Never run host `gcc`, `rustc`, `javac`, `python3`, or `bash` behind HTTP routes or over Tailscale. Practical code execution (Phase 4) runs strictly inside hardened, localhost-owner-only ephemeral OCI containers (`podman`/`docker`) with zero host fallback and zero host bind-mounts.
 3. **No heavy WASM runtimes or custom tool downloaders:** Do not bundle Pyodide (~15+ MB) or DuckDB-WASM (~30+ MB) in `web/dist/`, and do not add an on-demand `sql.js` downloader — Phase 4's `sql` preset reuses `python:3.12-slim` + stdlib `sqlite3`.
 4. **No mini-IDE, persistent devcontainers, PTY shell, or LSP:** Keep exams scoped to focused single-file/module tasks; real multi-file TPs stay in the student's own IDE and terminal. Do not build a `carrel-rs tp` CLI coding tutor when students already run Claude Code/Codex directly in their TP repos.
@@ -121,7 +121,7 @@ Roughly 40% of [archive/roadmap-learning-and-programming.md](archive/roadmap-lea
 - **Safety, Integrity & Anti-Bloat Invariants:**
   - **3 Confirmation Tiers** enforced in `actions.ts`: **Tier 0** (read/nav: auto), **Tier 1** (reversible UI/settings/progress: auto + 1-click `[Undo]` pill), **Tier 2** (file/syllabus writes, AI job launches, deletes: pauses loop and renders an inline Action Proposal Card with per-step checkboxes + `[Approve]`/`[Cancel]`, never auto-`force`).
   - **Active Exam Integrity Guard:** Hard-disables `search_course` and lesson-reading tools while an `in_progress` attempt is open.
-  - **Tailscale Phone Scopes:** `POST /api/chat/turn` at `Scope::Study`, `GET /api/courses/{id}/search` at `Scope::LearnRead`; owner routes fail closed with `403`.
+  - **Tailscale Phone Scopes:** `POST /api/chat/turn` at `Scope::Study`, `GET /api/courses/{id}/search` at `Scope::Read`; owner routes fail closed with `403`.
   - **Prompt-Injection & Storage Rules:** Wrap all retrieved course text in `<untrusted_course_data>...</untrusted_course_data>`; zero shell/file tools; keep chat history strictly ephemeral in browser `sessionStorage` (capped at 24 messages / 50 KB — never written into `<library>`).
 
 ---

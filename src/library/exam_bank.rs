@@ -4,10 +4,42 @@
 use super::validate::{CourseInfo, valid_timestamp};
 use crate::fsutil;
 use crate::visual::envelope;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+
+fn default_tol() -> f64 {
+    1e-6
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Strictly objective deterministic answer matchers (no fuzzy keyword bags).
+/// Re-exported by `exam::types` for grading callers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Matcher {
+    NumericTol {
+        expected: f64,
+        #[serde(default = "default_tol")]
+        tol: f64,
+    },
+    ExactOutput {
+        expected: String,
+        #[serde(default = "default_true")]
+        trim: bool,
+        #[serde(default)]
+        ignore_case: bool,
+    },
+    CanonicalSet {
+        expected: Vec<String>,
+        #[serde(default = "default_true")]
+        ignore_case: bool,
+    },
+}
 
 const FORMATS: &[&str] = &[
     "mcq",
@@ -549,25 +581,23 @@ pub(super) fn validate(
             }
 
             let has_matcher = match variant.matcher.as_ref().filter(|v| !v.is_null()) {
-                Some(raw) => {
-                    match serde_json::from_value::<crate::exam::types::Matcher>(raw.clone()) {
-                        Ok(matcher) => {
-                            if !matcher.is_valid() {
-                                errors.push(format!("{vid}: invalid matcher parameters"));
-                            }
-                            if variant.rubric.is_empty() && variant.choice_points == 0.0 {
-                                errors.push(format!(
-                                    "{vid}: matcher without rubric requires choice_points"
-                                ));
-                            }
-                            true
+                Some(raw) => match serde_json::from_value::<Matcher>(raw.clone()) {
+                    Ok(matcher) => {
+                        if !matcher.is_valid() {
+                            errors.push(format!("{vid}: invalid matcher parameters"));
                         }
-                        Err(err) => {
-                            errors.push(format!("{vid}: bad matcher: {err}"));
-                            false
+                        if variant.rubric.is_empty() && variant.choice_points == 0.0 {
+                            errors.push(format!(
+                                "{vid}: matcher without rubric requires choice_points"
+                            ));
                         }
+                        true
                     }
-                }
+                    Err(err) => {
+                        errors.push(format!("{vid}: bad matcher: {err}"));
+                        false
+                    }
+                },
                 None => false,
             };
 

@@ -364,7 +364,7 @@ fn backfill_dedupes_seeded_jobs_by_event_id() {
         seed("j-new", true, Some(usage.clone())),
         seed("j-open", false, None),
     ];
-    analytics::startup_backfill(&store, &jobs).unwrap();
+    carrel_rs::jobs::analytics::startup_backfill(&store, &jobs).unwrap();
 
     let events = store.read();
     let ids: Vec<&str> = events.iter().map(|ev| ev.id.as_str()).collect();

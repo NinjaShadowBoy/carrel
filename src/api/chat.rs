@@ -41,45 +41,25 @@ const CHAT_BODY_LIMIT: usize = 64 * 1024;
 const CHAT_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_SESSION_ID_LEN: usize = 128;
 const MAX_OC_FREE_RETRIES: usize = 3;
-const CLI_PROVIDERS: &[&str] = &[
-    "claude",
-    "codex",
-    "antigravity",
-    "copilot",
-    "cursor",
-    "kiro",
-    "cline",
-    "opencode",
-    "kilo",
-    "qwen",
-    "aider",
-    "goose",
-    "crush",
-    "amp",
-    "deepseek",
-    "hermes",
-    "pi",
-    "grok",
-];
+/// Every provider with a native CLI adapter, derived from the registry
+/// (`http` is the direct runner, handled separately).
+fn cli_providers() -> impl Iterator<Item = &'static str> {
+    crate::model::PROVIDER_IDS
+        .iter()
+        .copied()
+        .filter(|id| *id != "http")
+}
+
+fn is_cli_provider(id: &str) -> bool {
+    cli_providers().any(|provider| provider == id)
+}
 
 /// Only providers whose adapter both accepts a resume flag and round-trips a
 /// session id may enter the resume path. Kiro, Aider, Goose, Crush, Amp,
 /// DeepSeek, Hermes and Pi stay stateless so chat never sends a resume-only
 /// prompt that loses history.
 pub fn supports_cli_resume(provider: &str) -> bool {
-    matches!(
-        provider,
-        "claude"
-            | "codex"
-            | "antigravity"
-            | "copilot"
-            | "cursor"
-            | "cline"
-            | "opencode"
-            | "kilo"
-            | "qwen"
-            | "grok"
-    )
+    crate::model::RESUMABLE_CLI_PROVIDERS.contains(&provider)
 }
 
 /// Reject empty, oversized, flag-like (`-foo`), or shell-unsafe session ids.
@@ -501,7 +481,7 @@ fn resolve_target(
             }
             return Ok(ChatTarget::Http(http_cfg));
         }
-        if CLI_PROVIDERS.contains(&req) {
+        if is_cli_provider(req) {
             let Some(bin) = (backend.cli_finder)(req) else {
                 return Err((
                     StatusCode::BAD_REQUEST,
@@ -527,7 +507,7 @@ fn resolve_target(
     if let Some(preferred) = settings
         .get("provider")
         .and_then(Value::as_str)
-        .filter(|p| CLI_PROVIDERS.contains(p))
+        .filter(|p| is_cli_provider(p))
         && let Some(bin) = (backend.cli_finder)(preferred)
     {
         return Ok(ChatTarget::Cli {
@@ -536,7 +516,7 @@ fn resolve_target(
         });
     }
 
-    for &id in CLI_PROVIDERS {
+    for id in cli_providers() {
         if let Some(bin) = (backend.cli_finder)(id) {
             return Ok(ChatTarget::Cli {
                 provider: id.to_owned(),
@@ -1354,8 +1334,15 @@ mod tests {
             .copied()
             .filter(|id| *id != "http")
             .collect();
-        assert_eq!(CLI_PROVIDERS, registry.as_slice());
-        let unique: HashSet<&str> = CLI_PROVIDERS.iter().copied().collect();
-        assert_eq!(unique.len(), CLI_PROVIDERS.len(), "duplicate CLI provider");
+        let derived: Vec<&str> = cli_providers().collect();
+        assert_eq!(derived, registry);
+        let unique: HashSet<&str> = derived.iter().copied().collect();
+        assert_eq!(unique.len(), derived.len(), "duplicate CLI provider");
+        for id in crate::model::RESUMABLE_CLI_PROVIDERS {
+            assert!(
+                is_cli_provider(id),
+                "{id} is resumable but not a CLI provider"
+            );
+        }
     }
 }

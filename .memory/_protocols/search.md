@@ -8,7 +8,7 @@ Every tool round re-sends prior outputs. Batch independent probes in one turn, n
 
 ## Steps
 
-1. **Survey once**: Run `python .memory/_tools/mem.py survey` once to inspect the tree and one-line descriptions. Only expand deeper subdirectories along your route.
+1. **Survey once**: Run `python3 .memory/_tools/mem.py survey` once to inspect the tree and one-line descriptions. Only expand deeper subdirectories along your route.
 2. **Route, then probe**: Pick candidate subtrees/files by name + description, then probe with `grep` (short distinctive tokens or regex alternation `a|b|c`) and/or `search` (BM25 ranked). If a scoped probe misses, widen to `.memory/` before concluding absence — facts sometimes sit as asides inside another topic file.
 3. **Read only what you need**: Use `toc` + `section` (or bounded line ranges) rather than reading large files whole. Follow `see .memory/...` cross-references when relevant.
 4. **Synthesize task-tailored guidance**:

@@ -6,7 +6,9 @@
 //! - [`failover`]: provider fallback chains, tutor session restart, usage merging
 //! - [`handlers`]: prompt assembly, per-kind execution, tutor diagrams, exam grading
 //! - [`digest`]: PDF digesting (`materials.digest`) and classification (`materials.classify`)
+//! - [`analytics`]: `Job` -> `AnalyticsEvent` bridge (keeps `analytics` job-agnostic)
 
+pub mod analytics;
 pub mod digest;
 pub mod failover;
 pub mod handlers;

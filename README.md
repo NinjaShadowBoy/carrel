@@ -48,7 +48,7 @@ On Linux the Tauri crate needs the WebKitGTK 4.1 development packages (`libwebki
 ## CLI commands
 
 ```bash
-carrel serve [--library <DIR> | --no-library] [--port 4517] [--web-dir <DIR>] [--no-browser] [--lan]
+carrel serve [--library <DIR> | --no-library] [--port 4517] [--web-dir <DIR>] [--no-browser] [--lan] [--lan-port PORT] [--lan-bind ADDR]
 carrel doctor
 carrel validate <COURSE_DIR>
 carrel search <COURSE_DIR> <QUERY> [--k 5] [--lessons]
@@ -57,7 +57,7 @@ carrel render [--validate <FILE>] [--lang en|fr] <FILES...>
 carrel crop [--box <BOX> | --auto] [--dpi 200] <COURSE_DIR> <PDF_REL> <PAGE> <OUT_BASE>
 carrel recompute <COURSE_DIR>
 carrel pending <COURSE_DIR>
-carrel grade <COURSE_DIR> <ATTEMPT_ID> <GRADES_JSON>
+carrel grade <COURSE_DIR> <ATTEMPT_ID> <GRADES_FILE>
 carrel tools status | install <TARGETS...>
 carrel sandbox status | pull <PRESET>
 carrel version

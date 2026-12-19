@@ -19,7 +19,7 @@ Current inventory of backend (`src/`) and frontend (`web/`) state machines after
 - **Cancel & recovery:** `CancelToken` kills process trees (`process_group(0)` `TERM` -> 300 ms -> `KILL` on Unix, `taskkill /T /F` on Windows) and is re-checked after semaphore acquire and before failover. Default timeouts apply (`5 min` fast/`no_tools`, `30 min` agentic). Startup flips leftover `queued`/`running` jobs to `failed` (`"app restarted"`). Multi-batch `materials.digest` continuations dispatch via `enqueue_async`.
 
 ### 2. Provider Routing, Failover & HTTP Runner
-- **Location & typing:** `FailKind` enum (`Other`, `Limit`, `Auth`) in `src/agent/fallback.rs`, 3 CLI adapters (`claude`, `codex`, `opencode` with `--pure`), direct OpenAI-compatible HTTP runner (`src/agent/http.rs`, provider `"http"`), `ChatStreamEvent` enum for chat SSE.
+- **Location & typing:** `FailKind` enum (`Other`, `Limit`, `Auth`) in `src/agent/fallback.rs`, native CLI adapters (18, e.g. `claude`, `codex`, `opencode --pure`), direct OpenAI-compatible HTTP runner (`src/agent/http.rs`, provider `"http"`), `ChatStreamEvent` enum for chat SSE.
 - **States & persistence:** Memory-only pause map `"{provider}|*"` (`3600s` on `Limit`, `900s` on `Auth`, cleared on success) and free-pool exhaustion `"{provider}|{model}"` (`7200s`, wired for `opencode` rotation). Failover clears `job.model` when switching providers and emits `ActivityDetail::Failover`. HTTP runner enforces risk-split routing (never silently downgrading agentic or `exam.grade` jobs to unconfigured local endpoints) and redacts API keys (`http_has_key`).
 
 ### 3. Provider Detect Cache & Live Model Cache

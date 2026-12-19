@@ -1,7 +1,9 @@
 //! `GET /api/analytics` — persistent usage/cost report.
-//! Event persistence, conversion, and cost estimation live in [`crate::analytics`].
+//! Event persistence and cost estimation live in [`crate::analytics`]; the
+//! `Job` conversion lives in [`crate::jobs::analytics`].
 
-pub use crate::analytics::{AnalyticsEvent, event_from_job, record_job_event};
+pub use crate::analytics::AnalyticsEvent;
+pub use crate::jobs::analytics::{event_from_job, record_job_event};
 
 use crate::timeutil::{format_date, monday_of_week, now_iso, parse_date, parse_rfc3339_ms};
 use axum::{Json, extract::Query};

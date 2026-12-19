@@ -89,36 +89,9 @@ pub const SECRET_FIELDS: &[&str] = &[
     "matcher",
 ];
 
-fn default_tol() -> f64 {
-    1e-6
-}
-
-fn default_true() -> bool {
-    true
-}
-
-/// Strictly objective deterministic answer matchers (no fuzzy keyword bags).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Matcher {
-    NumericTol {
-        expected: f64,
-        #[serde(default = "default_tol")]
-        tol: f64,
-    },
-    ExactOutput {
-        expected: String,
-        #[serde(default = "default_true")]
-        trim: bool,
-        #[serde(default)]
-        ignore_case: bool,
-    },
-    CanonicalSet {
-        expected: Vec<String>,
-        #[serde(default = "default_true")]
-        ignore_case: bool,
-    },
-}
+// The bank-format matcher lives with the bank validator (`library`), which
+// keeps `exam` depending on `library` in one direction only.
+pub use crate::library::exam_bank::Matcher;
 
 fn parse_numeric_with_unit(raw: &str) -> Option<f64> {
     let s = raw.trim();

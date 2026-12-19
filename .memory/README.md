@@ -10,22 +10,22 @@ Run all commands from the project root (zero external dependencies; Python 3 std
 
 ```bash
 # 1. Survey the whole store once (names + one-line descriptions — lowest token cost)
-python .memory/_tools/mem.py survey
+python3 .memory/_tools/mem.py survey
 
 # 2. Search by regex or ranked BM25 keywords
-python .memory/_tools/mem.py grep "auth|token"
-python .memory/_tools/mem.py search "database migration lock timeout"
+python3 .memory/_tools/mem.py grep "auth|token"
+python3 .memory/_tools/mem.py search "database migration lock timeout"
 
 # 3. Inspect a file's headings and read only the needed section
-python .memory/_tools/mem.py toc .memory/project-overview.md
-python .memory/_tools/mem.py section .memory/project-overview.md "# Overview"
+python3 .memory/_tools/mem.py toc .memory/project-overview.md
+python3 .memory/_tools/mem.py section .memory/project-overview.md "# Overview"
 
 # 4. Create or safely rename entries (keeps frontmatter & cross-references valid)
-python .memory/_tools/mem.py create .memory/gotchas.md --type note --description "Non-obvious build and runtime traps; read before editing build config."
-python .memory/_tools/mem.py rename .memory/old.md .memory/new.md
+python3 .memory/_tools/mem.py create .memory/gotchas.md --type note --description "Non-obvious build and runtime traps; read before editing build config."
+python3 .memory/_tools/mem.py rename .memory/old.md .memory/new.md
 
 # 5. Run store health & taxonomy contract audit (B1-B4 metrics, broken links, staleness)
-python .memory/_tools/mem.py check
+python3 .memory/_tools/mem.py check
 ```
 
 ## Entry Contract

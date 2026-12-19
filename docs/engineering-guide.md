@@ -122,7 +122,7 @@ Plain `println!`/`eprintln!` disappear on Windows or corrupt stdout that AI agen
 
 - **Localhost & LAN gates:**
   - `api_headers` (`src/api/mod.rs`) enforces loopback `Host`, rejects non-loopback `Origin`, `Origin: null`, and `Sec-Fetch-Site: cross-site`, enforces `Content-Type: application/json` on JSON writes, and adds `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
-  - Optional `--lan` listener (`src/api/listener.rs`) wraps the same router for single-owner paired phones (`read`/`study` scopes, no guests/invites/Funnel). `POST /api/chat/turn` is `Scope::Study`; `GET /api/courses/:id/search` is `Scope::LearnRead`; `POST .../exam/attempts/:aid/run` and `POST /api/tools/sandbox/pull` are strictly `Scope::Owner`.
+  - Optional `--lan` listener (`src/api/listener.rs`) wraps the same router for single-owner paired phones (`read`/`study` scopes, no guests/invites/Funnel). `POST /api/chat/turn` is `Scope::Study`; `GET /api/courses/:id/search` is `Scope::Read`; `POST .../exam/attempts/:aid/run` and `POST /api/tools/sandbox/pull` are strictly `Scope::Owner`.
 - **Practical Exam Sandbox (`src/sandbox/`):**
   - Zero bind mounts: student code and harness are packed via the `tar` crate in memory and piped over stdin via `procutil`.
   - Zero host-OS fallback: returns `503 SANDBOX_UNAVAILABLE` if `podman`/`docker` or the preset image is absent.

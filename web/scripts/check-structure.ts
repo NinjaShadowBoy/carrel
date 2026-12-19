@@ -115,6 +115,30 @@ if (update) {
   for (const [name, props] of Object.entries(results.props)) warn(`${name} has ${props} props (> 12)`)
   for (const [name, count] of Object.entries(results.any)) warn(`${name} has ${count} 'any' annotation(s)`)
   for (const [name, count] of Object.entries(results.deepImports)) warn(`${name} has ${count} deep relative import(s)`)
+
+  // Ratchet: metrics may shrink but never grow. Refresh deliberately with
+  // `--update` after reviewing the diff of structure-baseline.json.
+  if (!existsSync(baselinePath)) {
+    fail('structure-baseline.json is missing; run `bun run check:structure -- --update` and commit it')
+  } else {
+    const baseline = JSON.parse(readFileSync(baselinePath, 'utf8')) as Baseline
+    const ratchetMap = (label: string, current: Record<string, number>, previous: Record<string, number>) => {
+      for (const [name, value] of Object.entries(current)) {
+        const before = previous[name]
+        if (before === undefined) fail(`${label}: new entry ${name} (${value}); run --update only after review`)
+        else if (value > before) fail(`${label}: ${name} grew ${before} -> ${value}`)
+      }
+    }
+    ratchetMap('file length', results.longFiles, baseline.longFiles)
+    ratchetMap('props count', results.props, baseline.props)
+    ratchetMap('any annotations', results.any, baseline.any)
+    ratchetMap('deep imports', results.deepImports, baseline.deepImports)
+    const ratchetList = (label: string, current: string[], previous: string[]) => {
+      for (const entry of current) if (!previous.includes(entry)) fail(`${label}: new entry ${entry}`)
+    }
+    ratchetList('console.log', results.consoleLog, baseline.consoleLog)
+    ratchetList('unsanitized v-html', results.vhtml, baseline.vhtml)
+  }
   console.log(`PASS [structure] scanned ${walk(appDir).length} files; ${results.vhtml.length} unsanitized v-html, ${results.consoleLog.length} console.log`)
 }
 process.exit(failed ? 1 : 0)

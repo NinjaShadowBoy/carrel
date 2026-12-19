@@ -20,6 +20,8 @@ Carrel is a local-first, single-binary study app built with Rust (edition 2024),
 
 ## Toolchain and Mandatory Commands
 
+The app version lives once in `[workspace.package]` (`Cargo.toml`); both crates inherit it and `tests/version_contract.rs` fails if `web/package.json` or `tauri.conf.json` drift. CI (`.github/workflows/ci.yml`) pins every action by commit SHA and Bun to the version that generated `web/bun.lock`; update both deliberately.
+
 Requires Rust 1.95+ (`edition = "2024"`) and Bun. `.cargo/config.toml` sets `linker = "x86_64-w64-mingw32-gcc"` specifically for `[target.x86_64-pc-windows-gnu]` so Windows hosts without MSVC (using `rustup default stable-x86_64-pc-windows-gnu`) link with MinGW while Linux, macOS, and Windows MSVC hosts build natively with their own stable toolchain. On a MinGW-only Windows host, keep `rustup default stable-x86_64-pc-windows-gnu` and do not switch targets to MSVC to "fix" link errors.
 
 ```powershell
@@ -100,8 +102,8 @@ See [docs/engineering-guide.md](docs/engineering-guide.md) for implementation de
 
 This project maintains a filesystem-based agent memory in `.memory/` holding declarative knowledge (facts, decisions, traps) and validated procedures (skills).
 
-- **Retrieve before non-trivial work**: Run `python .memory/_tools/mem.py survey` once to see the map and one-line descriptions, then use `grep`, `search`, `toc`, or `section` to read only what applies. Prioritize trap/warning notes (`type: note`) over assumptions.
+- **Retrieve before non-trivial work**: Run `python3 .memory/_tools/mem.py survey` once to see the map and one-line descriptions, then use `grep`, `search`, `toc`, or `section` to read only what applies. Prioritize trap/warning notes (`type: note`) over assumptions.
 - **Curate durable discoveries**: When you uncover non-obvious invariants, make architectural decisions, hit a subtle trap, or validate a reusable workflow, update `.memory/` (use `mem.py create` / `mem.py rename`, keep YAML frontmatter accurate, anchor dates to `YYYY-MM-DD`, and include source locators). Never dump raw transcripts.
 - **Hard skill rule**: Only *verified successful* workflows may create or extend `type: skill` entries. Failed attempts may only add a `type: note` (what-to-avoid) or fix a faulty step in place.
-- **Prevent drift**: Never leave superseded facts in present tense alongside updates. Periodically run `python .memory/_tools/mem.py check` and follow `.memory/_protocols/consolidate.md` without dropping concrete facts.
+- **Prevent drift**: Never leave superseded facts in present tense alongside updates. Periodically run `python3 .memory/_tools/mem.py check` and follow `.memory/_protocols/consolidate.md` without dropping concrete facts.
 <!-- agent-memory:end -->

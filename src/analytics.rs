@@ -1,10 +1,8 @@
 //! Persistent analytics event log: `<config_dir>/jobs/analytics.jsonl`, plus
 //! job-to-event conversion and token cost estimation.
 
-use crate::jobs::store::{Job, JobUsage};
-use crate::timeutil::parse_rfc3339_ms;
+use crate::model::JobUsage;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
@@ -54,33 +52,6 @@ pub struct AnalyticsEvent {
     pub diagrams_rendered: i64,
     pub diagrams_redrawn: i64,
     pub lessons_in_syllabus: i64,
-}
-
-/// Go's `model.TaskCategory`.
-fn task_category(task: &str) -> &'static str {
-    match task {
-        "thread.answer" => "question",
-        "lesson.create" | "lesson.translate" | "diagram.redraw" | "reference.create"
-        | "resources.find" => "lesson",
-        "course.plan" => "course",
-        "bank.build" | "bank.extend" | "exam.grade" => "exam",
-        "materials.digest" | "materials.classify" => "digest",
-        _ => "other",
-    }
-}
-
-fn duration_between(started: Option<&str>, finished: Option<&str>) -> i64 {
-    let (Some(started), Some(finished)) = (started, finished) else {
-        return 0;
-    };
-    let (Some(start), Some(end)) = (parse_rfc3339_ms(started), parse_rfc3339_ms(finished)) else {
-        return 0;
-    };
-    (end - start).max(0)
-}
-
-fn usage_number(usage: Option<&JobUsage>, get: impl FnOnce(&JobUsage) -> Option<i64>) -> i64 {
-    usage.and_then(get).unwrap_or(0)
 }
 
 /// USD per 1M tokens; `cached_output` overrides the output rate when positive.
@@ -228,79 +199,6 @@ pub fn estimate_cost(provider: &str, model: &str, usage: &JobUsage) -> Option<f6
     Some(usd)
 }
 
-/// Go's `eventFromJob`: one event per finished job, including failed ones.
-pub fn event_from_job(job: &Job) -> AnalyticsEvent {
-    let usage = job.usage.as_ref();
-    let turns = usage_number(usage, |u| u.turns);
-    let trips = usage_number(usage, |u| u.llm_trips);
-    let duration = duration_between(job.started.as_deref(), job.finished.as_deref());
-    let empty_usage = JobUsage::default();
-    let cost_usage = usage.unwrap_or(&empty_usage);
-    let provider_cost = cost_usage.cost_usd.unwrap_or(0.0);
-    let mut cost_estimated = cost_usage.cost_estimated.unwrap_or(false);
-    let cost_usd = if provider_cost == 0.0 {
-        match estimate_cost(&job.provider, &job.model, cost_usage) {
-            Some(usd) => {
-                cost_estimated = true;
-                usd
-            }
-            None => provider_cost,
-        }
-    } else {
-        provider_cost
-    };
-    let id = job.id.strip_prefix("j-").unwrap_or(&job.id);
-    AnalyticsEvent {
-        id: format!("an-{id}"),
-        job_id: job.id.clone(),
-        timestamp: job.finished.clone().unwrap_or_default(),
-        started: job.started.clone().unwrap_or_default(),
-        finished: job.finished.clone().unwrap_or_default(),
-        task: job.kind.clone(),
-        category: task_category(&job.kind).to_owned(),
-        status: job.status.as_str().to_owned(),
-        course: job.course.clone(),
-        lesson: job
-            .params
-            .get("lesson")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned(),
-        provider: job.provider.clone(),
-        model: job.model.clone(),
-        tier: job.tier.clone().unwrap_or_default(),
-        duration_ms: if duration != 0 {
-            duration
-        } else {
-            usage_number(usage, |u| u.duration_ms)
-        },
-        llm_trips: if trips > 0 { trips } else { turns },
-        turns,
-        tool_calls: usage_number(usage, |u| u.tool_calls),
-        input: usage.map_or(0, |u| u.input_tokens),
-        output: usage.map_or(0, |u| u.output_tokens),
-        cache_read: usage_number(usage, |u| u.cache_read_tokens),
-        cache_write: usage_number(usage, |u| u.cache_write_tokens),
-        cached_output: usage_number(usage, |u| u.cached_output),
-        total_tokens: usage.map_or(0, |u| {
-            u.input_tokens
-                + u.output_tokens
-                + u.cache_read_tokens.unwrap_or(0)
-                + u.cached_output.unwrap_or(0)
-        }),
-        cost_usd,
-        cost_estimated,
-        diagrams_rendered: usage_number(usage, |u| u.diagrams_rendered),
-        diagrams_redrawn: usage_number(usage, |u| u.diagrams_redrawn),
-        lessons_in_syllabus: usage_number(usage, |u| u.lessons_in_syllabus),
-    }
-}
-
-/// Best-effort final-state recording, called by the job runtime after `finished`.
-pub fn record_job_event(job: &Job) {
-    record(event_from_job(job));
-}
-
 /// One append-only JSONL file guarded by a local write lock.
 #[derive(Debug)]
 pub struct AnalyticsStore {
@@ -346,17 +244,13 @@ impl AnalyticsStore {
 
     /// Go's `backfillLocked`: record finished or usage-bearing jobs that predate
     /// the event log, skipping anything already recorded by event id.
-    pub fn backfill(&self, jobs: &[Job]) -> io::Result<()> {
+    pub fn backfill(&self, events: &[AnalyticsEvent]) -> io::Result<()> {
         let mut seen: BTreeSet<String> = self.read().into_iter().map(|event| event.id).collect();
-        for job in jobs {
-            if job.finished.is_none() && job.usage.is_none() {
-                continue;
-            }
-            let event = event_from_job(job);
+        for event in events {
             if event.id.is_empty() || !seen.insert(event.id.clone()) {
                 continue;
             }
-            self.append(&event)?;
+            self.append(event)?;
         }
         Ok(())
     }
@@ -385,12 +279,6 @@ pub fn record(event: AnalyticsEvent) {
 
 pub fn events() -> Vec<AnalyticsEvent> {
     STORE.get().map(AnalyticsStore::read).unwrap_or_default()
-}
-
-/// Injected startup hook: callers pass whatever job snapshot they loaded. No
-/// persisted job files are read here, so tests can supply jobs directly.
-pub fn startup_backfill(store: &AnalyticsStore, jobs: &[Job]) -> io::Result<()> {
-    store.backfill(jobs)
 }
 
 #[cfg(test)]

@@ -11,6 +11,12 @@ All 18 native coding-agent CLI adapters are declared once in `model::PROVIDER_ID
 | `claude` | `claude` CLI | Claude subscription | no | Supports `--tools ""`, `--setting-sources ""`, `--include-partial-messages`, paired `tool_use`/`tool_result` durations |
 | `codex` | `codex` CLI | ChatGPT plan | no | Parses `reasoning`, `todo_list`, `item.id` lifecycle, `file_change` `target_ref`, and checks `exit_code != 0` |
 | `opencode` | `opencode` CLI | none required | free pool (`opencode/*-free`) | One-click install into `<config>/tools/opencode/`; uses `--pure` (replacing removed `--standalone`), `--thinking`/`--variant`, `--auto`, `callID` dedup, and per-model free-pool rotation |
+| `antigravity` | `agy` CLI | Google account | no | `--input-format/--output-format stream-json`, `--sandbox` when `no_tools` else `--mode accept-edits --dangerously-skip-permissions`; `--json-schema`, `--conversation <id>` resume, prompt as a JSON event on stdin |
+| `copilot` | `copilot` CLI | GitHub Copilot | no | `--output-format json --allow-all-tools --allow-all-urls --no-ask-user --disable-builtin-mcps --add-dir <dir>`; `--resume=<id>` |
+| `cursor` | `cursor-agent` CLI | Cursor account | no | `-p --output-format stream-json --force --trust --workspace <course>`; prompt written to `prompt.md`, `--resume <id>` |
+| `kiro` | `kiro-cli` | Kiro account | no | `chat --no-interactive --trust-all-tools [--model] [--resume-id <id>]` |
+| `cline` | `cline` CLI | Cline account | no | `--json --cwd <course>`; prompt written to `prompt.md`, `-m`, `--id <session>` |
+| `kilo` | `kilo` CLI | Kilo account | free pool (`kilo/kilo-auto/free`) | OpenCode-compatible `run --format json --auto -m <model> -s <session>` |
 | `qwen` | `qwen` CLI | Qwen account / API key | free quota | `--output-format json`, `--approval-mode plan` when `no_tools` else `yolo`, `--resume <session>`, `--include-directories`; the prompt (with any system prompt) goes over stdin |
 | `aider` | `aider` CLI | API key (litellm) | no | Prompt written to `aider-message.md` and passed via `--message-file` (avoids argv limits); `--no-auto-commits --no-stream --no-pretty`; `--dry-run` when `no_tools`, else `--yes-always`; plain-text output, no session resume |
 | `goose` | `goose` CLI | provider account | no | `goose run -i - --output-format text --no-session` with the prompt (and any system prompt) on stdin; `--model` |

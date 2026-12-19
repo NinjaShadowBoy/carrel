@@ -1,0 +1,25 @@
+{
+  "longFiles": {
+    "app/api/types.ts": 962,
+    "app/api/client.ts": 686,
+    "app/i18n/en.ts": 1554,
+    "app/i18n/fr.ts": 1558,
+    "app/pages/c/[id]/lessons/[lid].vue": 881,
+    "app/pages/c/[id]/index.vue": 841,
+    "app/pages/index.vue": 752,
+    "app/pages/settings.vue": 762,
+    "app/lib/actions.ts": 1434,
+    "app/components/JobLog.vue": 642,
+    "app/components/lesson/DiagramFigure.vue": 790,
+    "app/components/AssistantPanel.vue": 1366,
+    "app/stores/chat.ts": 899,
+    "app/stores/jobs.ts": 608
+  },
+  "props": {},
+  "any": {
+    "app/components/AssistantPanel.vue": 2
+  },
+  "deepImports": {},
+  "consoleLog": [],
+  "vhtml": []
+}

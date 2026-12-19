@@ -2,6 +2,7 @@
 
 use super::VisualError;
 use super::engine::DiagramEngine;
+use crate::download::{Downloader, HttpDownloader, Progress};
 pub use crate::procutil::{CommandOutput, CommandSpec};
 use crate::procutil::{CommandRunner as _, find_in_path};
 use serde::Serialize;
@@ -218,10 +219,12 @@ pub fn install_d2_in(
     let dest = managed_d2_path_in(tools_dir);
     let suffix = d2_release_asset_suffix()?;
     progress.log("Looking up the latest D2 release on GitHub");
-    let rel_bytes = downloader.get(
-        "https://api.github.com/repos/terrastruct/d2/releases/latest",
-        Some("application/vnd.github+json"),
-    )?;
+    let rel_bytes = downloader
+        .get(
+            "https://api.github.com/repos/terrastruct/d2/releases/latest",
+            Some("application/vnd.github+json"),
+        )
+        .map_err(|error| VisualError::Invalid(error.to_string()))?;
     let release: serde_json::Value = serde_json::from_slice(&rel_bytes)
         .map_err(|e| VisualError::Invalid(format!("D2 release response: {e}")))?;
     let asset = release
@@ -245,7 +248,9 @@ pub fn install_d2_in(
         "Downloading {url} ({:.1} MB)",
         expected_size as f64 / 1_000_000.0
     ));
-    let archive_bytes = downloader.get(url, None)?;
+    let archive_bytes = downloader
+        .get(url, None)
+        .map_err(|error| VisualError::Invalid(error.to_string()))?;
     if expected_size > 0 && archive_bytes.len() as u64 != expected_size {
         return Err(VisualError::Invalid(format!(
             "D2 download incomplete: {} of {expected_size} bytes",
@@ -294,37 +299,6 @@ impl CommandRunner for SystemCommandRunner {
         crate::procutil::SystemCommandRunner
             .run(spec)
             .map_err(VisualError::Io)
-    }
-}
-
-/// GitHub release lookup/download, injectable so tests never use the network.
-pub trait Downloader: Send + Sync {
-    fn get(&self, url: &str, accept: Option<&str>) -> Result<Vec<u8>, VisualError>;
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct HttpDownloader;
-
-impl Downloader for HttpDownloader {
-    fn get(&self, url: &str, accept: Option<&str>) -> Result<Vec<u8>, VisualError> {
-        let mut response = crate::procutil::http_get_retry(url, accept, 120)
-            .map_err(|error| VisualError::Invalid(format!("HTTP request failed: {error}")))?;
-        response
-            .body_mut()
-            .with_config()
-            .limit(64 * 1024 * 1024)
-            .read_to_vec()
-            .map_err(|error| VisualError::Invalid(format!("HTTP body failed: {error}")))
-    }
-}
-
-pub trait Progress: Send + Sync {
-    fn log(&self, message: &str);
-}
-
-impl<F: Fn(&str) + Send + Sync> Progress for F {
-    fn log(&self, message: &str) {
-        self(message);
     }
 }
 
@@ -493,7 +467,11 @@ mod tests {
     }
 
     impl Downloader for FakeDownloader {
-        fn get(&self, url: &str, _accept: Option<&str>) -> Result<Vec<u8>, VisualError> {
+        fn get(
+            &self,
+            url: &str,
+            _accept: Option<&str>,
+        ) -> Result<Vec<u8>, crate::download::DownloadError> {
             if url.contains("api.github.com") {
                 Ok(self.release.clone())
             } else {

@@ -3,7 +3,7 @@
 Carrel is a local study app. It teaches a course in short lessons, tests it
 with timed exams that a strict AI examiner grades, and re-tests weak concepts
 on a spaced schedule. The AI work runs through the learner's own Claude Code
-or Codex subscription, by calling their CLI in headless mode.
+or Codex subscription, by calling their CLI in headless mode. Carrel now ships 18 native CLI adapters (see [provider-fallbacks.md](provider-fallbacks.md)) plus a direct OpenAI-compatible HTTP runner.
 
 It replaces two earlier pieces: the `/teach` skill (lessons as loose HTML
 files) and the v1 exam app in `_exam/` (Python server + static page). The v1
@@ -58,7 +58,7 @@ localhost-owner ephemeral OCI containers (`src/sandbox/`).
 | `visual`, `icons` | D2, PDF `crop`, pure-Rust `structure`, SVG validator, course SVG sanitizer (`icons::sanitize_course_svg`) |
 | `pdf`, `digest`, `materials` | Native PDFium + Poppler/mutool fallback, text extraction, figure analysis, `crop`, material role rules and classification |
 | `search` | Local BM25 retrieval index over digests and lessons (`GET /api/courses/:id/search`, `search` / `pages` + tutor `NEED:` retry) |
-| `agent`, `jobs`, `tutor` | Embedded `agent/*.md` + `docs/formats.md` prompt assembly, 3 CLI runners + `agent/http.rs` (`ureq` streaming), typed `ActivityDetail` streaming, fallback chains, `models-cache.json`, `LiveJobBuffer`, `CancelToken`, per-lesson tutor sessions (`ThreadStatus`) |
+| `agent`, `jobs`, `tutor` | Embedded `agent/*.md` + `docs/formats.md` prompt assembly, CLI runners + `agent/http.rs` (`ureq` streaming), typed `ActivityDetail` streaming, fallback chains, `models-cache.json`, `LiveJobBuffer`, `CancelToken`, per-lesson tutor sessions (`ThreadStatus`) |
 | `remote` | Single-owner paired devices (`devices.json`, `read`/`study` scopes), live `OsSnapshot` discovery, Tailscale-Serve HTTPS status |
 | `app`, `api`, `server`, `cli` | `AppState` snapshot & locking, Axum routes (`chat.rs`, `tools_routes.rs`, `exam_extra_routes.rs`, etc.) + security/LAN gates + streaming `.carrel` packages + `rust-embed` static files, shared serve lifecycle (`server.rs`: locks, bind, recovery, router, `ServerHandle`), `clap` CLI |
 
@@ -155,9 +155,10 @@ final message) always goes in. `thread.answer` adds `diagrams` only for a
 | `{{mode}}` | `materials` / `sources` / `mixed` |
 | `{{restricted_rules}}` | contents of `agent/restricted.md` when the course is `restricted`, else empty |
 | `{{formats_doc}}` | the job's sections of `docs/formats.md`, inlined from the binary (Go passes an extracted path instead) |
+| `{{formats_spec}}` | the full `docs/formats.md` spec |
+| `{{materials}}` | the course's materials list, when the job has one |
 | `{{today}}` | `YYYY-MM-DD` (templates do not use it; the date is in the input) |
 | `{{ui_lang}}` | learner's UI language |
-| `{{c4_style}}` | absolute path of the extracted `carrel-c4.iuml` |
 
 The `# Input` section holds, in order: documents the backend already loaded
 (`agent.Vars.Docs`, each quoted whole in a Markdown fence), the job params
@@ -243,7 +244,7 @@ The adapter parses each provider's JSON event stream into `JobLogEntry`
 the result event (Claude: `structured_output` / `result`; Codex:
 `--output-last-message` file).
 
-Cancellation kills the process tree. A job times out after 30 minutes.
+Cancellation kills the process tree. A job times out after 5 minutes (`no_tools`) or 30 minutes otherwise.
 
 ### Structured output for `exam.grade`
 
@@ -284,13 +285,12 @@ A tutor answer may ask for more instead of browsing (`agent/thread.answer.md`):
   again with the best pages (14 KB), once per question;
 - a ```` ```d2 ```` or ```` ```fig ```` block:
   saved under `lessons/<lesson>/diagrams/<thread>-<n>.*`, rendered via
-  `internal/visual` and replaced by a `diagram` block; a compile error gets one
+  `src/visual` and replaced by a `diagram` block; a compile error gets one
   repair call;
 - a last line `MISCONCEPTION <concept>: <text>`: removed from the answer and
   added to the exam bank.
 
-Codex and the other CLIs cannot turn their tools off; they get the same
-prompt, which says the task has no tools.
+`no_tools` is best-effort per CLI (Claude and the HTTP runner enforce it; others get the same prompt and the safest documented mode) - see [provider-fallbacks.md](provider-fallbacks.md).
 
 ### Search
 

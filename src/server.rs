@@ -388,7 +388,7 @@ pub async fn start(options: StartOptions) -> Result<StartOutcome, ServerError> {
     state.warm_up();
     let store = api::jobs::JobStore::open(config::config_dir().join("jobs").join("store.json"));
     let analytics_store = analytics::AnalyticsStore::new(config::config_dir().join("jobs"));
-    if let Err(error) = analytics::startup_backfill(&analytics_store, &store.list()) {
+    if let Err(error) = jobs::analytics::startup_backfill(&analytics_store, &store.list()) {
         tracing::warn!(error = %error, "analytics backfill failed");
     }
     let provider: Arc<dyn jobs::ProviderCli> = Arc::new(jobs::CliProvider::default());
