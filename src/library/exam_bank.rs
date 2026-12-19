@@ -192,10 +192,6 @@ fn valid_parsons_key(key: &Value, n: usize, indent: bool) -> bool {
     (flat > 0) != (objs > 0)
 }
 
-fn is_tier_b_engine(engine: &str) -> bool {
-    matches!(engine, "chem" | "chart" | "geo" | "wave")
-}
-
 /// Go's `parseDiagramSrc`: ("exam"|"lesson", lesson id, base name).
 fn parse_diagram_src(src: &str) -> Result<(&'static str, String, String), String> {
     let s = src.trim().replace('\\', "/");
@@ -321,11 +317,21 @@ fn validate_diagram_ref(
     } else {
         None
     };
-    if !diag_dir.join(format!("{name}.svg")).exists()
-        && fig
-            .as_ref()
-            .is_none_or(|fig| !is_tier_b_engine(&fig.engine))
+    let has_svg = diag_dir.join(format!("{name}.svg")).exists();
+    if let Some(fig) = fig.as_ref()
+        && !crate::visual::is_supported_fig_engine(&fig.engine)
     {
+        let msg = format!(
+            "{vid}: {field} {:?}: {}",
+            diagram.src,
+            crate::visual::unsupported_fig_engine_message(&fig.engine, &name)
+        );
+        if has_svg {
+            warnings.push(msg);
+        } else {
+            errors.push(msg);
+        }
+    } else if !has_svg {
         warnings.push(format!(
             "{vid}: {field} {:?}: {name}.svg not rendered yet",
             diagram.src

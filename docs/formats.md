@@ -324,11 +324,11 @@ GitHub-flavoured Markdown plus:
    ```
    ````
 
-   `kind`: `d2`, `plot`, `timeline`, `pyramid`, `stack`, `strata`, `crop`,
-   `chem`, `chart`, `atlas`, `geo`, `scene`, `wave`, plus the existing C4/UML
-   kinds (`c4-context`, `c4-container`, `c4-component`, `sequence`, `activity`,
-   `state`, `class`, `mindmap`, `other`). `caption` may be a plain string or a
-   `Text`. Optional `mask: string[]` hides listed `data-label-id`s initially.
+   `kind`: `d2`, `timeline`, `pyramid`, `stack`, `strata`, `crop`, plus the
+   existing D2/UML diagram kinds (`c4-context`, `c4-container`, `c4-component`,
+   `sequence`, `activity`, `state`, `class`, `mindmap`, `other`). `caption` may
+   be a plain string or a `Text`. Optional `mask: string[]` hides listed
+   `data-label-id`s initially.
 
 5. **Quiz blocks**, inline retrieval practice:
 

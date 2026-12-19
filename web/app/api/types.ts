@@ -687,29 +687,7 @@ export interface SubmitBody {
 
 // ---------------------------------------------------------------- Carrel Markdown blocks
 
-export type DiagramKind =
-  | 'c4-context'
-  | 'c4-container'
-  | 'c4-component'
-  | 'sequence'
-  | 'activity'
-  | 'state'
-  | 'class'
-  | 'mindmap'
-  | 'timeline'
-  | 'd2'
-  | 'plot'
-  | 'pyramid'
-  | 'stack'
-  | 'strata'
-  | 'crop'
-  | 'chem'
-  | 'chart'
-  | 'atlas'
-  | 'geo'
-  | 'scene'
-  | 'wave'
-  | 'other'
+export type DiagramKind = 'd2' | 'structure' | 'crop'
 export interface DiagramBlock {
   src: string
   caption?: Text

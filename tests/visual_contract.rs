@@ -226,32 +226,191 @@ fn digest_missing_files() {
 }
 
 #[test]
-fn tier_b_validation() {
-    use serde_json::json;
-    assert!(visual::validate_tier_b("chem", &json!({"layout":"molecule","smiles":"CCO"})).is_ok());
-    let errors =
-        visual::validate_tier_b("chem", &json!({"layout":"molecule","smiles":"C C"})).unwrap_err();
-    assert_eq!(errors[0].field, "smiles");
-    assert!(errors[0].message.contains("whitespace not allowed"));
+fn removed_tier_b_engines_are_rejected() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let removed = ["chem", "chart", "geo", "wave", "atlas", "scene", "plot"];
 
-    let chart = json!({"data":{"values":[{"a":1}]},"mark":"bar","encoding":{"x":{"field":"a"}}});
-    assert!(visual::validate_tier_b("chart", &chart).is_ok());
-    let errors = visual::validate_tier_b("chart", &json!({"mark":"bar"})).unwrap_err();
-    assert_eq!(errors[0].field, "data");
+    // 1. render_single_file rejects every removed figure engine.
+    for engine in removed {
+        let fig = root.join(format!("{engine}.fig.json"));
+        write(
+            &fig,
+            format!(r#"{{"version":1,"engine":"{engine}","spec":{{}}}}"#).as_bytes(),
+        );
+        let err = visual::render_single_file(&fig, Some("en"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("unsupported diagram engine")
+                && err.contains(engine)
+                && err.contains("d2")
+                && err.contains("structure")
+                && err.contains("crop"),
+            "{engine}: {err}"
+        );
+    }
 
-    let geo = json!({"scope":"world","regions":[{"id":"FR","value":1}]});
-    assert!(visual::validate_tier_b("geo", &geo).is_ok());
-    let errors = visual::validate_tier_b("geo", &json!({"scope":"mars"})).unwrap_err();
-    assert_eq!(errors[0].field, "scope");
+    // 2. library::validate rejects removed engines without a pre-rendered .svg,
+    // and only warns when a pre-rendered .svg is already present.
+    let (course_dir, study) = course(root, "C");
+    let lesson_dir = study.join("lessons/0001-intro");
+    let diag_dir = lesson_dir.join("diagrams");
+    let exam_diag_dir = study.join("exam/diagrams");
+    write(&study.join("mission.md"), b"# Mission\n");
+    write(
+        &study.join("syllabus.json"),
+        br#"{"modules":[{"id":"m1","title":"M1","lessons":[{"id":"0001-intro","title":"Intro"}]}]}"#,
+    );
+    write(&study.join("glossary.json"), br#"{"terms":[]}"#);
+    write(
+        &study.join("course.json"),
+        br#"{"title":"C","languages":["en"],"primary_language":"en","mode":"materials"}"#,
+    );
+    write(
+        &lesson_dir.join("lesson.json"),
+        br#"{"id":"0001-intro","title":"Intro","objectives":["O1"]}"#,
+    );
 
-    let wave = json!({"signal":[{"name":"clk","wave":"01p"}]});
-    assert!(visual::validate_tier_b("wave", &wave).is_ok());
-    let errors = visual::validate_tier_b("wave", &json!({"signal":[{"name":"clk","wave":"q"}]}))
-        .unwrap_err();
-    assert_eq!(errors[0].field, "signal[0].wave");
+    let mut md = String::from("# Intro\n");
+    let mut bank_variants = Vec::new();
+    for engine in removed {
+        let fig_json = format!(r#"{{"version":1,"engine":"{engine}","spec":{{}}}}"#);
+        write(
+            &diag_dir.join(format!("{engine}.fig.json")),
+            fig_json.as_bytes(),
+        );
+        md.push_str(&format!(
+            "\n```diagram\n{{\"src\":\"{engine}.fig.json\"}}\n```\n"
+        ));
+        write(
+            &exam_diag_dir.join(format!("e_{engine}.fig.json")),
+            fig_json.as_bytes(),
+        );
+        bank_variants.push(serde_json::json!({
+            "id": format!("c1.{engine}"),
+            "format": "short",
+            "prompt": "Explain",
+            "diagram": {"src": format!("exam/diagrams/e_{engine}.fig.json")},
+            "rubric": [{"id": "r1", "pts": 1, "point": "Key point"}],
+            "model_answer": "M"
+        }));
+    }
+    // Pre-rendered SVG next to a legacy .fig.json should warn, not error.
+    write(
+        &diag_dir.join("legacy.fig.json"),
+        br#"{"version":1,"engine":"chem","spec":{}}"#,
+    );
+    write(
+        &diag_dir.join("legacy.svg"),
+        br#"<svg xmlns="http://www.w3.org/2000/svg"></svg>"#,
+    );
+    md.push_str("\n```diagram\n{\"src\":\"legacy.fig.json\"}\n```\n");
+    write(
+        &exam_diag_dir.join("e_legacy.fig.json"),
+        br#"{"version":1,"engine":"chart","spec":{}}"#,
+    );
+    write(
+        &exam_diag_dir.join("e_legacy.svg"),
+        br#"<svg xmlns="http://www.w3.org/2000/svg"></svg>"#,
+    );
+    bank_variants.push(serde_json::json!({
+        "id": "c1.legacy",
+        "format": "short",
+        "prompt": "Explain",
+        "diagram": {"src": "exam/diagrams/e_legacy.fig.json"},
+        "rubric": [{"id": "r1", "pts": 1, "point": "Key point"}],
+        "model_answer": "M"
+    }));
+
+    write(&lesson_dir.join("lesson.en.md"), md.as_bytes());
+    let mut concepts = Vec::new();
+    for (idx, variant) in bank_variants.into_iter().enumerate() {
+        let cid = format!("c{}", idx + 1);
+        concepts.push(serde_json::json!({
+            "id": cid,
+            "topic": "m1",
+            "title": format!("C{}", idx + 1),
+            "sources": ["s p.1"],
+            "variants": [
+                variant,
+                {
+                    "id": format!("{cid}.mcq"),
+                    "format": "mcq",
+                    "choice_points": 1,
+                    "prompt": "Pick",
+                    "options": ["A", "B"],
+                    "key": 0,
+                    "model_answer": "A"
+                }
+            ]
+        }));
+    }
+    write(
+        &study.join("exam/bank.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "topics": [{"id": "m1", "title": "M1"}],
+            "concepts": concepts
+        }))
+        .unwrap()
+        .as_slice(),
+    );
+
+    let report = carrel_rs::library::validate::validate_course(&course_dir);
     assert_eq!(
-        visual::validate_tier_b("plot", &json!({})).unwrap_err()[0].field,
-        "engine"
+        report.errors.len(),
+        removed.len() * 2,
+        "expected only removed-engine errors (lesson + exam): {:?}",
+        report.errors
+    );
+    for engine in removed {
+        assert!(
+            report.errors.iter().any(|e| {
+                e.contains(&format!("{engine}.fig.json"))
+                    && !e.contains(&format!("e_{engine}.fig.json"))
+                    && e.contains("unsupported diagram engine")
+            }),
+            "lesson error missing for {engine}: {:?}",
+            report.errors
+        );
+        assert!(
+            report.errors.iter().any(|e| {
+                e.contains(&format!("e_{engine}.fig.json"))
+                    && e.contains("unsupported diagram engine")
+            }),
+            "exam bank error missing for {engine}: {:?}",
+            report.errors
+        );
+    }
+    assert!(
+        !report.errors.iter().any(|e| e.contains("legacy.fig.json")),
+        "pre-rendered lesson svg should not error: {:?}",
+        report.errors
+    );
+    assert!(
+        report.warnings.iter().any(|w| {
+            w.contains("legacy.fig.json")
+                && !w.contains("e_legacy.fig.json")
+                && w.contains("unsupported diagram engine")
+        }),
+        "pre-rendered lesson svg should warn: {:?}",
+        report.warnings
+    );
+    assert!(
+        !report
+            .errors
+            .iter()
+            .any(|e| e.contains("e_legacy.fig.json")),
+        "pre-rendered exam svg should not error: {:?}",
+        report.errors
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("e_legacy.fig.json") && w.contains("unsupported diagram engine")),
+        "pre-rendered exam svg should warn: {:?}",
+        report.warnings
     );
 }
 

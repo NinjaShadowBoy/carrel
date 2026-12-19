@@ -139,12 +139,12 @@ The reused Vue client installs its error bridge (`app.config.errorHandler`,
 errors reach `/debug/client-error`; the server scrubs paths and identifiers
 before writing to the ring and `carrel.jsonl`.
 
-`POST /providers/:id/test` still uses the offline probe unless a real
+`POST /providers/:id/test` uses the offline probe unless a real
 `DetectProbe` is injected, and `/providers/:id/signin` returns `204` without a
-terminal handoff. Agent jobs do run the detected provider CLIs. The three
-`/tools/*/install` routes still only queue jobs: the production runtime runs
-agent jobs, not `tools.plantuml`, `tools.opencode` or `tools.kilo`, so no
-download happens here.
+terminal handoff. Agent jobs run the detected provider CLIs (`claude`,
+`codex`, `opencode`) or the direct `"http"` runner. The `/tools/*/install`
+routes queue `tools.d2`, `tools.pdf`, or `tools.opencode` jobs (handled by
+`src/jobs/installer.rs` when wired in production `serve`).
 
 `/fs/dirs`: `path` must be absolute. `dirs` are absolute paths of the
 subfolders (hidden ones skipped); show the last segment as the name and pass
@@ -400,7 +400,7 @@ interface LessonProgress { status: "new" | "reading" | "done"; opened?: ISO; com
 | POST | `/courses/:id/lessons/:lid/diagrams/:name/drill` | `{mode?: "label_diagram"\|"hotspot", lang?: "fr"\|"en"\|"both"}` | `Attempt` (zero-token auto-graded drill built directly from the diagram's labels/regions; `learn` scope) |
 | PUT | `/courses/:id/lessons/:lid/diagrams/:name/active` | `{variant: string}` | `{active: string, variants: DiagramVariant[]}` (`learn` scope) |
 | DELETE | `/courses/:id/lessons/:lid/diagrams/:name/variants/:vid` | | `{active: string, variants: DiagramVariant[]}` (`learn` scope; `original` cannot be deleted) |
-| PUT | `/courses/:id/diagrams/cache` | `{scope: "lesson"\|"exam", lesson?: string, name: string, svg: string}` | `{ok: true, path: string}` (study/owner scope; caches a Tier B browser-rendered `<name>.svg` snapshot on disk for print and `.carrel` export) |
+| PUT | `/courses/:id/diagrams/cache` | `{scope: "lesson"\|"exam", lesson?: string, name: string, svg: string}` | `{ok: true, path: string}` (study/owner scope; caches a rendered `<name>.svg` snapshot on disk for print and `.carrel` export) |
 | PUT | `/courses/:id/lessons/:lid/progress` | `{status?, quiz?: {qid: {answer, correct}}}` | `LessonProgress` |
 | PUT | `/courses/:id/skipped` | `{lessons: string[], skip: boolean}` | `{skipped: string[]}` (syllabus lesson ids; unknown ids are a 400) |
 | POST | `/courses/:id/lessons/:lid/threads` | `{kind, lang, anchor, text}` | `Thread` (status `pending`; starts `thread.answer`) |
@@ -411,12 +411,10 @@ interface LessonProgress { status: "new" | "reading" | "done"; opened?: ISO; com
 
 Rust port status: sessions persist in `<config>/tutor-sessions.json`, are shown
 on lesson detail when fresh, and the reset route forgets one session and emits
-`changed(what: "threads")`. An offline `thread.answer` job now appends the tutor
+`changed(what: "threads")`. An offline `thread.answer` job appends the tutor
 reply to `threads.json`, sets the thread to `answered` (or `error` with the
 provider error on failure) and writes a local tutor session keyed by the job id.
-Guest devices get their own `|learner` session key, and their progress, threads
-and reset live under `<config>/guests/<learner>/<course>/lessons/<lid>`; owner
-keys stay byte-identical. A whole-line `NEED: <words>` reply gets one bounded
+A whole-line `NEED: <words>` reply gets one bounded
 retry: the cached index is ranked with lessons loaded, then only page hits are
 kept (course and exercise pages weigh 1.0, notes 0.6) and glossary expansion is
 skipped, adding Go's cited page blocks up to 14 KB, or the no-course-page prompt
@@ -452,13 +450,14 @@ refused before any digest, lesson or glossary file is read: `{base} is a restric
 and pages do not read it`, exit 1. Clap replaces Go's interleaved flag parser
 and usage/error text for bad arguments; that exact text is a gap.
 
-The Rust port does not embed all of Go's engines: `.d2` rendering needs `d2` on
-`PATH` (or `CARREL_D2_BIN`), legacy `.puml` needs Java 11+ and
-`plantuml.jar`, PDF text/page reads and crops use in-process PDFium when its
-native library loads; otherwise they need `CARREL_PDFIUM` or Poppler's
-`pdfinfo`/`pdftotext`/`pdftoppm` (or `mutool`). Phone setup/funnel needs the
-`tailscale` CLI, and agent jobs need the selected provider CLI. These tools are
-optional at boot; offline routes and contract tests do not require them.
+External tools: `.d2` rendering needs `d2` on `PATH` (or `CARREL_D2_BIN`),
+PDF text/page reads and crops use in-process PDFium when its native library
+loads; otherwise they need `CARREL_PDFIUM` or Poppler's
+`pdfinfo`/`pdftotext`/`pdftoppm` (or `mutool`). Tailscale status detection
+uses the `tailscale` CLI when installed, optional practical exam execution
+uses `podman`/`docker`, and agent jobs use the selected CLI (`claude`,
+`codex`, `opencode`) or the direct `"http"` endpoint. These tools are optional
+at boot; offline routes and contract tests do not require them.
 
 ## Exam
 

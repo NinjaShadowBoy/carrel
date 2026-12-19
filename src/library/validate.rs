@@ -916,22 +916,32 @@ fn validate_lesson(
                         ));
                         continue;
                     };
-                    let mut tier_b = false;
-                    if ext == ".fig.json"
+                    let unsupported_engine = if ext == ".fig.json"
                         && let Ok(bytes) = fs::read(source)
                         && let Ok(fig) = envelope::parse_fig(&bytes)
+                        && !crate::visual::is_supported_fig_engine(&fig.engine)
                     {
-                        tier_b = matches!(fig.engine.as_str(), "chem" | "chart" | "geo" | "wave");
-                    }
-                    if !tier_b {
-                        let Ok(svg) = fsutil::safe_join(&diag_dir, &format!("{name}.svg")) else {
-                            continue;
-                        };
-                        if !svg.is_file() {
-                            out.warnings.push(format!(
-                                "{at}: diagram {src}: diagrams/{name}.svg not rendered yet"
-                            ));
+                        Some(fig.engine)
+                    } else {
+                        None
+                    };
+                    let Ok(svg) = fsutil::safe_join(&diag_dir, &format!("{name}.svg")) else {
+                        continue;
+                    };
+                    if let Some(engine) = unsupported_engine {
+                        let msg = format!(
+                            "{at}: diagram {src}: {}",
+                            crate::visual::unsupported_fig_engine_message(&engine, &name)
+                        );
+                        if svg.is_file() {
+                            out.warnings.push(msg);
+                        } else {
+                            out.errors.push(msg);
                         }
+                    } else if !svg.is_file() {
+                        out.warnings.push(format!(
+                            "{at}: diagram {src}: diagrams/{name}.svg not rendered yet"
+                        ));
                     }
                 }
                 _ => {}

@@ -11,7 +11,6 @@ pub mod render;
 pub mod structure;
 mod theme;
 mod util;
-mod validate;
 
 use crate::fsutil;
 use serde_json::json;
@@ -39,11 +38,9 @@ pub use theme::{
     ColorWarnSoft, FontMono, FontSans, ToneStyle, esc, math_attr, plain_math_fallback,
     semantic_attrs, series_color, svg_open, tone,
 };
-pub use validate::{FieldError, validate_tier_b};
 
 const FIG_ENGINES: &[&str] = &["crop", "structure"];
 const TIER_A: &[&str] = &["crop", "d2", "structure"];
-const TIER_B: &[&str] = &["chart", "chem", "geo", "wave"];
 
 #[derive(Debug)]
 pub enum VisualError {
@@ -100,8 +97,14 @@ pub fn tier_a() -> &'static [&'static str] {
     TIER_A
 }
 
-pub fn tier_b() -> &'static [&'static str] {
-    TIER_B
+pub fn is_supported_fig_engine(engine: &str) -> bool {
+    FIG_ENGINES.contains(&engine)
+}
+
+pub fn unsupported_fig_engine_message(engine: &str, name: &str) -> String {
+    format!(
+        "unsupported diagram engine {engine:?}: only d2 (.d2), structure (.fig.json), and crop (.fig.json) are supported; replace with a supported engine or provide a pre-rendered {name}.svg"
+    )
 }
 
 pub fn stamp_svg(svg: &str) -> String {
@@ -221,8 +224,8 @@ fn print_render_metrics(target: &Path, engine: &str, svg: &[u8], src_hint: &str)
     }
 }
 
-/// Compile or validate one source file (`.d2` or `.fig.json`),
-/// writing its sibling `.svg` on Tier A success and returning its path (`None` for Tier B validate-only).
+/// Compile one source file (`.d2` or `.fig.json`), writing its sibling `.svg`
+/// on success and returning its path.
 pub fn render_single_file(file: &Path, lang: Option<&str>) -> Result<Option<PathBuf>, VisualError> {
     let lang = lang.filter(|value| !value.is_empty()).unwrap_or("en");
     if !matches!(lang, "en" | "fr") {
@@ -245,26 +248,17 @@ pub fn render_single_file(file: &Path, lang: Option<&str>) -> Result<Option<Path
     if lower.ends_with(".fig.json") {
         let data = std::fs::read(file)?;
         let fig = envelope::parse_fig(&data)?;
-        if tier_b().contains(&fig.engine.as_str()) {
-            if let Err(errors) = validate_tier_b(&fig.engine, &fig.spec) {
-                return Err(VisualError::Invalid(
-                    errors
-                        .iter()
-                        .map(|error| format!("{}: {}", error.field, error.message))
-                        .collect::<Vec<_>>()
-                        .join("; "),
-                ));
-            }
-            println!("VALID");
-            tracing::info!(file = %file.display(), engine = %fig.engine, "visual spec ok");
-            return Ok(None);
-        }
         let svg = match fig.engine.as_str() {
             "crop" => crop::render_crop(file, &fig, &opts)?,
             "structure" => structure::render_structure(file, &fig, &opts)?,
             other => {
-                return Err(VisualError::Unported(format!(
-                    "{other} engine is not supported (expected d2, crop, or structure)"
+                let name = file
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(envelope::strip_ext)
+                    .unwrap_or_else(|| "diagram".to_owned());
+                return Err(VisualError::Invalid(unsupported_fig_engine_message(
+                    other, &name,
                 )));
             }
         };
@@ -282,8 +276,8 @@ pub fn render_single_file(file: &Path, lang: Option<&str>) -> Result<Option<Path
     )))
 }
 
-/// Production `carrel render`: D2 sources and Tier A `.fig.json` figures
-/// (`crop`, `structure`) through their renderers, plus legacy Tier B validation.
+/// Production `carrel render`: D2 sources and supported `.fig.json` figures
+/// (`crop`, `structure`) through their renderers.
 pub fn render_command(files: &[PathBuf], lang: Option<&str>) -> Result<(), VisualError> {
     let lang = lang.filter(|value| !value.is_empty()).unwrap_or("en");
     if !matches!(lang, "en" | "fr") {
@@ -370,18 +364,12 @@ mod render_tests {
     use super::*;
 
     #[test]
-    fn render_command_renders_structure_directory_and_validates_tier_b() {
+    fn render_command_renders_structure_and_rejects_removed_engines() {
         let dir = tempfile::tempdir().unwrap();
         let fig = dir.path().join("layers.fig.json");
         std::fs::write(
             &fig,
             r#"{"version":1,"engine":"structure","title":{"en":"Stack"},"spec":{"layout":"stack","items":[{"id":"app","label":{"en":"Application"}},{"id":"net","label":{"en":"Network"}}]}}"#,
-        )
-        .unwrap();
-        let tier_b = dir.path().join("chart.fig.json");
-        std::fs::write(
-            &tier_b,
-            r#"{"version":1,"engine":"chart","spec":{"mark":"bar","data":{"values":[{"a":"x","b":1}]},"encoding":{"x":{"field":"a"},"y":{"field":"b"}}}}"#,
         )
         .unwrap();
 
@@ -390,5 +378,21 @@ mod render_tests {
         assert!(out_svg.is_file());
         let svg = std::fs::read_to_string(out_svg).unwrap();
         assert!(svg.contains(r#"data-carrel-engine="structure""#));
+
+        for engine in ["chem", "chart", "geo", "wave", "atlas", "scene", "plot"] {
+            let bad = dir.path().join(format!("{engine}.fig.json"));
+            std::fs::write(
+                &bad,
+                format!(r#"{{"version":1,"engine":"{engine}","spec":{{}}}}"#),
+            )
+            .unwrap();
+            let err = render_single_file(&bad, Some("en"))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("unsupported diagram engine") && err.contains(engine),
+                "{engine}: {err}"
+            );
+        }
     }
 }

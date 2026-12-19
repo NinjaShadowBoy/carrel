@@ -23,7 +23,8 @@ Non-goals for now: accounts, sync, multi-user, a hosted version, mobile app.
 
 ## C4 views
 
-Sources in `docs/diagrams/` (PlantUML, rendered by Carrel's own renderer).
+Sources in `docs/diagrams/` are frozen Go-era C4 snapshots (see
+[README.md](README.md)).
 
 **Context.** The learner uses Carrel in their browser. Carrel reads course
 files from disk, calls one of 3 native AI CLIs (`claude`, `codex`, `opencode`)
@@ -62,15 +63,12 @@ localhost-owner ephemeral OCI containers (`src/sandbox/`).
 ## Key decisions
 
 - **Rust/Axum backend, embedded Nuxt 4 SPA.** One standalone executable per OS
-  built with Cargo and `rust-embed` (bundling local `web/dist`, `agent`,
-  `docs`, `assets`, and `atlases`).
-- **AI through the CLIs, not the API.** Learners use the subscription they
-  already pay for and nothing is configured in Carrel. Claude Code is the
-  default provider; Codex is the alternative. Both support headless runs with
-  tool use and JSON-schema output (`claude -p --json-schema`,
-  `codex exec --output-schema`). OpenCode and Kilo Code add free pools
-  with no account; Antigravity, Cursor, GitHub Copilot, Cline, and Kiro use the
-  learner's account. When a job's AI runs out of usage or is signed out, the job
+  built with Cargo and `rust-embed` (bundling local `web/dist`, `agent`, and
+  `docs`).
+- **3 native CLIs + 1 direct HTTP runner.** Learners use their existing Claude
+  Code, Codex, or OpenCode (free pool, no account) CLI, or configure a direct
+  OpenAI-compatible HTTP endpoint (`"http"` via `ureq`, e.g. Ollama, LM Studio,
+  OpenRouter, Groq). When a job's AI runs out of usage or is signed out, the job
   runs again on the next AI of its tier's fallback chain
   (`docs/provider-fallbacks.md`).
 - **Agents write files, then validate with the Carrel binary.** The prompt
@@ -81,13 +79,11 @@ localhost-owner ephemeral OCI containers (`src/sandbox/`).
 - **Structured output only for grading.** `exam.grade` returns JSON matching a
   schema; the backend applies it with the same rules as `exam.py grade`
   (awards 0, 0.5, 1; every rubric point present).
-- **Multi-domain visual engine (`docs/visual-engine.md`).** Pure-Rust Tier A
-  engines (`plot`, `structure`, `crop`, `atlas`, `scene`) plus managed/system
-  D2 compile `.d2` / `.fig.json` straight to semantic `.svg` files with
-  adaptive `--diag-*` theme tokens and `data-*` interactivity attributes.
-  Specialized Tier B engines (`chem`, `chart`, `geo`, `wave`) validate in Rust
-  and render lazily in Vue with SVG snapshot caching. PlantUML (`.puml`) stays
-  as an optional legacy fallback. Viewing never needs Java, Python, or LaTeX.
+- **Lean visual engine (`docs/visual-engine.md`).** Managed/system **D2**, PDF
+  **`crop`**, and pure-Rust **`structure`** compile `.d2` / `.fig.json`
+  straight to semantic `.svg` files with adaptive `--diag-*` theme tokens and
+  `data-*` interactivity attributes. Pre-existing rendered `.svg` files still
+  display offline. Viewing never needs Java, Python, or LaTeX.
 - **Lessons are Markdown, not HTML.** The UI renders them, which makes
   highlighting, threads, quizzes, theming and language switching possible.
 - **Concepts link lessons and exams.** A concept id lives in the exam bank;
@@ -190,11 +186,7 @@ rely on it; other courses use it to point the agent at specific files.
 other job takes it as `result.summary`.
 
 Templates, schemas and `docs/formats.md` are read straight from the binary and
-never touch disk. The PlantUML styles (`assets/carrel-c4.iuml`,
-`assets/carrel.iuml`) are extracted on first use to
-`<config dir>/carrel/runtime/<version>/assets/`, which is also PlantUML's
-include path, so `!include carrel-c4.iuml` works and `{{c4_style}}` can name
-the file by absolute path.
+never touch disk.
 
 The assembled prompt is passed on stdin, not argv (Windows argv limits).
 
@@ -231,14 +223,15 @@ codex exec --json -C <course dir> --sandbox workspace-write --skip-git-repo-chec
            [-m <model>] [--output-schema <file>] -
 ```
 
-Cursor (`cursor-agent -p --output-format stream-json --force --trust
---workspace <course dir>`) and Cline (`cline --json --cwd <course dir>`)
-take the prompt as an argument, so Carrel writes it to a file in the job's
-temp folder and passes a one-line prompt that points to it. Kilo is an
-OpenCode fork (`kilo run --format json --auto`, same event stream). Kiro
-(`kiro-cli chat --no-interactive --trust-all-tools`) reads the prompt on
-stdin and answers in plain text. Every run gets `PWD=<course dir>`: Kilo
-takes its project folder from `PWD`, not from its working directory.
+OpenCode:
+
+```
+opencode run --pure --auto --format json [-m <model>] [-s <session>]
+```
+
+Direct HTTP (`"http"` via `src/agent/http.rs`): OpenAI-compatible
+`POST /chat/completions` (`stream: true`, `stream_options: { include_usage: true }`)
+for single-shot `no_tools` jobs and `POST /api/chat/turn`.
 
 The adapter parses each provider's JSON event stream into `JobLogEntry`
 (assistant text → `text`, tool calls → `tool` with a one-line summary such as
@@ -285,7 +278,7 @@ A tutor answer may ask for more instead of browsing (`agent/thread.answer.md`):
 
 - `NEED: <words>` as the whole reply: the app searches the course and asks
   again with the best pages (14 KB), once per question;
-- a ```` ```d2 ````, ```` ```fig ```` or legacy ```` ```plantuml ```` block:
+- a ```` ```d2 ```` or ```` ```fig ```` block:
   saved under `lessons/<lesson>/diagrams/<thread>-<n>.*`, rendered via
   `internal/visual` and replaced by a `diagram` block; a compile error gets one
   repair call;

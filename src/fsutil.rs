@@ -418,7 +418,7 @@ pub fn cleanup_stale_temps(root: &Path) -> usize {
             if ft.is_dir() {
                 if matches!(
                     name.as_str(),
-                    ".git" | "node_modules" | "target" | ".carrel-staged" | ".carrel-backups"
+                    ".git" | "node_modules" | "target" | ".carrel-backups"
                 ) {
                     continue;
                 }
