@@ -3428,4 +3428,77 @@ mod tests {
             if action == "patch" && path == "ch1.md" && r == "call-1"
         )));
     }
+
+    #[test]
+    fn parser_dispatch_families_are_correct() {
+        // Kilo shares the OpenCode parser.
+        let mut kilo = parser("kilo");
+        kilo.line(r#"{"type":"step_start","sessionID":"s-1"}"#);
+        kilo.line(r#"{"type":"text","part":{"text":"hello"}}"#);
+        let kilo = Parser::finish(kilo);
+        assert_eq!(kilo.text, "hello");
+        assert_eq!(kilo.session, "s-1");
+
+        // Unknown ids fall back to the OpenCode parser.
+        let mut unknown = parser("not-a-real-provider");
+        unknown.line(r#"{"type":"text","part":{"text":"fallback"}}"#);
+        assert_eq!(Parser::finish(unknown).text, "fallback");
+
+        // Every plain-text adapter reports an empty run and strips ANSI.
+        for id in ["aider", "goose", "crush", "amp", "deepseek", "hermes", "pi"] {
+            let empty = Parser::finish(parser(id));
+            assert!(empty.error.is_some(), "{id} should report empty output");
+            let mut p = parser(id);
+            p.line("\u{1b}[31mred\u{1b}[0m");
+            assert_eq!(Parser::finish(p).text, "red", "{id}");
+        }
+
+        for id in ["qwen", "grok"] {
+            let empty = Parser::finish(parser(id));
+            assert!(
+                empty.error.as_deref().is_some_and(|m| m.contains(id)),
+                "{id} should label its empty error"
+            );
+        }
+    }
+
+    #[test]
+    fn json_agent_edge_cases() {
+        // User-role messages never become the answer.
+        let mut p = parser("qwen");
+        p.line(r#"{"type":"message","role":"user","content":"ignore me"}"#);
+        p.line(r#"{"type":"message","role":"assistant","content":"keep me"}"#);
+        assert_eq!(Parser::finish(p).text, "keep me");
+
+        // A null error is not fatal; a real error object is.
+        let mut null_error = parser("grok");
+        null_error.line(r#"{"text":"fine","error":null}"#);
+        let null_error = Parser::finish(null_error);
+        assert_eq!(null_error.text, "fine");
+        assert!(null_error.error.is_none());
+
+        let mut errored = parser("grok");
+        errored.line(r#"{"error":{"message":"boom"}}"#);
+        assert_eq!(Parser::finish(errored).error.as_deref(), Some("boom"));
+
+        // Non-JSON lines mixed with events survive as text.
+        let mut mixed = parser("qwen");
+        mixed.line("plain note");
+        mixed.line(r#"{"type":"result","result":"done"}"#);
+        assert!(Parser::finish(mixed).text.contains("done"));
+    }
+
+    #[test]
+    fn parse_usage_maps_provider_aliases() {
+        let usage = super::parse_usage(&serde_json::json!({
+            "prompt_tokens": 11,
+            "completion_tokens": 4,
+            "cached_tokens": 3,
+            "cache_creation_input_tokens": 2
+        }));
+        assert_eq!(usage.input_tokens, 11);
+        assert_eq!(usage.output_tokens, 4);
+        assert_eq!(usage.cache_read_tokens, Some(3));
+        assert_eq!(usage.cache_write_tokens, Some(2));
+    }
 }

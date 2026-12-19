@@ -398,10 +398,27 @@ async fn grade_enqueues_provider_job_for_rubric_and_preserves_closed_credit() {
     let state = app_state(dir.path());
     let router = router(state);
     let aid = create_attempt(&router).await;
+    // Item order is drawn randomly, so answer the served items by their `n`.
+    let (_, opened) = get_json(&router, &format!("/api/courses/C/exam/attempts/{aid}")).await;
+    let items = opened["items"].as_array().expect("attempt items");
+    let mcq_n = items
+        .iter()
+        .find(|item| item["q"]["format"] == "mcq")
+        .expect("mcq item")["n"]
+        .as_i64()
+        .unwrap();
+    let short_n = items
+        .iter()
+        .find(|item| item["q"]["format"] == "short")
+        .expect("short item")["n"]
+        .as_i64()
+        .unwrap();
     submit_attempt(
         &router,
         &aid,
-        r#"{"items":[{"n":1,"answer":{"choice":1}},{"n":2,"answer":{"text":"NEVER-LEAK"}}]}"#,
+        &format!(
+            r#"{{"items":[{{"n":{mcq_n},"answer":{{"choice":1}}}},{{"n":{short_n},"answer":{{"text":"NEVER-LEAK"}}}}]}}"#
+        ),
     )
     .await;
 
@@ -427,8 +444,17 @@ async fn grade_enqueues_provider_job_for_rubric_and_preserves_closed_credit() {
     assert_eq!(attempt["status"], "submitted");
     assert_eq!(attempt["score"]["pts"], 1.0);
     assert_eq!(attempt["score"]["pending_items"], 1);
-    assert_eq!(attempt["items"][0]["auto"]["pts"], 1.0);
-    assert_eq!(attempt["items"][1]["grading"]["status"], "pending");
+    let items = attempt["items"].as_array().expect("attempt items");
+    let mcq = items
+        .iter()
+        .find(|item| item["n"] == mcq_n)
+        .expect("mcq item");
+    assert_eq!(mcq["auto"]["pts"], 1.0);
+    let short = items
+        .iter()
+        .find(|item| item["n"] == short_n)
+        .expect("short item");
+    assert_eq!(short["grading"]["status"], "pending");
 }
 
 #[tokio::test]
@@ -445,10 +471,21 @@ async fn pure_closed_submit_grades_immediately_without_llm_job() {
     let state = app_state(dir.path());
     let router = router(state);
     let aid = create_attempt(&router).await;
+    // Item order is drawn randomly; answer each served item by its concept.
+    let (_, opened) = get_json(&router, &format!("/api/courses/C/exam/attempts/{aid}")).await;
+    let answers: Vec<serde_json::Value> = opened["items"]
+        .as_array()
+        .expect("attempt items")
+        .iter()
+        .map(|item| {
+            let choice = if item["concept"] == "c1" { 1 } else { 2 };
+            serde_json::json!({"n": item["n"], "answer": {"choice": choice}})
+        })
+        .collect();
     submit_attempt(
         &router,
         &aid,
-        r#"{"items":[{"n":1,"answer":{"choice":1}},{"n":2,"answer":{"choice":2}}]}"#,
+        &serde_json::json!({ "items": answers }).to_string(),
     )
     .await;
 

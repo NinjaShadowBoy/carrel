@@ -1237,4 +1237,26 @@ mod tests {
         assert!(!guard.in_flight);
         assert!(!guard.in_flight_forced);
     }
+
+    #[test]
+    fn provider_metadata_is_complete_for_every_registered_id() {
+        for id in super::PROVIDER_IDS {
+            assert!(!super::provider_name(id).is_empty(), "{id} has no name");
+            let info = super::setup(id).unwrap_or_else(|| panic!("{id} has no setup info"));
+            if *id != "http" {
+                assert!(!info.doc_url.is_empty(), "{id} has no doc url");
+            }
+        }
+    }
+
+    #[test]
+    fn binary_names_cover_known_aliases() {
+        assert_eq!(super::binary_names("antigravity"), &["agy"]);
+        assert_eq!(super::binary_names("cursor"), &["cursor-agent"]);
+        assert_eq!(super::binary_names("kiro"), &["kiro-cli"]);
+        assert_eq!(super::binary_names("deepseek"), &["dsh"]);
+        assert_eq!(super::binary_names("claude"), &["__id__"]);
+        assert!(super::can_install("opencode"));
+        assert!(!super::can_install("claude"));
+    }
 }

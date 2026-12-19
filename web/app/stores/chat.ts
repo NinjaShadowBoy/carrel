@@ -4,7 +4,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { deleteChatThread, streamChatTurn } from '~/api/client'
-import type { ChatToolCall, ChatUsage, ChatWireMessage, ProviderId } from '~/api/types'
+import { PROVIDER_IDS, type ChatToolCall, type ChatUsage, type ChatWireMessage, type ProviderId } from '~/api/types'
 import {
   describeToolCall,
   executeToolCall,
@@ -212,19 +212,9 @@ function readPrefs(): ChatPrefs {
     const raw = window.sessionStorage.getItem(CHAT_PREFS_KEY)
     if (!raw) return fallback
     const p = JSON.parse(raw) as Partial<ChatPrefs>
-    const provider =
-      p.provider === 'claude' ||
-      p.provider === 'codex' ||
-      p.provider === 'antigravity' ||
-      p.provider === 'copilot' ||
-      p.provider === 'cursor' ||
-      p.provider === 'kiro' ||
-      p.provider === 'cline' ||
-      p.provider === 'opencode' ||
-      p.provider === 'kilo' ||
-      p.provider === 'http'
-        ? p.provider
-        : ''
+    const provider = PROVIDER_IDS.includes(p.provider as ProviderId)
+      ? (p.provider as ProviderId)
+      : ''
     return {
       provider,
       model: typeof p.model === 'string' ? p.model : '',

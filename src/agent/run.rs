@@ -1098,6 +1098,80 @@ mod tests {
     }
 
     #[test]
+    fn no_tools_flags_follow_each_adapter() {
+        let tmp = tempfile::tempdir().unwrap();
+        let no_tools = |provider: &str| {
+            let mut spec = spec(provider);
+            spec.no_tools = true;
+            command_line(&spec, tmp.path()).unwrap()
+        };
+
+        let claude = no_tools("claude");
+        assert!(
+            claude
+                .args
+                .windows(2)
+                .any(|pair| pair[0] == "--tools" && pair[1].is_empty())
+        );
+        assert!(!claude.args.contains(&"--add-dir".to_owned()));
+        assert!(
+            no_tools("antigravity")
+                .args
+                .contains(&"--sandbox".to_owned())
+        );
+        assert!(no_tools("qwen").args.contains(&"plan".to_owned()));
+        assert!(
+            !no_tools("qwen")
+                .args
+                .contains(&"--include-directories".to_owned())
+        );
+        assert!(!no_tools("hermes").args.contains(&"--yolo".to_owned()));
+        assert!(!no_tools("crush").args.contains(&"-y".to_owned()));
+        assert!(
+            !no_tools("amp")
+                .args
+                .contains(&"--dangerously-allow-all".to_owned())
+        );
+        assert!(
+            !no_tools("deepseek")
+                .args
+                .contains(&"--permission-mode".to_owned())
+        );
+        let aider = no_tools("aider");
+        assert!(aider.args.contains(&"--dry-run".to_owned()));
+        assert!(!aider.args.contains(&"--yes-always".to_owned()));
+        let grok = no_tools("grok");
+        assert!(grok.args.contains(&"--max-turns".to_owned()));
+        assert!(!grok.args.contains(&"--always-approve".to_owned()));
+    }
+
+    #[test]
+    fn resume_flags_only_fire_when_requested() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (provider, flag) in [
+            ("qwen", "--resume"),
+            ("grok", "-r"),
+            ("deepseek", "--session-id"),
+            ("hermes", "--resume"),
+            ("crush", "-s"),
+        ] {
+            let args = command_line(&spec(provider), tmp.path()).unwrap().args;
+            assert!(args.contains(&flag.to_owned()), "{provider} missing {flag}");
+            assert!(
+                args.contains(&"s-1".to_owned()),
+                "{provider} missing session"
+            );
+            let mut fresh = spec(provider);
+            fresh.resume = false;
+            let args = command_line(&fresh, tmp.path()).unwrap().args;
+            assert!(
+                !args.contains(&"s-1".to_owned()),
+                "{provider} resumed anyway"
+            );
+        }
+    }
+
+    #[test]
     fn every_registered_cli_provider_has_an_adapter_and_parser() {
         let tmp = tempfile::tempdir().unwrap();
         for id in crate::model::PROVIDER_IDS

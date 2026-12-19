@@ -842,3 +842,66 @@ pub struct PendingImportRequest {
     pub name: Option<String>,
     pub overwrite: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn provider_models_cover_every_cli_provider_exactly_once() {
+        let cli_ids: Vec<&str> = PROVIDER_IDS
+            .iter()
+            .copied()
+            .filter(|id| *id != "http")
+            .collect();
+        let model_ids: Vec<&str> = PROVIDER_MODELS.iter().map(|(id, _)| *id).collect();
+        let unique: HashSet<&str> = model_ids.iter().copied().collect();
+        assert_eq!(
+            unique.len(),
+            model_ids.len(),
+            "duplicate provider in PROVIDER_MODELS"
+        );
+        for id in &cli_ids {
+            assert!(unique.contains(id), "PROVIDER_MODELS is missing {id}");
+        }
+        for id in &unique {
+            assert!(cli_ids.contains(id), "PROVIDER_MODELS has unknown CLI {id}");
+        }
+    }
+
+    #[test]
+    fn provider_ids_are_unique_and_include_http() {
+        let unique: HashSet<&str> = PROVIDER_IDS.iter().copied().collect();
+        assert_eq!(unique.len(), PROVIDER_IDS.len());
+        assert!(PROVIDER_IDS.contains(&"http"));
+    }
+
+    #[test]
+    fn job_kind_strings_round_trip() {
+        let kinds = [
+            JobKind::CoursePlan,
+            JobKind::LessonCreate,
+            JobKind::LessonTranslate,
+            JobKind::ThreadAnswer,
+            JobKind::DiagramRedraw,
+            JobKind::BankBuild,
+            JobKind::BankExtend,
+            JobKind::ExamGrade,
+            JobKind::ReferenceCreate,
+            JobKind::ResourcesFind,
+            JobKind::MaterialsDigest,
+            JobKind::MaterialsClassify,
+        ];
+        for kind in kinds {
+            assert_eq!(JobKind::parse(kind.as_str()), Some(kind));
+        }
+        assert_eq!(JobKind::parse("not.a.job"), None);
+        for (kind, _) in JOB_TIERS {
+            assert!(
+                JobKind::parse(kind).is_some(),
+                "JOB_TIERS has unknown {kind}"
+            );
+        }
+    }
+}

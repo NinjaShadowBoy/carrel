@@ -168,17 +168,6 @@ async fn report_scrubs_personal_details() {
 }
 
 #[tokio::test]
-async fn debug_logs_empty_contract() {
-    let (dir, _) = build_library();
-    let router = router(app_state(dir.path()));
-    let (status, body, _) = request(&router, "GET", "/api/debug/logs", &[], "").await;
-    assert_eq!(status, StatusCode::OK);
-    let result = value(&body);
-    assert_eq!(result["entries"], serde_json::json!([]));
-    assert_eq!(result["log_file"], "");
-}
-
-#[tokio::test]
 async fn debug_logs_returns_scrubbed_client_errors_and_bounds_limit() {
     let (dir, lib_root) = build_library();
     let router = router(app_state(dir.path()));

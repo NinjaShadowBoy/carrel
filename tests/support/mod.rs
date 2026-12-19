@@ -87,7 +87,7 @@ pub const BANK_JSON: &str = r#"{"course": "C", "version": 1, "topics": [{"id": "
  "concepts": [
   {"id": "c1", "topic": "m1", "title": "C1", "sources": ["s"], "variants": [
     {"id": "c1.a", "format": "mcq", "level": 1, "prompt": "P", "options": ["aa", "bb"], "key": 1, "choice_points": 1, "model_answer": "M"},
-    {"id": "c1.b", "format": "short", "level": 1, "prompt": "P", "rubric": [{"id": "r1", "pts": 1, "point": "x"}, {"id": "r2", "pts": 1, "point": "y"}], "model_answer": "M"}]},
+    {"id": "c1.b", "format": "short", "level": 2, "prompt": "P", "rubric": [{"id": "r1", "pts": 1, "point": "x"}, {"id": "r2", "pts": 1, "point": "y"}], "model_answer": "M"}]},
   {"id": "c2", "topic": "m2", "title": "C2", "sources": ["s"], "variants": [
     {"id": "c2.a", "format": "open", "level": 1, "prompt": "P", "rubric": [{"id": "r1", "pts": 2, "point": "x"}], "model_answer": "M"},
     {"id": "c2.b", "format": "exercise", "level": 3, "prompt": "P", "rubric": [{"id": "r1", "pts": 2, "point": "x"}], "model_answer": "M"}]}]}"#;

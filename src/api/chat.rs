@@ -1309,3 +1309,53 @@ pub async fn turn(
 
     Ok(sse_response(rx))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::PROVIDER_IDS;
+    use std::collections::HashSet;
+
+    #[test]
+    fn session_id_validation_rejects_flag_like_and_unsafe_ids() {
+        for ok in ["s-1", "abc-123_x.y:z", "A"] {
+            assert!(is_valid_session_id(ok), "{ok} should be valid");
+        }
+        let long = "a".repeat(MAX_SESSION_ID_LEN + 1);
+        for bad in ["", "-foo", "a b", "a/b", "a;b", "a\nb", "é", long.as_str()] {
+            assert!(!is_valid_session_id(bad), "{bad:?} should be rejected");
+        }
+    }
+
+    #[test]
+    fn resume_allowlist_is_exact() {
+        let expected = [
+            "claude",
+            "codex",
+            "antigravity",
+            "copilot",
+            "cursor",
+            "cline",
+            "opencode",
+            "kilo",
+            "qwen",
+            "grok",
+        ];
+        let expected: HashSet<&str> = expected.into_iter().collect();
+        for id in PROVIDER_IDS {
+            assert_eq!(supports_cli_resume(id), expected.contains(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn cli_providers_match_the_model_registry() {
+        let registry: Vec<&str> = PROVIDER_IDS
+            .iter()
+            .copied()
+            .filter(|id| *id != "http")
+            .collect();
+        assert_eq!(CLI_PROVIDERS, registry.as_slice());
+        let unique: HashSet<&str> = CLI_PROVIDERS.iter().copied().collect();
+        assert_eq!(unique.len(), CLI_PROVIDERS.len(), "duplicate CLI provider");
+    }
+}

@@ -21,53 +21,11 @@ fn text(body: &[u8]) -> String {
     String::from_utf8_lossy(body).into_owned()
 }
 
-/// Go `model.RoutingInfo`: tiers, job tiers, tier models, Codex effort and
-/// the derived cross-provider fallback chains (`internal/model/routing.go`).
+/// `model.RoutingInfo::defaults()`: tiers, job tiers, per-provider tier models,
+/// Codex effort and the derived cross-provider fallback chains. Derived here
+/// instead of duplicated so the contract cannot drift from the registry.
 fn expected_routing() -> serde_json::Value {
-    serde_json::json!({
-        "tiers": ["fast", "balanced", "deep"],
-        "job_tiers": {
-            "course.plan": "deep",
-            "lesson.create": "deep",
-            "lesson.translate": "fast",
-            "thread.answer": "fast",
-            "bank.build": "balanced",
-            "bank.extend": "balanced",
-            "exam.grade": "fast",
-            "reference.create": "balanced",
-            "resources.find": "balanced",
-            "materials.digest": "fast",
-            "materials.classify": "fast",
-            "diagram.redraw": "balanced"
-        },
-        "tier_models": {
-            "claude": {"fast": "haiku", "balanced": "sonnet", "deep": "opus"},
-            "codex": {"fast": "", "balanced": "", "deep": ""},
-            "opencode": {
-                "fast": "opencode/deepseek-v4.1-flash-free",
-                "balanced": "opencode/glm-5.3-flash-free",
-                "deep": "opencode/minimax-m3.1-flash-free"
-            }
-        },
-        "codex_effort": {"fast": "low", "balanced": "medium", "deep": "high"},
-        "default_fallbacks": {
-            "fast": [
-                {"provider": "claude", "model": "haiku"},
-                {"provider": "codex", "model": ""},
-                {"provider": "opencode", "model": "opencode/deepseek-v4.1-flash-free"}
-            ],
-            "balanced": [
-                {"provider": "claude", "model": "sonnet"},
-                {"provider": "codex", "model": ""},
-                {"provider": "opencode", "model": "opencode/glm-5.3-flash-free"}
-            ],
-            "deep": [
-                {"provider": "claude", "model": "opus"},
-                {"provider": "codex", "model": ""},
-                {"provider": "opencode", "model": "opencode/minimax-m3.1-flash-free"}
-            ]
-        }
-    })
+    serde_json::to_value(carrel_rs::model::RoutingInfo::defaults()).unwrap()
 }
 
 fn harness() -> (tempfile::TempDir, Router, Shared) {

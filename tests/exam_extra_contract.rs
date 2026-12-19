@@ -207,10 +207,24 @@ async fn exam_grade_preserves_closed_credit_when_rubric_needs_provider() {
     assert_eq!(status, axum::http::StatusCode::OK);
     assert_eq!(attempt["status"], "in_progress");
 
+    // Item order is drawn randomly, so answer the actual items by their
+    // served `n` instead of assuming the MCQ is item 1.
+    let items = attempt["items"].as_array().expect("attempt items");
+    let mcq = items
+        .iter()
+        .find(|item| item["q"]["format"] == "mcq")
+        .expect("mcq item");
+    let rubric = items
+        .iter()
+        .find(|item| item["q"]["format"] != "mcq")
+        .expect("rubric item");
+    let (mcq_n, rubric_n) = (mcq["n"].as_i64().unwrap(), rubric["n"].as_i64().unwrap());
     submit_attempt(
         &router,
         &aid,
-        r#"{"items":[{"n":1,"answer":{"choice":1,"text":"x"}},{"n":2,"answer":{"text":"M"}}]}"#,
+        &format!(
+            r#"{{"items":[{{"n":{mcq_n},"answer":{{"choice":1,"text":"x"}}}},{{"n":{rubric_n},"answer":{{"text":"M"}}}}]}}"#
+        ),
     )
     .await;
 
@@ -230,8 +244,17 @@ async fn exam_grade_preserves_closed_credit_when_rubric_needs_provider() {
     assert_eq!(attempt["score"]["pts"], 1.0);
     assert_eq!(attempt["score"]["max"], 3.0);
     assert_eq!(attempt["score"]["pending_items"], 1);
-    assert_eq!(attempt["items"][0]["auto"]["pts"], 1.0);
-    assert_eq!(attempt["items"][1]["grading"]["status"], "pending");
+    let items = attempt["items"].as_array().expect("attempt items");
+    let mcq = items
+        .iter()
+        .find(|item| item["n"] == mcq_n)
+        .expect("mcq item");
+    let rubric = items
+        .iter()
+        .find(|item| item["n"] == rubric_n)
+        .expect("rubric item");
+    assert_eq!(mcq["auto"]["pts"], 1.0);
+    assert_eq!(rubric["grading"]["status"], "pending");
 }
 
 #[tokio::test]
@@ -249,7 +272,7 @@ async fn exam_grade_reports_missing_ai_key() {
     submit_attempt(
         &router,
         &aid,
-        r#"{"items":[{"n":1,"answer":{"text":"free text"}}]}"#,
+        r#"{"items":[{"n":1,"answer":{"choice":1,"text":"x"}},{"n":2,"answer":{"text":"M"}}]}"#,
     )
     .await;
     let (status, job) = post_json(

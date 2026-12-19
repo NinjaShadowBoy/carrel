@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { Router } from 'vue-router'
 import { api, clearPrefetchCache, net, streamChatTurn } from '~/api/client'
-import type { AppInfo, ChatStreamEvent, CourseCard, ExamSummary, Job } from '~/api/types'
+import { PROVIDER_IDS, type AppInfo, type ChatStreamEvent, type CourseCard, type ExamSummary, type Job } from '~/api/types'
 import {
   ALLOWED_TOOL_NAMES,
   DEVICE_JOBS,
@@ -14,7 +14,7 @@ import {
 } from '~/lib/actions'
 import { buildContextSnapshot, buildProactiveChips } from '~/lib/proactiveContext'
 import { useAppStore } from '~/stores/app'
-import { CHAT_MAX_BYTES, CHAT_MAX_MESSAGES, CHAT_STORAGE_KEY, trimChatHistory, useChatStore, type ChatMessage } from '~/stores/chat'
+import { CHAT_MAX_BYTES, CHAT_MAX_MESSAGES, CHAT_PREFS_KEY, CHAT_STORAGE_KEY, trimChatHistory, useChatStore, type ChatMessage } from '~/stores/chat'
 import { useLibraryStore } from '~/stores/library'
 import { useUiStore } from '~/stores/ui'
 import en from '~/i18n/en'
@@ -109,6 +109,23 @@ describe('Phase 3 proactive app chat & security guards', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('restores every registered provider id from persisted prefs', () => {
+    for (const id of PROVIDER_IDS) {
+      window.sessionStorage.setItem(
+        CHAT_PREFS_KEY,
+        JSON.stringify({ provider: id, model: '', expanded: false }),
+      )
+      setActivePinia(createPinia())
+      expect(useChatStore().selectedProvider).toBe(id)
+    }
+    window.sessionStorage.setItem(
+      CHAT_PREFS_KEY,
+      JSON.stringify({ provider: 'not-a-provider', model: '', expanded: false }),
+    )
+    setActivePinia(createPinia())
+    expect(useChatStore().selectedProvider).toBe('')
   })
 
   it('registers exactly the 17 wire-contract tools with expected tiers', () => {

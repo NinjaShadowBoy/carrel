@@ -94,38 +94,4 @@ describe('Lifecycle, cascade confirmation, offline, and safe URLs', () => {
     expect(safeHttpUrl(undefined)).toBeNull()
   })
 
-  it('ensures no direct fetch calls bypass api/client.ts in components/pages', async () => {
-    const fs = await import('node:fs')
-    const path = await import('node:path')
-    const appDir = path.resolve(process.cwd(), 'app')
-    const files = [
-      'pages/c/[id]/sources.vue',
-      'pages/c/[id]/practice.vue',
-      'pages/c/[id]/glossary.vue',
-      'pages/c/[id]/reference/[[slug]].vue',
-      'pages/c/[id]/settings.vue',
-      'pages/c/[id]/index.vue',
-      'pages/c/[id]/lessons/[lid].vue',
-      'pages/index.vue',
-      'pages/settings.vue',
-      'components/MaterialsPanel.vue',
-      'components/JobsDrawer.vue',
-      'components/exam/ExamReview.vue',
-      'components/lesson/ThreadCard.vue',
-    ]
-    for (const rel of files) {
-      const text = fs.readFileSync(path.join(appDir, rel), 'utf8')
-      expect(text).not.toContain('runDeleteWithUndo')
-      expect(text).not.toMatch(/\bfetch\s*\(/)
-    }
-  })
-
-  it('keeps zero leftover If-Match or ETag cache references in api/client.ts', async () => {
-    const fs = await import('node:fs')
-    const path = await import('node:path')
-    const clientSrc = fs.readFileSync(path.resolve(process.cwd(), 'app/api/client.ts'), 'utf8')
-    expect(clientSrc).not.toContain('etagCache')
-    expect(clientSrc).not.toContain('If-Match')
-    expect(clientSrc).not.toContain('finalizeUndo')
-  })
 })

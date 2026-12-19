@@ -37,7 +37,7 @@ fn write_practical_bank(root: &std::path::Path, with_rubric: bool) {
         json!({
             "id": "c1.a",
             "format": "code_write",
-            "level": 3,
+            "level": 1,
             "language": "python",
             "env": "python",
             "prompt": "Write add(a, b)",
@@ -54,7 +54,7 @@ fn write_practical_bank(root: &std::path::Path, with_rubric: bool) {
         json!({
             "id": "c1.a",
             "format": "code_write",
-            "level": 3,
+            "level": 1,
             "language": "python",
             "env": "python",
             "prompt": "Write add(a, b)",
@@ -81,7 +81,7 @@ fn write_practical_bank(root: &std::path::Path, with_rubric: bool) {
                 {
                     "id": "c1.b",
                     "format": "mcq",
-                    "level": 1,
+                    "level": 5,
                     "prompt": "Which?",
                     "options": ["aa", "bb"],
                     "key": 0,

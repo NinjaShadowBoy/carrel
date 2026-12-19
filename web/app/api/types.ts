@@ -101,26 +101,29 @@ export interface Pairing {
   scope: DeviceScope
   expires: string
 }
-export type ProviderId =
-  | 'claude'
-  | 'codex'
-  | 'antigravity'
-  | 'copilot'
-  | 'cursor'
-  | 'kiro'
-  | 'cline'
-  | 'opencode'
-  | 'kilo'
-  | 'qwen'
-  | 'aider'
-  | 'goose'
-  | 'crush'
-  | 'amp'
-  | 'deepseek'
-  | 'hermes'
-  | 'pi'
-  | 'grok'
-  | 'http'
+/** Runtime mirror of the Rust `model::PROVIDER_IDS` registry. */
+export const PROVIDER_IDS = [
+  'claude',
+  'codex',
+  'antigravity',
+  'copilot',
+  'cursor',
+  'kiro',
+  'cline',
+  'opencode',
+  'kilo',
+  'qwen',
+  'aider',
+  'goose',
+  'crush',
+  'amp',
+  'deepseek',
+  'hermes',
+  'pi',
+  'grok',
+  'http',
+] as const
+export type ProviderId = (typeof PROVIDER_IDS)[number]
 export type Tier = 'fast' | 'balanced' | 'deep'
 /** One step in a tier's ordered provider/model fallback chain (docs/provider-fallbacks.md). */
 export interface FallbackStep {

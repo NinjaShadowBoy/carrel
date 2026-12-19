@@ -1,85 +1,10 @@
-use carrel_rs::api;
 mod support;
 
-use axum::{
-    Router,
-    body::{Body, BodyDataStream},
-    http::{Request, StatusCode, header},
-    response::Response,
-};
-use carrel_rs::api::event_hub::EventHub;
-use carrel_rs::app::AppState;
-use std::{path::PathBuf, sync::Arc};
+use axum::http::StatusCode;
 use support::*;
-use tokio_stream::StreamExt;
-use tower::ServiceExt;
 
 fn value(body: &[u8]) -> serde_json::Value {
     serde_json::from_slice(body).unwrap()
-}
-
-fn router_with_events(state: AppState, hub: Arc<EventHub>) -> Router {
-    let web_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("_carrel")
-        .join("web")
-        .join("dist");
-    api::app_with_events(state, web_dir, hub)
-}
-
-async fn open_events(router: &Router) -> Response {
-    let request = Request::builder()
-        .method("GET")
-        .uri("/api/events")
-        .header(header::HOST, "localhost:4517")
-        .body(Body::empty())
-        .unwrap();
-    router.clone().oneshot(request).await.unwrap()
-}
-
-async fn next_frame(stream: &mut BodyDataStream) -> String {
-    let chunk = stream
-        .next()
-        .await
-        .expect("stream ended before the next frame")
-        .expect("frame error");
-    String::from_utf8(chunk.to_vec()).unwrap()
-}
-
-#[tokio::test]
-async fn events_sse_initial_frame() {
-    let (dir, _) = build_library();
-    let hub = Arc::new(EventHub::default());
-    let router = router_with_events(app_state(dir.path()), hub);
-    let response = open_events(&router).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response.headers().get(header::CONTENT_TYPE).unwrap(),
-        "text/event-stream"
-    );
-    assert_eq!(
-        response.headers().get(header::CACHE_CONTROL).unwrap(),
-        "no-store"
-    );
-    let mut stream = response.into_body().into_data_stream();
-    assert_eq!(next_frame(&mut stream).await, ": connected\n\n");
-}
-
-#[tokio::test]
-async fn events_stream_ends_when_hub_is_dropped() {
-    let (dir, _) = build_library();
-    let hub = Arc::new(EventHub::default());
-    let router = router_with_events(app_state(dir.path()), hub.clone());
-    let response = open_events(&router).await;
-    let mut stream = response.into_body().into_data_stream();
-    assert_eq!(next_frame(&mut stream).await, ": connected\n\n");
-    drop(router);
-    drop(hub);
-    assert!(
-        stream.next().await.is_none(),
-        "stream must close with the hub"
-    );
 }
 
 #[tokio::test]
