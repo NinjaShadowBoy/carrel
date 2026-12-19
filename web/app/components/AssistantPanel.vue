@@ -12,7 +12,7 @@ import { openDrawer, useJobsStore } from '~/stores/jobs'
 import { useLibraryStore } from '~/stores/library'
 import { useUiStore } from '~/stores/ui'
 import { useResizable } from '~/composables/useResizable'
-import { isInActiveExam, type ActionContext } from '~/lib/actions'
+import { describeProposal, humanToolAction, isInActiveExam, type ActionContext } from '~/lib/actions'
 import { buildProactiveChips } from '~/lib/proactiveContext'
 import { fmtClock, fmtCompact } from '~/lib/format'
 import { useNow } from '~/lib/now'
@@ -195,6 +195,7 @@ const menuIndex = ref(0)
 const menuForce = ref<'slash' | 'mention' | null>(null)
 const thinkingOverrides = reactive<Record<string, boolean>>({})
 const toolOverrides = reactive<Record<string, boolean>>({})
+const stepOverrides = reactive<Record<string, boolean>>({})
 const copiedMsgId = ref<string | null>(null)
 
 const activeCourseId = computed(() => (typeof route.params.id === 'string' ? route.params.id : null))
@@ -503,17 +504,37 @@ async function handleUndo(logId: string) {
 }
 
 const shortModel = (model?: string) => (!model ? '' : model.includes('/') ? model.split('/').pop()! : model)
+function parseArgsSafe(raw?: string): Record<string, unknown> {
+  if (!raw) return {}
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {}
+  } catch {
+    return {}
+  }
+}
+function toolHumanLabel(log: { name: string; argsPreview?: string }): string {
+  return humanToolAction(log.name, parseArgsSafe(log.argsPreview))
+}
 function formatArgs(args: Record<string, unknown>): string {
   try {
-    const raw = JSON.stringify(args)
-    return raw.length > 140 ? `${raw.slice(0, 140)}…` : raw
+    return JSON.stringify(args, null, 2)
   } catch {
     return ''
   }
 }
+const uiLang = computed(() => appStore.info?.settings.ui_lang ?? 'en')
+const proposalView = (steps: { name: string; arguments: Record<string, unknown>; meta: { name: any; tier: any; title: string; detail?: string; danger: boolean; providerMeta?: string } }[]) =>
+  describeProposal(steps, uiLang.value)
+const canDeleteCurrentThread = computed(
+  () => chatStore.threads.length > 1 || chatStore.activeThread.messages.length > 0,
+)
 </script>
 
 <template>
+  <div v-if="open" class="asst-backdrop noprint" aria-hidden="true" @click="open = false" />
   <aside
     v-if="open"
     class="asst-pane noprint"
@@ -570,9 +591,10 @@ function formatArgs(args: Record<string, unknown>): string {
                   <span class="truncate">{{ thr.title || t('assistant.untitledThread') }}</span>
                 </button>
                 <button
-                  v-if="chatStore.threads.length > 1"
+                  v-if="chatStore.threads.length > 1 || thr.messages.length > 0"
                   type="button"
                   class="asst-thr-del"
+                  :title="t('assistant.deleteThread')"
                   :aria-label="t('assistant.deleteThread')"
                   @click.stop="chatStore.deleteThread(thr.id)"
                 >
@@ -589,6 +611,7 @@ function formatArgs(args: Record<string, unknown>): string {
           <UIcon name="i-lucide-loader-circle" class="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
           <span class="tabular-nums">{{ activeJobCount }}</span>
         </button>
+        <UButton v-if="canDeleteCurrentThread" variant="ghost" color="neutral" size="xs" square icon="i-lucide-trash-2" :title="t('assistant.deleteThread')" :aria-label="t('assistant.deleteThread')" @click="chatStore.deleteThread(chatStore.activeThreadId)" />
         <UButton variant="ghost" color="neutral" size="xs" square icon="i-lucide-square-pen" :title="t('assistant.newThread')" :aria-label="t('assistant.newThread')" @click="chatStore.newThread()" />
         <UButton variant="ghost" color="neutral" size="xs" square icon="i-lucide-x" :aria-label="t('common.close')" @click="open = false" />
       </div>
@@ -680,20 +703,21 @@ function formatArgs(args: Record<string, unknown>): string {
               </li>
             </ul>
 
-            <!-- Compact inline tool rows (Zed / Claude Code style, no boxed cards) -->
+            <!-- Plain-language action rows; technical JSON hidden behind toggle -->
             <div v-if="msg.toolLogs?.length" class="asst-tools">
               <div v-for="log in msg.toolLogs" :key="log.id" class="asst-tool" :class="{ 'is-err': !log.ok }">
                 <div class="asst-tool-row">
                   <UIcon :name="log.ok ? 'i-lucide-check' : 'i-lucide-x'" class="size-3 shrink-0" aria-hidden="true" />
-                  <span class="asst-tool-name mono">{{ log.name }}</span>
-                  <span v-if="log.summary || log.error" class="asst-tool-sum truncate">{{ log.summary || log.error }}</span>
+                  <span class="asst-tool-name truncate">{{ toolHumanLabel(log) }}</span>
+                  <span v-if="!log.ok && log.error" class="asst-tool-sum truncate">{{ log.error }}</span>
                   <button v-if="log.canUndo && !log.undone && chatStore.canUndo(log.id)" type="button" class="asst-link-btn" @click="handleUndo(log.id)">{{ t('assistant.undo') }}</button>
                   <span v-else-if="log.undone" class="asst-muted-it">{{ t('assistant.undone') }}</span>
-                  <button v-if="log.argsPreview || log.outputPreview" type="button" class="asst-link-btn muted" @click="toolOverrides[log.id] = !toolOverrides[log.id]">
-                    {{ toolOverrides[log.id] ? t('assistant.hideDetails') : t('assistant.showDetails') }}
+                  <button v-if="log.argsPreview || log.outputPreview || log.summary" type="button" class="asst-link-btn muted" @click="toolOverrides[log.id] = !toolOverrides[log.id]">
+                    {{ toolOverrides[log.id] ? t('assistant.hideTechDetails') : t('assistant.techDetails') }}
                   </button>
                 </div>
                 <div v-if="toolOverrides[log.id]" class="asst-tool-det">
+                  <div class="asst-det-meta mono">{{ log.name }}<template v-if="log.summary"> · {{ log.summary }}</template></div>
                   <pre v-if="log.argsPreview" class="asst-det-pre">{{ log.argsPreview }}</pre>
                   <pre v-if="log.outputPreview" class="asst-det-pre">{{ log.outputPreview }}</pre>
                 </div>
@@ -705,39 +729,61 @@ function formatArgs(args: Record<string, unknown>): string {
               <CarrelMarkdown :source="msg.content" :course="actionCtx.activeCourseId || ''" compact />
             </div>
 
-            <!-- Tier 2 proposal with clean 2px left accent rail -->
+            <!-- Conversational yes/no approval -->
             <section
               v-if="msg.proposal"
               class="asst-prop"
-              :class="{ 'is-danger': msg.proposal.steps.some((s) => s.meta.danger), 'is-resolved': msg.proposal.status !== 'pending' }"
+              :class="{ 'is-danger': proposalView(msg.proposal.steps).danger, 'is-resolved': msg.proposal.status !== 'pending' }"
             >
               <header class="asst-prop-head">
-                <span>{{ t('assistant.proposalTitle') }}</span>
+                <span>{{ proposalView(msg.proposal.steps).prompt }}</span>
                 <span v-if="msg.proposal.status !== 'pending'" class="asst-prop-state">
-                  {{ msg.proposal.status === 'approved' ? t('assistant.approved') : t('assistant.cancelled') }}
+                  {{ msg.proposal.status === 'approved' ? proposalView(msg.proposal.steps).doneLabel : proposalView(msg.proposal.steps).skippedLabel }}
                 </span>
               </header>
-              <ul class="asst-prop-steps">
+              <ul v-if="msg.proposal.steps.length > 1" class="asst-prop-steps">
                 <li v-for="step in msg.proposal.steps" :key="step.id">
                   <label class="asst-step-label">
                     <input v-model="step.selected" type="checkbox" :disabled="msg.proposal.status !== 'pending'" />
                     <span class="min-w-0 flex-1">
                       <span class="asst-step-name" :class="{ 'is-danger': step.meta.danger }">{{ step.meta.title }}</span>
                       <span v-if="step.meta.detail" class="asst-step-detail">{{ step.meta.detail }}</span>
-                      <span v-if="step.meta.providerMeta || formatArgs(step.arguments)" class="asst-step-meta mono">
-                        {{ step.meta.providerMeta || formatArgs(step.arguments) }}
-                      </span>
                     </span>
                   </label>
                 </li>
               </ul>
+              <p v-else-if="msg.proposal.steps[0]?.meta.detail" class="asst-step-detail m-0">
+                {{ msg.proposal.steps[0].meta.detail }}
+              </p>
               <div v-if="msg.proposal.status === 'pending'" class="asst-prop-actions">
-                <UButton size="xs" :color="msg.proposal.steps.some((s) => s.meta.danger) ? 'error' : 'primary'" variant="solid" :disabled="!msg.proposal.steps.some((s) => s.selected) || chatStore.streaming" @click="chatStore.approveProposal(msg.proposal.id, actionCtx)">
-                  {{ t('assistant.approve') }}
+                <UButton size="xs" :color="proposalView(msg.proposal.steps).danger ? 'error' : 'primary'" variant="solid" :disabled="!msg.proposal.steps.some((s) => s.selected) || chatStore.streaming" @click="chatStore.approveProposal(msg.proposal.id, actionCtx)">
+                  {{ proposalView(msg.proposal.steps).yesLabel }}
                 </UButton>
-                <UButton size="xs" variant="ghost" color="neutral" @click="chatStore.cancelProposal(msg.proposal.id)">
-                  {{ t('assistant.cancel') }}
+                <UButton size="xs" variant="outline" color="neutral" @click="chatStore.cancelProposal(msg.proposal.id)">
+                  {{ proposalView(msg.proposal.steps).noLabel }}
                 </UButton>
+                <button
+                  type="button"
+                  class="asst-link-btn muted ml-auto"
+                  @click="stepOverrides[msg.proposal.id] = !stepOverrides[msg.proposal.id]"
+                >
+                  {{ stepOverrides[msg.proposal.id] ? t('assistant.hideTechDetails') : t('assistant.techDetails') }}
+                </button>
+              </div>
+              <div v-else class="asst-prop-actions">
+                <button
+                  type="button"
+                  class="asst-link-btn muted"
+                  @click="stepOverrides[msg.proposal.id] = !stepOverrides[msg.proposal.id]"
+                >
+                  {{ stepOverrides[msg.proposal.id] ? t('assistant.hideTechDetails') : t('assistant.techDetails') }}
+                </button>
+              </div>
+              <div v-if="stepOverrides[msg.proposal.id]" class="asst-tool-det">
+                <div v-for="step in msg.proposal.steps" :key="step.id" class="grid gap-1">
+                  <div class="asst-det-meta mono">{{ step.name }}<template v-if="step.meta.providerMeta"> · {{ step.meta.providerMeta }}</template></div>
+                  <pre v-if="formatArgs(step.arguments)" class="asst-det-pre">{{ formatArgs(step.arguments) }}</pre>
+                </div>
               </div>
             </section>
 
@@ -899,13 +945,31 @@ function formatArgs(args: Record<string, unknown>): string {
 .asst-resize.is-dragging::after { background: var(--primary); }
 .asst-resize:focus-visible { outline: none; }
 
+.asst-backdrop { display: none; }
 @media (max-width: 900px) {
+  .asst-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 870;
+    background: rgb(0 0 0 / 32%);
+    backdrop-filter: blur(2px);
+  }
   .asst-pane {
     position: fixed;
+    top: 0;
+    bottom: 0;
     right: 0;
     width: min(100vw, var(--asst-w, 420px));
     z-index: 880;
     box-shadow: var(--shadow-pop);
+  }
+  .asst-resize { display: none; }
+}
+@media (max-width: 640px) {
+  .asst-pane {
+    width: 100vw;
+    border-left: 0;
   }
 }
 
@@ -1079,8 +1143,9 @@ function formatArgs(args: Record<string, unknown>): string {
 .asst-tools { display: grid; gap: 3px; }
 .asst-tool.is-err .asst-tool-row { color: var(--bad); }
 .asst-tool-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); padding: 1px 0; }
-.asst-tool-name { color: var(--ink-2); font-weight: 500; flex: none; }
-.asst-tool-sum { flex: 1; min-width: 0; }
+.asst-tool-name { color: var(--ink-2); font-weight: 500; flex: 1; min-width: 0; }
+.asst-tool-sum { flex: 0 1 auto; min-width: 0; color: var(--bad); }
+.asst-det-meta { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .asst-link-btn {
   flex: none; padding: 0 3px; border: 0; background: transparent;
   color: var(--primary); font: 500 11px/1.3 var(--sans); cursor: pointer;

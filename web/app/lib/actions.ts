@@ -993,16 +993,359 @@ export function getToolDefinitions(ctx?: ActionContext): ChatToolDef[] {
   }))
 }
 
+const PAGE_LABELS: Record<string, string> = {
+  home: 'the dashboard',
+  analytics: 'Analytics',
+  settings: 'Settings',
+  library: 'Libraries',
+  new: 'New course',
+  pair: 'Phone pairing',
+  learn: 'the course overview',
+  practice: 'Practice & exams',
+  glossary: 'the glossary',
+  reference: 'reference sheets',
+  sources: 'Sources',
+  'course-settings': 'course settings',
+  lesson: 'the lesson',
+  attempt: 'the exam',
+}
+
+const JOB_LABELS: Record<string, string> = {
+  'course.plan': 'plan or update the syllabus',
+  'lesson.create': 'write a new lesson',
+  'lesson.translate': 'translate a lesson',
+  'bank.build': 'build exam questions',
+  'bank.extend': 'add more exam questions',
+  'exam.grade': 'grade an exam attempt',
+  'reference.create': 'create a reference sheet',
+  'materials.classify': 'sort new course files',
+  'materials.digest': 'prepare PDF digests',
+}
+
+const ROLE_LABELS: Record<string, string> = {
+  course: 'course material',
+  exercise: 'exercise',
+  notes: 'notes',
+  work: 'personal work',
+  ignore: 'ignored',
+  '': 'auto-detected',
+}
+
+function courseDisplayName(courseId: string): string {
+  if (!courseId) return ''
+  try {
+    const card = useLibraryStore().cards.find((c) => c.id === courseId)
+    if (card) return card.short || card.title || courseId
+  } catch {
+    /* store may be unavailable in pure unit tests */
+  }
+  return courseId
+}
+
+export function humanToolAction(name: string, args: Record<string, unknown> = {}): string {
+  const courseId = asStr(args.course_id)
+  const course = courseDisplayName(courseId)
+  const inCourse = course ? ` in “${course}”` : ''
+  const title = asStr(args.title)
+  const path = asStr(args.path)
+  const targetId = asStr(args.id || args.lesson_id || args.module_id || args.slug)
+
+  switch (name) {
+    case 'navigate': {
+      const page = asStr(args.page)
+      const dest = PAGE_LABELS[page] || page || 'a page'
+      return course && !['home', 'analytics', 'settings', 'library', 'new', 'pair'].includes(page)
+        ? `Open ${dest} for “${course}”`
+        : `Open ${dest}`
+    }
+    case 'inspect_app':
+      return 'Check your app settings, library, and courses'
+    case 'inspect_course': {
+      const section = asStr(args.section) || 'overview'
+      const secLabel = section === 'overview' ? 'overview and syllabus' : section
+      return course ? `Review ${secLabel} of “${course}”` : `Review course ${secLabel}`
+    }
+    case 'search_course': {
+      const q = asStr(args.query)
+      return q ? `Search${inCourse} for “${q}”` : `Search${inCourse}`
+    }
+    case 'inspect_usage':
+      return 'Check token and cost usage'
+    case 'inspect_jobs':
+      return course ? `Check tasks for “${course}”` : 'Check running and recent tasks'
+    case 'update_settings': {
+      const changes: string[] = []
+      if (asStr(args.theme)) changes.push(`theme to ${asStr(args.theme)}`)
+      if (asStr(args.ui_lang)) changes.push(`language to ${asStr(args.ui_lang).toUpperCase()}`)
+      if (asStr(args.provider)) changes.push(`provider to ${asStr(args.provider)}`)
+      if (typeof args.model === 'string' && args.model) changes.push(`model to ${args.model}`)
+      if (typeof args.auto_grade === 'boolean') changes.push(`auto-grading ${args.auto_grade ? 'on' : 'off'}`)
+      return changes.length ? `Change ${changes.join(', ')}` : 'Update app settings'
+    }
+    case 'set_lesson_state': {
+      if (typeof args.skip === 'boolean') {
+        const count = asStrArr(args.lessons).length || (asStr(args.lesson_id) ? 1 : 0)
+        return `${args.skip ? 'Skip' : 'Restore'} ${count || 'the'} lesson${count === 1 ? '' : 's'}${inCourse}`
+      }
+      const status = asStr(args.status)
+      const label = targetId ? `“${targetId}”` : 'the lesson'
+      return status ? `Mark ${label} as ${status}${inCourse}` : `Update status of ${label}${inCourse}`
+    }
+    case 'ui_control': {
+      const parts: string[] = []
+      if (typeof args.jobs_drawer === 'boolean') parts.push(args.jobs_drawer ? 'open the task drawer' : 'close the task drawer')
+      if (asStr(args.dashboard_filter)) parts.push(`filter courses by ${asStr(args.dashboard_filter).replaceAll('_', ' ')}`)
+      if (asStr(args.dashboard_sort)) parts.push(`sort courses by ${asStr(args.dashboard_sort)}`)
+      if (asStr(args.dashboard_view)) parts.push(`switch to ${asStr(args.dashboard_view)} view`)
+      if (!parts.length) return 'Adjust the interface layout'
+      const s = parts.join(', ')
+      return s.charAt(0).toUpperCase() + s.slice(1)
+    }
+    case 'set_file_role': {
+      const roleLabel = ROLE_LABELS[asStr(args.role)] ?? (asStr(args.role) || 'auto-detected')
+      return path ? `Mark “${path}” as ${roleLabel}${inCourse}` : `Change file role to ${roleLabel}${inCourse}`
+    }
+    case 'create_course':
+      return title ? `Create a new course “${title}”` : 'Create a new course'
+    case 'update_course': {
+      const parts: string[] = []
+      if (title) parts.push('title')
+      if (asStr(args.exam_date)) parts.push('exam date')
+      if (asStr(args.mission)) parts.push('mission')
+      if (asStr(args.color)) parts.push('color')
+      if (asStr(args.level)) parts.push('level')
+      const what = parts.length ? parts.join(', ') : 'details'
+      return course ? `Update ${what} for “${course}”` : `Update course ${what}`
+    }
+    case 'manage_syllabus': {
+      const act = asStr(args.action)
+      if (act === 'reorder') return `Reorder the syllabus${inCourse}`
+      if (act === 'rename_module') return title ? `Rename module to “${title}”${inCourse}` : `Rename a module${inCourse}`
+      if (act === 'create_lesson') return title ? `Add lesson “${title}”${inCourse}` : `Add a lesson${inCourse}`
+      if (act === 'delete_module') return `Delete module${targetId ? ` “${targetId}”` : ''}${inCourse}`
+      if (act === 'delete_lesson') return `Delete lesson${targetId ? ` “${targetId}”` : ''}${inCourse}`
+      return `Update the syllabus${inCourse}`
+    }
+    case 'manage_study_items': {
+      const kind = asStr(args.kind || args.entity || 'item').replaceAll('_', ' ')
+      return `Update ${kind}${title ? ` “${title}”` : ''}${inCourse}`
+    }
+    case 'start_exam': {
+      const kind = asStr(args.kind) === 'sprint' ? 'a quick review sprint' : asStr(args.kind) === 'relearn' ? 'a relearn session' : 'a practice exam'
+      return `Start ${kind}${inCourse}`
+    }
+    case 'run_ai_job': {
+      const jt = asStr(args.job_type || args.type)
+      const what = JOB_LABELS[jt] || 'run a background task'
+      const rawNote = asStr(asObj(args.params).instructions)
+      return rawNote ? `Ask Carrel to ${what}${inCourse} (${rawNote.slice(0, 72)}${rawNote.length > 72 ? '…' : ''})` : `Ask Carrel to ${what}${inCourse}`
+    }
+    case 'delete_entity': {
+      const entity = asStr(args.entity) || 'item'
+      return `Delete ${entity}${targetId ? ` “${targetId}”` : ''}${inCourse && entity !== 'course' ? inCourse : ''}`
+    }
+    default:
+      return name.replaceAll('_', ' ')
+  }
+}
+
+export interface ConversationalProposal {
+  prompt: string
+  yesLabel: string
+  noLabel: string
+  doneLabel: string
+  skippedLabel: string
+  danger: boolean
+}
+
+const JOB_QUESTIONS_EN: Record<string, (course: string) => string> = {
+  'course.plan': (c) => `I'd like to re-plan the syllabus${c}. Shall I go ahead?`,
+  'lesson.create': (c) => `I'd like to write a new lesson${c}. Should I start?`,
+  'lesson.translate': (c) => `I'd like to translate a lesson${c}. Go ahead?`,
+  'bank.build': (c) => `I'd like to create exam questions${c}. Ready for me to start?`,
+  'bank.extend': (c) => `I'd like to add more exam questions${c}. Should I start?`,
+  'exam.grade': (c) => `I'd like to grade this exam${c}. Go ahead?`,
+  'reference.create': (c) => `I'd like to create a reference sheet${c}. Should I start?`,
+  'materials.classify': (c) => `I'd like to sort the new files${c}. Is that okay?`,
+  'materials.digest': (c) => `I'd like to prepare the PDFs${c}. Should I start?`,
+}
+
+const JOB_QUESTIONS_FR: Record<string, (course: string) => string> = {
+  'course.plan': (c) => `Je voudrais replanifier le programme${c}. Ça vous va ?`,
+  'lesson.create': (c) => `Je voudrais rédiger une nouvelle leçon${c}. Je lance ?`,
+  'lesson.translate': (c) => `Je voudrais traduire une leçon${c}. Je continue ?`,
+  'bank.build': (c) => `Je voudrais créer les questions d’examen${c}. On y va ?`,
+  'bank.extend': (c) => `Je voudrais ajouter de nouvelles questions d’examen${c}. On lance ?`,
+  'exam.grade': (c) => `Je voudrais corriger cet examen${c}. C’est bon ?`,
+  'reference.create': (c) => `Je voudrais créer une fiche mémo${c}. Je lance ?`,
+  'materials.classify': (c) => `Je voudrais trier les nouveaux fichiers${c}. C’est bon ?`,
+  'materials.digest': (c) => `Je voudrais préparer les PDF${c}. Je lance ?`,
+}
+
+const ROLE_LABELS_FR: Record<string, string> = {
+  course: 'support de cours',
+  exercise: 'exercice',
+  notes: 'notes',
+  work: 'travail personnel',
+  ignore: 'ignoré',
+  '': 'détecté automatiquement',
+}
+
+export function describeProposal(
+  steps: { name: string; arguments: Record<string, unknown>; meta: ToolProposalMeta }[],
+  lang: string = 'en',
+): ConversationalProposal {
+  const fr = lang === 'fr'
+  const danger = steps.some((s) => s.meta.danger)
+  if (steps.length > 1) {
+    return {
+      prompt: fr
+        ? `Je voudrais effectuer ces ${steps.length} actions — c’est bon pour vous ?`
+        : `I'd like to do these ${steps.length} things — okay with you?`,
+      yesLabel: fr ? (danger ? 'Oui, continuer' : 'Oui, vas-y') : danger ? 'Yes, continue' : 'Yes, go ahead',
+      noLabel: fr ? 'Non' : 'No',
+      doneLabel: fr ? 'C’est fait' : 'Done',
+      skippedLabel: fr ? 'Annulé' : 'Skipped',
+      danger,
+    }
+  }
+  const step = steps[0]
+  if (!step) {
+    return {
+      prompt: fr ? 'Je peux continuer ?' : 'Shall I go ahead?',
+      yesLabel: fr ? 'Oui' : 'Yes',
+      noLabel: fr ? 'Non' : 'No',
+      doneLabel: fr ? 'C’est fait' : 'Done',
+      skippedLabel: fr ? 'Annulé' : 'Skipped',
+      danger: false,
+    }
+  }
+  const args = step.arguments
+  const course = courseDisplayName(asStr(args.course_id))
+  const forCourseEn = course ? ` for “${course}”` : ''
+  const inCourseEn = course ? ` in “${course}”` : ''
+  const forCourseFr = course ? ` pour « ${course} »` : ''
+  const inCourseFr = course ? ` dans « ${course} »` : ''
+  const title = asStr(args.title)
+  const path = asStr(args.path)
+  const targetId = asStr(args.id || args.lesson_id || args.module_id || args.slug)
+
+  let prompt = ''
+  let yesLabel = fr ? 'Oui' : 'Yes'
+  let noLabel = fr ? 'Non' : 'No'
+
+  switch (step.name) {
+    case 'run_ai_job': {
+      const jt = asStr(args.job_type || args.type)
+      const fn = fr ? JOB_QUESTIONS_FR[jt] : JOB_QUESTIONS_EN[jt]
+      prompt = fn
+        ? fn(forCourseFr && fr ? forCourseFr : forCourseEn)
+        : fr
+          ? `Je voudrais lancer une tâche en arrière-plan${forCourseFr}. Ça vous va ?`
+          : `I'd like to run a background task${forCourseEn}. Should I start?`
+      yesLabel = fr ? 'Oui, lancer' : 'Yes, start'
+      break
+    }
+    case 'delete_entity': {
+      const ent = asStr(args.entity) || (fr ? 'cet élément' : 'this item')
+      const named = targetId ? (fr ? ` « ${targetId} »` : ` “${targetId}”`) : ''
+      prompt = fr
+        ? `Je veux supprimer ${ent}${named}${ent !== 'course' ? inCourseFr : ''}. Vous êtes d’accord ?`
+        : `I want to delete the ${ent}${named}${ent !== 'course' ? inCourseEn : ''}. Is that okay?`
+      yesLabel = fr ? 'Oui, supprimer' : 'Yes, delete'
+      noLabel = fr ? 'Non, garder' : 'No, keep it'
+      break
+    }
+    case 'create_course': {
+      prompt = fr
+        ? `Je voudrais créer un nouveau cours${title ? ` nommé « ${title} »` : ''}. Je le crée ?`
+        : `I'd like to create a new course${title ? ` called “${title}”` : ''}. Shall I create it?`
+      yesLabel = fr ? 'Oui, créer' : 'Yes, create'
+      break
+    }
+    case 'update_course': {
+      prompt = fr
+        ? `Je voudrais mettre à jour les informations${forCourseFr || ' du cours'}. Ça vous va ?`
+        : `I'd like to update the details${forCourseEn || ' for this course'}. Okay with you?`
+      yesLabel = fr ? 'Oui, modifier' : 'Yes, update'
+      break
+    }
+    case 'set_file_role': {
+      const roleEn = ROLE_LABELS[asStr(args.role)] ?? (asStr(args.role) || 'auto-detected')
+      const roleFr = ROLE_LABELS_FR[asStr(args.role)] ?? (asStr(args.role) || 'détecté automatiquement')
+      prompt = fr
+        ? `Je voudrais classer « ${path || 'ce fichier'} » comme ${roleFr}${inCourseFr}. C’est bon ?`
+        : `I'd like to mark “${path || 'this file'}” as ${roleEn}${inCourseEn}. Sound good?`
+      break
+    }
+    case 'manage_syllabus': {
+      const act = asStr(args.action)
+      if (act === 'delete_lesson' || act === 'delete_module') {
+        const whatFr = act === 'delete_module' ? 'ce module' : 'cette leçon'
+        const whatEn = act === 'delete_module' ? 'module' : 'lesson'
+        prompt = fr
+          ? `Je veux supprimer ${whatFr}${targetId ? ` « ${targetId} »` : ''}${inCourseFr}. Vous êtes d’accord ?`
+          : `I want to delete the ${whatEn}${targetId ? ` “${targetId}”` : ''}${inCourseEn}. Is that okay?`
+        yesLabel = fr ? 'Oui, supprimer' : 'Yes, delete'
+        noLabel = fr ? 'Non, garder' : 'No, keep it'
+      } else if (act === 'create_lesson') {
+        prompt = fr
+          ? `Je voudrais ajouter une leçon${title ? ` « ${title} »` : ''}${inCourseFr}. Je l’ajoute ?`
+          : `I'd like to add a lesson${title ? ` “${title}”` : ''}${inCourseEn}. Shall I add it?`
+        yesLabel = fr ? 'Oui, ajouter' : 'Yes, add it'
+      } else if (act === 'rename_module') {
+        prompt = fr
+          ? `Je voudrais renommer le module${title ? ` en « ${title} »` : ''}${inCourseFr}. C’est bon ?`
+          : `I'd like to rename the module${title ? ` to “${title}”` : ''}${inCourseEn}. Okay?`
+      } else {
+        prompt = fr
+          ? `Je voudrais réorganiser le programme${inCourseFr}. Ça vous va ?`
+          : `I'd like to reorder the syllabus${inCourseEn}. Does that sound good?`
+      }
+      break
+    }
+    case 'manage_study_items': {
+      const kind = asStr(args.kind || args.entity || 'item').replaceAll('_', ' ')
+      prompt = fr
+        ? `Je voudrais mettre à jour ${kind}${title ? ` « ${title} »` : ''}${inCourseFr}. Je continue ?`
+        : `I'd like to update ${kind}${title ? ` “${title}”` : ''}${inCourseEn}. Go ahead?`
+      break
+    }
+    case 'start_exam': {
+      const kindFr = asStr(args.kind) === 'sprint' ? 'un sprint de révision' : asStr(args.kind) === 'relearn' ? 'une session de reprise' : 'un examen d’entraînement'
+      const kindEn = asStr(args.kind) === 'sprint' ? 'a quick review sprint' : asStr(args.kind) === 'relearn' ? 'a relearn session' : 'a practice exam'
+      prompt = fr
+        ? `Je peux lancer ${kindFr}${forCourseFr} ?`
+        : `Ready for me to start ${kindEn}${forCourseEn}?`
+      yesLabel = fr ? 'Oui, commencer' : 'Yes, start'
+      noLabel = fr ? 'Plus tard' : 'Not now'
+      break
+    }
+    default:
+      prompt = fr
+        ? `Je voudrais faire ceci : ${step.meta.title}. Ça vous va ?`
+        : `I'd like to: ${step.meta.title}. Is that okay?`
+  }
+
+  return {
+    prompt,
+    yesLabel,
+    noLabel,
+    doneLabel: fr ? 'C’est fait' : 'Done',
+    skippedLabel: fr ? 'D’accord, annulé' : 'Skipped',
+    danger,
+  }
+}
+
 export function describeToolCall(name: string, args: Record<string, unknown>): ToolProposalMeta {
   const spec = ACTION_MAP.get(name as ToolName)
   const tier: ActionTier = spec?.tier ?? 2
-  const course = asStr(args.course_id)
-  const target = asStr(args.id || args.lesson_id || args.module_id || args.path || args.title || args.slug)
   const danger =
     name === 'delete_entity' ||
     (name === 'manage_syllabus' && (asStr(args.action) === 'delete_module' || asStr(args.action) === 'delete_lesson'))
 
   let providerMeta: string | undefined
+  let detail: string | undefined
   if (name === 'run_ai_job') {
     const appStore = useAppStore()
     const jt = asStr(args.job_type || args.type)
@@ -1013,22 +1356,16 @@ export function describeToolCall(name: string, args: Record<string, unknown>): T
       (provider && tierName ? appStore.info?.routing?.tier_models?.[provider]?.[tierName] : '') ||
       ''
     providerMeta = [provider, model, tierName].filter(Boolean).join(' · ') || undefined
+    if (provider) detail = `Runs in the background with ${model || provider}.`
+  } else if (danger) {
+    detail = 'This cannot be undone automatically.'
   }
-
-  const detailParts = [
-    course && `course: ${course}`,
-    asStr(args.job_type || args.type),
-    asStr(args.action),
-    asStr(args.entity),
-    asStr(args.role),
-    target,
-  ].filter(Boolean)
 
   return {
     name: name as ToolName,
     tier,
-    title: name.replaceAll('_', ' '),
-    detail: detailParts.join(' · ') || undefined,
+    title: humanToolAction(name, args),
+    detail,
     danger,
     providerMeta,
   }

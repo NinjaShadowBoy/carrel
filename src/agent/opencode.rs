@@ -10,23 +10,23 @@ pub const OPENCODE_FREE: [(&str, &[&str]); 3] = [
         "fast",
         &[
             "opencode/deepseek-v4.1-flash-free",
-            "opencode/glm-5.3-flash-free",
-            "opencode/minimax-m3.1-flash-free",
+            "opencode/hy4-flash-free",
+            "opencode/big-pickle",
         ],
     ),
     (
         "balanced",
         &[
-            "opencode/glm-5.3-flash-free",
+            "opencode/big-pickle",
             "opencode/deepseek-v4.1-flash-free",
-            "opencode/minimax-m3.1-flash-free",
+            "opencode/subq-savant-1.4-free",
         ],
     ),
     (
         "deep",
         &[
-            "opencode/minimax-m3.1-flash-free",
-            "opencode/glm-5.3-flash-free",
+            "opencode/subq-savant-1.4-free",
+            "opencode/big-pickle",
             "opencode/deepseek-v4.1-flash-free",
         ],
     ),
@@ -287,7 +287,8 @@ pub fn live_models_with_options(id: &str, bin: &Path, force: bool) -> Vec<String
 
     let args: &[&str] = match id {
         "opencode" => &["models", "--pure"],
-        "antigravity" => &["models"],
+        "antigravity" | "kilo" | "cursor" => &["models"],
+        "kiro" => &["chat", "--list-models", "--format", "json"],
         _ => return Vec::new(),
     };
     let started = Instant::now();
@@ -521,8 +522,10 @@ mod tests {
     #[test]
     fn free_models_are_tiered_and_recognised() {
         assert_eq!(free_models("fast")[0], "opencode/deepseek-v4.1-flash-free");
-        assert_eq!(free_models("deep")[0], "opencode/minimax-m3.1-flash-free");
-        assert!(is_free_model("opencode/glm-5.3-flash-free"));
+        assert_eq!(free_models("balanced")[0], "opencode/big-pickle");
+        assert_eq!(free_models("deep")[0], "opencode/subq-savant-1.4-free");
+        assert!(is_free_model("opencode/deepseek-v4.1-flash-free"));
+        assert!(is_free_model("opencode/big-pickle"));
         assert!(!is_free_model("gpt-4.1"));
     }
 

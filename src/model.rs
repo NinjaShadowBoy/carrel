@@ -11,7 +11,18 @@ pub const TIER_DEEP: &str = "deep";
 pub const TIERS: [&str; 3] = [TIER_FAST, TIER_BALANCED, TIER_DEEP];
 
 /// Canonical provider order shown in config validation and provider detection.
-pub const PROVIDER_IDS: &[&str] = &["claude", "codex", "antigravity", "opencode", "http"];
+pub const PROVIDER_IDS: &[&str] = &[
+    "claude",
+    "codex",
+    "antigravity",
+    "copilot",
+    "cursor",
+    "kiro",
+    "cline",
+    "opencode",
+    "kilo",
+    "http",
+];
 
 pub fn valid_provider(id: &str) -> bool {
     PROVIDER_IDS.contains(&id)
@@ -77,16 +88,28 @@ pub fn http_allowed_for_job(settings: &Value, kind: &str, tier: &str) -> bool {
 
 /// Provider and its three tier models, in Go's `FallbackOrder`: one table
 /// feeds both `tier_models` and `default_fallbacks` so they cannot drift.
-pub const PROVIDER_MODELS: [(&str, [&str; 3]); 4] = [
+pub const PROVIDER_MODELS: [(&str, [&str; 3]); 9] = [
     ("claude", ["haiku", "sonnet", "opus"]),
     ("codex", ["", "", ""]),
     ("antigravity", ["", "", ""]),
+    ("cursor", ["", "", ""]),
+    ("copilot", ["", "", ""]),
+    ("kiro", ["", "", ""]),
+    ("cline", ["", "", ""]),
+    (
+        "kilo",
+        [
+            "kilo/kilo-auto/free",
+            "kilo/kilo-auto/free",
+            "kilo/kilo-auto/free",
+        ],
+    ),
     (
         "opencode",
         [
             "opencode/deepseek-v4.1-flash-free",
-            "opencode/glm-5.3-flash-free",
-            "opencode/minimax-m3.1-flash-free",
+            "opencode/big-pickle",
+            "opencode/subq-savant-1.4-free",
         ],
     ),
 ];

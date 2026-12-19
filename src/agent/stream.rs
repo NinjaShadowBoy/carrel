@@ -2217,6 +2217,545 @@ impl Parser for AntigravityParser {
     }
 }
 
+// ---------------------------------------------------------------- Copilot
+
+#[derive(Default)]
+struct CopilotParser {
+    strip: Vec<String>,
+    logs: Vec<Log>,
+    final_text: String,
+    error: Option<String>,
+    session: String,
+    model: String,
+    usage: Usage,
+}
+
+fn copilot_tool_name(name: &str) -> &str {
+    match name {
+        "view" => "read",
+        "create" => "write",
+        "edit" | "str_replace" => "edit",
+        "bash" | "powershell" | "shell" => "bash",
+        "glob" => "glob",
+        "grep" | "rg" => "grep",
+        "web_fetch" => "webfetch",
+        "web_search" => "websearch",
+        "update_todo" => "todowrite",
+        other => other,
+    }
+}
+
+impl Parser for CopilotParser {
+    fn line(&mut self, line: &str) {
+        let Some(ev) = decode_json_line(line, &mut self.logs) else {
+            return;
+        };
+        let data = ev.get("data");
+        if let Some(sid) = ev
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                data.and_then(|d| d.get("sessionId"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            })
+        {
+            self.session = sid.to_owned();
+        }
+        if let Some(m) = data
+            .and_then(|d| d.get("model"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            self.model = m.to_owned();
+        }
+        let kind = ev.get("type").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "assistant.message" => {
+                add_opt(&mut self.usage.llm_trips, 1);
+                if let Some(content) = data.and_then(|d| d.get("content")).and_then(Value::as_str) {
+                    let trimmed = content.trim();
+                    if !trimmed.is_empty() {
+                        self.final_text = trimmed.to_owned();
+                        push_log(&mut self.logs, "text", &clip(trimmed, MAX_LOG_CHARS));
+                    }
+                }
+            }
+            "tool.execution_start" => {
+                let tool = data
+                    .and_then(|d| d.get("toolName"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let args = data.and_then(|d| d.get("arguments"));
+                if tool == "report_intent" {
+                    if let Some(intent) = args.and_then(|a| a.get("intent")).and_then(Value::as_str)
+                    {
+                        push_log(&mut self.logs, "info", intent);
+                    }
+                    return;
+                }
+                add_opt(&mut self.usage.tool_calls, 1);
+                push_log(
+                    &mut self.logs,
+                    "tool",
+                    &opencode_tool_summary(copilot_tool_name(tool), args, &self.strip),
+                );
+            }
+            "result" => {
+                if let Some(code) = as_i64(ev.get("exitCode"))
+                    && code != 0
+                    && self.error.is_none()
+                {
+                    self.error = Some(format!("copilot exited with code {code}"));
+                }
+            }
+            other if other.ends_with("error") => {
+                let mut msg = error_message_from_value(data);
+                if msg.is_empty() {
+                    msg = error_message_from_value(Some(&ev));
+                }
+                if msg.is_empty() {
+                    msg = "Copilot error".to_owned();
+                }
+                self.error = Some(format!("copilot: {}", clip(&msg, 500)));
+                push_log(&mut self.logs, "error", &clip(&msg, 500));
+            }
+            _ => {}
+        }
+    }
+
+    fn take_logs(&mut self) -> Vec<Log> {
+        std::mem::take(&mut self.logs)
+    }
+
+    fn finish(self: Box<Self>) -> StreamResult {
+        let structured = extract_json(&self.final_text);
+        let error = if self.error.is_some() {
+            self.error
+        } else if self.final_text.is_empty() {
+            Some("copilot ended without an answer".to_owned())
+        } else {
+            None
+        };
+        StreamResult {
+            text: self.final_text,
+            structured,
+            session: self.session,
+            model: self.model,
+            usage: (!self.usage.is_empty()).then_some(self.usage),
+            usage_by_model: BTreeMap::new(),
+            error,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Cursor
+
+#[derive(Default)]
+struct CursorParser {
+    strip: Vec<String>,
+    logs: Vec<Log>,
+    last: String,
+    result: String,
+    done: bool,
+    error: Option<String>,
+    session: String,
+    model: String,
+    usage: Usage,
+}
+
+fn cursor_tool_name(key: &str) -> String {
+    match key {
+        "readToolCall" => "read".to_owned(),
+        "writeToolCall" => "write".to_owned(),
+        "editToolCall" => "edit".to_owned(),
+        "shellToolCall" => "bash".to_owned(),
+        "grepToolCall" => "grep".to_owned(),
+        "globToolCall" => "glob".to_owned(),
+        "lsToolCall" => "list".to_owned(),
+        "webSearchToolCall" => "websearch".to_owned(),
+        "webFetchToolCall" => "webfetch".to_owned(),
+        "todoToolCall" | "updateTodosToolCall" => "todowrite".to_owned(),
+        other => other.trim_end_matches("ToolCall").to_owned(),
+    }
+}
+
+impl Parser for CursorParser {
+    fn line(&mut self, line: &str) {
+        let Some(ev) = decode_json_line(line, &mut self.logs) else {
+            return;
+        };
+        if let Some(sid) = ev.get("session_id").and_then(Value::as_str)
+            && !sid.is_empty()
+        {
+            self.session = sid.to_owned();
+        }
+        if let Some(m) = ev.get("model").and_then(Value::as_str)
+            && !m.is_empty()
+        {
+            self.model = m.to_owned();
+        }
+        let kind = ev.get("type").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "assistant" => {
+                add_opt(&mut self.usage.llm_trips, 1);
+                let mut sb = String::new();
+                if let Some(items) = ev
+                    .get("message")
+                    .and_then(|m| m.get("content"))
+                    .and_then(Value::as_array)
+                {
+                    for c in items {
+                        let ct = c.get("type").and_then(Value::as_str).unwrap_or("");
+                        if (ct.is_empty() || ct == "text")
+                            && let Some(t) = c.get("text").and_then(Value::as_str)
+                        {
+                            sb.push_str(t);
+                        }
+                    }
+                }
+                let trimmed = sb.trim();
+                if !trimmed.is_empty() {
+                    self.last = trimmed.to_owned();
+                    push_log(&mut self.logs, "text", &clip(trimmed, MAX_LOG_CHARS));
+                }
+            }
+            "tool_call" => {
+                if ev.get("subtype").and_then(Value::as_str) != Some("started") {
+                    return;
+                }
+                add_opt(&mut self.usage.tool_calls, 1);
+                if let Some(tc) = ev.get("tool_call").and_then(Value::as_object) {
+                    for (key, raw) in tc {
+                        if key != "function" && !key.ends_with("ToolCall") {
+                            continue;
+                        }
+                        if key == "function" {
+                            let name = raw.get("name").and_then(Value::as_str).unwrap_or("");
+                            let args_val = match raw.get("arguments") {
+                                Some(Value::String(s)) => serde_json::from_str::<Value>(s).ok(),
+                                other => other.cloned(),
+                            };
+                            push_log(
+                                &mut self.logs,
+                                "tool",
+                                &opencode_tool_summary(name, args_val.as_ref(), &self.strip),
+                            );
+                        } else {
+                            let name = cursor_tool_name(key);
+                            push_log(
+                                &mut self.logs,
+                                "tool",
+                                &opencode_tool_summary(&name, raw.get("args"), &self.strip),
+                            );
+                        }
+                    }
+                }
+            }
+            "result" => {
+                self.done = true;
+                if let Some(r) = ev.get("result").and_then(Value::as_str) {
+                    self.result = r.trim().to_owned();
+                }
+                if let Some(dms) = as_i64(ev.get("duration_ms"))
+                    && dms > 0
+                {
+                    self.usage.duration_ms = Some(dms);
+                }
+                let is_err = ev.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+                let subtype = ev.get("subtype").and_then(Value::as_str).unwrap_or("");
+                if is_err || (!subtype.is_empty() && subtype != "success") {
+                    let msg = if self.result.is_empty() {
+                        subtype.to_owned()
+                    } else {
+                        self.result.clone()
+                    };
+                    let cleaned = strip_ansi(&msg);
+                    self.error = Some(format!("cursor: {}", clip(&cleaned, 500)));
+                    push_log(&mut self.logs, "error", &clip(&cleaned, 500));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn take_logs(&mut self) -> Vec<Log> {
+        std::mem::take(&mut self.logs)
+    }
+
+    fn finish(self: Box<Self>) -> StreamResult {
+        let text = if self.last.is_empty() {
+            self.result
+        } else {
+            self.last
+        };
+        let structured = extract_json(&text);
+        let error = if self.error.is_some() {
+            self.error
+        } else if !self.done && text.is_empty() {
+            Some("cursor ended without an answer".to_owned())
+        } else {
+            None
+        };
+        StreamResult {
+            text,
+            structured,
+            session: self.session,
+            model: self.model,
+            usage: (!self.usage.is_empty()).then_some(self.usage),
+            usage_by_model: BTreeMap::new(),
+            error,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Cline
+
+#[derive(Default)]
+struct ClineParser {
+    strip: Vec<String>,
+    logs: Vec<Log>,
+    cur: String,
+    last: String,
+    result: String,
+    done: bool,
+    error: Option<String>,
+    session: String,
+    model: String,
+    usage: Usage,
+}
+
+fn cline_tool_name(name: &str) -> &str {
+    match name {
+        "read_file" | "read_files" => "read",
+        "write_to_file" | "write_file" => "write",
+        "replace_in_file" | "edit_file" | "apply_patch" => "edit",
+        "execute_command" | "run_commands" | "bash" => "bash",
+        "search_files" | "grep" => "grep",
+        "list_files" => "list",
+        "glob" => "glob",
+        "web_fetch" | "fetch_web_content" => "webfetch",
+        "web_search" => "websearch",
+        other => other,
+    }
+}
+
+impl ClineParser {
+    fn fail(&mut self, msg: &str) {
+        let cleaned = strip_ansi(msg);
+        let msg = if cleaned.trim().is_empty() {
+            "Cline error"
+        } else {
+            cleaned.trim()
+        };
+        if self.error.is_none() {
+            self.error = Some(format!("cline: {}", clip(msg, 500)));
+            push_log(&mut self.logs, "error", &clip(msg, 500));
+        }
+    }
+}
+
+impl Parser for ClineParser {
+    fn line(&mut self, line: &str) {
+        let Some(ev) = decode_json_line(line, &mut self.logs) else {
+            return;
+        };
+        if let Some(sid) = ev.get("sessionId").and_then(Value::as_str)
+            && !sid.is_empty()
+        {
+            self.session = sid.to_owned();
+        }
+        if let Some(mid) = ev.get("modelId").and_then(Value::as_str)
+            && !mid.is_empty()
+        {
+            self.model = mid.to_owned();
+        }
+        let kind = ev.get("type").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "agent_event" => {
+                let Some(e) = ev.get("event") else {
+                    return;
+                };
+                let et = e.get("type").and_then(Value::as_str).unwrap_or("");
+                let ct = e.get("contentType").and_then(Value::as_str).unwrap_or("");
+                match (et, ct) {
+                    ("content_start", "text") => {
+                        if let Some(t) = e.get("text").and_then(Value::as_str) {
+                            self.cur.push_str(t);
+                        }
+                    }
+                    ("content_end", "text") => {
+                        let mut t = e
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim()
+                            .to_owned();
+                        if t.is_empty() {
+                            t = self.cur.trim().to_owned();
+                        }
+                        self.cur.clear();
+                        if !t.is_empty() {
+                            self.last = t.clone();
+                            push_log(&mut self.logs, "text", &clip(&t, MAX_LOG_CHARS));
+                        }
+                    }
+                    ("content_start", "tool") => {
+                        add_opt(&mut self.usage.tool_calls, 1);
+                        let tname = e.get("toolName").and_then(Value::as_str).unwrap_or("");
+                        push_log(
+                            &mut self.logs,
+                            "tool",
+                            &opencode_tool_summary(
+                                cline_tool_name(tname),
+                                e.get("input"),
+                                &self.strip,
+                            ),
+                        );
+                    }
+                    ("content_end", "tool") => {
+                        let msg = error_message_from_value(e.get("error"));
+                        if !msg.is_empty() {
+                            let tname = e.get("toolName").and_then(Value::as_str).unwrap_or("");
+                            push_log(
+                                &mut self.logs,
+                                "info",
+                                &clip(&format!("{tname} failed: {msg}"), 300),
+                            );
+                        }
+                    }
+                    ("error", _) => {
+                        let mut msg = error_message_from_value(e.get("error"));
+                        if msg.is_empty() {
+                            msg = e
+                                .get("message")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_owned();
+                        }
+                        self.fail(&msg);
+                    }
+                    _ => {}
+                }
+            }
+            "run_result" => {
+                self.done = true;
+                if let Some(t) = ev.get("text").and_then(Value::as_str) {
+                    self.result = t.trim().to_owned();
+                }
+                if let Some(iters) = as_i64(ev.get("iterations"))
+                    && iters > 0
+                {
+                    self.usage.llm_trips = Some(iters);
+                    self.usage.turns = Some(iters);
+                }
+                if ev.get("finishReason").and_then(Value::as_str) == Some("error") {
+                    let msg = self.result.clone();
+                    self.fail(&msg);
+                }
+            }
+            "run_aborted" => {
+                let m = ev.get("message").and_then(Value::as_str).unwrap_or("");
+                self.fail(&format!("run aborted: {m}"));
+            }
+            "error" => {
+                let m = ev.get("message").and_then(Value::as_str).unwrap_or("");
+                self.fail(m);
+            }
+            _ => {}
+        }
+    }
+
+    fn take_logs(&mut self) -> Vec<Log> {
+        std::mem::take(&mut self.logs)
+    }
+
+    fn finish(self: Box<Self>) -> StreamResult {
+        let mut text = self.last;
+        let cur_trimmed = self.cur.trim();
+        if !cur_trimmed.is_empty() {
+            text = cur_trimmed.to_owned();
+        }
+        if text.is_empty() {
+            text = self.result;
+        }
+        let structured = extract_json(&text);
+        let error = if self.error.is_some() {
+            self.error
+        } else if !self.done && text.is_empty() {
+            Some("cline ended without an answer".to_owned())
+        } else {
+            None
+        };
+        StreamResult {
+            text,
+            structured,
+            session: self.session,
+            model: self.model,
+            usage: (!self.usage.is_empty()).then_some(self.usage),
+            usage_by_model: BTreeMap::new(),
+            error,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Kiro
+
+/// Kiro answers in plain text, one paragraph per line, with ANSI codes and
+/// `"Using tool: ..."` lines mixed in.
+#[derive(Default)]
+pub struct KiroParser {
+    logs: Vec<Log>,
+    text: String,
+    usage: Usage,
+}
+
+impl Parser for KiroParser {
+    fn line(&mut self, line: &str) {
+        let cleaned = strip_ansi(line);
+        let mut line = cleaned.trim_end_matches(['\r', '\n']);
+        let trimmed = line.trim();
+        if let Some(idx) = trimmed.find("Using tool:") {
+            add_opt(&mut self.usage.tool_calls, 1);
+            let tool = trimmed[idx + "Using tool:".len()..].trim();
+            push_log(&mut self.logs, "tool", &clip(tool, 200));
+            return;
+        }
+        if self.text.is_empty() {
+            line = trimmed.strip_prefix("> ").unwrap_or(trimmed);
+            if line.is_empty() {
+                return;
+            }
+        }
+        self.text.push_str(line);
+        self.text.push('\n');
+    }
+
+    fn take_logs(&mut self) -> Vec<Log> {
+        std::mem::take(&mut self.logs)
+    }
+
+    fn finish(mut self: Box<Self>) -> StreamResult {
+        let trimmed = self.text.trim().to_owned();
+        if trimmed.is_empty() {
+            return StreamResult {
+                error: Some("kiro ended without an answer".to_owned()),
+                usage: (!self.usage.is_empty()).then_some(self.usage),
+                ..StreamResult::default()
+            };
+        }
+        push_log(&mut self.logs, "text", &clip(&trimmed, MAX_LOG_CHARS));
+        let structured = extract_json(&trimmed);
+        StreamResult {
+            text: trimmed,
+            structured,
+            usage: (!self.usage.is_empty()).then_some(self.usage),
+            ..StreamResult::default()
+        }
+    }
+}
+
 pub fn parser(provider: &str) -> Box<dyn Parser> {
     parser_with_strip(provider, Vec::new())
 }
@@ -2236,6 +2775,20 @@ pub fn parser_with_strip(provider: &str, strip: Vec<String>) -> Box<dyn Parser> 
             ..AntigravityParser::default()
         }),
         "opencode" => Box::new(OpenCodeParser::new("opencode", strip)),
+        "kilo" => Box::new(OpenCodeParser::new("kilo", strip)),
+        "copilot" => Box::new(CopilotParser {
+            strip,
+            ..CopilotParser::default()
+        }),
+        "cursor" => Box::new(CursorParser {
+            strip,
+            ..CursorParser::default()
+        }),
+        "cline" => Box::new(ClineParser {
+            strip,
+            ..ClineParser::default()
+        }),
+        "kiro" => Box::new(KiroParser::default()),
         other => Box::new(OpenCodeParser::new(other, strip)),
     }
 }

@@ -314,18 +314,57 @@ const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'pract
       class="my-3.5"
       :description="$t('exam.confidentErrors', { n: confErr.length, list: confErr.map((i) => i.n).join(', ') }, confErr.length)"
     />
-    <div v-if="weak.length" class="row noprint relearn">
-      <UButton size="md" color="primary" variant="solid" icon="i-lucide-refresh-cw" :loading="relearning" @click="relearn">
+    <div class="row noprint relearn">
+      <UButton v-if="weak.length" size="md" color="primary" variant="solid" icon="i-lucide-refresh-cw" :loading="relearning" @click="relearn">
         {{ $t('exam.relearn', weak.length) }}
+      </UButton>
+      <UButton
+        v-if="backTo"
+        :to="backTo"
+        size="md"
+        :color="weak.length ? 'neutral' : 'primary'"
+        :variant="weak.length ? 'outline' : 'solid'"
+        trailing-icon="i-lucide-check"
+      >
+        {{ $t('exam.finish') }}
+      </UButton>
+      <UButton
+        v-else
+        :to="{ name: 'learn', params: { id } }"
+        size="md"
+        :color="weak.length ? 'neutral' : 'primary'"
+        :variant="weak.length ? 'outline' : 'solid'"
+        trailing-icon="i-lucide-arrow-right"
+      >
+        {{ $t('exam.continue') }}
       </UButton>
     </div>
 
     <ItemReview v-for="it in a.items" :key="it.n" :it="it" :lang="a.lang" :course="id" :contestable="a.status !== 'in_progress'" @contest="contest" />
 
-    <p class="noprint back">
-      <UButton v-if="backTo" :to="backTo" variant="ghost" size="xs" icon="i-lucide-chevron-left" class="-ms-2">{{ $t('exam.backToPractice') }}</UButton>
-      <RouterLink v-else :to="{ name: 'learn', params: { id } }">{{ $t('lesson.backToCourse') }}</RouterLink>
-    </p>
+    <footer class="noprint finish-bar">
+      <span class="finish-note">{{ a.status === 'graded' ? $t('exam.doneNote') : $t('exam.submittedNote') }}</span>
+      <UButton
+        v-if="backTo"
+        :to="backTo"
+        size="lg"
+        color="primary"
+        variant="solid"
+        trailing-icon="i-lucide-check"
+      >
+        {{ $t('exam.finish') }}
+      </UButton>
+      <UButton
+        v-else
+        :to="{ name: 'learn', params: { id } }"
+        size="lg"
+        color="primary"
+        variant="solid"
+        trailing-icon="i-lucide-arrow-right"
+      >
+        {{ $t('exam.continue') }}
+      </UButton>
+    </footer>
   </div>
 </template>
 
@@ -367,5 +406,15 @@ const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'pract
 .pno { position: absolute; top: 6px; left: 6px; min-width: 22px; padding: 0 6px; border-radius: 999px; background: var(--ink); color: var(--bg); font: 600 12px/22px var(--sans); text-align: center; }
 .pact { display: flex; justify-content: space-between; border-top: 1px solid var(--rule); }
 .ok-line { display: flex; align-items: center; gap: 6px; color: var(--ok); }
-.back { margin-top: 26px; }
+.finish-bar {
+  margin-top: 28px;
+  padding-top: 18px;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.finish-note { font: 500 var(--fs-sm)/1.4 var(--sans); color: var(--muted); }
 </style>

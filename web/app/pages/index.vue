@@ -501,12 +501,13 @@ const dup = (c: CourseCard) => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px 24px;
+  gap: 10px 18px;
   flex-wrap: wrap;
   margin: 0 0 18px;
+  min-width: 0;
 }
-.lib-head h1 { margin: 0; font-size: clamp(1.35rem, 1.2rem + 0.6vw, 1.65rem); }
-.head-actions { gap: 6px; }
+.lib-head h1 { margin: 0; font-size: clamp(1.3rem, 1.15rem + 0.6vw, 1.65rem); min-width: 0; overflow-wrap: anywhere; }
+.head-actions { gap: 6px; flex-wrap: wrap; max-width: 100%; }
 .shared { border: 1px solid var(--rule); border-radius: var(--radius-l); background: var(--surface); padding: 14px 16px; margin: 0 0 20px; }
 .shared h3 { margin: 0 0 4px; font-size: 0.95rem; }
 .shared ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
@@ -636,16 +637,22 @@ const dup = (c: CourseCard) => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 16px;
+  gap: 8px 16px;
   flex-wrap: wrap;
   margin: 0 0 16px;
   border-bottom: 1px solid var(--rule);
+  min-width: 0;
 }
 .dash-tabs {
   display: inline-flex;
   align-items: center;
   gap: 16px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
 }
+.dash-tabs::-webkit-scrollbar { display: none; }
 .dash-tab {
   padding: 0 0 9px;
   margin-bottom: -1px;
@@ -654,6 +661,8 @@ const dup = (c: CourseCard) => {
   background: transparent;
   color: var(--muted);
   font: 500 var(--fs-sm)/1.2 var(--sans);
+  white-space: nowrap;
+  flex: none;
   cursor: pointer;
   transition: color var(--t-fast), border-color var(--t-fast);
 }
@@ -713,7 +722,13 @@ const dup = (c: CourseCard) => {
 }
 @media (max-width: 560px) {
   .lib-head { gap: 10px; margin-bottom: 14px; }
+  .head-actions { width: 100%; }
+  .dash-toolbar { flex-direction: column; align-items: stretch; gap: 6px; }
+  .dash-tabs { width: 100%; gap: 14px; border-bottom: 1px solid var(--rule); }
+  .dash-controls { justify-content: space-between; padding-bottom: 8px; width: 100%; }
+  .dash-sort { flex: 1; min-width: 0; max-width: 180px; }
   .card-main { padding: 14px; gap: 12px; }
   .top { gap: 10px; }
+  .list-cards .facts { width: 100%; }
 }
 </style>

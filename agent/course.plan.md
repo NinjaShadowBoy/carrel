@@ -4,6 +4,12 @@ Files already provided in `# Input` / `Context` (`mission.md`, `notes.md`,
 `resources.md`, the syllabus and any new files for an update) are up to date —
 do not re-read them.
 
+If `params.instructions` (or a `## Learner direction` section) is present,
+treat it as the learner's primary reason and direction for this replan. Shape
+the syllabus, module boundaries, focus, and ordering around it while keeping
+existing written lesson folders intact, and note how you addressed it in the
+learning record.
+
 If `params.update` is true, this is an update, not a new plan: new course
 material arrived (the teacher hands it out week by week). The new files are
 in the context (the input at the end of this prompt); read only those (their digests), then:

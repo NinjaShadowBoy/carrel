@@ -43,6 +43,21 @@ a {
 a:hover { text-decoration-color: currentColor; }
 hr { border: 0; border-top: 1px solid var(--rule); margin: 2rem 0; }
 code, kbd, .mono { font-family: var(--mono); font-size: .88em; }
+kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--rule-strong);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font: 500 0.78em/1.25 var(--sans);
+  box-shadow: 0 1px 0 var(--rule);
+  vertical-align: middle;
+  white-space: nowrap;
+}
 ::selection { background: color-mix(in srgb, var(--course-deco) 24%, transparent); color: var(--ink); }
 table, .num, time { font-variant-numeric: tabular-nums; }
 

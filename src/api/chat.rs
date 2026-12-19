@@ -29,7 +29,17 @@ use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 
 const CHAT_BODY_LIMIT: usize = 64 * 1024;
 const CHAT_TIMEOUT: Duration = Duration::from_secs(120);
-const CLI_PROVIDERS: &[&str] = &["claude", "codex", "antigravity", "opencode"];
+const CLI_PROVIDERS: &[&str] = &[
+    "claude",
+    "codex",
+    "antigravity",
+    "copilot",
+    "cursor",
+    "kiro",
+    "cline",
+    "opencode",
+    "kilo",
+];
 
 /// Exact server-side allowlist of client-executable chat tools.
 pub const ALLOWED_TOOLS: &[&str] = &[

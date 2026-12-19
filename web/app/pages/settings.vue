@@ -8,6 +8,7 @@ import JobButton from '~/components/JobButton.vue'
 import ProviderSetup from '~/components/ProviderSetup.vue'
 import FallbackChain from '~/components/FallbackChain.vue'
 import ProviderIcon from '~/components/ProviderIcon.vue'
+import TechIcon from '~/components/TechIcon.vue'
 import { api } from '~/api/client'
 import type { Settings, Tier, UsageReport } from '~/api/types'
 import { app, loadApp, saveSettings, useAppStore } from '~/stores/app'
@@ -598,7 +599,10 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
           <span class="label">{{ $t('settings.sandbox.presets') }}</span>
           <ul class="preset-grid">
             <li v-for="preset in sandboxPresets" :key="preset" class="preset-card">
-              <span class="preset-name mono">{{ preset }}</span>
+              <span class="preset-label">
+                <TechIcon :tech="preset" :size="18" />
+                <span class="preset-name mono">{{ preset }}</span>
+              </span>
               <span class="preset-acts">
                 <UBadge v-if="isPresetCached(preset)" color="success" variant="soft" size="xs">
                   <UIcon name="i-lucide-check" class="size-3 mr-0.5" aria-hidden="true" />
@@ -687,6 +691,7 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
 .sandbox-presets { display: grid; gap: 8px; }
 .preset-grid { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
 .preset-card { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); }
+.preset-label { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .preset-name { font-size: var(--fs-sm); font-weight: 600; color: var(--ink); }
 .preset-acts { display: inline-flex; align-items: center; gap: 6px; }
 .route-pick { margin-top: 12px; }

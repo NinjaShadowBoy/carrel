@@ -116,10 +116,39 @@ function toolState(e: JobLogEntry): 'running' | 'ok' | 'error' {
   return jobRunning.value ? 'running' : 'ok'
 }
 
+const HUMAN_TOOL_NAMES: Record<string, string> = {
+  read: 'Read file',
+  read_file: 'Read file',
+  view_file: 'Read file',
+  write: 'Write file',
+  write_file: 'Write file',
+  edit: 'Edit file',
+  edit_file: 'Edit file',
+  str_replace: 'Edit file',
+  bash: 'Run command',
+  shell: 'Run command',
+  run_command: 'Run command',
+  exec: 'Run command',
+  grep: 'Search text',
+  grep_search: 'Search text',
+  glob: 'Find files',
+  find_by_name: 'Find files',
+  list: 'List folder',
+  list_dir: 'List folder',
+  web_search: 'Search the web',
+  search_web: 'Search the web',
+  web_fetch: 'Read web page',
+}
+
+function humanizeToolName(raw?: string): string {
+  if (!raw) return ''
+  const key = raw.trim().toLowerCase()
+  return HUMAN_TOOL_NAMES[key] ?? raw.replaceAll('_', ' ')
+}
+
 function toolTitle(e: JobLogEntry): string {
-  if (e.name && e.target) return e.name
-  if (e.name) return e.name
-  return e.text || e.target || 'tool'
+  if (e.name) return humanizeToolName(e.name)
+  return e.text || e.target || 'Step'
 }
 
 function toolTarget(e: JobLogEntry): string {
@@ -179,7 +208,7 @@ function resolveFileTarget(entry: JobLogEntry): RouteLocationRaw | null {
 
 function compactLine(e: JobLogEntry): string {
   if (e.activity === 'thinking') return e.label?.trim() || t('jobs.thinkingStep')
-  if (e.activity === 'tool') return [e.name, e.target].filter(Boolean).join(' ') || e.text
+  if (e.activity === 'tool') return [humanizeToolName(e.name), e.target].filter(Boolean).join(' ') || e.text
   if (e.activity === 'file_changed') return [e.action, e.path].filter(Boolean).join(' ') || e.text
   if (e.activity === 'failover') return failoverText(e)
   if (e.activity === 'substep') return e.label?.trim() || e.text

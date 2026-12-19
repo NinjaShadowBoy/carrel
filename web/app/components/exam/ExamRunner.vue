@@ -106,13 +106,31 @@ const onVis = () => {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if ((e.target as HTMLElement | null)?.closest?.('.cm-editor')) return
+  const target = e.target as HTMLElement | null
+  if (target?.closest?.('.cm-editor')) return
+  if (document.querySelector('[role="dialog"]')) return
+
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    e.preventDefault()
+    void submit(false)
+    return
+  }
+
+  const editing = !!target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
   if (e.altKey && e.key === 'ArrowLeft') {
     e.preventDefault()
     go(cur.value - 1)
   } else if (e.altKey && e.key === 'ArrowRight') {
     e.preventDefault()
     go(cur.value + 1)
+  } else if (!editing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      go(cur.value - 1)
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault()
+      go(cur.value + 1)
+    }
   }
 }
 
@@ -220,16 +238,10 @@ async function submit(auto: boolean) {
           class="num"
           :class="{ done: isAnswered(o, draft.answers[o.n]), cur: i === cur }"
           :aria-current="i === cur ? 'step' : undefined"
-          :aria-label="$t('exam.goTo', { n: o.n }) + (isAnswered(o, draft.answers[o.n]) ? ' ✓' : '')"
+          :aria-label="$t('exam.goTo', { n: o.n }) + (isAnswered(o, draft.answers[o.n]) ? ` (${$t('ux.answered')})` : '')"
           @click="go(i)"
         >
-          <span>{{ o.n }}</span>
-          <UIcon
-            v-if="isAnswered(o, draft.answers[o.n])"
-            name="i-lucide-check"
-            class="q-check"
-            aria-hidden="true"
-          />
+          {{ o.n }}
         </button>
       </nav>
 
@@ -277,7 +289,13 @@ async function submit(auto: boolean) {
       <div class="nav row">
         <UButton icon="i-lucide-arrow-left" :disabled="cur === 0" @click="go(cur - 1)">{{ $t('common.previous') }}</UButton>
         <UButton trailing-icon="i-lucide-arrow-right" :disabled="cur === items.length - 1" @click="go(cur + 1)">{{ $t('common.next') }}</UButton>
-        <span class="nav-hint small muted">{{ $t('ux.navShortcutHint') }}</span>
+        <span class="nav-hint small muted">
+          <kbd>←</kbd><kbd>→</kbd> {{ $t('exam.kbdMove') }}
+          <span class="sep">·</span>
+          <kbd>A</kbd>–<kbd>D</kbd> {{ $t('exam.kbdPick') }}
+          <span class="sep">·</span>
+          <kbd>Ctrl</kbd>+<kbd>↵</kbd> {{ $t('exam.kbdSubmit') }}
+        </span>
         <span class="spacer"></span>
         <UButton color="primary" variant="solid" :loading="submitting" data-agent-confirm @click="submit(false)">
           {{ $t('exam.submit') }}
@@ -288,33 +306,31 @@ async function submit(auto: boolean) {
 </template>
 
 <style scoped>
-.runner { max-width: 760px; margin: 8px auto 0; min-width: 0; transition: max-width var(--t) var(--ease); }
-.runner.wide { max-width: 880px; }
-.runner-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.runner { max-width: 820px; margin: 8px auto 0; min-width: 0; width: 100%; transition: max-width var(--t) var(--ease); }
+.runner.wide { max-width: 960px; }
+.runner-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
 .draft-status { display: inline-flex; align-items: center; gap: 4px; min-height: 20px; }
 .qnav { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 18px; }
 .qnav button {
-  position: relative;
-  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
-  min-width: 38px; height: 36px; padding: 0 7px; border-radius: 8px; border: 1px solid var(--rule);
-  background: var(--surface); box-shadow: var(--shadow-xs); cursor: pointer;
-  font: 500 var(--fs-sm) var(--sans); color: var(--ink-2);
-  transition: border-color var(--t-fast), background-color var(--t-fast), color var(--t-fast), transform var(--t-fast);
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 36px; height: 34px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--rule);
+  background: var(--surface); cursor: pointer;
+  font: 500 var(--fs-sm) var(--sans); color: var(--muted);
+  transition: border-color var(--t-fast), background-color var(--t-fast), color var(--t-fast);
 }
 .qnav button:hover { border-color: var(--rule-strong); background: var(--surface-2); color: var(--ink); }
-.qnav button:active { transform: translateY(1px); }
-.qnav button.done { background: var(--primary-soft); border-color: var(--primary-line); color: var(--primary); }
-.qnav button.cur { border-color: var(--primary); outline: 2px solid color-mix(in srgb, var(--primary) 30%, transparent); outline-offset: 1px; color: var(--ink); font-weight: 700; }
-.q-check { width: 12px; height: 12px; flex: none; }
+.qnav button.done { background: var(--primary-soft); border-color: var(--primary-line); color: var(--primary); font-weight: 600; }
+.qnav button.cur { border-color: var(--ink); background: var(--ink); color: var(--bg); font-weight: 600; }
 @media (pointer: coarse) { .qnav { gap: 8px; } .qnav button { min-width: 44px; height: 44px; } }
-.q { padding: 24px clamp(18px, 4vw, 32px); border-radius: 12px; }
+.q { padding: 24px clamp(16px, 3.5vw, 32px); border-radius: 12px; width: 100%; }
 .qhead { display: flex; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; font-size: var(--fs-sm); color: var(--muted); margin-bottom: 16px; padding-bottom: 11px; border-bottom: 1px solid var(--rule); font-variant-numeric: tabular-nums; }
 .qhead:focus { outline: none; }
-.prompt { font: 400 1.18rem/1.62 var(--serif); white-space: pre-wrap; margin: 0 0 18px; color: var(--ink); }
+.prompt { font: 400 clamp(1.06rem, 1rem + 0.35vw, 1.2rem)/1.6 var(--serif); white-space: pre-wrap; margin: 0 0 20px; color: var(--ink); }
 .conf { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--rule); }
 .conf .label { margin: 0; }
 .nav { margin-top: 18px; }
-.nav-hint { margin-left: 6px; font-size: var(--fs-xs); }
-@media (max-width: 640px) { .nav-hint { display: none; } }
+.nav-hint { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-left: 6px; font-size: var(--fs-xs); }
+.nav-hint .sep { color: var(--faint); margin: 0 2px; }
+@media (max-width: 720px) { .nav-hint { display: none; } }
 @media (max-width: 480px) { .q { padding: 16px 14px; } .nav { flex-wrap: wrap; gap: 8px; } .nav .spacer { display: none; } .nav > :last-child { margin-left: auto; } }
 </style>

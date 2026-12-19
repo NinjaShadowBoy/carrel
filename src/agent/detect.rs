@@ -101,7 +101,12 @@ pub fn provider_name(id: &str) -> &str {
         "claude" => "Claude Code",
         "codex" => "Codex",
         "antigravity" => "Antigravity",
+        "copilot" => "GitHub Copilot",
+        "cursor" => "Cursor",
+        "kiro" => "Kiro",
+        "cline" => "Cline",
         "opencode" => "OpenCode",
+        "kilo" => "Kilo Code",
         "http" => "HTTP (OpenAI-compatible)",
         _ => id,
     }
@@ -111,19 +116,34 @@ pub fn setup(id: &str) -> Option<ProviderSetup> {
     let install = match id {
         "claude" => "npm install -g @anthropic-ai/claude-code",
         "codex" => "npm install -g @openai/codex",
+        "copilot" => "npm install -g @github/copilot",
+        "kilo" => "npm install -g @kilocode/cli",
+        "cline" => "npm install -g cline",
+        "cursor" if cfg!(windows) => "irm 'https://cursor.com/install?win32=true' | iex",
+        "cursor" => "curl https://cursor.com/install -fsS | bash",
+        "kiro" if !cfg!(windows) => "curl -fsSL https://cli.kiro.dev/install | bash",
         _ => "",
     };
     let login = match id {
         "claude" => "claude",
         "codex" => "codex login",
         "antigravity" => "agy login",
+        "copilot" => "copilot login",
+        "cursor" => "cursor-agent login",
+        "cline" => "cline auth",
+        "kiro" => "kiro-cli login",
         _ => "",
     };
     let doc = match id {
         "claude" => "https://docs.anthropic.com/en/docs/claude-code/setup",
         "codex" => "https://developers.openai.com/codex/cli",
         "antigravity" => "https://antigravity.google/docs/install?tab=cli",
+        "copilot" => "https://docs.github.com/en/copilot/how-tos/copilot-cli",
+        "cursor" => "https://cursor.com/docs/cli/installation",
+        "kiro" => "https://kiro.dev/docs/cli/installation/",
+        "cline" => "https://docs.cline.bot/cline-cli/getting-started",
         "opencode" => "https://opencode.ai/docs",
+        "kilo" => "https://kilo.ai/docs/cli",
         _ => "",
     };
     valid_provider(id).then_some(ProviderSetup {
@@ -144,6 +164,8 @@ pub fn login_command(id: &str) -> &'static str {
 fn binary_names(id: &str) -> &'static [&'static str] {
     match id {
         "antigravity" => &["agy"],
+        "cursor" => &["cursor-agent"],
+        "kiro" => &["kiro-cli"],
         _ => &["__id__"],
     }
 }
@@ -419,6 +441,38 @@ pub fn default_models(id: &str) -> Vec<String> {
             .map(|dir| codex_models_in(&dir))
             .unwrap_or_default(),
         "opencode" => super::opencode::free_models("balanced"),
+        "kilo" => vec!["kilo/kilo-auto/free".to_owned()],
+        "copilot" => {
+            let env_model = env::var("COPILOT_MODEL").ok();
+            crate::fsutil::home_dir()
+                .map(|home| {
+                    let copilot_dir = home.join(".copilot");
+                    let mut models = Vec::new();
+                    if let Some(m) = env_model.as_deref() {
+                        push_unique(&mut models, m);
+                    }
+                    for name in ["config.json", "settings.json"] {
+                        if let Ok(raw) = std::fs::read_to_string(copilot_dir.join(name))
+                            && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+                        {
+                            if let Some(m) = val.get("model").and_then(serde_json::Value::as_str) {
+                                push_unique(&mut models, m);
+                            }
+                            if let Some(arr) =
+                                val.get("models").and_then(serde_json::Value::as_array)
+                            {
+                                for item in arr {
+                                    if let Some(m) = item.as_str() {
+                                        push_unique(&mut models, m);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    models
+                })
+                .unwrap_or_default()
+        }
         _ => Vec::new(),
     }
 }
@@ -472,7 +526,7 @@ impl DetectProbe for RealProbe {
     }
 
     fn models_for(&self, id: &str, bin: Option<&Path>, live: bool, force: bool) -> Vec<String> {
-        if matches!(id, "opencode" | "antigravity") {
+        if matches!(id, "opencode" | "antigravity" | "kilo" | "cursor" | "kiro") {
             if !live {
                 if let Some(cached) = super::opencode::cached_live_models_for(id, bin, true)
                     && !cached.is_empty()

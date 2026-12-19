@@ -204,7 +204,12 @@ function readPrefs(): ChatPrefs {
       p.provider === 'claude' ||
       p.provider === 'codex' ||
       p.provider === 'antigravity' ||
+      p.provider === 'copilot' ||
+      p.provider === 'cursor' ||
+      p.provider === 'kiro' ||
+      p.provider === 'cline' ||
       p.provider === 'opencode' ||
+      p.provider === 'kilo' ||
       p.provider === 'http'
         ? p.provider
         : ''

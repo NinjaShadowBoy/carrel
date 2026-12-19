@@ -515,6 +515,18 @@ fn format_input(vars: &PromptVars) -> String {
         let f = fence(trimmed);
         let _ = writeln!(b, "\n## {}\n\n{f}markdown\n{trimmed}\n{f}", doc.title);
     }
+    if let Some(instructions) = vars
+        .params
+        .get("instructions")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let _ = writeln!(
+            b,
+            "\n## Learner direction\n\nFollow this guidance closely when carrying out the task:\n\n{instructions}"
+        );
+    }
     if !vars.params.is_empty()
         && let Ok(json) = serde_json::to_string(&vars.params)
     {

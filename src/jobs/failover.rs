@@ -117,14 +117,29 @@ impl JobRuntime {
             let mut active_step = step.clone();
             if active_step.provider == "opencode"
                 && agent::opencode::is_free_model(&active_step.model)
-                && agent::fallback::model_exhausted("opencode", &active_step.model)
                 && let Some(bin) = agent::detect::find_binary("opencode")
             {
-                tried_oc_free.insert(active_step.model.clone());
-                if let Some(alt) = agent::opencode::next_free(&bin, tier, &tried_oc_free) {
-                    active_step.model = alt;
-                } else if has_more {
-                    continue;
+                let live = agent::opencode::live_models("opencode", &bin);
+                let missing_live =
+                    !live.is_empty() && !live.iter().any(|m| m == &active_step.model);
+                let exhausted = agent::fallback::model_exhausted("opencode", &active_step.model);
+                if missing_live || exhausted {
+                    tried_oc_free.insert(active_step.model.clone());
+                    if let Some(alt) = agent::opencode::next_free(&bin, tier, &tried_oc_free) {
+                        if missing_live {
+                            self.push_log(
+                                job,
+                                "info",
+                                &format!(
+                                    "OpenCode model {} is no longer listed; switching to {alt}",
+                                    active_step.model
+                                ),
+                            );
+                        }
+                        active_step.model = alt;
+                    } else if has_more {
+                        continue;
+                    }
                 }
             }
             if idx > 0 {
@@ -177,8 +192,13 @@ impl JobRuntime {
                         if err == "cancelled" || self.store.is_cancelled(&job.id) {
                             return Err("cancelled".to_owned());
                         }
+                        let err_lower = err.to_lowercase();
+                        let oc_model_err = err_lower.contains("unexpected server error")
+                            || err_lower.contains("model not found")
+                            || err_lower.contains("unknown model")
+                            || err_lower.contains("not available");
                         if active_step.provider == "opencode"
-                            && agent::fallback::is_free_model_limit(&err)
+                            && (agent::fallback::is_free_model_limit(&err) || oc_model_err)
                             && agent::opencode::is_free_model(&active_step.model)
                         {
                             agent::fallback::mark_model_exhausted("opencode", &active_step.model);
@@ -190,18 +210,23 @@ impl JobRuntime {
                             {
                                 free_retries += 1;
                                 let from_provider = active_step.provider.clone();
+                                let reason = if oc_model_err {
+                                    "model unavailable"
+                                } else {
+                                    "usage limit"
+                                };
                                 self.push_log_entry(
                                     job,
                                     "info",
                                     &format!(
-                                        "OpenCode free model {} hit a limit; switching to {next_model}",
+                                        "OpenCode free model {} failed ({reason}); switching to {next_model}",
                                         active_step.model
                                     ),
                                     Some(ActivityDetail::Failover {
                                         from_provider: from_provider.clone(),
                                         to_provider: from_provider,
                                         to_model: next_model.clone(),
-                                        reason: "usage limit".to_owned(),
+                                        reason: reason.to_owned(),
                                     }),
                                 );
                                 active_step.model = next_model.clone();

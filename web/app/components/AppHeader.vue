@@ -109,6 +109,17 @@ async function toggleTheme() {
         <kbd class="cmd-btn-kbd">{{ kbdLabel }}</kbd>
       </UButton>
       <UButton
+        class="asst-trigger-btn desk-hide-dup"
+        variant="ghost"
+        color="neutral"
+        square
+        icon="i-lucide-sparkles"
+        :aria-expanded="uiStore.assistantOpen"
+        :aria-label="$t('assistant.title')"
+        :title="$t('assistant.title')"
+        @click="uiStore.assistantOpen = !uiStore.assistantOpen"
+      />
+      <UButton
         class="jobs-btn"
         :class="{ 'is-running': running > 0 }"
         variant="ghost"
@@ -126,6 +137,7 @@ async function toggleTheme() {
       <span class="header-sep" aria-hidden="true"></span>
       <div class="util-group">
         <UButton
+          class="hide-xs"
           variant="ghost"
           color="neutral"
           square
@@ -157,6 +169,7 @@ async function toggleTheme() {
             @click="toggleTheme"
           />
           <UButton
+            class="hide-xs"
             variant="ghost"
             color="neutral"
             square
@@ -170,7 +183,7 @@ async function toggleTheme() {
             variant="ghost"
             color="neutral"
             square
-            class="nav-icon desk-hide-dup"
+            class="nav-icon desk-hide-dup hide-sm"
             :class="{ 'is-active': route.name === 'analytics' }"
             icon="i-lucide-bar-chart-2"
             :aria-label="$t('analytics.title')"
@@ -210,7 +223,7 @@ async function toggleTheme() {
   border-bottom-color: var(--rule-strong);
 }
 .bar-inner {
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; gap: 8px; min-width: 0;
   max-width: 1440px; margin: 0 auto; padding: 0 var(--gutter); height: var(--header-h);
 }
 .brand {
@@ -272,7 +285,14 @@ async function toggleTheme() {
   .jobs-label { display: none; }
   .word { display: none; }
   .bar-inner { gap: 4px; padding-inline: max(8px, var(--gutter)); }
-  .crumbs { flex: 1 1 36px; }
+  .crumbs { flex: 1 1 24px; overflow: hidden; }
   .extra { flex: none; }
+  .hide-sm { display: none; }
 }
+@media (max-width: 440px) {
+  .hide-xs { display: none; }
+  .crumbs { display: none; }
+  .bar-inner { justify-content: space-between; }
+}
+.asst-trigger-btn[aria-expanded="true"] { background: var(--primary-soft); color: var(--primary); }
 </style>

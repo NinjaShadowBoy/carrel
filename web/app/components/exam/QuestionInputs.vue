@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Answer inputs per format (port of v1 renderInputs). Mutates `answer` in place
 // and emits `change` so the runner can save the draft.
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Toggle, ToggleGroup } from '@ui-sdk/vue/toggle'
 import Tx from '../Tx.vue'
@@ -192,6 +192,45 @@ async function runSampleTests() {
     runningSample.value = false
   }
 }
+
+function isEditableTarget(el: EventTarget | null): boolean {
+  const node = el as HTMLElement | null
+  if (!node) return false
+  if (node.isContentEditable) return true
+  if (node.closest?.('.cm-editor, input, textarea, select, [contenteditable="true"]')) return true
+  return false
+}
+
+function onShortcutKey(e: KeyboardEvent) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+  if (isEditableTarget(e.target)) return
+  if (document.querySelector('[role="dialog"]')) return
+
+  const key = e.key
+  let idx = -1
+  if (/^[1-9]$/.test(key)) {
+    idx = Number(key) - 1
+  } else if (/^[a-iA-I]$/.test(key)) {
+    idx = key.toLowerCase().charCodeAt(0) - 97
+  }
+  if (idx < 0) return
+
+  const fmt = props.q.format
+  if ((fmt === 'mcq' || fmt === 'pick_false') && idx < opts.value.length) {
+    e.preventDefault()
+    setChoice(idx)
+  } else if (fmt === 'multi' && idx < opts.value.length) {
+    e.preventDefault()
+    toggleMulti(idx)
+  } else if (fmt === 'hotspot' && idx < hotspotTargets.value.length) {
+    e.preventDefault()
+    const target = hotspotTargets.value[idx]!
+    setChoice(hotspotSelected.value === target ? null : target)
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onShortcutKey))
+onBeforeUnmount(() => window.removeEventListener('keydown', onShortcutKey))
 </script>
 
 <template>
@@ -202,11 +241,12 @@ async function runSampleTests() {
       :name="name"
       variant="card"
       :items="radioItems"
-      class="choice-grid mb-3.5"
+      :ui="{ root: 'w-full', fieldset: 'w-full grid grid-cols-1 gap-2.5', item: 'w-full min-w-0 items-start cursor-pointer transition-colors hover:border-primary/40 has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5', wrapper: 'w-full min-w-0', label: 'w-full min-w-0 cursor-pointer' }"
+      class="choice-list mb-3.5"
     >
       <template #label="{ item }">
         <span class="opt-label">
-          <span class="l">{{ item.label }}</span>
+          <kbd class="l">{{ item.label }}</kbd>
           <span class="o"><Tx :t="opts[item.value]" v-bind="tp" /></span>
         </span>
       </template>
@@ -217,11 +257,12 @@ async function runSampleTests() {
         <UCheckbox
           class="opt"
           :class="{ sel: multiHas(i) }"
+          :ui="{ root: 'w-full items-start', wrapper: 'w-full min-w-0', label: 'w-full min-w-0 cursor-pointer flex items-start gap-3' }"
           :model-value="multiHas(i)"
           @update:model-value="toggleMulti(i)"
         >
           <template #label>
-            <span class="l">{{ LETTERS[i] }}</span>
+            <kbd class="l">{{ LETTERS[i] }}</kbd>
             <span class="o"><Tx :t="o" v-bind="tp" /></span>
           </template>
         </UCheckbox>
@@ -230,7 +271,7 @@ async function runSampleTests() {
 
     <ul v-else-if="q.format === 'justify_options'" class="opts">
       <li v-for="(o, i) in opts" :key="i" class="tf">
-        <span class="l">{{ LETTERS[i] }}</span>
+        <kbd class="l">{{ LETTERS[i] }}</kbd>
         <span class="o"><Tx :t="o" v-bind="tp" /></span>
         <CarrelSegmented
           :model-value="tfValue(i)"
@@ -297,7 +338,7 @@ async function runSampleTests() {
           class="hotspot-pill"
           :class="{ sel: hotspotSelected === tid }"
         >
-          <span class="l">{{ LETTERS[i] ?? String(i + 1) }}</span>
+          <kbd class="l">{{ LETTERS[i] ?? String(i + 1) }}</kbd>
           <span class="mono">{{ tid }}</span>
         </Toggle>
       </ToggleGroup>
@@ -439,28 +480,36 @@ async function runSampleTests() {
 <style scoped>
 /* option text is a paragraph; no bottom margin inside a card */
 .opt-label :deep(p), .opt :deep(p) { margin: 0; }
-.choice-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
-@media (min-width: 640px) { .choice-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.choice-grid :deep(label) { min-width: 0; height: 100%; }
-.opts { list-style: none; padding: 0; margin: 0 0 14px; display: grid; gap: 8px; }
+.choice-list { width: 100%; }
+.choice-list :deep(fieldset) { width: 100%; }
+.choice-list :deep(label) { width: 100%; min-width: 0; }
+.opts { list-style: none; padding: 0; margin: 0 0 14px; display: grid; gap: 10px; width: 100%; }
 .opt {
-  display: flex; gap: 12px; align-items: flex-start; padding: 10px 13px;
-  border: 1px solid var(--rule); border-radius: 9px; background: var(--surface);
-  cursor: pointer; font: 400 1.05rem/1.45 var(--serif);
+  display: flex; gap: 12px; align-items: flex-start; width: 100%; padding: 12px 15px;
+  border: 1px solid var(--rule); border-radius: 10px; background: var(--surface);
+  cursor: pointer; font: 400 1.02rem/1.5 var(--sans);
   transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
 }
 .opt:hover { border-color: var(--primary-line); background: color-mix(in srgb, var(--primary-soft) 50%, var(--surface)); }
 .opt.sel { border-color: var(--primary); background: var(--primary-soft); }
 .opt.static { cursor: default; flex: 1; }
-.opt-label { display: flex; gap: 11px; align-items: flex-start; font: 400 1.05rem/1.45 var(--serif); }
+.opt-label { display: flex; gap: 12px; align-items: flex-start; width: 100%; min-width: 0; font: 400 1.02rem/1.5 var(--sans); color: var(--ink); }
 .l {
   display: inline-grid; place-items: center;
-  width: 22px; height: 22px; margin-top: 1px; flex: none;
-  border-radius: 6px; border: 1px solid var(--rule); background: var(--surface-2);
-  font: 600 12px/1 var(--sans); color: var(--muted);
+  min-width: 24px; height: 24px; padding: 0 6px; margin-top: 1px; flex: none;
+  border-radius: 6px; border: 1px solid var(--rule-strong); background: var(--surface-2);
+  font: 600 12px/1 var(--sans); color: var(--muted); box-shadow: 0 1px 0 var(--rule);
 }
-.o { flex: 1; min-width: 0; white-space: pre-wrap; }
-.tf { display: flex; gap: 12px; align-items: center; padding: 9px 13px; border: 1px solid var(--rule); border-radius: 9px; background: var(--surface); font: 400 1.05rem/1.45 var(--serif); flex-wrap: wrap; }
+.opt.sel .l,
+.choice-list :deep(label:has([data-state="checked"])) .l,
+.hotspot-pill.sel .l {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-ink);
+  box-shadow: none;
+}
+.o { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: break-word; }
+.tf { display: flex; gap: 12px; align-items: center; padding: 11px 14px; border: 1px solid var(--rule); border-radius: 10px; background: var(--surface); font: 400 1.02rem/1.5 var(--sans); flex-wrap: wrap; }
 .tf-choices { flex: 0 0 auto; }
 /* Phone: the statement gets the full width, True/False goes under it. */
 @media (max-width: 640px) {

@@ -30,6 +30,8 @@ const id = computed(() => ctx.id.value)
 const modules = computed(() => course.value.syllabus?.modules ?? [])
 const planJob = findJob('course.plan', id.value)
 const lastPlanJob = findJob('course.plan', id.value, {}, false)
+const replanOpen = ref(false)
+const replanReason = ref('')
 const topic = ref('')
 const records = ref<LearningRecord[]>([])
 
@@ -58,7 +60,16 @@ async function addTopic() {
   if (await startJob('lesson.create', id.value, ctx.withAttach({ topic: tp }))) topic.value = ''
 }
 async function plan() {
-  await startJob('course.plan', id.value, ctx.withAttach())
+  replanOpen.value = true
+}
+async function submitReplan() {
+  const p: Record<string, unknown> = {}
+  const why = replanReason.value.trim()
+  if (why) p.instructions = why
+  if (await startJob('course.plan', id.value, ctx.withAttach(p))) {
+    replanReason.value = ''
+    replanOpen.value = false
+  }
 }
 function open(l: SyllabusLesson) {
   void router.push({ name: 'lesson', params: { id: id.value, lid: l.id } })
@@ -529,6 +540,32 @@ async function removeRecord(r: LearningRecord) {
             <JobButton v-if="canStart('course.plan')" :job="planJob" :label="$t('learn.replan')" :running-label="$t('learn.planning')" variant="quiet small" icon="refresh" @start="plan" />
           </div>
         </div>
+
+        <UModal v-model:open="replanOpen" :title="$t('learn.replanTitle')" :description="$t('courseSettings.replanHint')">
+          <template #body>
+            <form class="space-y-4" @submit.prevent="submitReplan">
+              <label class="field mb-0">
+                <span class="label">{{ $t('learn.replanWhy') }}</span>
+                <UTextarea
+                  v-model="replanReason"
+                  :rows="4"
+                  class="w-full"
+                  autofocus
+                  :placeholder="$t('learn.replanPh')"
+                />
+                <span class="hint">{{ $t('learn.replanHint') }}</span>
+              </label>
+              <div class="row end">
+                <UButton type="button" variant="ghost" color="neutral" @click="replanOpen = false">
+                  {{ $t('common.cancel') }}
+                </UButton>
+                <UButton type="submit" color="primary" icon="i-lucide-refresh-cw">
+                  {{ $t('learn.replanStart') }}
+                </UButton>
+              </div>
+            </form>
+          </template>
+        </UModal>
 
         <form v-if="showNewLesson && !onDevice()" class="sheet mb-4 p-4 space-y-3" @submit.prevent="submitNewLesson">
           <div class="grid gap-3 sm:grid-cols-2">

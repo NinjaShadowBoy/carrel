@@ -118,7 +118,12 @@ fn command_line(spec: &Spec, work_dir: &Path) -> std::result::Result<CommandPlan
         None
     };
     let mut prompt = spec.prompt.clone();
-    if has_schema && spec.provider == "opencode" {
+    if has_schema
+        && matches!(
+            spec.provider.as_str(),
+            "opencode" | "copilot" | "kilo" | "cursor" | "cline" | "kiro"
+        )
+    {
         prompt.push_str(&schema_note(&spec.schema));
     }
 
@@ -287,6 +292,105 @@ fn command_line(spec: &Spec, work_dir: &Path) -> std::result::Result<CommandPlan
             }
             if spec.resume && !session.is_empty() {
                 args.extend(["-s".into(), session.into()]);
+            }
+            args
+        }
+        "kilo" => {
+            let mut args = vec![
+                "run".into(),
+                "--format".into(),
+                "json".into(),
+                "--auto".into(),
+            ];
+            if !model.is_empty() {
+                args.extend(["-m".into(), model.into()]);
+            }
+            if spec.resume && !session.is_empty() {
+                args.extend(["-s".into(), session.into()]);
+            }
+            args
+        }
+        "cursor" | "cline" => {
+            let prompt_file = work_dir.join("prompt.md");
+            fs::write(&prompt_file, &prompt)
+                .map_err(|error| format!("writing prompt file: {error}"))?;
+            let note = format!(
+                "Your full instructions for this task are in the file {}. Read that whole file first, then do exactly what it says.",
+                path_text(&prompt_file)
+            );
+            let mut args = if spec.provider == "cursor" {
+                vec![
+                    "-p".into(),
+                    "--output-format".into(),
+                    "stream-json".into(),
+                    "--force".into(),
+                    "--trust".into(),
+                    "--workspace".into(),
+                    path_text(&spec.course_dir),
+                ]
+            } else {
+                vec!["--json".into(), "--cwd".into(), path_text(&spec.course_dir)]
+            };
+            if !model.is_empty() {
+                let flag = if spec.provider == "cursor" {
+                    "--model"
+                } else {
+                    "-m"
+                };
+                args.extend([flag.into(), model.into()]);
+            }
+            if spec.resume && !session.is_empty() {
+                let flag = if spec.provider == "cursor" {
+                    "--resume"
+                } else {
+                    "--id"
+                };
+                args.extend([flag.into(), session.into()]);
+            }
+            args.push(note);
+            return Ok(CommandPlan {
+                args,
+                stdin: Vec::new(),
+                last_file,
+            });
+        }
+        "kiro" => {
+            let mut args = vec![
+                "chat".into(),
+                "--no-interactive".into(),
+                "--trust-all-tools".into(),
+            ];
+            if !model.is_empty() && model != "auto" {
+                args.extend(["--model".into(), model.into()]);
+            }
+            if spec.resume && !session.is_empty() {
+                args.extend(["--resume-id".into(), session.into()]);
+            }
+            args
+        }
+        "copilot" => {
+            let add_dir = if spec.study_dir.as_os_str().is_empty() {
+                &spec.course_dir
+            } else {
+                &spec.study_dir
+            };
+            let mut args = vec![
+                "--output-format".into(),
+                "json".into(),
+                "--allow-all-tools".into(),
+                "--allow-all-urls".into(),
+                "--no-ask-user".into(),
+                "--no-color".into(),
+                "--no-auto-update".into(),
+                "--disable-builtin-mcps".into(),
+                "--add-dir".into(),
+                path_text(add_dir),
+            ];
+            if !model.is_empty() {
+                args.extend(["--model".into(), model.into()]);
+            }
+            if spec.resume && !session.is_empty() {
+                args.push(format!("--resume={session}"));
             }
             args
         }
@@ -700,7 +804,17 @@ mod tests {
         assert!(agy.contains(&"--output-format".to_owned()));
         assert!(agy.contains(&"stream-json".to_owned()));
         assert!(agy.contains(&"--json-schema".to_owned()));
-        assert!(command_line(&spec("kilo"), tmp.path()).is_err());
+        let kilo = command_line(&spec("kilo"), tmp.path()).unwrap().args;
+        assert!(kilo.contains(&"--format".to_owned()));
+        let copilot = command_line(&spec("copilot"), tmp.path()).unwrap().args;
+        assert!(copilot.contains(&"--output-format".to_owned()));
+        let cursor = command_line(&spec("cursor"), tmp.path()).unwrap().args;
+        assert!(cursor.contains(&"--workspace".to_owned()));
+        let cline = command_line(&spec("cline"), tmp.path()).unwrap().args;
+        assert!(cline.contains(&"--cwd".to_owned()));
+        let kiro = command_line(&spec("kiro"), tmp.path()).unwrap().args;
+        assert!(kiro.contains(&"--no-interactive".to_owned()));
+        assert!(command_line(&spec("unknown-cli"), tmp.path()).is_err());
     }
 
     #[test]
