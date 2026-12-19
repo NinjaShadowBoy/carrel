@@ -3,48 +3,35 @@
 [![CI](https://github.com/NinjaShadowBoy/carrel/actions/workflows/ci.yml/badge.svg)](https://github.com/NinjaShadowBoy/carrel/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/NinjaShadowBoy/carrel)](https://github.com/NinjaShadowBoy/carrel/releases/latest)
 
-Carrel is a local-first, single-binary Rust/Axum study app with an embedded Nuxt 4 SPA. Plain files in your library folder store courses, lessons, exam banks, and study history—no cloud account, no database server, and zero runtime install required.
+I built Carrel to study my courses (especially at Ensimag) without tying my notes, exam banks, or progress to a cloud service or database server. It compiles to one Rust/Axum binary with an embedded Nuxt 4 SPA, and everything in your library stays as plain files on disk.
 
-## Download & Install
+## Download and run
 
-Prebuilt standalone binaries for **Windows**, **macOS**, and **Linux** are published on the [GitHub Releases](https://github.com/NinjaShadowBoy/carrel/releases/latest) page:
+Grab a standalone binary from [GitHub Releases](https://github.com/NinjaShadowBoy/carrel/releases/latest) and check it against `SHA256SUMS.txt`:
 
 | Platform | Architecture | Archive |
-|---|---|---|
-| **Windows** | x86_64 | `carrel-vX.Y.Z-windows-x86_64.zip` |
-| **macOS** | Apple Silicon (M1–M4) | `carrel-vX.Y.Z-macos-aarch64.tar.gz` |
-| **macOS** | Intel (x86_64) | `carrel-vX.Y.Z-macos-x86_64.tar.gz` |
-| **Linux** | x86_64 | `carrel-vX.Y.Z-linux-x86_64.tar.gz` |
-| **Linux** | ARM64 (aarch64) | `carrel-vX.Y.Z-linux-aarch64.tar.gz` |
+| --- | --- | --- |
+| Windows | x86_64 | `carrel-vX.Y.Z-windows-x86_64.zip` |
+| macOS | Apple Silicon | `carrel-vX.Y.Z-macos-aarch64.tar.gz` |
+| macOS | Intel | `carrel-vX.Y.Z-macos-x86_64.tar.gz` |
+| Linux | x86_64 | `carrel-vX.Y.Z-linux-x86_64.tar.gz` |
+| Linux | ARM64 | `carrel-vX.Y.Z-linux-aarch64.tar.gz` |
 
-### Quick start
+- **Windows:** unzip and run `carrel.exe` (or `.\carrel.exe serve --library <DIR>`).
+- **Linux:** `tar -xzf carrel-v*-linux-*.tar.gz && cd carrel-v*-linux-* && ./carrel`
+- **macOS:** `tar -xzf carrel-v*-macos-*.tar.gz && cd carrel-v*-macos-* && xattr -d com.apple.quarantine ./carrel && ./carrel`
 
-- **Windows:** Extract the `.zip` archive and double-click `carrel.exe` (or run `.\carrel.exe serve --library <DIR>` in PowerShell).
-- **Linux:**
-  ```bash
-  tar -xzf carrel-v*-linux-*.tar.gz
-  cd carrel-v*-linux-*
-  ./carrel
-  ```
-- **macOS:**
-  ```bash
-  tar -xzf carrel-v*-macos-*.tar.gz
-  cd carrel-v*-macos-*
-  xattr -d com.apple.quarantine ./carrel
-  ./carrel
-  ```
+Running `carrel` with no arguments starts the server on `http://127.0.0.1:4517` and opens it in your browser.
 
-Running `carrel` with no arguments starts the local server on `http://127.0.0.1:4517` and opens it in your browser. Verify checksums with `SHA256SUMS.txt` attached to each release.
+## What it does
 
-## Capabilities
+- **Plain-file library:** courses, lessons, syllabi, glossaries, resources, reference sheets, digests, and exam attempts live as readable files on disk. Writes are atomic with `ETag`/`If-Match` checks, 15s staged undo (`.carrel-staged/`), schema backups (`.carrel-backups/`), single-instance locks, and SSE sync.
+- **AI jobs and tutoring:** runs headless provider CLIs (`claude`, `codex`, `antigravity`, `cursor`, `copilot`, `kiro`, `cline`, `opencode`, `kilo`) with fallback chains, strict exam grading, per-lesson tutor sessions, and a local model cache (`models-cache.json`).
+- **Diagrams and PDFs:** pure-Rust renderers (`plot`, `structure`, `crop`, `atlas`, `scene`), managed D2/PlantUML rendering, browser validators (`chem`, `chart`, `geo`, `wave`), SVG icon/asset lookup, and PDFium (with Poppler/mutool fallback).
+- **Optional LAN / guest mode:** `--lan` exposes a paired-device listener with scoped permissions, hashed invites (`devices.json`), and isolated guest progress under `<config>/guests/<learner>/`.
+- **Diagnostics and search:** `carrel doctor` for environment checks, rotating JSONL logs (`logs/carrel.jsonl`), job analytics, and local BM25 search over allowed courses.
 
-- **Library & lifecycle CRUD:** Full create/read/update/delete for courses, lessons, syllabus modules, glossary terms, resources, learning records, reference sheets, digests, exam attempts/scans, pending packages, and jobs, with `ETag`/`If-Match` optimistic concurrency, `409 HAS_DEPENDENTS` cascade checks, 15 s server-side staged undo (`.carrel-staged/`), schema versioning (`.carrel-backups/`), atomic fsync'd writes, single-instance locking (`.carrel.lock`, `.carrel-cfg.lock`), and resilient SSE sync.
-- **AI jobs & providers:** Headless CLI execution (`claude`, `codex`, `antigravity`, `cursor`, `copilot`, `kiro`, `cline`, `opencode`, `kilo`) with tier routing, automatic fallback chains, structured grading output, per-lesson tutor sessions, and a disk-persisted provider model cache (`models-cache.json`) invalidated by binary fingerprint.
-- **Visual & PDF engines:** Pure-Rust Tier A renderers (`plot`, `structure`, `crop`, `atlas`, `scene`), managed D2/PlantUML rendering, Tier B browser engine validators (`chem`, `chart`, `geo`, `wave`), multi-domain SVG asset/icon resolution, and native PDFium with Poppler/mutool fallback.
-- **Remote & guest access:** Optional paired-device LAN/Tailscale listener (`--lan`) with scoped permissions, persistent hashed device/invite storage (`devices.json`), and isolated guest progress/exams under `<config>/guests/<learner>/`.
-- **Diagnostics & retrieval:** Live `carrel doctor` health checks, rotating JSONL telemetry (`logs/carrel.jsonl`), usage analytics (`jobs/analytics.jsonl`), and local BM25 retrieval (`search` and `pages`, refusing restricted courses).
-
-## CLI Commands
+## CLI commands
 
 ```bash
 carrel serve [--library <DIR>] [--port 4517] [--web-dir <DIR>] [--no-browser] [--lan]
@@ -61,53 +48,35 @@ carrel tools status | install <TARGETS...>
 carrel version
 ```
 
-Running the binary with no subcommand defaults to `serve`. Additional helper subcommands exist for agents: `asset`, `icon`, `guide`, `visual guide`, `glossary add`, and `bank add`.
+There are also helper subcommands used by agents: `asset`, `icon`, `guide`, `visual guide`, `glossary add`, and `bank add`.
 
-## Build from Source
+## Build from source
 
-Requires **Rust 1.95+** (edition 2024) and **[Bun](https://bun.sh)**. `build.rs` verifies `web/dist/index.html`, `agent/`, `docs/`, `assets/`, and `atlases/` before compiling and embeds them into the single binary via `rust-embed` (`--web-dir` remains an optional disk override).
+You need **Rust 1.95+** (edition 2024) and **[Bun](https://bun.sh)**. `build.rs` embeds `web/dist/`, `agent/`, `docs/`, `assets/`, and `atlases/` into the binary (`--web-dir` overrides the UI on disk).
 
 ```bash
-# 1. Build the embedded Nuxt 4 SPA
 bun --cwd=web install --frozen-lockfile
 bun --cwd=web run build
-
-# 2. Build the standalone release binary
-cargo build --release
-# Output: target/release/carrel-rs (or target/release/carrel-rs.exe on Windows)
+cargo build --release     # target/release/carrel-rs (.exe on Windows)
 ```
 
-On Windows PowerShell, helper scripts run the full verification gate and package the release binary:
+On Windows, `./scripts/check.ps1` runs the full gate (fmt, check, test, clippy, frontend typecheck + tests) and `./scripts/build.ps1 [-SkipWeb] [-ForceWeb]` builds `dist/carrel-windows-amd64.exe`. Tagged `v*` releases trigger [`.github/workflows/release.yml`](.github/workflows/release.yml) to build and publish all five archives.
 
-```powershell
-# Full verification gate (fmt, check, test, strict clippy, frontend typecheck + tests)
-./scripts/check.ps1
+## Documentation
 
-# Build standalone Windows release binary into dist/carrel-windows-amd64.exe
-./scripts/build.ps1 [-SkipWeb] [-ForceWeb]
-```
-
-## Releases
-
-Tagged releases (`v*`) automatically trigger [`.github/workflows/release.yml`](.github/workflows/release.yml), which verifies and builds the embedded SPA once, compiles native release binaries for Windows (`x86_64`), Linux (`x86_64`, `aarch64`), and macOS (`aarch64`, `x86_64`), generates `SHA256SUMS.txt`, and publishes the GitHub Release.
-
-## Living Documentation (Project Memory)
-
-The files in `docs/` plus [AGENTS.md](AGENTS.md) serve as the repository's filesystem memory. Every living doc has a clear scope, and contributors and coding agents are required by [AGENTS.md](AGENTS.md#project-memory--living-documentation-auto-maintenance) to read the owning doc before changing a subsystem and update it in the same commit when behavior, contracts, or decisions change.
-
-Start with [docs/README.md](docs/README.md) for the full ownership map. Quick reference:
+The repo keeps its design memory in `docs/` and [AGENTS.md](AGENTS.md). If you change behavior, update the owning doc in the same commit. Start at [docs/README.md](docs/README.md) for the full map:
 
 | Path | Owns |
-|---|---|
-| [AGENTS.md](AGENTS.md) | Contributor rules, toolchain constraints, Change -> Doc auto-maintenance contract |
-| [docs/README.md](docs/README.md) | Master index of living docs vs frozen Go-era snapshots |
-| [docs/api.md](docs/api.md) | HTTP API routes, request/security rules, response shapes, SSE events, CLI contracts |
-| [docs/formats.md](docs/formats.md) | On-disk library formats, schema versioning, runtime safety/cache files |
-| [docs/design.md](docs/design.md) | System architecture, learning loop, agent prompt assembly, exam engine |
-| [docs/engineering-guide.md](docs/engineering-guide.md) | Rust/Axum and Nuxt 4 conventions, module layering, concurrency, antipatterns, check gates |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | Architectural choices, tradeoffs, and non-obvious defaults |
-| [docs/FAILURE_BEHAVIOR.md](docs/FAILURE_BEHAVIOR.md) | Failure/recovery matrix mapped to automated tests |
-| [docs/visual-engine.md](docs/visual-engine.md) | Tier A/B diagram engines, semantic SVG contract, visual exams |
-| [docs/provider-fallbacks.md](docs/provider-fallbacks.md) | AI provider CLIs, free pools, tier fallback chains |
-| `docs/archive/` | Frozen Go-era historical snapshots (read-only context, not current behavior) |
-| `docs/diagrams/` | C4 PlantUML/SVG diagrams (historical Go-era views until redrawn for Rust) |
+| --- | --- |
+| [AGENTS.md](AGENTS.md) | Contributor rules, toolchain constraints, doc-maintenance contract |
+| [docs/README.md](docs/README.md) | Index of living docs vs frozen Go-era snapshots |
+| [docs/api.md](docs/api.md) | HTTP routes, security rules, response shapes, SSE events, CLI contracts |
+| [docs/formats.md](docs/formats.md) | On-disk library formats, schema versioning, cache/safety files |
+| [docs/design.md](docs/design.md) | Architecture, learning loop, agent prompts, exam engine |
+| [docs/engineering-guide.md](docs/engineering-guide.md) | Rust/Axum and Nuxt 4 conventions, layering, check gates |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Design decisions, tradeoffs, non-obvious defaults |
+| [docs/FAILURE_BEHAVIOR.md](docs/FAILURE_BEHAVIOR.md) | Failure/recovery matrix mapped to tests |
+| [docs/visual-engine.md](docs/visual-engine.md) | Diagram engines, semantic SVG contract, visual exams |
+| [docs/provider-fallbacks.md](docs/provider-fallbacks.md) | AI provider CLIs, free pools, fallback chains |
+| `docs/archive/` | Frozen Go-era snapshots (read-only) |
+| `docs/diagrams/` | Historical Go-era C4 diagrams |
