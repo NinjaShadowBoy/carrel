@@ -43,55 +43,27 @@ fn expected_routing() -> serde_json::Value {
         "tier_models": {
             "claude": {"fast": "haiku", "balanced": "sonnet", "deep": "opus"},
             "codex": {"fast": "", "balanced": "", "deep": ""},
-            "copilot": {"fast": "", "balanced": "", "deep": ""},
-            "antigravity": {"fast": "", "balanced": "", "deep": ""},
             "opencode": {
                 "fast": "opencode/deepseek-v4.1-flash-free",
                 "balanced": "opencode/glm-5.3-flash-free",
                 "deep": "opencode/minimax-m3.1-flash-free"
-            },
-            "kilo": {
-                "fast": "kilo/kilo-auto/free",
-                "balanced": "kilo/kilo-auto/free",
-                "deep": "kilo/kilo-auto/free"
-            },
-            "cursor": {"fast": "", "balanced": "", "deep": ""},
-            "cline": {"fast": "", "balanced": "", "deep": ""},
-            "kiro": {"fast": "", "balanced": "", "deep": ""}
+            }
         },
         "codex_effort": {"fast": "low", "balanced": "medium", "deep": "high"},
         "default_fallbacks": {
             "fast": [
                 {"provider": "claude", "model": "haiku"},
                 {"provider": "codex", "model": ""},
-                {"provider": "antigravity", "model": ""},
-                {"provider": "cursor", "model": ""},
-                {"provider": "copilot", "model": ""},
-                {"provider": "kiro", "model": ""},
-                {"provider": "cline", "model": ""},
-                {"provider": "kilo", "model": "kilo/kilo-auto/free"},
                 {"provider": "opencode", "model": "opencode/deepseek-v4.1-flash-free"}
             ],
             "balanced": [
                 {"provider": "claude", "model": "sonnet"},
                 {"provider": "codex", "model": ""},
-                {"provider": "antigravity", "model": ""},
-                {"provider": "cursor", "model": ""},
-                {"provider": "copilot", "model": ""},
-                {"provider": "kiro", "model": ""},
-                {"provider": "cline", "model": ""},
-                {"provider": "kilo", "model": "kilo/kilo-auto/free"},
                 {"provider": "opencode", "model": "opencode/glm-5.3-flash-free"}
             ],
             "deep": [
                 {"provider": "claude", "model": "opus"},
                 {"provider": "codex", "model": ""},
-                {"provider": "antigravity", "model": ""},
-                {"provider": "cursor", "model": ""},
-                {"provider": "copilot", "model": ""},
-                {"provider": "kiro", "model": ""},
-                {"provider": "cline", "model": ""},
-                {"provider": "kilo", "model": "kilo/kilo-auto/free"},
                 {"provider": "opencode", "model": "opencode/minimax-m3.1-flash-free"}
             ]
         }

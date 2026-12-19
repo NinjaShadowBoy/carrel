@@ -4,11 +4,12 @@ use crate::api::event_hub::EventHub;
 use crate::api::lifecycle_routes::{DeleteQuery, DeleteResponse};
 use crate::app::AppState;
 use crate::config::Config;
-use crate::fsutil::{self, valid_name};
+use crate::fsutil::{self, check_rel, valid_name};
 use crate::model::{
     AGENT_JOB_TYPES, JOB_TYPES, codex_effort_for, default_model_for, default_tier_for,
     valid_provider,
 };
+use crate::procutil::CancelToken;
 use crate::schema;
 use axum::{
     Json,
@@ -17,7 +18,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{
     Arc, Mutex,
@@ -257,9 +258,15 @@ pub struct JobStore {
     /// Serializes disk writes so concurrent mutations never overwrite newer
     /// snapshots with older ones. Lock ordering: ALWAYS `persist_lock` -> `jobs`.
     persist_lock: Arc<Mutex<()>>,
+    /// In-memory live log lines streamed while a job is running (leaf lock).
+    /// Flushed into `jobs` / `store.json` only on lifecycle transitions.
+    live_logs: Arc<Mutex<HashMap<String, Vec<JobLogEntry>>>>,
+    /// Cooperative cancel tokens for active jobs (leaf lock).
+    cancel_tokens: Arc<Mutex<HashMap<String, CancelToken>>>,
 }
 
 const MAX_PERSISTED_JOBS: usize = 500;
+const MAX_LIVE_LOG_ENTRIES: usize = 2000;
 
 #[derive(Serialize)]
 struct PersistedJobsRef<'a> {
@@ -341,6 +348,8 @@ impl JobStore {
             jobs: Arc::new(Mutex::new(loaded)),
             store_path: Arc::new(writable.then_some(path)),
             persist_lock: Arc::new(Mutex::new(())),
+            live_logs: Arc::new(Mutex::new(HashMap::new())),
+            cancel_tokens: Arc::new(Mutex::new(HashMap::new())),
         };
         if recovered > 0 {
             tracing::info!(recovered, "marked interrupted jobs after restart");
@@ -390,7 +399,101 @@ impl JobStore {
             .iter()
             .take(100)
             .cloned()
+            .map(|mut job| {
+                job.log = None;
+                job
+            })
             .collect()
+    }
+
+    /// Append one log entry to the in-memory live buffer without touching `store.json`.
+    pub fn append_live_log(&self, id: &str, entry: JobLogEntry) {
+        let mut logs = self.live_logs.lock().unwrap_or_else(|e| e.into_inner());
+        let buf = logs.entry(id.to_owned()).or_default();
+        buf.push(entry);
+        if buf.len() > MAX_LIVE_LOG_ENTRIES {
+            buf.drain(..buf.len() - MAX_LIVE_LOG_ENTRIES);
+        }
+    }
+
+    /// Drain buffered live logs for `id` so callers can flush them on a lifecycle transition.
+    pub fn drain_live_logs(&self, id: &str) -> Vec<JobLogEntry> {
+        self.live_logs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id)
+            .unwrap_or_default()
+    }
+
+    /// Snapshot buffered live logs for `id` without removing them.
+    pub fn live_logs_for(&self, id: &str) -> Vec<JobLogEntry> {
+        self.live_logs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Register (or return) the cooperative cancel token for `id`. If the job
+    /// is already marked `cancelled`, the returned token is pre-cancelled.
+    pub fn register_cancel(&self, id: &str) -> CancelToken {
+        let already_cancelled = self
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|j| j.id == id && j.status == "cancelled");
+        let token = self
+            .cancel_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(id.to_owned())
+            .or_default()
+            .clone();
+        if already_cancelled {
+            token.cancel();
+        }
+        token
+    }
+
+    /// Signal the cancel token for `id`, if one is registered.
+    pub fn signal_cancel(&self, id: &str) {
+        if let Some(token) = self
+            .cancel_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .cloned()
+        {
+            token.cancel();
+        }
+    }
+
+    /// Remove the cancel token for `id` after the job completes.
+    pub fn remove_cancel(&self, id: &str) {
+        self.cancel_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+    }
+
+    /// True when the job's status is `cancelled` or its cancel token is triggered.
+    pub fn is_cancelled(&self, id: &str) -> bool {
+        let tok_cancelled = self
+            .cancel_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .is_some_and(CancelToken::is_cancelled);
+        if tok_cancelled {
+            return true;
+        }
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|j| j.id == id && j.status == "cancelled")
     }
 
     /// Active (`queued` or `running`) jobs belonging to `course`.
@@ -419,13 +522,22 @@ impl JobStore {
 
     /// Cancel one job by id and broadcast a `job` SSE snapshot.
     pub fn cancel_by_id(&self, id: &str, hub: &EventHub) -> Option<Job> {
+        let pending_logs = self.drain_live_logs(id);
         let mut job = self.update(id, |job| {
+            if !pending_logs.is_empty() {
+                let log = job.log.get_or_insert_with(Vec::new);
+                log.extend(pending_logs);
+                if log.len() > MAX_LIVE_LOG_ENTRIES {
+                    log.drain(..log.len() - MAX_LIVE_LOG_ENTRIES);
+                }
+            }
             if matches!(job.status.as_str(), "queued" | "running") {
                 job.status = "cancelled".to_owned();
                 job.finished = Some(now_iso());
                 job.error = Some("cancelled".to_owned());
             }
         })?;
+        self.signal_cancel(id);
         job.log = None;
         hub.publish(json!({ "type": "job", "job": job }));
         Some(job)
@@ -462,6 +574,11 @@ impl JobStore {
             let idx = jobs.iter().position(|job| job.id == id)?;
             jobs.remove(idx)
         };
+        self.live_logs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        self.remove_cancel(id);
         self.persist_current();
         Some(removed)
     }
@@ -502,12 +619,22 @@ impl JobStore {
     }
 
     pub fn get(&self, id: &str) -> Option<Job> {
-        self.jobs
+        let mut job = self
+            .jobs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
             .find(|job| job.id == id)
-            .cloned()
+            .cloned()?;
+        let live = self.live_logs_for(id);
+        if !live.is_empty() {
+            let log = job.log.get_or_insert_with(Vec::new);
+            log.extend(live);
+            if log.len() > MAX_LIVE_LOG_ENTRIES {
+                log.drain(..log.len() - MAX_LIVE_LOG_ENTRIES);
+            }
+        }
+        Some(job)
     }
 
     pub fn update(&self, id: &str, change: impl FnOnce(&mut Job)) -> Option<Job> {
@@ -657,7 +784,7 @@ fn validate(request: &JobRequest) -> Result<(), ApiError> {
     if let Some(attach) = request.params.get("attach") {
         let bad = attach.as_array().is_some_and(|list| {
             list.iter()
-                .any(|v| v.as_str().is_none_or(|p| !valid_name(p)))
+                .any(|v| v.as_str().is_none_or(|p| check_rel(p).is_err()))
         });
         if bad {
             return Err(ApiError::BadRequest(
@@ -806,6 +933,7 @@ pub async fn cancel(
             }
         })
         .ok_or(ApiError::NotFound("unknown job"))?;
+    store.signal_cancel(&id);
     // Go's Cancel returns and publishes a withLog=false snapshot: omit the log
     // here without erasing the entries stored on the job.
     job.log = None;
@@ -1100,5 +1228,65 @@ mod tests {
                 assert_eq!(job.title, format!("finished-{t}-{i}"));
             }
         }
+    }
+
+    #[test]
+    fn list_strips_logs_while_get_merges_live_logs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.json");
+        let store = JobStore::open(&path);
+        let mut job = make_job("j-live", "running");
+        job.log = Some(vec![JobLogEntry {
+            t: "t0".into(),
+            kind: "info".into(),
+            text: "persisted".into(),
+        }]);
+        store.insert(job);
+        let after_insert = std::fs::metadata(&path).unwrap().modified().unwrap();
+
+        store.append_live_log(
+            "j-live",
+            JobLogEntry {
+                t: "t1".into(),
+                kind: "tool".into(),
+                text: "live line".into(),
+            },
+        );
+        // Live log buffering must not rewrite store.json.
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            after_insert
+        );
+
+        let listed = store.list();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].log.is_none(), "list() must strip job.log");
+
+        let detail = store.get("j-live").unwrap();
+        let logs = detail.log.unwrap();
+        assert_eq!(logs.len(), 2);
+        assert_eq!(logs[0].text, "persisted");
+        assert_eq!(logs[1].text, "live line");
+    }
+
+    #[test]
+    fn validate_allows_nested_attach_and_rejects_escape() {
+        let mut params = Map::new();
+        params.insert("attach".into(), json!(["slides/ch1.pdf", "notes.md"]));
+        let ok_req = JobRequest {
+            kind: "course.plan".into(),
+            course: "C".into(),
+            params,
+        };
+        assert!(validate(&ok_req).is_ok());
+
+        let mut bad_params = Map::new();
+        bad_params.insert("attach".into(), json!(["../secret.pdf"]));
+        let bad_req = JobRequest {
+            kind: "course.plan".into(),
+            course: "C".into(),
+            params: bad_params,
+        };
+        assert!(validate(&bad_req).is_err());
     }
 }

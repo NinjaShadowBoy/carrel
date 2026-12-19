@@ -73,8 +73,12 @@ fn scripted_pdf_pages_become_local_digest_and_index_entry() {
 
     let rows = digest::status_for(&course_dir, &[rel.to_owned()]).unwrap();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].state, "ready");
+    assert_eq!(rows[0].state, "stale");
     assert_eq!(rows[0].pages, 2);
+
+    digest::record_pending(&course_dir, rel, "scripted", &[]).unwrap();
+    let rows_done = digest::status_for(&course_dir, &[rel.to_owned()]).unwrap();
+    assert_eq!(rows_done[0].state, "ready");
     assert_eq!(
         engine.calls(),
         vec![format!("pages:{rel}"), format!("render_png:{rel}:[2]@150"),]

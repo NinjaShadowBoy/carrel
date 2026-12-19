@@ -63,7 +63,6 @@ const AUTH_WORDS: &[&str] = &[
     "no api key",
     "api key is required",
     "missing api key",
-    "kiro_api_key",
     "token expired",
     "token has expired",
     "session expired",
@@ -129,7 +128,7 @@ pub fn classify(error: Option<&str>) -> FailKind {
     FailKind::Other
 }
 
-/// Reports an error that another free OpenCode/Kilo model can get past.
+/// Reports an error that another free OpenCode model can get past.
 pub fn is_free_model_limit(error: &str) -> bool {
     let lower = strip_ansi(error).to_lowercase();
     if lower.contains("workspace usage limit") {

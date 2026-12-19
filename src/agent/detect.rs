@@ -94,13 +94,7 @@ pub fn provider_name(id: &str) -> &str {
     match id {
         "claude" => "Claude Code",
         "codex" => "Codex",
-        "antigravity" => "Antigravity",
-        "copilot" => "GitHub Copilot",
         "opencode" => "OpenCode",
-        "kilo" => "Kilo Code",
-        "cursor" => "Cursor",
-        "cline" => "Cline",
-        "kiro" => "Kiro",
         _ => id,
     }
 }
@@ -109,33 +103,17 @@ pub fn setup(id: &str) -> Option<ProviderSetup> {
     let install = match id {
         "claude" => "npm install -g @anthropic-ai/claude-code",
         "codex" => "npm install -g @openai/codex",
-        "copilot" => "npm install -g @github/copilot",
-        "cline" => "npm install -g cline",
-        "cursor" if cfg!(windows) => "irm 'https://cursor.com/install?win32=true' | iex",
-        "cursor" => "curl https://cursor.com/install -fsS | bash",
-        "kiro" if !cfg!(windows) => "curl -fsSL https://cli.kiro.dev/install | bash",
         _ => "",
     };
     let login = match id {
         "claude" => "claude",
         "codex" => "codex login",
-        "antigravity" => "agy",
-        "copilot" => "copilot login",
-        "cursor" => "cursor-agent login",
-        "cline" => "cline auth",
-        "kiro" => "kiro-cli login",
         _ => "",
     };
     let doc = match id {
         "claude" => "https://docs.anthropic.com/en/docs/claude-code/setup",
         "codex" => "https://developers.openai.com/codex/cli",
-        "antigravity" => "https://antigravity.google/docs/install?tab=cli",
-        "copilot" => "https://docs.github.com/en/copilot/how-tos/copilot-cli",
         "opencode" => "https://opencode.ai/docs",
-        "kilo" => "https://kilo.ai/docs/cli",
-        "cursor" => "https://cursor.com/docs/cli/installation",
-        "cline" => "https://docs.cline.bot/cline-cli/getting-started",
-        "kiro" => "https://kiro.dev/docs/cli/installation/",
         _ => "",
     };
     valid_provider(id).then_some(ProviderSetup {
@@ -146,20 +124,15 @@ pub fn setup(id: &str) -> Option<ProviderSetup> {
 }
 
 pub fn can_install(id: &str) -> bool {
-    matches!(id, "opencode" | "kilo")
+    id == "opencode"
 }
 
 pub fn login_command(id: &str) -> &'static str {
     setup(id).map_or("", |info| info.login_cmd)
 }
 
-fn binary_names(id: &str) -> &'static [&'static str] {
-    match id {
-        "antigravity" => &["agy"],
-        "cursor" => &["cursor-agent"],
-        "kiro" => &["kiro-cli"],
-        _ => &["__id__"],
-    }
+fn binary_names(_id: &str) -> &'static [&'static str] {
+    &["__id__"]
 }
 
 fn is_file(path: &Path) -> bool {
@@ -184,21 +157,15 @@ pub fn candidate_dirs() -> Vec<PathBuf> {
             ".cargo/bin",
             "bin",
             ".opencode/bin",
-            ".cursor/bin",
         ] {
             dirs.push(home.join(tail));
         }
     }
     if cfg!(windows) {
         for (key, tail) in [
-            ("LOCALAPPDATA", "cursor-agent"),
-            ("LOCALAPPDATA", "Programs/cursor-agent"),
-            ("LOCALAPPDATA", "Kiro-Cli"),
-            ("LOCALAPPDATA", "Programs/Kiro-Cli"),
             ("APPDATA", "npm"),
             ("APPDATA", "npm/node_modules/@opencode/cli/bin"),
             ("LOCALAPPDATA", "Programs/claude"),
-            ("LOCALAPPDATA", "agy/bin"),
             ("LOCALAPPDATA", "pnpm"),
             ("ProgramFiles", "nodejs"),
         ] {
@@ -268,7 +235,6 @@ pub fn find_binary(id: &str) -> Option<PathBuf> {
     }
     let managed = match id {
         "opencode" => super::opencode::managed_path(),
-        "kilo" => super::kilo::managed_path(),
         _ => None,
     };
     managed.filter(|path| is_file(path))
@@ -308,6 +274,7 @@ pub fn version(bin: &Path) -> String {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     crate::procutil::hide_window(&mut command);
+    crate::procutil::configure_process_group(&mut command);
     let child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -428,104 +395,17 @@ fn codex_models_in(codex_dir: &Path) -> Vec<String> {
     models
 }
 
-/// Reads configured models from Cline's `data/settings/providers.json`
-/// (`lastUsedProvider` first, followed by other configured providers).
-fn cline_models_in(cline_dir: &Path) -> Vec<String> {
-    let mut models = Vec::new();
-    let path = cline_dir
-        .join("data")
-        .join("settings")
-        .join("providers.json");
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return models;
-    };
-    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
-        return models;
-    };
-    let Some(providers) = val.get("providers").and_then(Value::as_object) else {
-        return models;
-    };
-    if let Some(last) = val
-        .get("lastUsedProvider")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        && let Some(m) = providers
-            .get(last)
-            .and_then(|p| p.get("settings"))
-            .and_then(|s| s.get("model"))
-            .and_then(Value::as_str)
-    {
-        push_unique(&mut models, m);
-    }
-    let mut keys: Vec<&String> = providers.keys().collect();
-    keys.sort();
-    for key in keys {
-        if let Some(m) = providers
-            .get(key)
-            .and_then(|p| p.get("settings"))
-            .and_then(|s| s.get("model"))
-            .and_then(Value::as_str)
-        {
-            push_unique(&mut models, m);
-        }
-    }
-    models
-}
-
-/// Reads Copilot's configured model from `$COPILOT_MODEL`, `config.json`, or `settings.json`.
-fn copilot_models_in(copilot_dir: &Path, env_model: Option<&str>) -> Vec<String> {
-    let mut models = Vec::new();
-    if let Some(m) = env_model {
-        push_unique(&mut models, m);
-    }
-    for name in ["config.json", "settings.json"] {
-        if let Ok(raw) = std::fs::read_to_string(copilot_dir.join(name))
-            && let Ok(val) = serde_json::from_str::<Value>(&raw)
-        {
-            if let Some(m) = val.get("model").and_then(Value::as_str) {
-                push_unique(&mut models, m);
-            }
-            if let Some(arr) = val.get("models").and_then(Value::as_array) {
-                for item in arr {
-                    if let Some(m) = item.as_str() {
-                        push_unique(&mut models, m);
-                    }
-                }
-            }
-        }
-    }
-    models
-}
-
 pub fn default_models(id: &str) -> Vec<String> {
     match id {
         "claude" => match crate::fsutil::home_dir() {
             Some(home) => claude_models_in(&home.join(".claude")),
             None => ["opus", "sonnet", "haiku"].map(str::to_owned).to_vec(),
         },
-        // Antigravity models come live from `agy models`; never assume stale names.
-        "antigravity" => Vec::new(),
         "codex" => env_dir("CODEX_HOME")
             .or_else(|| crate::fsutil::home_dir().map(|h| h.join(".codex")))
             .map(|dir| codex_models_in(&dir))
             .unwrap_or_default(),
-        "copilot" => {
-            let env_model = env::var("COPILOT_MODEL").ok();
-            crate::fsutil::home_dir()
-                .map(|home| copilot_models_in(&home.join(".copilot"), env_model.as_deref()))
-                .unwrap_or_else(|| {
-                    env_model
-                        .into_iter()
-                        .filter(|s| !s.trim().is_empty())
-                        .collect()
-                })
-        }
-        "cursor" | "kiro" => vec!["auto".to_owned()],
         "opencode" => super::opencode::free_models("balanced"),
-        "kilo" => vec![super::kilo::KILO_AUTO_FREE.to_owned()],
-        "cline" => crate::fsutil::home_dir()
-            .map(|home| cline_models_in(&home.join(".cline")))
-            .unwrap_or_default(),
         _ => Vec::new(),
     }
 }
@@ -579,7 +459,7 @@ impl DetectProbe for RealProbe {
     }
 
     fn models_for(&self, id: &str, bin: Option<&Path>, live: bool, force: bool) -> Vec<String> {
-        if matches!(id, "antigravity" | "opencode" | "kilo" | "cursor" | "kiro") {
+        if id == "opencode" {
             if !live {
                 if let Some(cached) = super::opencode::cached_live_models_for(id, bin, true)
                     && !cached.is_empty()
@@ -844,19 +724,58 @@ fn configured_provider() -> Option<String> {
         .map(str::to_owned)
 }
 
+/// RAII guard ensuring `DetectCache::in_flight` is always cleared and waiters
+/// are woken even if a refresh thread panics or fails to spawn.
+struct InFlightGuard {
+    active: bool,
+}
+
+impl InFlightGuard {
+    fn new() -> Self {
+        Self { active: true }
+    }
+
+    fn clear_now(&mut self) {
+        if self.active {
+            self.active = false;
+            clear_in_flight();
+        }
+    }
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.clear_now();
+    }
+}
+
+fn clear_in_flight() {
+    let (lock, cvar) = cache();
+    let mut guard = lock.lock().unwrap_or_else(|error| error.into_inner());
+    guard.in_flight = false;
+    guard.in_flight_forced = false;
+    cvar.notify_all();
+}
+
 fn finish_real_refresh(force_models: bool) -> Vec<ProviderInfo> {
+    let mut flight = InFlightGuard::new();
     let preferred = configured_provider();
     let out = probe_all(&RealProbe, true, force_models, preferred.as_deref());
+    flight.active = false;
     set_cache(out.clone());
     out
 }
 
 fn spawn_background_refresh() {
-    let _ = std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("carrel-detect-providers".into())
         .spawn(|| {
             let _ = finish_real_refresh(false);
         });
+    if let Err(error) = spawned {
+        tracing::warn!(error = %error, "failed to spawn provider detection refresh thread");
+        clear_in_flight();
+    }
 }
 
 /// Go's `Detect` + non-blocking cold snapshot:
@@ -1078,35 +997,6 @@ mod tests {
             super::claude_models_in(&claude),
             vec!["claude-custom", "claude-opus-5", "opus", "sonnet", "haiku"]
         );
-
-        // Cline: lastUsedProvider first, then other configured providers
-        let cline_settings = tmp.path().join("cline").join("data").join("settings");
-        std::fs::create_dir_all(&cline_settings).unwrap();
-        std::fs::write(
-            cline_settings.join("providers.json"),
-            r#"{"lastUsedProvider":"cline","providers":{
-                "cline":{"settings":{"model":"recursive/flint-v1.0:free"}},
-                "openai":{"settings":{"model":"gpt-5.6"}}
-            }}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            super::cline_models_in(&tmp.path().join("cline")),
-            vec!["recursive/flint-v1.0:free", "gpt-5.6"]
-        );
-
-        // Copilot: env + config.json
-        let copilot = tmp.path().join("copilot");
-        std::fs::create_dir_all(&copilot).unwrap();
-        std::fs::write(
-            copilot.join("config.json"),
-            r#"{"model":"claude-sonnet-4.6"}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            super::copilot_models_in(&copilot, Some("gpt-5.2")),
-            vec!["gpt-5.2", "claude-sonnet-4.6"]
-        );
     }
 
     #[test]
@@ -1149,7 +1039,7 @@ mod tests {
             peak: AtomicUsize::new(0),
             started: Mutex::new(Vec::new()),
         };
-        let list = super::probe_all(&probe, true, true, Some("antigravity"));
+        let list = super::probe_all(&probe, true, true, Some("opencode"));
         assert_eq!(list.len(), super::PROVIDER_IDS.len());
         // Canonical PROVIDER_IDS order is preserved in the output.
         for (item, expected_id) in list.iter().zip(super::PROVIDER_IDS.iter()) {
@@ -1158,9 +1048,27 @@ mod tests {
         }
         // Concurrency never exceeds PROBE_WORKERS (never 2x fork-storm per provider).
         assert!(probe.peak.load(Ordering::SeqCst) <= super::PROBE_WORKERS);
-        // Active provider ("antigravity") is dispatched among the initial worker batch.
+        // Active provider ("opencode") is dispatched among the initial worker batch.
         let started = probe.started.lock().unwrap();
-        let agy_pos = started.iter().position(|id| id == "antigravity").unwrap();
-        assert!(agy_pos < super::PROBE_WORKERS);
+        let oc_pos = started.iter().position(|id| id == "opencode").unwrap();
+        assert!(oc_pos < super::PROBE_WORKERS);
+    }
+
+    #[test]
+    fn in_flight_guard_clears_flag_on_panic() {
+        let (lock, _) = super::cache();
+        {
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            guard.in_flight = true;
+            guard.in_flight_forced = true;
+        }
+        let res = std::panic::catch_unwind(|| {
+            let _flight = super::InFlightGuard::new();
+            panic!("boom");
+        });
+        assert!(res.is_err());
+        let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(!guard.in_flight);
+        assert!(!guard.in_flight_forced);
     }
 }

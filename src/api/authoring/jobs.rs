@@ -84,6 +84,13 @@ fn ready(course: &StdPath, rel: &str, size: i64) -> Result<bool, ApiError> {
     if !entry.is_object() || entry["size"].as_i64() != Some(size) {
         return Ok(false);
     }
+    if entry
+        .get("figures_pending")
+        .and_then(Value::as_array)
+        .is_some_and(|pending| !pending.is_empty())
+    {
+        return Ok(false);
+    }
     let pdf = fsutil::safe_join(course, rel)?;
     let (hash, _) = fsutil::sha256_file(&pdf)?;
     Ok(entry["sha256"].as_str() == Some(hash.as_str())

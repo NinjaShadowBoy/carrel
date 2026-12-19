@@ -3,7 +3,7 @@
 use std::{sync::Arc, time::Duration};
 use tokio::sync::broadcast;
 
-const CHANNEL_CAPACITY: usize = 256;
+const CHANNEL_CAPACITY: usize = 1024;
 
 #[derive(Clone, Debug)]
 pub struct EventHub {

@@ -266,16 +266,14 @@ const PRICE_TABLE: &[(&str, TokenRates)] = &[
     ("kimi", rates(0.5, 2.0, 0.5, 2.0, 0.0)),
 ];
 
-const PREFIXES: [&str; 9] = [
+const PREFIXES: [&str; 7] = [
     "anthropic/",
     "openai/",
     "google/",
     "openrouter/",
     "opencode/",
-    "kilo/",
     "model/",
     "models/",
-    "github-copilot/",
 ];
 
 fn is_word_byte(byte: u8) -> bool {
@@ -680,7 +678,7 @@ mod tests {
                 0.3e-6 * 1000.0 + 2.5e-6 * 100.0,
             ),
             ("openrouter", "deepseek/deepseek-chat", true, 0.0),
-            ("kilo", "recursive/flint-v1.0:free", true, 0.0),
+            ("opencode", "recursive/flint-v1.0:free", true, 0.0),
             ("opencode", "big-pickle", true, 0.0),
             ("claude", "totally-unknown-model", false, 0.0),
         ] {
@@ -697,7 +695,7 @@ mod tests {
             }
         }
         let free = estimate_cost(
-            "kilo",
+            "opencode",
             "x:free",
             &JobUsage {
                 input_tokens: 1_000_000,

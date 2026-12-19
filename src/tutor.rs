@@ -41,10 +41,10 @@ pub struct TutorVars {
 static STORE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 fn store_lock() -> Result<MutexGuard<'static, ()>, FsError> {
-    STORE_LOCK
+    Ok(STORE_LOCK
         .get_or_init(|| Mutex::new(()))
         .lock()
-        .map_err(|_| FsError::Invalid("tutor store lock poisoned".into()))
+        .unwrap_or_else(|e| e.into_inner()))
 }
 
 fn store_path() -> Result<PathBuf, FsError> {

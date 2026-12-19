@@ -3,6 +3,83 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::{Duration, Instant};
+
+/// Cooperative cancellation token shared between job cancellation and child watchdogs.
+#[derive(Clone, Debug, Default)]
+pub struct CancelToken(Arc<AtomicBool>);
+
+impl CancelToken {
+    pub fn new() -> Self {
+        Self(Arc::new(AtomicBool::new(false)))
+    }
+
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// Place a child subprocess into its own process group on Unix so cancelling
+/// or timing out can tear down the entire subtree cleanly (no `unsafe`/`libc`).
+pub fn configure_process_group(command: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(not(unix))]
+    let _ = command;
+}
+
+/// Terminate a subprocess and its children. On Unix, sends `SIGTERM` to the
+/// process group, waits up to 300 ms for exit, then escalates to `SIGKILL`.
+pub fn kill_process_group(pid: u32) {
+    #[cfg(windows)]
+    {
+        let mut k = Command::new("taskkill");
+        k.args(["/T", "/F", "/PID", &pid.to_string()]);
+        hide_window(&mut k);
+        let _ = k.output();
+    }
+    #[cfg(not(windows))]
+    {
+        let pgid = format!("-{pid}");
+        let _ = Command::new("kill")
+            .args(["-TERM", &pgid])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let deadline = Instant::now() + Duration::from_millis(300);
+        while Instant::now() < deadline {
+            let alive = Command::new("kill")
+                .args(["-0", &pgid])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            if !alive {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = Command::new("kill")
+            .args(["-KILL", &pgid])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommandSpec {
@@ -240,6 +317,30 @@ mod tests {
         assert!(
             stderr.contains("early-pipe-failure"),
             "got stderr: {stderr}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_token_and_process_group_kill_terminates_subtree() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 30 & echo $!; wait"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        configure_process_group(&mut cmd);
+        let mut child = cmd.spawn().unwrap();
+        let pid = child.id();
+        let tok = CancelToken::new();
+        assert!(!tok.is_cancelled());
+        tok.cancel();
+        assert!(tok.is_cancelled());
+        let start = Instant::now();
+        kill_process_group(pid);
+        let _ = child.wait();
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "process group kill took too long"
         );
     }
 }

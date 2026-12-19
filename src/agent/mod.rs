@@ -8,7 +8,6 @@
 
 pub mod detect;
 pub mod fallback;
-pub mod kilo;
 pub mod opencode;
 pub mod prompt;
 pub mod run;

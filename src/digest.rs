@@ -199,6 +199,7 @@ pub fn status_for(course_dir: &Path, paths: &[String]) -> Result<Vec<File>, Dige
             row.state = "stale".to_owned();
             let markdown_ok = fsutil::safe_join(&study, &digest).is_ok_and(|p| p.is_file());
             if entry.size == row.size
+                && entry.figures_pending.is_empty()
                 && markdown_ok
                 && let Ok((hash, _)) = fsutil::sha256_file(&path)
                 && hash == entry.sha256
@@ -439,27 +440,29 @@ pub fn add_to_pages(
     fsutil::check_rel(rel)?;
     let study = fsutil::safe_join(course_dir, "study")?;
     let file = fsutil::safe_join(&study, &markdown_path(rel))?;
-    let md = std::fs::read_to_string(&file)?;
-    let locs = page_numbers(&md);
-    let first = locs.first().map_or(md.len(), |(pos, _)| *pos);
-    let mut out = String::with_capacity(md.len() + 256);
-    out.push_str(&md[..first]);
-    for (i, (start, n)) in locs.iter().enumerate() {
-        let end = locs.get(i + 1).map_or(md.len(), |(next, _)| *next);
-        let sec = &md[*start..end];
-        if let Some(addition) = adds.get(n) {
-            out.push_str(&add_to_section(sec, addition));
-        } else {
-            out.push_str(sec);
+    fsutil::with_path_lock(&file, || -> Result<(), DigestError> {
+        let md = std::fs::read_to_string(&file)?;
+        let locs = page_numbers(&md);
+        let first = locs.first().map_or(md.len(), |(pos, _)| *pos);
+        let mut out = String::with_capacity(md.len() + 256);
+        out.push_str(&md[..first]);
+        for (i, (start, n)) in locs.iter().enumerate() {
+            let end = locs.get(i + 1).map_or(md.len(), |(next, _)| *next);
+            let sec = &md[*start..end];
+            if let Some(addition) = adds.get(n) {
+                out.push_str(&add_to_section(sec, addition));
+            } else {
+                out.push_str(sec);
+            }
         }
-    }
-    let stamped = format!(
-        "{}\n\n<!-- carrel:created={} -->\n",
-        out.trim_end(),
-        now_iso()
-    );
-    fsutil::write_atomic(&file, stamped.as_bytes())?;
-    Ok(())
+        let stamped = format!(
+            "{}\n\n<!-- carrel:created={} -->\n",
+            out.trim_end(),
+            now_iso()
+        );
+        fsutil::write_atomic(&file, stamped.as_bytes())?;
+        Ok(())
+    })
 }
 
 /// Write extracted page text to the app-owned digest markdown.
@@ -531,10 +534,12 @@ pub fn record_pending(
         figures_pending: pending_pages.to_vec(),
     };
     let index_path = fsutil::safe_join(&study, "digest/index.json")?;
-    let mut index = load(&study);
-    index.files.insert(rel.to_owned(), entry.clone());
-    fsutil::write_json_atomic(&index_path, &index)?;
-    Ok(entry)
+    fsutil::with_path_lock(&index_path, || -> Result<Entry, DigestError> {
+        let mut index = load(&study);
+        index.files.insert(rel.to_owned(), entry.clone());
+        fsutil::write_json_atomic(&index_path, &index)?;
+        Ok(entry)
+    })
 }
 
 /// End-to-end local preparation: extract, write markdown, then index it.

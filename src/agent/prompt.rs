@@ -465,7 +465,7 @@ fn assemble_template(tmpl: &str, vars: &PromptVars, formats_spec: &str) -> Resul
     if !vars.attach.is_empty() {
         out.push_str("\n# Attached files\n\nThe learner attached these files to this request:\n\n");
         for attach in &vars.attach {
-            let joined = join_attached(&vars.course_dir, attach);
+            let joined = join_attached(&vars.course_dir, attach)?;
             let _ = writeln!(out, "- `{joined}`");
         }
     }
@@ -475,15 +475,18 @@ fn assemble_template(tmpl: &str, vars: &PromptVars, formats_spec: &str) -> Resul
     Ok(out)
 }
 
-fn join_attached(course_dir: &str, rel: &str) -> String {
+fn join_attached(course_dir: &str, rel: &str) -> Result<String, String> {
     let mut path = PathBuf::from(course_dir);
     for seg in rel
         .split(['/', '\\'])
         .filter(|s| !s.is_empty() && *s != ".")
     {
+        if seg == ".." {
+            return Err(format!("attach: path escapes course folder: {rel:?}"));
+        }
         path.push(seg);
     }
-    path.to_string_lossy().into_owned()
+    Ok(path.to_string_lossy().into_owned())
 }
 
 fn format_input(vars: &PromptVars) -> String {

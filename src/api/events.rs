@@ -41,7 +41,7 @@ pub async fn stream(
                 {
                     Some(None)
                 } else {
-                    Some(Some(Bytes::from_static(b": ping\n\n")))
+                    Some(Some(Bytes::from_static(b"event: ping\ndata: {}\n\n")))
                 }
             }
             Err(_) => None,
@@ -49,12 +49,14 @@ pub async fn stream(
     );
 
     let events = BroadcastStream::new(hub.subscribe()).filter_map(
-        move |received: Result<String, BroadcastStreamRecvError>| {
-            let Ok(payload) = received else {
-                // A lagging subscriber skips stale frames rather than breaking.
-                return None;
-            };
-            Some(Some(Bytes::from(format!("data: {payload}\n\n"))))
+        move |received: Result<String, BroadcastStreamRecvError>| match received {
+            Ok(payload) => Some(Some(Bytes::from(format!("data: {payload}\n\n")))),
+            Err(BroadcastStreamRecvError::Lagged(skipped)) => {
+                tracing::debug!(skipped, "SSE subscriber lagged; emitting resync frame");
+                Some(Some(Bytes::from_static(
+                    b"event: resync\ndata: {\"type\":\"resync\"}\n\n",
+                )))
+            }
         },
     );
 

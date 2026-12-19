@@ -238,9 +238,6 @@ pub fn cached_live_models(id: &str) -> Option<Vec<String>> {
 /// Pure parser for `<provider> models` stdout, keeping parsing testable offline.
 pub fn parse_live_models(id: &str, raw_stdout: &str) -> Vec<String> {
     let text = super::fallback::strip_ansi(raw_stdout);
-    if id == "kiro" {
-        return parse_kiro_models(&text);
-    }
     let mut list = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for line in text.lines() {
@@ -254,10 +251,7 @@ pub fn parse_live_models(id: &str, raw_stdout: &str) -> Vec<String> {
         {
             continue;
         }
-        if matches!(id, "opencode" | "kilo") && !fields[0].contains('/') {
-            continue;
-        }
-        if id == "cursor" && (fields.len() < 2 || fields[1] != "-") {
+        if id == "opencode" && !fields[0].contains('/') {
             continue;
         }
         let model = fields[0].to_owned();
@@ -268,63 +262,11 @@ pub fn parse_live_models(id: &str, raw_stdout: &str) -> Vec<String> {
     if list.is_empty() {
         return Vec::new();
     }
-    match id {
-        "opencode" => free_first(&list),
-        "kilo" => super::kilo::free_first(&list),
-        _ => list,
+    if id == "opencode" {
+        free_first(&list)
+    } else {
+        list
     }
-}
-
-/// Parses `kiro-cli chat --list-models --format json` (or plain-text fallback).
-fn parse_kiro_models(text: &str) -> Vec<String> {
-    let trimmed = text.trim();
-    if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed)
-        && let Some(arr) = val.get("models").and_then(serde_json::Value::as_array)
-    {
-        let default_model = val
-            .get("default_model")
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| !s.is_empty());
-        let mut list = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        if let Some(def) = default_model
-            && seen.insert(def.to_owned())
-        {
-            list.push(def.to_owned());
-        }
-        for item in arr {
-            let model = item
-                .get("model_id")
-                .or_else(|| item.get("model_name"))
-                .and_then(serde_json::Value::as_str)
-                .filter(|s| !s.is_empty());
-            if let Some(m) = model
-                && seen.insert(m.to_owned())
-            {
-                list.push(m.to_owned());
-            }
-        }
-        if !list.is_empty() {
-            return list;
-        }
-    }
-    // Plain-text fallback: lines like `* auto  1.00x credits ...` or `  claude-sonnet-4.5 ...`
-    let mut list = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.ends_with(':') || trimmed.starts_with("Available ") {
-            continue;
-        }
-        let cleaned = trimmed.strip_prefix('*').map(str::trim).unwrap_or(trimmed);
-        if let Some(first) = cleaned.split_whitespace().next()
-            && !first.is_empty()
-            && seen.insert(first.to_owned())
-        {
-            list.push(first.to_owned());
-        }
-    }
-    list
 }
 
 /// Port of Go's `liveModels`: queries a provider CLI for its live model list
@@ -344,9 +286,7 @@ pub fn live_models_with_options(id: &str, bin: &Path, force: bool) -> Vec<String
     }
 
     let args: &[&str] = match id {
-        "opencode" => &["models", "--standalone"],
-        "antigravity" | "kilo" | "cursor" => &["models"],
-        "kiro" => &["chat", "--list-models", "--format", "json"],
+        "opencode" => &["models", "--pure"],
         _ => return Vec::new(),
     };
     let started = Instant::now();
@@ -358,6 +298,7 @@ pub fn live_models_with_options(id: &str, bin: &Path, force: bool) -> Vec<String
         .stderr(Stdio::piped());
     super::run::apply_managed_env(&mut cmd, id, bin);
     crate::procutil::hide_window(&mut cmd);
+    crate::procutil::configure_process_group(&mut cmd);
     let child = match cmd.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -585,43 +526,11 @@ mod tests {
     }
 
     #[test]
-    fn parses_live_models_for_antigravity_opencode_and_cursor() {
-        let agy_out = "Fetching available models...\n\
-            gemini-4-neon-high\tGemini 4 Neon (High)\n\
-            gemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n\
-            claude-opus-5-5-high\tClaude Opus 5.5 (High)\n\
-            gemini-4-neon-high\tDuplicate\n";
-        assert_eq!(
-            parse_live_models("antigravity", agy_out),
-            vec![
-                "gemini-4-neon-high",
-                "gemini-4-carbon-medium",
-                "claude-opus-5-5-high",
-            ]
-        );
-
+    fn parses_live_models_for_opencode() {
         let oc_out = "Available models:\nopenai/gpt-5\nopencode/glm-5.3-flash-free\n";
         assert_eq!(
             parse_live_models("opencode", oc_out),
             vec!["opencode/glm-5.3-flash-free", "openai/gpt-5"]
-        );
-
-        let cursor_out = "auto - Auto\ngpt-5 - GPT-5\nnot-a-model\n";
-        assert_eq!(
-            parse_live_models("cursor", cursor_out),
-            vec!["auto", "gpt-5"]
-        );
-
-        let kiro_json = r#"{"models":[{"model_id":"claude-sonnet-4.5","model_name":"claude-sonnet-4.5"},{"model_id":"auto","model_name":"auto"},{"model_id":"glm-5"}],"default_model":"auto"}"#;
-        assert_eq!(
-            parse_live_models("kiro", kiro_json),
-            vec!["auto", "claude-sonnet-4.5", "glm-5"]
-        );
-
-        let kiro_text = "Available models (* = default):\n\n* auto  1.00x credits  Default\n  deepseek-3.2  0.25x credits\n";
-        assert_eq!(
-            parse_live_models("kiro", kiro_text),
-            vec!["auto", "deepseek-3.2"]
         );
     }
 
@@ -645,16 +554,16 @@ mod tests {
     fn disk_model_cache_persists_and_invalidates_on_binary_change() {
         let tmp = tempfile::tempdir().unwrap();
         let cache_file = tmp.path().join("models-cache.json");
-        let fake_bin = tmp.path().join("agy.exe");
+        let fake_bin = tmp.path().join("opencode");
         std::fs::write(&fake_bin, b"v1").unwrap();
         let fp1 = super::bin_fingerprint(&fake_bin);
         let models = vec![
-            "gemini-4-neon-high".to_owned(),
-            "gemini-4-carbon-medium".to_owned(),
+            "opencode/glm-5.3-flash-free".to_owned(),
+            "opencode/deepseek-v4.1-flash-free".to_owned(),
         ];
-        super::record_disk_models_in(&cache_file, "antigravity", fp1.clone(), &models);
+        super::record_disk_models_in(&cache_file, "opencode", fp1.clone(), &models);
 
-        let hit = super::disk_models_from(&cache_file, "antigravity", fp1.as_ref(), false);
+        let hit = super::disk_models_from(&cache_file, "opencode", fp1.as_ref(), false);
         assert_eq!(hit.as_ref().map(|(m, _, f)| (m, *f)), Some((&models, true)));
 
         // Binary size changes -> fresh lookup misses so updated CLI is re-queried,
@@ -662,8 +571,8 @@ mod tests {
         std::fs::write(&fake_bin, b"v2-updated-binary").unwrap();
         let fp2 = super::bin_fingerprint(&fake_bin);
         assert_ne!(fp1, fp2);
-        assert!(super::disk_models_from(&cache_file, "antigravity", fp2.as_ref(), false).is_none());
-        let stale = super::disk_models_from(&cache_file, "antigravity", fp2.as_ref(), true);
+        assert!(super::disk_models_from(&cache_file, "opencode", fp2.as_ref(), false).is_none());
+        let stale = super::disk_models_from(&cache_file, "opencode", fp2.as_ref(), true);
         assert_eq!(
             stale.as_ref().map(|(m, _, f)| (m, *f)),
             Some((&models, false))

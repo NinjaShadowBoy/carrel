@@ -135,7 +135,25 @@ async fn connected_ping_and_event_frames_have_sse_shape() {
     assert_eq!(changed["what"], "exam");
 
     hub.ping();
-    assert_eq!(frame(&mut frames).await, ": ping\n\n");
+    assert_eq!(frame(&mut frames).await, "event: ping\ndata: {}\n\n");
+}
+
+#[tokio::test]
+async fn lagged_subscriber_receives_resync_event() {
+    let (dir, _) = build_library();
+    let hub = Arc::new(EventHub::default());
+    let router = api::app_with_events(app_state(dir.path()), web_dir(), hub.clone());
+    let mut frames = open_stream(&router, None).await;
+
+    // Exceed the 1024-event broadcast ring buffer to trigger RecvError::Lagged.
+    for i in 0..1100 {
+        hub.publish(json!({"type": "job.log", "id": "j-lag", "entry": {"text": i}}));
+    }
+    let first = frame(&mut frames).await;
+    assert_eq!(
+        first, "event: resync\ndata: {\"type\":\"resync\"}\n\n",
+        "lagged subscriber must get resync frame"
+    );
 }
 
 #[tokio::test]

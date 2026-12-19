@@ -564,7 +564,9 @@ async fn thread_answer_persists_reply_session_and_one_changed_frame() {
     let hub = Arc::new(EventHub::default());
     let mut rx = hub.subscribe();
     let store = JobStore::default();
-    let provider = ScriptedProviderCli::with_reply(Ok(reply("Use the formula above.")));
+    let mut scripted = reply("Use the formula above.");
+    scripted.session = "ses-1".to_owned();
+    let provider = ScriptedProviderCli::with_reply(Ok(scripted));
     let state = app_state(dir.path());
     let router = api::app_with_job_parts(
         state.clone(),
@@ -602,7 +604,7 @@ async fn thread_answer_persists_reply_session_and_one_changed_frame() {
         tutor::lesson_stamp(&dir.path().join("C/study/lessons/0001-a"))
     );
     assert_eq!(session["turns"], 1);
-    assert!(session["id"].as_str().unwrap().contains(id));
+    assert_eq!(session["id"].as_str(), Some("ses-1"));
     assert!(!session["started"].as_str().unwrap().is_empty());
     assert!(!session["updated"].as_str().unwrap().is_empty());
 
@@ -1415,6 +1417,7 @@ async fn reply_provider_does_not_move_the_lesson_tutor_session() {
     let mut scripted = reply("an answer");
     scripted.provider = "codex".to_owned();
     scripted.model = "gpt-5".to_owned();
+    scripted.session = "ses-real".to_owned();
     let provider = ScriptedProviderCli::with_reply(Ok(scripted));
     let hub = Arc::new(EventHub::default());
     let store = JobStore::default();
@@ -1807,4 +1810,233 @@ async fn wave7_tutor_diagrams_render_repair_and_drop_broken_blocks() {
     assert!(answer.contains(r#""src":"t-test-2""#), "{answer}");
     assert!(!answer.contains("also-broken"), "{answer}");
     assert!(!answer.contains("not-json"), "{answer}");
+}
+
+#[tokio::test]
+async fn p0_collect_job_docs_includes_mission_and_syllabus() {
+    let (dir, _) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(cfg.path());
+    let study = dir.path().join("C/study");
+    std::fs::write(study.join("mission.md"), "Master distributed systems.").unwrap();
+    std::fs::write(study.join("syllabus.json"), r#"{"modules":[]}"#).unwrap();
+
+    let provider = ScriptedProviderCli::with_reply(Ok(reply("plan ready")));
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let rt = runtime(app_state(dir.path()), &store, &hub, provider.clone());
+
+    let done = rt.enqueue(job("course.plan"));
+    assert_eq!(done.status, "done", "{:?}", done.error);
+    let sent = &provider.calls()[0].prompt;
+    assert!(
+        sent.contains("Master distributed systems."),
+        "collect_job_docs must include mission.md: {sent}"
+    );
+    assert!(
+        sent.contains("Mission (`mission.md`)"),
+        "expected mission block header: {sent}"
+    );
+}
+
+#[tokio::test]
+async fn p0_real_cli_empty_session_does_not_save_fake_offline_id() {
+    let (dir, _) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(cfg.path());
+    seed_thread(dir.path());
+
+    let mut scripted = reply("answer without session id");
+    scripted.session = String::new();
+    let provider = ScriptedProviderCli::with_reply(Ok(scripted));
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let rt = runtime(app_state(dir.path()), &store, &hub, provider);
+
+    let done = rt.enqueue(job("thread.answer"));
+    assert_eq!(done.status, "done", "{:?}", done.error);
+    assert!(
+        !cfg.path().join("tutor-sessions.json").exists(),
+        "must not persist fake offline-{{jid}} session id"
+    );
+}
+
+#[tokio::test]
+async fn p0_live_log_streaming_emits_sse_and_merges_into_get() {
+    struct StreamingProvider;
+    impl ProviderCli for StreamingProvider {
+        fn run(&self, _req: ProviderRequest) -> Result<ProviderReply, String> {
+            Err("should use run_streaming".to_owned())
+        }
+        fn run_streaming(
+            &self,
+            _req: ProviderRequest,
+            on_log: &mut carrel_rs::jobexec::LogSink<'_>,
+        ) -> Result<ProviderReply, String> {
+            on_log(ProviderLog {
+                kind: "tool".into(),
+                text: "Read slides.pdf".into(),
+            });
+            Ok(reply("streamed"))
+        }
+    }
+
+    let (dir, _) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(cfg.path());
+
+    let hub = Arc::new(EventHub::default());
+    let mut rx = hub.subscribe();
+    let store = JobStore::default();
+    let rt = runtime(
+        app_state(dir.path()),
+        &store,
+        &hub,
+        Arc::new(StreamingProvider),
+    );
+
+    let done = rt.enqueue(job("bank.build"));
+    assert_eq!(done.status, "done", "{:?}", done.error);
+    let emitted = events(&mut rx);
+    assert!(
+        emitted.iter().any(|e| {
+            e["type"] == "job.log" && e["id"] == done.id && e["entry"]["text"] == "Read slides.pdf"
+        }),
+        "expected live job.log SSE frame, got {emitted:?}"
+    );
+    let saved = store.get(&done.id).unwrap();
+    assert!(
+        saved
+            .log
+            .unwrap_or_default()
+            .iter()
+            .any(|l| l.text == "Read slides.pdf")
+    );
+}
+
+#[tokio::test]
+async fn p0_materials_digest_continues_multi_batch_via_enqueue_async() {
+    use carrel_rs::digest;
+    use carrel_rs::pdf;
+
+    let (dir, _) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(cfg.path());
+    let course_dir = dir.path().join("C");
+    std::fs::write(course_dir.join("slides.pdf"), b"%PDF-1.4\nmulti").unwrap();
+
+    // 14 distinct figure pages -> batch 1 (1..=12), continuation batch 2 (13..=14).
+    let mut engine = pdf::ScriptedPdfEngine::new();
+    let pages: Vec<pdf::Page> = (1..=14)
+        .map(|n| pdf::Page {
+            n,
+            text: String::new(),
+            boxes: vec![pdf::BBox {
+                l: 0.05,
+                b: 0.05,
+                r: 0.4 + (n as f64) * 0.04,
+                t: 0.4 + (n as f64) * 0.04,
+            }],
+            ..pdf::Page::default()
+        })
+        .collect();
+    engine = engine.with_pages("slides.pdf", pages);
+    for n in 1..=14 {
+        engine = engine.with_png("slides.pdf", n, vec![137, 80, 78, 71, 13, 10, 26, 10]);
+    }
+    let engine = Arc::new(engine);
+
+    let batch1_pages: Vec<Value> = (1..=12)
+        .map(|n| json!({"page": n, "figures": [format!("Fig {n}")], "text": format!("Text {n}")}))
+        .collect();
+    let batch2_pages: Vec<Value> = (13..=14)
+        .map(|n| json!({"page": n, "figures": [format!("Fig {n}")], "text": format!("Text {n}")}))
+        .collect();
+    let mut r1 = reply("batch1");
+    r1.structured = Some(json!({ "pages": batch1_pages }));
+    let mut r2 = reply("batch2");
+    r2.structured = Some(json!({ "pages": batch2_pages }));
+    let provider = ScriptedProviderCli::with_replies(vec![Ok(r1), Ok(r2)]);
+
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let rt = Arc::new(
+        JobRuntime::new(app_state(dir.path()), store.clone(), hub, provider.clone())
+            .with_pdf_factory(Arc::new(move |_| engine.clone())),
+    );
+
+    let mut j = job("materials.digest");
+    j.params.insert("file".to_owned(), json!("slides.pdf"));
+    let first = rt.clone().enqueue_async(j);
+
+    // Wait for both batches to finish.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        let ix = digest::load(&course_dir.join("study"));
+        if let Some(entry) = ix.files.get("slides.pdf")
+            && entry.figures_pending.is_empty()
+            && provider.calls().len() == 2
+        {
+            break;
+        }
+        if store.get(&first.id).is_some_and(|j| j.status == "failed") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+
+    assert_eq!(
+        provider.calls().len(),
+        2,
+        "continuation job must actually execute batch 2 (first={:?})",
+        store.get(&first.id)
+    );
+    let md = std::fs::read_to_string(course_dir.join("study/digest/slides.pdf.md")).unwrap();
+    assert!(md.contains("> Figure: Fig 1"), "batch 1 preserved: {md}");
+    assert!(md.contains("> Figure: Fig 14"), "batch 2 written: {md}");
+    let ix = digest::load(&course_dir.join("study"));
+    assert!(ix.files["slides.pdf"].figures_pending.is_empty());
+    let status = digest::status_for(&course_dir, &["slides.pdf".to_owned()]).unwrap();
+    assert_eq!(status[0].state, "ready");
+    assert_eq!(store.get(&first.id).unwrap().status, "done");
+}
+
+#[tokio::test]
+async fn p0_failover_clears_previous_provider_model_and_skips_when_cancelled() {
+    let (dir, _) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    std::fs::write(
+        cfg.path().join("config.json"),
+        r#"{"settings":{"provider":"claude","fallbacks":{"balanced":[{"provider":"codex","model":""}]}}}"#,
+    )
+    .unwrap();
+
+    let provider = ScriptedProviderCli::with_replies(vec![
+        Err("usage limit reached".to_owned()),
+        Ok(reply("ok from codex")),
+    ]);
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let rt = runtime(app_state(dir.path()), &store, &hub, provider.clone());
+
+    let mut j = job("bank.build");
+    j.provider = "claude".to_owned();
+    j.model = "sonnet".to_owned();
+    let done = rt.enqueue(j);
+    assert_eq!(done.status, "done", "{:?}", done.error);
+    let calls = provider.calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].provider, "claude");
+    assert_eq!(calls[0].model, "sonnet");
+    assert_eq!(calls[1].provider, "codex");
+    assert_eq!(
+        calls[1].model, "",
+        "must not leak claude model 'sonnet' into codex on failover"
+    );
+    carrel_rs::agent::fallback::clear_pause("claude");
 }

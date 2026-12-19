@@ -7,17 +7,11 @@ use support::*;
 
 const JSON: &[(&str, &str)] = &[("content-type", "application/json")];
 
-/// Every id in Go's `model.DefaultTierModels` (the source of `ValidProvider`).
+/// Every id in `model::PROVIDER_IDS`.
 const KNOWN_PROVIDERS: &[(&str, &str)] = &[
     ("claude", "Claude Code"),
     ("codex", "Codex"),
-    ("antigravity", "Antigravity"),
-    ("copilot", "GitHub Copilot"),
-    ("cursor", "Cursor"),
-    ("kiro", "Kiro"),
-    ("cline", "Cline"),
     ("opencode", "OpenCode"),
-    ("kilo", "Kilo Code"),
 ];
 
 fn value(body: &[u8]) -> serde_json::Value {
@@ -62,20 +56,12 @@ fn tree(root: &std::path::Path) -> Vec<String> {
 
 #[tokio::test]
 async fn managed_provider_installs_queue_go_shaped_jobs() {
-    let cases = [
-        (
-            "/api/tools/opencode/install",
-            "tools.opencode",
-            "Setting up free AI models (OpenCode)",
-            "opencode",
-        ),
-        (
-            "/api/tools/kilo/install",
-            "tools.kilo",
-            "Setting up free AI models (Kilo Code)",
-            "kilo",
-        ),
-    ];
+    let cases = [(
+        "/api/tools/opencode/install",
+        "tools.opencode",
+        "Setting up free AI models (OpenCode)",
+        "opencode",
+    )];
     for (path, kind, title, provider) in cases {
         let (dir, _) = build_library();
         let router = router(app_state(dir.path()));

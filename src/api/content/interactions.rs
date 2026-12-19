@@ -401,6 +401,7 @@ pub(crate) fn finish_thread_with_session(
     provider: &str,
     session: &str,
     resume: bool,
+    allow_offline_session: bool,
 ) -> Result<(), ApiError> {
     if !fsutil::valid_name(tid) {
         return Err(ApiError::BadRequest("invalid thread id".into()));
@@ -450,30 +451,41 @@ pub(crate) fn finish_thread_with_session(
     let key = tutor::key(&course_dir, lid);
     let existing = tutor::get(&key)?;
     let session_record = match existing {
-        Some(previous) if resume && tutor::fresh(&previous, provider, &stamp) => TutorSession {
-            id: if session.is_empty() {
+        Some(previous) if resume && tutor::fresh(&previous, provider, &stamp) => {
+            let id = if session.is_empty() {
                 previous.id.clone()
             } else {
                 session.to_owned()
-            },
-            provider: provider.to_owned(),
-            stamp: stamp.clone(),
-            turns: previous.turns + 1,
-            updated: now.clone(),
-            ..previous
-        },
-        _ => TutorSession {
-            provider: provider.to_owned(),
-            id: if session.is_empty() {
+            };
+            if id.is_empty() {
+                return Ok(());
+            }
+            TutorSession {
+                id,
+                provider: provider.to_owned(),
+                stamp: stamp.clone(),
+                turns: previous.turns + 1,
+                updated: now.clone(),
+                ..previous
+            }
+        }
+        _ => {
+            let id = if !session.is_empty() {
+                session.to_owned()
+            } else if allow_offline_session {
                 format!("offline-{job_id}")
             } else {
-                session.to_owned()
-            },
-            stamp,
-            turns: 1,
-            started: now.clone(),
-            updated: now,
-        },
+                return Ok(());
+            };
+            TutorSession {
+                provider: provider.to_owned(),
+                id,
+                stamp,
+                turns: 1,
+                started: now.clone(),
+                updated: now,
+            }
+        }
     };
     if let Err(error) = tutor::put(&key, &session_record) {
         tracing::warn!(job_id = %job_id, error = %error, "could not save tutor session");
@@ -680,7 +692,12 @@ pub async fn delete_tutor(
 ) -> Result<Json<Value>, ApiError> {
     support::lesson_dir(&state, &id, &lid)?;
     let course_dir = support::course_dir(&state, &id)?;
-    tutor::delete(&tutor::key(&course_dir, &lid))?;
+    let key = tutor::key(&course_dir, &lid);
+    with_tutor_lock(&state, &id, &lid, || {
+        tutor::delete(&key).map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .map_err(ApiError::BadRequest)?;
     events.publish(json!({
         "type": "changed",
         "course": id,

@@ -25,7 +25,6 @@ pub fn router() -> Router<AppState> {
         .route("/tools/d2/install", post(install_d2_route))
         .route("/tools/pdf/install", post(install_pdf_route))
         .route("/tools/opencode/install", post(install_opencode))
-        .route("/tools/kilo/install", post(install_kilo))
         .route("/tools/{name}", delete(uninstall_tool))
         .route("/providers/{id}/test", post(test_provider))
         .route("/providers/{id}/signin", post(signin))
@@ -77,16 +76,6 @@ async fn install_opencode(Extension(executor): Extension<Arc<dyn JobExecutor>>) 
         "Setting up free AI models (OpenCode)".to_owned(),
         Map::new(),
         "opencode",
-    ))
-}
-
-async fn install_kilo(Extension(executor): Extension<Arc<dyn JobExecutor>>) -> Json<Job> {
-    Json(queued_job(
-        &executor,
-        "tools.kilo",
-        "Setting up free AI models (Kilo Code)".to_owned(),
-        Map::new(),
-        "kilo",
     ))
 }
 
@@ -158,15 +147,6 @@ async fn uninstall_tool(
                 removed = true;
             }
             crate::agent::opencode::forget_models("opencode");
-            crate::agent::detect::invalidate_cache();
-        }
-        "kilo" => {
-            let dir = tools.join("kilo");
-            if dir.exists() {
-                fsutil::remove_dir_all_retry(&dir)?;
-                removed = true;
-            }
-            crate::agent::opencode::forget_models("kilo");
             crate::agent::detect::invalidate_cache();
         }
         other => {

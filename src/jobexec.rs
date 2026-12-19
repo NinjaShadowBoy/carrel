@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
@@ -121,6 +121,7 @@ pub struct ProviderRequest {
     pub schema: String,
     pub no_tools: bool,
     pub system_prompt: String,
+    pub cancel: Option<crate::procutil::CancelToken>,
 }
 
 #[derive(Clone, Debug)]
@@ -146,9 +147,24 @@ pub struct ProviderReply {
     pub usage_by_model: Option<BTreeMap<String, JobUsage>>,
 }
 
+/// Live log sink called as each provider CLI event arrives.
+pub type LogSink<'a> = dyn FnMut(ProviderLog) + 'a;
+
 /// Seam for a provider CLI adapter. No process is spawned here.
 pub trait ProviderCli: Send + Sync {
     fn run(&self, request: ProviderRequest) -> Result<ProviderReply, String>;
+
+    fn run_streaming(
+        &self,
+        request: ProviderRequest,
+        on_log: &mut LogSink<'_>,
+    ) -> Result<ProviderReply, String> {
+        let mut reply = self.run(request)?;
+        for entry in std::mem::take(&mut reply.logs) {
+            on_log(entry);
+        }
+        Ok(reply)
+    }
 
     fn is_offline(&self) -> bool {
         false
@@ -205,7 +221,21 @@ impl CliProvider {
 
 impl ProviderCli for CliProvider {
     fn run(&self, request: ProviderRequest) -> Result<ProviderReply, String> {
-        use agent::fallback::{FailKind, classify, clear_pause, pause_provider};
+        let mut logs = Vec::new();
+        let mut reply = self.run_streaming(request, &mut |entry| logs.push(entry))?;
+        reply.logs = logs;
+        Ok(reply)
+    }
+
+    fn run_streaming(
+        &self,
+        request: ProviderRequest,
+        on_log: &mut LogSink<'_>,
+    ) -> Result<ProviderReply, String> {
+        use agent::fallback::{
+            FailKind, classify, clear_pause, is_free_model_limit, mark_model_exhausted,
+            pause_provider,
+        };
 
         let provider = request.provider.as_str();
         if !agent::detect::valid_provider(provider) {
@@ -217,6 +247,7 @@ impl ProviderCli for CliProvider {
                 agent::detect::provider_name(provider)
             ));
         };
+        let timeout = Duration::from_secs(if request.no_tools { 5 * 60 } else { 30 * 60 });
         let spec = agent::run::Spec {
             provider: provider.to_owned(),
             bin,
@@ -230,11 +261,12 @@ impl ProviderCli for CliProvider {
             schema: request.schema.clone(),
             no_tools: request.no_tools,
             system_prompt: request.system_prompt.clone(),
+            timeout: Some(timeout),
+            cancel: request.cancel.clone(),
             ..agent::run::Spec::default()
         };
-        let mut logs = Vec::new();
         let outcome = self.runner.run(spec, &mut |log| {
-            logs.push(ProviderLog {
+            on_log(ProviderLog {
                 kind: log.kind,
                 text: log.text,
             });
@@ -250,7 +282,7 @@ impl ProviderCli for CliProvider {
                 Ok(ProviderReply {
                     text: result.text,
                     structured: result.structured,
-                    logs,
+                    logs: Vec::new(),
                     usage: job_usage(result.usage),
                     provider: provider.to_owned(),
                     model: result.model,
@@ -263,10 +295,19 @@ impl ProviderCli for CliProvider {
                 })
             }
             Err(error) => {
-                match classify(Some(&error)) {
-                    FailKind::Limit => pause_provider(provider, Duration::from_secs(3600)),
-                    FailKind::Auth => pause_provider(provider, Duration::from_secs(900)),
-                    FailKind::Other => {}
+                if error != "cancelled" {
+                    if provider == "opencode"
+                        && is_free_model_limit(&error)
+                        && agent::opencode::is_free_model(&request.model)
+                    {
+                        mark_model_exhausted(provider, &request.model);
+                    } else {
+                        match classify(Some(&error)) {
+                            FailKind::Limit => pause_provider(provider, Duration::from_secs(3600)),
+                            FailKind::Auth => pause_provider(provider, Duration::from_secs(900)),
+                            FailKind::Other => {}
+                        }
+                    }
                 }
                 Err(error)
             }
@@ -307,7 +348,6 @@ pub trait ToolInstaller: Send + Sync {
     fn install_d2(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String>;
     fn install_pdf(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String>;
     fn install_opencode(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String>;
-    fn install_kilo(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String>;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -378,11 +418,7 @@ fn install_managed_provider(
         Config::update_settings(&patch).map_err(|e| e.to_string())?;
         log(&format!("Carrel now uses {label}'s free models"));
     }
-    Ok(if id == "kilo" {
-        "Kilo's free models are ready".to_owned()
-    } else {
-        "Free AI models are ready".to_owned()
-    })
+    Ok("Free AI models are ready".to_owned())
 }
 
 impl ToolInstaller for LiveToolInstaller {
@@ -416,10 +452,6 @@ impl ToolInstaller for LiveToolInstaller {
             log,
         )
     }
-
-    fn install_kilo(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String> {
-        install_managed_provider("kilo", "Kilo", agent::kilo::install_kilo, log)
-    }
 }
 
 pub type PdfFactory = Arc<dyn Fn(&std::path::Path) -> Arc<dyn crate::pdf::PdfEngine> + Send + Sync>;
@@ -432,6 +464,9 @@ pub struct JobRuntime {
     permits: Arc<Semaphore>,
     tool_installer: Option<Arc<dyn ToolInstaller>>,
     pdf_factory: Option<PdfFactory>,
+    /// Weak handle back to the enclosing `Arc<JobRuntime>`, set by `enqueue_async`
+    /// so multi-batch `materials.digest` jobs can schedule follow-ups asynchronously.
+    self_ref: Arc<Mutex<Option<Weak<JobRuntime>>>>,
 }
 
 impl JobRuntime {
@@ -449,6 +484,7 @@ impl JobRuntime {
             permits: Arc::new(Semaphore::new(parallel_jobs())),
             tool_installer: None,
             pdf_factory: None,
+            self_ref: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -466,7 +502,14 @@ impl JobRuntime {
     /// `settings.max_parallel_jobs`. The returned snapshot stays `queued`;
     /// later snapshots arrive through the job store and SSE.
     pub fn enqueue_async(self: Arc<Self>, job: Job) -> Job {
+        {
+            let mut slot = self.self_ref.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.as_ref().and_then(Weak::upgrade).is_none() {
+                *slot = Some(Arc::downgrade(&self));
+            }
+        }
         let queued = self.queue(job);
+        let _ = self.store.register_cancel(&queued.id);
         let runtime = self.clone();
         let worker_job = queued.clone();
         let fallback_job = queued.clone();
@@ -483,18 +526,21 @@ impl JobRuntime {
                         .is_some_and(|j| matches!(j.status.as_str(), "queued" | "running"))
                 })
             {
-                if runtime
-                    .store
-                    .get(&worker_job.id)
-                    .is_some_and(|j| j.status == "cancelled")
-                {
+                if runtime.store.is_cancelled(&worker_job.id) {
+                    runtime.store.remove_cancel(&worker_job.id);
                     return;
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
             let Ok(permit) = runtime.permits.clone().acquire_owned().await else {
+                runtime.store.remove_cancel(&worker_job.id);
                 return;
             };
+            if runtime.store.is_cancelled(&worker_job.id) {
+                runtime.store.remove_cancel(&worker_job.id);
+                drop(permit);
+                return;
+            }
             let blocking = runtime.clone();
             let (job, outcome) = match tokio::task::spawn_blocking(move || {
                 let mut job = worker_job;
@@ -511,6 +557,22 @@ impl JobRuntime {
             drop(permit);
         });
         queued
+    }
+
+    fn enqueue_followup(&self, job: Job) -> Job {
+        let rt = self
+            .self_ref
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(Weak::upgrade);
+        if let Some(rt) = rt
+            && tokio::runtime::Handle::try_current().is_ok()
+        {
+            rt.enqueue_async(job)
+        } else {
+            self.queue(job)
+        }
     }
 
     /// Assigns an id, stores and publishes the queued snapshot.
@@ -566,8 +628,14 @@ impl JobRuntime {
     /// Shared completion path for inline and async jobs.
     fn finish(&self, mut job: Job, outcome: Result<bool, String>) -> Job {
         let mut exam_written = false;
+        let cancelled = self.store.is_cancelled(&job.id);
         match outcome {
             Ok(wrote) => exam_written = wrote,
+            Err(error) if cancelled || error == "cancelled" => {
+                job.status = "cancelled".to_owned();
+                job.error = Some("cancelled".to_owned());
+                tracing::info!(job_id = %job.id, job_type = %job.kind, "job cancelled");
+            }
             Err(error) => {
                 job.status = "failed".to_owned();
                 job.error = Some(error.clone());
@@ -575,15 +643,19 @@ impl JobRuntime {
                 tracing::warn!(job_id = %job.id, job_type = %job.kind, error = %error, "job failed");
             }
         }
-        if job.status != "failed" {
+        if job.status != "failed" && job.status != "cancelled" {
             job.status = "done".to_owned();
             tracing::info!(job_id = %job.id, job_type = %job.kind, "job finished");
         }
         job.finished = Some(now_iso());
         let finished = self.save_final(&job);
+        self.store.remove_cancel(&finished.id);
         crate::api::analytics::record_job_event(&finished);
         if let Some(result) = &finished.result {
             self.publish_changed(&finished, &result.changed, exam_written);
+        } else if finished.status == "cancelled" && finished.kind == "thread.answer" {
+            let _ = self.finish_thread(&finished, Err("cancelled"), "", false, &finished.provider);
+            self.publish_changed(&finished, &[], false);
         }
         self.publish_job(&finished);
         finished
@@ -655,6 +727,7 @@ impl JobRuntime {
             provider,
             session,
             resume,
+            self.provider.is_offline(),
         )
         .map_err(|error| error.message())
     }
@@ -731,13 +804,10 @@ impl JobRuntime {
                 } else {
                     format!("{}\n\n{repair_prompt}", ctx.fresh_prompt)
                 };
-                if let Ok(fixed) = self.provider.run(self.provider_request(
-                    job,
-                    ctx.provider,
-                    prompt_to_send,
-                    sid,
-                    continuing,
-                )) {
+                if let Ok(fixed) = self.provider.run_streaming(
+                    self.provider_request(job, ctx.provider, prompt_to_send, sid, continuing),
+                    &mut |entry| self.push_log(job, &entry.kind, &entry.text),
+                ) {
                     add_usage(&mut reply.usage, fixed.usage);
                     add_usage_maps(&mut reply.usage_by_provider, fixed.usage_by_provider);
                     add_usage_maps(&mut reply.usage_by_model, fixed.usage_by_model);
@@ -745,9 +815,6 @@ impl JobRuntime {
                         reply.session = fixed.session;
                     }
                     reply.resumed |= fixed.resumed;
-                    for entry in fixed.logs {
-                        self.push_log(job, &entry.kind, &entry.text);
-                    }
                     reply.changed.extend(fixed.changed);
                     if let Some(first) = tutor::find_diagram_fences(&fixed.text).into_iter().next()
                     {
@@ -843,6 +910,7 @@ impl JobRuntime {
             }),
             session: session.to_owned(),
             resume,
+            cancel: Some(self.store.register_cancel(&job.id)),
             ..ProviderRequest::default()
         }
     }
@@ -861,9 +929,14 @@ impl JobRuntime {
     where
         F: FnMut(&Job, &model::RunStep, usize) -> Result<ProviderRequest, String>,
     {
+        if self.store.is_cancelled(&job.id) {
+            return Err("cancelled".to_owned());
+        }
         if self.provider.is_offline() {
             let req = prepare(job, &initial_step, 0)?;
-            let reply = self.provider.run(req)?;
+            let reply = self.provider.run_streaming(req, &mut |entry| {
+                self.push_log(job, &entry.kind, &entry.text)
+            })?;
             return Ok((reply, initial_step));
         }
         let settings = Config::load().settings;
@@ -872,8 +945,12 @@ impl JobRuntime {
         let mut by_provider: Option<BTreeMap<String, JobUsage>> = None;
         let mut by_model: Option<BTreeMap<String, JobUsage>> = None;
         let mut last_error = String::new();
+        let mut tried_oc_free: HashSet<String> = HashSet::new();
 
         for (idx, step) in steps.iter().enumerate() {
+            if self.store.is_cancelled(&job.id) {
+                return Err("cancelled".to_owned());
+            }
             let has_more = idx + 1 < steps.len();
             if has_more && agent::fallback::provider_paused(&step.provider) {
                 self.push_log(
@@ -883,66 +960,118 @@ impl JobRuntime {
                 );
                 continue;
             }
-            if idx > 0 {
-                job.provider = step.provider.clone();
-                if !step.model.is_empty() {
-                    job.model = step.model.clone();
+            let mut active_step = step.clone();
+            if active_step.provider == "opencode"
+                && agent::opencode::is_free_model(&active_step.model)
+                && agent::fallback::model_exhausted("opencode", &active_step.model)
+                && let Some(bin) = agent::detect::find_binary("opencode")
+            {
+                tried_oc_free.insert(active_step.model.clone());
+                if let Some(alt) = agent::opencode::next_free(&bin, tier, &tried_oc_free) {
+                    active_step.model = alt;
+                } else if has_more {
+                    continue;
                 }
-                job.effort = (!step.effort.is_empty()).then(|| step.effort.clone());
+            }
+            if idx > 0 {
+                job.provider = active_step.provider.clone();
+                // Always replace the previous provider's model so e.g. Claude's
+                // "sonnet" never leaks into Codex when Codex uses its default.
+                job.model = active_step.model.clone();
+                job.effort = (!active_step.effort.is_empty()).then(|| active_step.effort.clone());
                 self.save(job);
             }
-            let req = prepare(job, step, idx)?;
-            match self.provider.run(req) {
-                Ok(mut reply) => {
-                    if reply.provider.is_empty() {
-                        reply.provider = step.provider.clone();
-                    }
-                    if reply.model.is_empty() && !step.model.is_empty() {
-                        reply.model = step.model.clone();
-                    }
-                    if reply.effort.is_none() && !step.effort.is_empty() {
-                        reply.effort = Some(step.effort.clone());
-                    }
-                    add_usage(&mut reply.usage, total_usage);
-                    add_usage_maps(&mut reply.usage_by_provider, by_provider);
-                    add_usage_maps(&mut reply.usage_by_model, by_model);
-                    return Ok((reply, step.clone()));
+
+            let mut free_retries = 0usize;
+            loop {
+                if self.store.is_cancelled(&job.id) {
+                    return Err("cancelled".to_owned());
                 }
-                Err(err) => {
-                    let kind = agent::fallback::classify(Some(&err));
-                    if has_more
-                        && matches!(
-                            kind,
-                            agent::fallback::FailKind::Limit | agent::fallback::FailKind::Auth
-                        )
-                    {
-                        let dur = match kind {
-                            agent::fallback::FailKind::Limit => Duration::from_secs(3600),
-                            agent::fallback::FailKind::Auth => Duration::from_secs(900),
-                            agent::fallback::FailKind::Other => Duration::from_secs(0),
-                        };
-                        agent::fallback::pause_provider(&step.provider, dur);
-                        let next = &steps[idx + 1];
-                        self.push_log(
-                            job,
-                            "info",
-                            &format!(
-                                "Provider {} hit {}; handing over to {} ({})",
-                                step.provider,
-                                match kind {
-                                    agent::fallback::FailKind::Limit => "a usage limit",
-                                    _ => "an auth error",
-                                },
-                                next.provider,
-                                next.model
-                            ),
-                        );
-                        last_error = err;
-                        continue;
+                let mut req = prepare(job, &active_step, idx)?;
+                req.cancel = Some(self.store.register_cancel(&job.id));
+                match self.provider.run_streaming(req, &mut |entry| {
+                    self.push_log(job, &entry.kind, &entry.text)
+                }) {
+                    Ok(mut reply) => {
+                        if reply.provider.is_empty() {
+                            reply.provider = active_step.provider.clone();
+                        }
+                        if reply.model.is_empty() && !active_step.model.is_empty() {
+                            reply.model = active_step.model.clone();
+                        }
+                        if reply.effort.is_none() && !active_step.effort.is_empty() {
+                            reply.effort = Some(active_step.effort.clone());
+                        }
+                        add_usage(&mut reply.usage, total_usage);
+                        add_usage_maps(&mut reply.usage_by_provider, by_provider);
+                        add_usage_maps(&mut reply.usage_by_model, by_model);
+                        return Ok((reply, active_step));
                     }
-                    add_usage(&mut total_usage, JobUsage::default());
-                    let _ = (&mut by_provider, &mut by_model);
-                    return Err(err);
+                    Err(err) => {
+                        if err == "cancelled" || self.store.is_cancelled(&job.id) {
+                            return Err("cancelled".to_owned());
+                        }
+                        if active_step.provider == "opencode"
+                            && agent::fallback::is_free_model_limit(&err)
+                            && agent::opencode::is_free_model(&active_step.model)
+                        {
+                            agent::fallback::mark_model_exhausted("opencode", &active_step.model);
+                            tried_oc_free.insert(active_step.model.clone());
+                            if free_retries < 4
+                                && let Some(bin) = agent::detect::find_binary("opencode")
+                                && let Some(next_model) =
+                                    agent::opencode::next_free(&bin, tier, &tried_oc_free)
+                            {
+                                free_retries += 1;
+                                self.push_log(
+                                    job,
+                                    "info",
+                                    &format!(
+                                        "OpenCode free model {} hit a limit; switching to {next_model}",
+                                        active_step.model
+                                    ),
+                                );
+                                active_step.model = next_model.clone();
+                                job.model = next_model;
+                                self.save(job);
+                                continue;
+                            }
+                        }
+                        let kind = agent::fallback::classify(Some(&err));
+                        if has_more
+                            && matches!(
+                                kind,
+                                agent::fallback::FailKind::Limit | agent::fallback::FailKind::Auth
+                            )
+                        {
+                            let dur = match kind {
+                                agent::fallback::FailKind::Limit => Duration::from_secs(3600),
+                                agent::fallback::FailKind::Auth => Duration::from_secs(900),
+                                agent::fallback::FailKind::Other => Duration::from_secs(0),
+                            };
+                            agent::fallback::pause_provider(&active_step.provider, dur);
+                            let next = &steps[idx + 1];
+                            self.push_log(
+                                job,
+                                "info",
+                                &format!(
+                                    "Provider {} hit {}; handing over to {} ({})",
+                                    active_step.provider,
+                                    match kind {
+                                        agent::fallback::FailKind::Limit => "a usage limit",
+                                        _ => "an auth error",
+                                    },
+                                    next.provider,
+                                    next.model
+                                ),
+                            );
+                            last_error = err;
+                            break;
+                        }
+                        add_usage(&mut total_usage, JobUsage::default());
+                        let _ = (&mut by_provider, &mut by_model);
+                        return Err(err);
+                    }
                 }
             }
         }
@@ -953,10 +1082,29 @@ impl JobRuntime {
         })
     }
 
-    fn save(&self, job: &Job) {
+    fn flush_live_logs_into(&self, job: &mut Job) {
+        let extra = self.store.drain_live_logs(&job.id);
+        if !extra.is_empty() {
+            let log = job.log.get_or_insert_with(Vec::new);
+            log.extend(extra);
+            if log.len() > MAX_LOG_ENTRIES {
+                log.drain(..log.len() - MAX_LOG_ENTRIES);
+            }
+        }
+    }
+
+    fn save(&self, job: &mut Job) {
+        self.flush_live_logs_into(job);
+        let snapshot = job.clone();
         if self
             .store
-            .update(&job.id, |stored| *stored = job.clone())
+            .update(&job.id, |stored| {
+                let was_cancelled = stored.status == "cancelled";
+                *stored = snapshot;
+                if was_cancelled {
+                    stored.status = "cancelled".to_owned();
+                }
+            })
             .is_none()
         {
             tracing::warn!(job_id = %job.id, "job record disappeared while updating");
@@ -966,20 +1114,22 @@ impl JobRuntime {
     /// Go's `finish`: a cancellation made while the provider ran wins over the
     /// local done/failed snapshot.
     fn save_final(&self, job: &Job) -> Job {
+        let mut final_job = job.clone();
+        self.flush_live_logs_into(&mut final_job);
         self.store
-            .update(&job.id, |stored| {
+            .update(&final_job.id, |stored| {
                 if stored.status == "cancelled" {
-                    let mut finished = job.clone();
+                    let mut finished = final_job.clone();
                     finished.status = "cancelled".to_owned();
                     finished.error = Some("cancelled".to_owned());
                     *stored = finished;
                 } else {
-                    *stored = job.clone();
+                    *stored = final_job.clone();
                 }
             })
             .unwrap_or_else(|| {
-                tracing::warn!(job_id = %job.id, "job record disappeared while updating");
-                job.clone()
+                tracing::warn!(job_id = %final_job.id, "job record disappeared while updating");
+                final_job
             })
     }
 
@@ -989,24 +1139,22 @@ impl JobRuntime {
             kind: kind.to_owned(),
             text: clip(text, MAX_LOG_TEXT_CHARS),
         };
-        let log = job.log.get_or_insert_with(Vec::new);
-        log.push(entry.clone());
-        if log.len() > MAX_LOG_ENTRIES {
-            log.drain(..log.len() - MAX_LOG_ENTRIES);
-        }
+        self.store.append_live_log(&job.id, entry.clone());
         self.events
             .publish(json!({ "type": "job.log", "id": job.id, "entry": entry }));
     }
 
     /// Go's continuation failure path in `runTutor`: drop the stale session
-    /// and call the provider again with the original tutor prompt.
+    /// and call the provider again with the original tutor prompt (respecting
+    /// pause/failover and cancellation).
     fn restart_tutor(
         &self,
         job: &mut Job,
         provider: &str,
+        tier: &str,
         prompt: &str,
         why: &str,
-    ) -> Result<ProviderReply, String> {
+    ) -> Result<(ProviderReply, model::RunStep), String> {
         self.push_log(
             job,
             "info",
@@ -1020,9 +1168,18 @@ impl JobRuntime {
         ) {
             tracing::warn!(job_id = %job.id, error = ?error, "could not clear tutor session");
         }
-        // Go retries with the original `spec`, not the short followup prompt.
-        self.provider
-            .run(self.provider_request(job, provider, prompt.to_owned(), "", false))
+        let initial_step = model::RunStep {
+            provider: provider.to_owned(),
+            model: job.model.clone(),
+            effort: job.effort.clone().unwrap_or_default(),
+        };
+        self.run_with_failover(job, initial_step, tier, |job_ref, step, _attempt| {
+            let mut req =
+                self.provider_request(job_ref, &step.provider, prompt.to_owned(), "", false);
+            req.model = step.model.clone();
+            req.effort = (!step.effort.is_empty()).then(|| step.effort.clone());
+            Ok(req)
+        })
     }
 
     /// Returns whether the exam bank was written, so `enqueue` can publish the
@@ -1030,38 +1187,25 @@ impl JobRuntime {
     fn run(&self, job: &mut Job) -> Result<bool, String> {
         if matches!(
             job.kind.as_str(),
-            "tools.d2" | "tools.pdf" | "tools.opencode" | "tools.kilo"
+            "tools.d2" | "tools.pdf" | "tools.opencode"
         ) && let Some(installer) = &self.tool_installer
         {
-            let entries = std::sync::Mutex::new(Vec::<JobLogEntry>::new());
             let log = |msg: &str| {
                 let entry = JobLogEntry {
                     t: now_iso(),
                     kind: "info".to_owned(),
                     text: clip(msg, MAX_LOG_TEXT_CHARS),
                 };
+                self.store.append_live_log(&job.id, entry.clone());
                 self.events
                     .publish(json!({ "type": "job.log", "id": job.id, "entry": entry }));
-                entries
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push(entry);
             };
             let outcome = match job.kind.as_str() {
                 "tools.d2" => installer.install_d2(&log),
                 "tools.pdf" => installer.install_pdf(&log),
                 "tools.opencode" => installer.install_opencode(&log),
-                "tools.kilo" => installer.install_kilo(&log),
                 _ => unreachable!(),
             };
-            let collected = entries.into_inner().unwrap_or_else(|e| e.into_inner());
-            if !collected.is_empty() {
-                let job_log = job.log.get_or_insert_with(Vec::new);
-                job_log.extend(collected);
-                if job_log.len() > MAX_LOG_ENTRIES {
-                    job_log.drain(..job_log.len() - MAX_LOG_ENTRIES);
-                }
-            }
             let summary = outcome?;
             job.result = Some(JobResult {
                 summary,
@@ -1205,8 +1349,7 @@ impl JobRuntime {
                 schema = exam::CODEX_GRADE_SCHEMA.to_owned();
                 vars.extra = CODEX_GRADE_NOTE.to_owned();
             }
-            let mut prompt = agent::prompt::assemble(&job_ref.kind, &vars)
-                .unwrap_or_else(|_| prompt_for(&job_ref.kind).unwrap_or("").to_owned());
+            let mut prompt = agent::prompt::assemble(&job_ref.kind, &vars)?;
             if job_ref.kind == "thread.answer" && !context.is_empty() {
                 let block = tutor::input_context(&context);
                 if !prompt.contains(&block) {
@@ -1275,18 +1418,19 @@ impl JobRuntime {
             Ok(pair) => pair,
             // Go defers publishChanged once the provider returns, even on error.
             Err(error) => {
+                if error == "cancelled" || self.store.is_cancelled(&job.id) {
+                    let finish =
+                        self.finish_thread(job, Err("cancelled"), &session, resume, &provider);
+                    self.publish_changed(job, &[], false);
+                    finish?;
+                    return Err("cancelled".to_owned());
+                }
                 if job.kind == "thread.answer" && resume {
-                    match self.restart_tutor(job, &provider, &fresh_prompt, &error) {
-                        Ok(fresh) => {
+                    match self.restart_tutor(job, &provider, &tier, &fresh_prompt, &error) {
+                        Ok((fresh, step)) => {
                             session.clear();
                             resume = false;
-                            (
-                                fresh,
-                                model::RunStep {
-                                    provider: provider.clone(),
-                                    ..model::RunStep::default()
-                                },
-                            )
+                            (fresh, step)
                         }
                         Err(error) => {
                             let finish =
@@ -1318,12 +1462,15 @@ impl JobRuntime {
         let active_provider = used_step.provider.as_str();
 
         if job.kind == "thread.answer" && resume && reply.text.trim().is_empty() {
-            let mut spent = std::mem::take(&mut reply);
-            for entry in std::mem::take(&mut spent.logs) {
-                self.push_log(job, &entry.kind, &entry.text);
-            }
-            reply = match self.restart_tutor(job, active_provider, &fresh_prompt, "empty answer") {
-                Ok(fresh) => fresh,
+            let spent = std::mem::take(&mut reply);
+            reply = match self.restart_tutor(
+                job,
+                active_provider,
+                &tier,
+                &fresh_prompt,
+                "empty answer",
+            ) {
+                Ok((fresh, _)) => fresh,
                 Err(error) => {
                     let finish =
                         self.finish_thread(job, Err(error.as_str()), "", false, active_provider);
@@ -1337,9 +1484,6 @@ impl JobRuntime {
             add_usage(&mut reply.usage, spent.usage);
             add_usage_maps(&mut reply.usage_by_provider, spent.usage_by_provider);
             add_usage_maps(&mut reply.usage_by_model, spent.usage_by_model);
-        }
-        for entry in std::mem::take(&mut reply.logs) {
-            self.push_log(job, &entry.kind, &entry.text);
         }
         apply_reply(job, &reply, &mut session, &mut resume);
 
@@ -1361,13 +1505,10 @@ impl JobRuntime {
                 if !continuing {
                     retry_prompt = format!("{fresh_prompt}\n\n{retry_prompt}");
                 }
-                let retry = match self.provider.run(self.provider_request(
-                    job,
-                    active_provider,
-                    retry_prompt,
-                    &session,
-                    continuing,
-                )) {
+                let retry = match self.provider.run_streaming(
+                    self.provider_request(job, active_provider, retry_prompt, &session, continuing),
+                    &mut |entry| self.push_log(job, &entry.kind, &entry.text),
+                ) {
                     Ok(retry) => retry,
                     Err(error) => {
                         let finish = self.finish_thread(
@@ -1399,9 +1540,6 @@ impl JobRuntime {
                     reply.session = retry.session;
                 }
                 reply.resumed |= retry.resumed;
-                for entry in retry.logs {
-                    self.push_log(job, &entry.kind, &entry.text);
-                }
                 reply.changed.extend(retry.changed);
                 if need_again(&retry_text) {
                     let error =
@@ -1495,6 +1633,7 @@ impl JobRuntime {
                     let store = self.exam_store(&job.course)?;
                     let fail_grade = |msg: &str| -> Result<(String, bool), String> {
                         let _ = store.mark_grading_error(&grade_attempt_id, msg);
+                        self.publish_changed(job, &[], true);
                         Err(msg.to_owned())
                     };
                     let Some(raw) = &reply.structured else {
@@ -1524,6 +1663,7 @@ impl JobRuntime {
                     };
                     exam_written = true;
                     if !res.missing.is_empty() {
+                        self.publish_changed(job, &[], true);
                         return Err(format!("the grader skipped items {:?}", res.missing));
                     }
                     if !grade_output.summary.is_empty() {
@@ -1617,9 +1757,6 @@ impl JobRuntime {
                 Ok(req)
             })?;
 
-        for entry in std::mem::take(&mut reply.logs) {
-            self.push_log(job, &entry.kind, &entry.text);
-        }
         let mut session = String::new();
         let mut resume = false;
         apply_reply(job, &reply, &mut session, &mut resume);
@@ -1670,16 +1807,24 @@ impl JobRuntime {
             None => pdf::production_engine(&course_dir),
         };
 
-        let existing_status =
-            digest::status_for(&course_dir, std::slice::from_ref(&rel)).unwrap_or_default();
         let index = digest::load(&study_dir);
         let mut pending: Vec<i32> = Vec::new();
         let mut no_text_set: HashSet<i32> = HashSet::new();
         let mut prior_model = "local".to_owned();
 
+        let text_layer_fresh = index.files.get(&rel).is_some_and(|entry| {
+            let md_ok = fsutil::safe_join(&study_dir, &digest::markdown_path(&rel))
+                .is_ok_and(|p| p.is_file());
+            let size_ok = pdf_path
+                .metadata()
+                .is_ok_and(|m| m.len() as i64 == entry.size);
+            size_ok
+                && md_ok
+                && fsutil::sha256_file(&pdf_path).is_ok_and(|(hash, _)| hash == entry.sha256)
+        });
+
         if let Some(entry) = index.files.get(&rel)
-            && existing_status.len() == 1
-            && existing_status[0].state == "ready"
+            && text_layer_fresh
         {
             pending = entry.figures_pending.clone();
             if let Some(m) = &entry.model {
@@ -1770,8 +1915,7 @@ impl JobRuntime {
 
         let mut vars = self.build_prompt_vars(job, &course, &course_dir, &study_dir);
         vars.context = json!({ "pdf": rel, "pages": images });
-        let prompt = agent::prompt::assemble("materials.digest", &vars)
-            .unwrap_or_else(|_| prompt_for("materials.digest").unwrap_or("").to_owned());
+        let prompt = agent::prompt::assemble("materials.digest", &vars)?;
         let schema = agent::prompt::schema_for("materials.digest").unwrap_or_default();
         let provider = self.selected_provider(job);
         let tier = job
@@ -1799,9 +1943,6 @@ impl JobRuntime {
                 Ok(req)
             })?;
 
-        for entry in std::mem::take(&mut reply.logs) {
-            self.push_log(job, &entry.kind, &entry.text);
-        }
         let mut session = String::new();
         let mut resume = false;
         apply_reply(job, &reply, &mut session, &mut resume);
@@ -1880,7 +2021,7 @@ impl JobRuntime {
         if !rest_tail.is_empty() && !adds.is_empty() {
             let mut next_params = Map::new();
             next_params.insert("file".to_owned(), Value::String(rel.clone()));
-            let next_job = self.queue(Job::new(
+            let next_job = self.enqueue_followup(Job::new(
                 "materials.digest",
                 &job.course,
                 format!("Preparing course file: {rel}"),
@@ -1987,8 +2128,8 @@ impl JobRuntime {
             .collect();
         let docs = agent::prompt::collect_job_docs(
             course_dir,
-            &job.kind,
             &course.primary_language,
+            &job.kind,
             &job.params,
         );
         let today = timeutil::now_iso().chars().take(10).collect();
@@ -2362,11 +2503,6 @@ mod tests {
                 self.0.lock().unwrap().push("opencode".to_owned());
                 Ok("Free AI models are ready".to_owned())
             }
-            fn install_kilo(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String> {
-                log("Downloading Kilo");
-                self.0.lock().unwrap().push("kilo".to_owned());
-                Ok("Kilo's free models are ready".to_owned())
-            }
         }
 
         let dir = tempfile::tempdir().unwrap();
@@ -2379,16 +2515,13 @@ mod tests {
             super::JobRuntime::new(state, store, events, Arc::new(super::OfflineProvider))
                 .with_tool_installer(installer.clone());
 
-        for kind in ["tools.d2", "tools.pdf", "tools.opencode", "tools.kilo"] {
+        for kind in ["tools.d2", "tools.pdf", "tools.opencode"] {
             let job = super::Job::new(kind, "", "Install", serde_json::Map::new());
             let done = runtime.enqueue(job);
             assert_eq!(done.status, "done", "kind={kind} err={:?}", done.error);
             assert!(!done.log.unwrap_or_default().is_empty());
         }
-        assert_eq!(
-            *installer.0.lock().unwrap(),
-            vec!["d2", "pdf", "opencode", "kilo"]
-        );
+        assert_eq!(*installer.0.lock().unwrap(), vec!["d2", "pdf", "opencode"]);
     }
 
     #[test]
