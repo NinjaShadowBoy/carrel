@@ -210,3 +210,20 @@ async fn revoked_device_stream_closes_on_tick_and_publishes_changed() {
         "revoked device stream should end on tick"
     );
 }
+
+#[tokio::test]
+async fn hub_close_ends_open_sse_stream() {
+    let (dir, _) = build_library();
+    let hub = Arc::new(EventHub::default());
+    let router = api::app_with_events(app_state(dir.path()), web_dir(), hub.clone());
+    let mut frames = open_stream(&router, None).await;
+
+    hub.close();
+    let next = tokio::time::timeout(std::time::Duration::from_secs(2), frames.next())
+        .await
+        .expect("SSE stream must close promptly after EventHub::close()");
+    assert!(
+        next.is_none(),
+        "expected EOF after EventHub::close(), got {next:?}"
+    );
+}

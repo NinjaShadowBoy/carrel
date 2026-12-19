@@ -17,6 +17,16 @@
 #   -h, --help         Show this help
 # --- end usage ---
 set -euo pipefail
+set +m
+
+if [[ "${BASH_SOURCE[0]:-}" == "" ]]; then
+    echo "[dev] ERROR: run this script directly (./scripts/dev.sh), not via stdin" >&2
+    exit 1
+fi
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+    echo "[dev] ERROR: run ./scripts/dev.sh instead of sourcing it" >&2
+    return 1 2>/dev/null || exit 1
+fi
 
 ORIG_PWD="$PWD"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -105,7 +115,7 @@ require_value() {
 validate_port() {
     local name="$1"
     local val="$2"
-    if [[ ! "$val" =~ ^[1-9][0-9]*$ ]] || (( 10#$val < 1 || 10#$val > 65535 )); then
+    if [[ ! "$val" =~ ^[1-9][0-9]{0,4}$ ]] || (( 10#$val < 1 || 10#$val > 65535 )); then
         log_err "invalid $name '$val' (expected a decimal integer between 1 and 65535)"
         exit 1
     fi
@@ -200,7 +210,10 @@ if [[ "$library_explicit" -eq 1 ]]; then
         log_err "library directory does not exist: $library"
         exit 1
     fi
-    library="$(cd "$library" && pwd)"
+    if ! library="$(cd "$library" && pwd)"; then
+        log_err "cannot access library directory (check permissions): $library"
+        exit 1
+    fi
 elif [[ "$no_library" -eq 0 ]]; then
     parent_dir="$(dirname "$root")"
     if [[ -f "$parent_dir/carrel.json" ]]; then
@@ -352,6 +365,7 @@ is_carrel_pid() {
     local exe=""
     exe="$(readlink -f "/proc/$pid/exe" 2>/dev/null || true)"
     local base="${exe##*/}"
+    base="${base% (deleted)}"
     [[ "$base" == "carrel-rs" || "$base" == carrel-linux-* || "$base" == "carrel" ]]
 }
 
@@ -719,7 +733,7 @@ start_api() {
         return 1
     fi
 
-    spawn_group "$API_BIN" "${args[@]}" < /dev/null > >(prefix_stream "$TAG_API") 2>&1 &
+    spawn_group "$API_BIN" "${args[@]}" < /dev/null 3>&- > >(prefix_stream "$TAG_API") 2>&1 &
     API_PID=$!
 
     if wait_for_http "http://127.0.0.1:$api_port/" "$API_PID" 25 "<title>Carrel</title>"; then
@@ -747,11 +761,9 @@ start_api_build() {
     local reason="$1"
     if [[ -n "$BUILD_PID" ]]; then
         REBUILD_PENDING=1
+        log_dev "build already running; queued rebuild ($reason)"
         return 0
     fi
-
-    # Recover automatically if someone cleared web/dist/ mid-session.
-    ensure_web_dist
 
     rm -f "$BUILD_RESULT_FILE"
     BUILD_STARTED_AT=$(date +%s)
@@ -765,24 +777,33 @@ start_api_build() {
 
     spawn_group env "${color_flag[@]+"${color_flag[@]}"}" bash -c '
         set -o pipefail
+        res_file="$1"
+        web_root="$2"
+        if [[ ! -f "$web_root/dist/index.html" ]]; then
+            echo "web/dist/index.html is missing (required by build.rs); running bun run generate..."
+            if ! (cd "$web_root" && CI=1 NUXT_TELEMETRY_DISABLED=1 bun run generate); then
+                printf "1" > "$res_file"
+                exit 1
+            fi
+        fi
         cargo build
         rc=$?
-        printf "%d" "$rc" > "$1"
+        printf "%d" "$rc" > "$res_file"
         exit "$rc"
-    ' _ "$BUILD_RESULT_FILE" < /dev/null > >(prefix_stream "$TAG_API") 2>&1 &
+    ' _ "$BUILD_RESULT_FILE" "$web_root" < /dev/null 3>&- > >(prefix_stream "$TAG_API") 2>&1 &
     BUILD_PID=$!
 }
 
 finish_api_build() {
-    local rc=1
+    local rc=""
     wait "$BUILD_PID" 2>/dev/null || true
     BUILD_PID=""
     if [[ -f "$BUILD_RESULT_FILE" ]]; then
-        rc="$(cat "$BUILD_RESULT_FILE" 2>/dev/null || echo 1)"
+        rc="$(cat "$BUILD_RESULT_FILE" 2>/dev/null || true)"
     fi
     local elapsed=$(( $(date +%s) - BUILD_STARTED_AT ))
 
-    if [[ "$rc" -ne 0 ]]; then
+    if [[ ! "$rc" =~ ^[0-9]+$ || "$rc" -ne 0 ]]; then
         if [[ -n "$API_PID" ]] && kill -0 "$API_PID" 2>/dev/null; then
             log_warn "Rust build failed after ${elapsed}s — keeping previous backend running (fix & save to reload)"
         else
@@ -790,6 +811,9 @@ finish_api_build() {
         fi
         return 1
     fi
+
+    # Re-resolve in case .cargo/config.toml target-dir changed mid-session.
+    API_BIN="$(resolve_api_bin)"
 
     if [[ -n "$API_PID" ]]; then
         log_dev "build succeeded in ${elapsed}s — swapping backend..."
@@ -828,7 +852,7 @@ start_web() {
         "CARREL_API=http://127.0.0.1:$api_port" \
         "NUXT_TELEMETRY_DISABLED=1" \
         bun --cwd="$web_root" run dev -- --no-tui --strictPort --no-takeover --host 127.0.0.1 --port "$web_port" \
-        < /dev/null > >(prefix_stream "$TAG_WEB") 2>&1 &
+        < /dev/null 3>&- > >(prefix_stream "$TAG_WEB") 2>&1 &
     WEB_PID=$!
 
     if wait_for_http "http://127.0.0.1:$web_port/" "$WEB_PID" 40 ""; then
@@ -878,7 +902,7 @@ print_banner() {
 # ---------------------------------------------------------------------------
 start_watcher() {
     [[ "$watch_rust" -eq 0 ]] && return 0
-    spawn_group python3 - "$root" "$ctrl_fifo" "$$" <<'PY' &
+    spawn_group python3 - "$root" "$ctrl_fifo" "$$" 3>&- <<'PY' &
 import errno, os, sys, time
 
 root = sys.argv[1]
@@ -949,12 +973,14 @@ while True:
             fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
             try:
                 os.write(fd, f"api_changed:{pending_rel}\n".encode("utf-8"))
+                pending_rel = None
             finally:
                 os.close(fd)
         except OSError as exc:
             if exc.errno in (errno.ENXIO, errno.EPIPE, errno.ENOENT):
                 sys.exit(0)
-        pending_rel = None
+            if exc.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                pending_rel = None
 PY
     WATCHER_PID=$!
 }
@@ -1008,6 +1034,25 @@ fi
 start_key_reader
 
 # ---------------------------------------------------------------------------
+handle_web_crash() {
+    local now recent=() t
+    now=$(date +%s)
+    for t in "${WEB_CRASH_TIMES[@]+"${WEB_CRASH_TIMES[@]}"}"; do
+        (( now - t < 15 )) && recent+=("$t")
+    done
+    recent+=("$now")
+    WEB_CRASH_TIMES=("${recent[@]}")
+    if (( ${#WEB_CRASH_TIMES[@]} >= 3 )); then
+        log_err "frontend crashed 3 times in 15s — stopping dev server to avoid a spin loop"
+        exit 1
+    fi
+    log_warn "frontend exited unexpectedly; restarting..."
+    if ! start_web; then
+        # Count immediate startup failures too so we don't silently stay down or loop.
+        [[ -z "$WEB_PID" ]] && handle_web_crash
+    fi
+}
+
 # Main supervisor loop
 # ---------------------------------------------------------------------------
 api_crash_notified=0
@@ -1035,19 +1080,7 @@ while true; do
     if [[ -n "$WEB_PID" ]] && ! kill -0 "$WEB_PID" 2>/dev/null; then
         wait "$WEB_PID" 2>/dev/null || true
         WEB_PID=""
-        now=$(date +%s)
-        recent=()
-        for t in "${WEB_CRASH_TIMES[@]+"${WEB_CRASH_TIMES[@]}"}"; do
-            (( now - t < 15 )) && recent+=("$t")
-        done
-        recent+=("$now")
-        WEB_CRASH_TIMES=("${recent[@]}")
-        if (( ${#WEB_CRASH_TIMES[@]} >= 3 )); then
-            log_err "frontend crashed 3 times in 15s — stopping dev server to avoid a spin loop"
-            exit 1
-        fi
-        log_warn "frontend exited unexpectedly; restarting..."
-        start_web || true
+        handle_web_crash
     fi
 
     # 4. Wait briefly for a watcher event or hotkey.

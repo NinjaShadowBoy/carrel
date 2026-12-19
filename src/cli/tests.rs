@@ -195,6 +195,17 @@ fn visual_subcommands_parse() {
             action: VisualAction::Guide { .. }
         }
     ));
+
+    let cli = Cli::try_parse_from(["carrel-rs", "serve", "--no-library"]).unwrap();
+    assert!(matches!(
+        cli.command,
+        Commands::Serve {
+            library: None,
+            no_library: true,
+            ..
+        }
+    ));
+    assert!(Cli::try_parse_from(["carrel-rs", "serve", "--library", ".", "--no-library"]).is_err());
 }
 
 #[test]

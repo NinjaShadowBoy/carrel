@@ -240,7 +240,7 @@ pub(super) async fn serve_command(args: ServeArgs) -> Result<(), Box<dyn std::er
         );
     }
     let cfg_dir = config::config_dir();
-    let explicit_library = library.is_some();
+    let explicit_library = library.is_some() || no_library;
     let library_root = if no_library {
         None
     } else {

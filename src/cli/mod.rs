@@ -164,9 +164,16 @@ pub(super) fn normalize_cli_args(mut args: Vec<std::ffi::OsString>) -> Vec<std::
 }
 
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    use tracing_subscriber::Layer as _;
     let ansi = fsutil::enable_ansi_console();
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,carrel_rs=debug"));
     let subscriber = tracing_subscriber::registry()
-        .with(tracing_subscriber::fmt::layer().with_ansi(ansi))
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(ansi)
+                .with_filter(filter),
+        )
         .with(api::system_routes::system::TraceRingLayer::new(
             api::system_routes::system::process_ring(),
         ));

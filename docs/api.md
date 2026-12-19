@@ -43,7 +43,8 @@ Request rules (enforced by the backend):
   `503` open library unavailable on disk (`LIBRARY_UNAVAILABLE`) or OCI sandbox
   runtime/image missing (`SANDBOX_UNAVAILABLE`).
 
-`serve` boots without a library when no explicit `--library` is given and no
+`serve` boots without a library when `--no-library` is passed (skipping the
+`recent_libraries` fallback) or when no explicit `--library` is given and no
 recent library opens. Then `GET /app` returns `library: null` and every
 library-dependent `/api` route answers `409 {"error":"no library open"}`.
 Routes served without a library stay available: `/app`, `/app/settings`,

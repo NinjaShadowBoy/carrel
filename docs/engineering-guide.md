@@ -128,9 +128,9 @@ Plain `println!`/`eprintln!` disappear on Windows or corrupt stdout that AI agen
   - Streams via `src/agent/http.rs` when configured; CLI fallback routes `claude --tools ""` or runs `codex`/`opencode` inside an empty temporary `cwd` with read-only sandbox.
 - **Course file & asset boundaries:** `GET /api/courses/:id/file` blocks top-level `study/`; lesson `/asset` blocks `progress.json` and `threads.json`; inline `.svg`/`.xml` responses set restrictive CSP headers (`default-src 'none'; sandbox` on `.xml`). `--web-dir` rejects encoded absolute and traversal paths.
 - **Streaming uploads & packages:** `/import` and `/import/inspect` stream up to 300 MiB via `TempUploadSpill` and single-pass SHA-256 verification; `export.rs` streams `.carrel` ZIPs without 300 MiB RAM buffering; package import invalidates the `search` cache.
-- **SSE (`GET /api/events`):** `src/event_hub.rs` (capacity `1024`) emits `: connected`, 20 s `event: ping\ndata: {}\n\n`, live `job`, `job.log` (with `ActivityDetail`), `job.usage`, `changed`, and explicit `{"type":"resync"}` on subscriber lag.
+- **SSE (`GET /api/events`):** `src/event_hub.rs` (capacity `1024`) emits `: connected`, 20 s `event: ping\ndata: {}\n\n`, live `job`, `job.log` (with `ActivityDetail`), `job.usage`, `changed`, and explicit `{"type":"resync"}` on subscriber lag. `EventHub::close()` signals a `tokio::sync::watch` channel during graceful shutdown so open SSE streams end immediately instead of hanging `axum::serve`.
 - **Embedded assets:** `rust-embed` embeds `./web/dist`, `./agent`, and `./docs` (`build.rs` verifies all 3 and emits recursive `rerun-if-changed` directives).
-- **CLI retrieval & tools:** `src/cli/` exposes `serve` (default), `doctor`, `validate`, `search`, `pages`, `recompute`, `pending`, `grade`, `render`, `crop`, `guide`, `visual guide`, `glossary add`, `bank add`, `tools status|install`, `sandbox status|pull`, and `version`.
+- **CLI retrieval & tools:** `src/cli/` exposes `serve` (default; supports `--library`, `--no-library`, `--port`, `--web-dir`, `--no-browser`, `--lan`), `doctor`, `validate`, `search`, `pages`, `recompute`, `pending`, `grade`, `render`, `crop`, `guide`, `visual guide`, `glossary add`, `bank add`, `tools status|install`, `sandbox status|pull`, and `version`.
 
 ---
 
@@ -181,7 +181,7 @@ The frontend is a standalone Nuxt 4 SPA (`ssr: false`, hash mode, Pinia, `@nuxt/
 
 ## 7. Health Checks / Ratchets
 
-`./scripts/check.ps1` runs the mandatory gate (stopping at first failure):
+`./scripts/check.ps1` (Windows) and `./scripts/check.sh` (Linux) run the mandatory gate (stopping at first failure); `./scripts/build.ps1` / `./scripts/build.sh` build release binaries and `./scripts/dev.sh` runs full-stack hot reload (compile-then-swap Rust + Nuxt HMR):
 
 1. `cargo fmt --all -- --check`
 2. `cargo check`
