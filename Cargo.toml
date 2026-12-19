@@ -49,3 +49,7 @@ pdfium = "0.10.5"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+
+[workspace]
+members = ["src-tauri"]
+resolver = "3"

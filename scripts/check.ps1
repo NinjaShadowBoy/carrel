@@ -1,3 +1,7 @@
+param(
+    # Headless-only gate: skip compiling the Tauri desktop shell.
+    [switch]$SkipTauri
+)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 
@@ -20,6 +24,14 @@ if ($LASTEXITCODE -ne 0) { Write-Host 'ERROR: cargo test failed'; exit $LASTEXIT
 Write-Host 'Running strict clippy: cargo clippy --all-targets -- -D warnings'
 cargo clippy --all-targets -- -D warnings
 if ($LASTEXITCODE -ne 0) { Write-Host 'ERROR: strict clippy failed'; exit $LASTEXITCODE }
+
+if ($SkipTauri) {
+    Write-Host '[skip] Tauri shell check (-SkipTauri)'
+} else {
+    Write-Host 'Running Tauri shell check: cargo check -p carrel-tauri'
+    cargo check -p carrel-tauri
+    if ($LASTEXITCODE -ne 0) { Write-Host 'ERROR: Tauri shell check failed (use -SkipTauri for headless-only checks)'; exit $LASTEXITCODE }
+}
 
 Write-Host 'Running frontend typecheck & tests: bun run typecheck && bun run test'
 $web = (Resolve-Path (Join-Path $PSScriptRoot '..\web')).Path

@@ -39,6 +39,7 @@ localhost-owner ephemeral OCI containers (`src/sandbox/`).
 | Container | Tech | Responsibility |
 |---|---|---|
 | Carrel binary | Rust (edition 2024) + Axum 0.8 + Tokio, single executable | HTTP API, SSE (`ping`/`resync`/`job.usage`), job queue + `LiveJobBuffer`, exam engine (FSRS-5, matchers, hybrid grading), OCI sandbox runner, D2/`crop`/`structure` + PDFium, `ureq` HTTP runner, `tracing` + JSONL telemetry, CLI for agents, serves embedded SPA |
+| Desktop shell | Tauri 2.13 (`src-tauri/`, Wry/WebKitGTK), workspace member | Starts the in-process server on an ephemeral loopback port, hosts the SPA in a native window, shuts the server down on exit; no API logic of its own |
 | Web UI | Nuxt 4 (`ssr: false`, Pinia, `@nuxt/ui` v4, `@ui-sdk/vue`, lazy CodeMirror 6), embedded from `web/dist/` via `rust-embed` | All screens, `TaskQueueBar.vue`, `AssistantPanel.vue`, `CodeEditor.vue`, `ExecResultsPanel.vue`, semantic SVG hydration; talks only to the API |
 | Library | Folder of plain files (`docs/formats.md`) | Course materials and all study data |
 | Agent process / HTTP | `claude -p`, `codex exec`, `opencode --pure`, or `ureq` OpenAI-compatible HTTP | Writes lessons, banks, answers, redraws, grades, and chat turns |
@@ -58,7 +59,7 @@ localhost-owner ephemeral OCI containers (`src/sandbox/`).
 | `search` | Local BM25 retrieval index over digests and lessons (`GET /api/courses/:id/search`, `search` / `pages` + tutor `NEED:` retry) |
 | `agent`, `jobs`, `tutor` | Embedded `agent/*.md` + `docs/formats.md` prompt assembly, 3 CLI runners + `agent/http.rs` (`ureq` streaming), typed `ActivityDetail` streaming, fallback chains, `models-cache.json`, `LiveJobBuffer`, `CancelToken`, per-lesson tutor sessions (`ThreadStatus`) |
 | `remote` | Single-owner paired devices (`devices.json`, `read`/`study` scopes), live `OsSnapshot` discovery, Tailscale-Serve HTTPS status |
-| `app`, `api`, `cli` | `AppState` snapshot & locking, Axum routes (`chat.rs`, `tools_routes.rs`, `exam_extra_routes.rs`, etc.) + security/LAN gates + streaming `.carrel` packages + `rust-embed` static files, `clap` CLI |
+| `app`, `api`, `server`, `cli` | `AppState` snapshot & locking, Axum routes (`chat.rs`, `tools_routes.rs`, `exam_extra_routes.rs`, etc.) + security/LAN gates + streaming `.carrel` packages + `rust-embed` static files, shared serve lifecycle (`server.rs`: locks, bind, recovery, router, `ServerHandle`), `clap` CLI |
 
 ## Key decisions
 
@@ -381,6 +382,10 @@ first, then new round-robin across topics, then weakest.
 - `build.rs` verifies `web/dist/index.html`, `agent/`, and `docs/` and embeds
   them via `rust-embed`.
 - `carrel-rs` with no arguments serves the last library on `127.0.0.1:4517`.
+- The Tauri desktop shell (`cargo run -p carrel-tauri`) starts the same server on
+  an ephemeral loopback port and points the native window at it; set
+  `CARREL_LIBRARY` to choose the library folder. Linux needs the WebKitGTK 4.1
+  development packages to build the shell.
 - Providers shown in Settings: 3 native CLIs (`claude`, `codex`, `opencode`
   with one-click install) plus direct `"http"` OpenAI-compatible runner.
   Managed tools: `d2` and Poppler. Optional OCI sandbox presets are pulled

@@ -5,7 +5,7 @@ mod serve;
 #[cfg(test)]
 mod tests;
 
-use carrel_rs::{api, doctor, fsutil, visual};
+use carrel_rs::{doctor, visual};
 use clap::{Parser, Subcommand};
 use commands::{
     grade_command, merge_command, pages_command, pending_command, recompute_command,
@@ -13,7 +13,6 @@ use commands::{
 };
 use serve::{ServeArgs, serve_command};
 use std::path::PathBuf;
-use tracing_subscriber::prelude::*;
 
 #[derive(Parser)]
 pub(super) struct Cli {
@@ -164,20 +163,7 @@ pub(super) fn normalize_cli_args(mut args: Vec<std::ffi::OsString>) -> Vec<std::
 }
 
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    use tracing_subscriber::Layer as _;
-    let ansi = fsutil::enable_ansi_console();
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,carrel_rs=debug"));
-    let subscriber = tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_ansi(ansi)
-                .with_filter(filter),
-        )
-        .with(api::system_routes::system::TraceRingLayer::new(
-            api::system_routes::system::process_ring(),
-        ));
-    let _ = tracing::subscriber::set_global_default(subscriber);
+    carrel_rs::server::init_tracing();
 
     let args = normalize_cli_args(std::env::args_os().collect());
     if args.get(1).is_some_and(|arg| is_version_alias(arg)) {

@@ -6,11 +6,14 @@ This handbook describes how `_carrel-rs` is structured and what every contributo
 
 ## 1. Crate/Module Architecture & Dependency Rules
 
-One standalone Rust crate (`src/lib.rs` + `src/main.rs`) with an acyclic dependency DAG. A module may use modules in the same or a lower layer, never upward (`grep -rn "crate::api" src/ --exclude-dir=api` returns 0 hits).
+One Cargo workspace: the headless Carrel crate at the root (`src/lib.rs` + `src/main.rs`) plus the Tauri desktop shell in `src-tauri/`. The root crate keeps an acyclic dependency DAG; a module may use modules in the same or a lower layer, never upward (`grep -rn "crate::api" src/ --exclude-dir=api` returns 0 hits). `src-tauri` depends only on the root crate's public library API and Tauri.
 
 ```
-Layer 4 (Entry):         src/main.rs + src/cli/{mod,commands,serve}.rs  CLI (clap), server boot, locks,
+Layer 4 (Entry):         src/main.rs + src/cli/{mod,commands,serve}.rs  CLI (clap), serve wiring,
                                                                         sandbox/tools cmds, shutdown
+                         src-tauri/src/main.rs                          Tauri 2.13 window + desktop lifecycle
+                         src/server.rs                                  shared serve lifecycle: locks, bind,
+                                                                        recovery, router, LAN gate, handle
                                |
 Layer 3 (Transport):     src/api/{mod,app,chat,courses,lessons,         HTTP routes, middleware, headers,
                                   lesson_detail,course_cards,           ApiError, SSE events, LAN gate,
@@ -54,7 +57,9 @@ Layer 0 (Foundation):    src/model.rs                                   wire typ
                          src/timeutil.rs                                RFC 3339 timestamps & parsing
 ```
 
-- **Hard boundary:** Foundation modules (`model`, `config`, `event_hub`, `fsutil`, `lock`, `schema`, `procutil`, `timeutil`) and domain modules never import `app`, `api`, or `cli`. Only `api` knows HTTP; `cli` owns clap parsing and listener lifecycle.
+- **Hard boundary:** Foundation modules (`model`, `config`, `event_hub`, `fsutil`, `lock`, `schema`, `procutil`, `timeutil`) and domain modules never import `app`, `api`, or `cli`. Only `api` knows HTTP; `cli` owns clap parsing and `server` owns listener lifecycle.
+- **Shared serve lifecycle:** `src/server.rs` is the single boot implementation (`start(StartOptions) -> StartOutcome`, `ServerHandle::shutdown`, `init_tracing`, browser opener). `carrel-rs serve` and `src-tauri` must both call it instead of duplicating lock/bind/recovery/router code.
+- **Tauri shell:** `src-tauri/` is a thin desktop crate (`tauri 2.13` + `tauri-build`) that depends on the root crate, starts the server on an ephemeral loopback port (`port: 0`), and loads `http://127.0.0.1:<port>/` in a native window. It must not reimplement API or storage logic, and it must keep the loopback origin so `api_headers`, cookies, and SSE keep working unchanged.
 - **Handlers stay thin:** Decode and validate extractors, call domain/orchestration helpers, and encode the response. Keep `src/api/mod.rs` to router assembly, `ApiError` mapping, and shared middleware (`api_headers`, `require_library`).
 - **One responsibility per module:** Split route groups by feature (`chat.rs`, `lifecycle_routes.rs`, `exam_extra_routes.rs`, `package_routes.rs`, `tools_routes.rs`, etc.).
 - **Frontend mirrors the backend:** `web/app/api/types.ts` and `web/app/api/client.ts` implement the contract in `docs/api.md`; components never call raw `fetch('/api/...')` except for static asset text. `src/model.rs` mirrors those wire types.
@@ -187,7 +192,8 @@ The frontend is a standalone Nuxt 4 SPA (`ssr: false`, hash mode, Pinia, `@nuxt/
 2. `cargo check`
 3. `cargo test` (unit + all integration contract suites)
 4. `cargo clippy --all-targets -- -D warnings`
-5. `bun --cwd=web run typecheck` (`nuxt typecheck`)
-6. `bun --cwd=web run test` (`vitest run`)
+5. `cargo check -p carrel-tauri` (desktop shell; `check.sh` auto-skips when WebKitGTK dev packages are absent, `check.ps1 -SkipTauri` skips it on Windows)
+6. `bun --cwd=web run typecheck` (`nuxt typecheck`)
+7. `bun --cwd=web run test` (`vitest run`)
 
 Frontend builds (`bun --cwd=web run build`) also run `bun scripts/check-bundle.ts` against `web/bundle-budget.json` (including the `codemirror` entry-bundle guard), and `bun --cwd=web run check:structure` enforces DOMPurify and zero `console.log`. Keep all checks offline and deterministic using temp dirs, `tower::ServiceExt::oneshot`, and injected seams.

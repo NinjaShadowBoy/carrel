@@ -23,6 +23,18 @@ Grab a standalone binary from [GitHub Releases](https://github.com/NinjaShadowBo
 
 Running `carrel` with no arguments starts the server on `http://127.0.0.1:4517` and opens it in your browser.
 
+## Desktop app (Tauri)
+
+This folder is the Tauri migration of Carrel. `src-tauri/` is a Tauri 2.13 desktop shell (Wry/WebKitGTK) that boots the same Axum server in-process on an ephemeral loopback port and points the native window at it, so the API, cookies, SSE, and loopback security checks are unchanged.
+
+```bash
+cargo run -p carrel-tauri                      # uses the most recent library
+CARREL_LIBRARY=/path/to/library cargo run -p carrel-tauri
+cargo build -p carrel-tauri                    # target/debug/carrel-tauri
+```
+
+On Linux the Tauri crate needs the WebKitGTK 4.1 development packages (`libwebkit2gtk-4.1-dev`, `pkg-config`, `build-essential`); on Windows it needs the WebView2 runtime and MSVC build tools. `cargo check -p carrel-tauri` is the compile gate for the shell.
+
 ## What it does
 
 - **Plain-file library & CRUD:** courses, lessons, syllabi (including atomic reordering via `PUT /api/courses/:id/syllabus/order`), glossaries, resources, reference sheets, digests, and exam attempts live as readable files on disk. Writes are atomic with `409 HAS_DEPENDENTS` checks, `.carrel-backups/` pre-delete snapshots, schema versioning, single-instance locks (`.carrel.lock`, `.carrel-cfg.lock`), and SSE sync (`event: ping`, `resync`, `job.usage`).
@@ -60,8 +72,11 @@ You need **Rust 1.95+** (edition 2024) and **[Bun](https://bun.sh)**. `build.rs`
 ```bash
 bun --cwd=web install --frozen-lockfile
 bun --cwd=web run build
-cargo build --release     # target/release/carrel-rs (.exe on Windows)
+cargo build --release                    # target/release/carrel-rs (.exe on Windows)
+cargo build --release -p carrel-tauri    # Tauri desktop binary
 ```
+
+The workspace has two members: the headless Carrel crate at the root and `src-tauri` (Tauri desktop shell). `src/server.rs` owns the shared server lifecycle used by both `carrel-rs serve` and the desktop shell.
 
 On Windows, `./scripts/check.ps1` runs the full gate (fmt, check, test, clippy, frontend typecheck + tests) and `./scripts/build.ps1 [-SkipWeb] [-ForceWeb]` builds `dist/carrel-windows-amd64.exe`. On Linux, use `./scripts/check.sh`, `./scripts/build.sh [--skip-web] [--force-web]`, and `./scripts/dev.sh` for combined Rust (compile-then-swap) + Nuxt HMR dev reload. Tagged `v*` releases trigger [`.github/workflows/release.yml`](.github/workflows/release.yml) to build and publish all five archives.
 

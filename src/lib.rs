@@ -21,6 +21,7 @@ pub mod remote;
 pub mod sandbox;
 pub mod schema;
 pub mod search;
+pub mod server;
 pub mod telemetry;
 pub mod timeutil;
 pub mod tutor;

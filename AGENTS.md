@@ -2,11 +2,14 @@
 
 Read this file, [docs/README.md](docs/README.md), and [docs/engineering-guide.md](docs/engineering-guide.md) before changing code in `_carrel-rs`.
 
+`_carrel-rs` is the Tauri migration of `_carrel-rs`: the headless Carrel crate stays at the repository root and `src-tauri/` is a Tauri 2.13 desktop shell in the same Cargo workspace.
+
 ## What Carrel Is
 
 Carrel is a local-first, single-binary study app built with Rust (edition 2024), Axum 0.8, Tokio, and an embedded Nuxt 4 SPA. Plain files in the learner's library folder are the source of truth ([docs/formats.md](docs/formats.md)): `course` and `exercise` files feed lessons, `notes` are hints, and learner `work` (answers, code, reports) is never a source. Explain in English while keeping French technical terms alongside them because Ensimag exams target the French slides and TPs.
 
-- **Standalone crate:** `_carrel-rs` compiles and runs on its own without `../_carrel`. `build.rs` verifies local `web/dist`, `agent/`, and `docs/`, and `rust-embed` bundles them into the single binary (`--web-dir` is an optional disk override).
+- **Standalone workspace:** `_carrel-rs` compiles and runs on its own without `../_carrel` or `../_carrel-rs`. The root crate is the headless server/CLI; `src-tauri/` (Tauri 2.13, Wry/WebKitGTK) is the desktop shell. `build.rs` verifies local `web/dist`, `agent/`, and `docs/`, and `rust-embed` bundles them into the server binary (`--web-dir` is an optional disk override).
+- **Shared server lifecycle (`src/server.rs`):** `carrel_rs::server::start(StartOptions)` performs instance locking, listener bind (ephemeral port `0` for the desktop shell), startup recovery, router assembly, and LAN controller setup, returning a `ServerHandle` with graceful `shutdown()`. `carrel-rs serve` and the Tauri shell both call it; do not duplicate boot logic in either entry point.
 - **Backend (`src/`):** HTTP API and SSE event hub (`event: ping`, `resync`, `job.usage`), full CRUD lifecycle with `409 HAS_DEPENDENTS` checks and `.carrel-backups/` snapshots, single-instance library and config advisory locks (`.carrel.lock`, `.carrel-cfg.lock`), schema versioning, exam engine with `AttemptStatus` allowlist secret stripping, pure-Rust FSRS-5 (`src/exam/fsrs.rs`), objective matchers (`numeric_tol`, `exact_output`, `canonical_set`), `code_write` format, opt-in localhost-owner OCI practical exam sandboxes (`src/sandbox/`), streaming `.carrel` zip packages and multipart uploads, BM25 course search (`GET /api/courses/{id}/search`, `search`, `pages`), native PDFium with Poppler/mutool fallback, D2 + PDF `crop` + `structure` diagram engines, 3 native headless CLIs (`claude`, `codex`, `opencode`) + direct `ureq` OpenAI-compatible HTTP runner (`src/agent/http.rs`), `LiveJobBuffer` + `CancelToken` process-group cancellation, streaming `POST /api/chat/turn` (HTTP + isolated empty-tempdir CLI fallback), structured `tracing` + JSONL telemetry, `carrel-rs doctor` live probes (including `Sandbox:`), and an optional single-owner paired-device LAN/Tailscale-Serve listener.
 - **Frontend (`web/`):** Standalone Nuxt 4 static SPA (`ssr: false`, hash mode, Pinia, `@nuxt/ui` v4, `@ui-sdk/vue`, `vccs`, lazy CodeMirror 6 + Lezer packs) under `web/app/`, built into `web/dist/` with Bun.
 - **Historical reference:** Sibling `../_carrel` (the original Go app) is optional behavioral reference only. Never edit `../_carrel/`.
@@ -20,8 +23,9 @@ Carrel is a local-first, single-binary study app built with Rust (edition 2024),
 Requires Rust 1.95+ (`edition = "2024"`) and Bun. `.cargo/config.toml` sets `linker = "x86_64-w64-mingw32-gcc"` specifically for `[target.x86_64-pc-windows-gnu]` so Windows hosts without MSVC (using `rustup default stable-x86_64-pc-windows-gnu`) link with MinGW while Linux, macOS, and Windows MSVC hosts build natively with their own stable toolchain. On a MinGW-only Windows host, keep `rustup default stable-x86_64-pc-windows-gnu` and do not switch targets to MSVC to "fix" link errors.
 
 ```powershell
-# Full verification gate (fmt, check, test, strict clippy, frontend typecheck + vitest)
-./scripts/check.ps1
+# Full verification gate (fmt, check, test, strict clippy, Tauri shell check, frontend typecheck + vitest)
+./scripts/check.ps1            # add -SkipTauri for headless-only checks
+./scripts/check.sh             # auto-skips the Tauri check when WebKitGTK dev packages are absent
 
 # Build standalone release binary into dist/carrel-windows-amd64.exe (builds web/ when changed)
 ./scripts/build.ps1 [-SkipWeb] [-ForceWeb]
@@ -30,9 +34,14 @@ Requires Rust 1.95+ (`edition = "2024"`) and Bun. `.cargo/config.toml` sets `lin
 cargo run -- serve --library <DIR> [--port 4517] [--web-dir DIR]
 cargo run -- doctor
 cargo run -- sandbox status
+
+# Tauri desktop shell (Linux needs libwebkit2gtk-4.1-dev + pkg-config; Windows needs WebView2 + MSVC)
+cargo run -p carrel-tauri
+CARREL_LIBRARY=<DIR> cargo run -p carrel-tauri
+cargo check -p carrel-tauri
 ```
 
-Run `cargo fmt --all` before `./scripts/check.ps1`. If you edit `web/`, rebuild `web/dist` with `bun --cwd=web run build` (or `./scripts/build.ps1`) so the embedded SPA matches the source.
+Run `cargo fmt --all` before `./scripts/check.ps1`. If you edit `web/`, rebuild `web/dist` with `bun --cwd=web run build` (or `./scripts/build.ps1`) so the embedded SPA matches the source. The Tauri shell serves `web/dist` from the in-process server, so a rebuilt SPA is picked up by both entry points.
 
 ## Project Memory & Living Documentation (Auto-Maintenance)
 

@@ -9,3 +9,6 @@ Thumbs.db
 # Agent memory
 .memory/_tools/__pycache__/
 .memory/episodes/
+
+# Tauri generated ACL schemas
+/src-tauri/gen/

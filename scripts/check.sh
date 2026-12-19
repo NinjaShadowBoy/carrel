@@ -29,6 +29,15 @@ cargo test
 echo "Running strict clippy: cargo clippy --all-targets -- -D warnings"
 cargo clippy --all-targets -- -D warnings
 
+# The Tauri shell needs the platform webview toolchain; skip it when absent so
+# headless/CI Linux boxes can still run the rest of the gate.
+if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists webkit2gtk-4.1 2>/dev/null; then
+    echo "Running Tauri shell check: cargo check -p carrel-tauri"
+    cargo check -p carrel-tauri
+else
+    echo "Skipping Tauri shell check (webkit2gtk-4.1 dev packages / pkg-config not installed)"
+fi
+
 echo "Running frontend typecheck & tests: bun run typecheck && bun run test"
 bun --cwd="$web" run typecheck
 bun --cwd="$web" run test
