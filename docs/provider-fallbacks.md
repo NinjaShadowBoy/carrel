@@ -1,8 +1,8 @@
 # Provider Fallbacks, Free Pools & Direct HTTP Runner
 
-Carrel keeps its AI provider layer lean and reliable: **3 native headless CLIs** (`claude`, `codex`, `opencode`) for agentic authoring plus **1 direct OpenAI-compatible HTTP streaming runner** (`"http"` via `ureq`) for fast, zero-tool single-shot jobs.
+Carrel keeps its AI provider layer broad but uniform: **18 native headless CLIs** (`claude`, `codex`, `opencode`, `qwen`, `aider`, `goose`, `crush`, `amp`, `deepseek`, `hermes`, `pi`, `grok`, `antigravity`, `copilot`, `cursor`, `kiro`, `cline`, `kilo`) for agentic authoring plus **1 direct OpenAI-compatible HTTP streaming runner** (`"http"` via `ureq`) for fast, zero-tool single-shot jobs.
 
-All 9 native coding-agent CLI adapters (`claude`, `codex`, `antigravity`/`agy`, `copilot`, `cursor`/`cursor-agent`, `kiro`/`kiro-cli`, `cline`, `opencode`, `kilo`) are detected with their official SVG logos under `web/app/assets/providers/`, alongside the direct `ureq` HTTP runner (`dce3f9c`). See [DECISIONS.md](DECISIONS.md) for why Carrel does not migrate core runners to ACP.
+All 18 native coding-agent CLI adapters are declared once in `model::PROVIDER_IDS` and detected through the same `detect`/`run`/`stream` seams. The original nine (`claude`, `codex`, `antigravity`/`agy`, `copilot`, `cursor`/`cursor-agent`, `kiro`/`kiro-cli`, `cline`, `opencode`, `kilo`) ship official SVG logos under `web/app/assets/providers/`; newer adapters (`qwen`, `aider`, `goose`, `crush`, `amp`, `deepseek`, `hermes`, `pi`, `grok`) fall back to a neutral bot icon until a logo is added. The direct `ureq` HTTP runner (`dce3f9c`) sits alongside them. See [DECISIONS.md](DECISIONS.md) for why Carrel does not migrate core runners to ACP.
 
 ## Providers
 
@@ -11,6 +11,15 @@ All 9 native coding-agent CLI adapters (`claude`, `codex`, `antigravity`/`agy`, 
 | `claude` | `claude` CLI | Claude subscription | no | Supports `--tools ""`, `--setting-sources ""`, `--include-partial-messages`, paired `tool_use`/`tool_result` durations |
 | `codex` | `codex` CLI | ChatGPT plan | no | Parses `reasoning`, `todo_list`, `item.id` lifecycle, `file_change` `target_ref`, and checks `exit_code != 0` |
 | `opencode` | `opencode` CLI | none required | free pool (`opencode/*-free`) | One-click install into `<config>/tools/opencode/`; uses `--pure` (replacing removed `--standalone`), `--thinking`/`--variant`, `--auto`, `callID` dedup, and per-model free-pool rotation |
+| `qwen` | `qwen` CLI | Qwen account / API key | free quota | `--output-format json`, `--approval-mode plan` when `no_tools` else `yolo`, `--resume <session>`, `--include-directories`; the prompt (with any system prompt) goes over stdin |
+| `aider` | `aider` CLI | API key (litellm) | no | Prompt written to `aider-message.md` and passed via `--message-file` (avoids argv limits); `--no-auto-commits --no-stream --no-pretty`; `--dry-run` when `no_tools`, else `--yes-always`; plain-text output, no session resume |
+| `goose` | `goose` CLI | provider account | no | `goose run -i - --output-format text --no-session` with the prompt (and any system prompt) on stdin; `--model` |
+| `crush` | `crush` CLI | provider account | no | `crush [-y] run --quiet` with the prompt on stdin; `-m`, `--reasoning-effort`, `-s <session>` resume |
+| `amp` | `amp` CLI | Amp account or `AMP_API_KEY` | no | `amp -x` execute mode with the prompt on stdin; `--dangerously-allow-all` only when tools are allowed; plain-text output |
+| `deepseek` | `dsh --profile headless` (DeepSeek Harness) | DeepSeek account | no | Task on stdin, `--approval-policy never`, `--session-id <id>` resume, `--permission-mode workspace-write --add-dir <study>` when tools are allowed; plain-text final answer |
+| `hermes` | `hermes` CLI (Hermes Agent) | Nous Portal / provider | no | `hermes [--resume <id>] chat --query-file - -Q` with the prompt on stdin; `--model`; `--yolo` only when tools are allowed |
+| `pi` | `pi` CLI (Earendil) | provider account | no | `pi --print` with the prompt on stdin (piped stdin is prepended to the first prompt); `--model`; print mode auto-saves sessions but resume is by `--continue`, not id |
+| `grok` | `grok` CLI (Grok Build) | xAI account or `XAI_API_KEY` | no | `grok -p <prompt> --output-format json --no-auto-update`; `-m`, `--effort`, `-r <session>` resume; `--max-turns 1` when `no_tools`, else `--always-approve` |
 | `http` | `ureq` streaming HTTP (`src/agent/http.rs`) | API key or local endpoint | Ollama, LM Studio, `llama.cpp`, OpenRouter, Groq | OpenAI-compatible `POST /chat/completions` (`stream: true`, `stream_options: { include_usage: true }`), JSON-schema fallback, `CancelToken` mid-stream stop, secret redaction (`http_has_key` in `GET /api/app`) |
 
 ## Direct HTTP Runner (`src/agent/http.rs`)
@@ -26,7 +35,7 @@ All 9 native coding-agent CLI adapters (`claude`, `codex`, `antigravity`/`agy`, 
 
 ```ts
 interface FallbackStep {
-  provider: ProviderId; // "claude" | "codex" | "opencode" | "http"
+  provider: ProviderId; // any id from PROVIDER_IDS, e.g. "claude" | "grok" | "opencode" | "http"
   model: string;        // "" = that provider's model for the tier
 }
 interface Settings {
@@ -40,7 +49,11 @@ interface Settings {
 
 ### Automatic Order
 
-`claude`, `codex`, `opencode` (with `http` used where configured via `provider`/`tier_providers`/`fallbacks`).
+Every CLI provider listed in `PROVIDER_MODELS`, in that order; `http` is used only where configured via `provider`/`tier_providers`/`fallbacks`. A step whose CLI is not installed returns a `"<name> CLI not found"` error from that step; only paused providers are skipped automatically.
+
+### `no_tools` and resume limits
+
+`no_tools` is best-effort per CLI. Qwen uses `--approval-mode plan` (read-only, not tool-free), Aider uses `--dry-run`, Grok gets `--max-turns 1` without `--always-approve`, and Goose/Crush/Amp/Hermes/Pi have no documented tool-free mode (Goose runs with its configured mode, Crush auto-approves in non-interactive runs, Amp and Hermes execute tools without prompting, Pi keeps its tools). Jobs that must not run tools should prefer Claude/Codex/OpenCode/HTTP. Session resume is only advertised by `api::chat::supports_cli_resume` for providers whose adapter accepts a resume flag and whose parser round-trips a session id (Claude, Codex, Antigravity, Copilot, Cursor, Cline, OpenCode, Kilo, Qwen, Grok); Aider, Goose, Crush, Amp, DeepSeek, Hermes, Pi and Kiro stay stateless.
 
 ### Run-Time Behavior
 
@@ -61,7 +74,7 @@ Model catalogs for `opencode` are persisted in `<config>/models-cache.json` keye
 
 Settings > AI / Models exposes:
 
-- Provider detection & Test button (`claude`, `codex`, `opencode`).
+- Provider detection & Test button for every id in `PROVIDER_IDS`.
 - Direct HTTP endpoint configuration (`endpoint`, `model`, masked API key with `http_has_key`).
 - One-click `opencode` install/uninstall.
 - Fallback toggle (`no_fallbacks`) and per-tier ordered step lists (`fast`, `balanced`, `deep`).

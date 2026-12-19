@@ -36,8 +36,8 @@ Layer 1 (Domain):        src/library.rs (+ library/)                    course/l
                                    fsrs,grade,grading}.rs               hybrid grading
                          src/sandbox/{mod,presets,harness}.rs           hardened OCI presets, stdin-tar, nonce
                          src/remote.rs (+ remote/{cli,controller}.rs)   single-owner devices & Tailscale-Serve
-                         src/agent/{mod,prompt,run,stream,detect,       3 CLIs (claude/codex/opencode) + ureq
-                                    fallback,opencode,http}.rs          HTTP runner, ActivityDetail, model cache
+                         src/agent/{mod,prompt,run,stream,detect,       CLI adapters + ureq HTTP runner,
+                                    fallback,opencode,http}.rs          ActivityDetail, model cache
                          src/visual.rs (+ visual/)                      D2, PDF crop, structure, validate
                          src/pdf.rs (+ pdf/native.rs)                   native PDFium + Poppler/mutool fallback
                          src/search.rs                                  in-memory BM25 course index

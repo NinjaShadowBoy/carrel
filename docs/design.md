@@ -27,8 +27,9 @@ Sources in `docs/diagrams/` are frozen Go-era C4 snapshots (see
 [README.md](README.md)).
 
 **Context.** The learner uses Carrel in their browser. Carrel reads course
-files from disk, calls one of 3 native AI CLIs (`claude`, `codex`, `opencode`)
-or the direct `ureq` OpenAI-compatible HTTP streaming runner (`"http"`), and
+files from disk, calls one of 18 native AI CLIs (`claude`, `codex`, `opencode`,
+`qwen`, `aider`, `goose`, `crush`, `amp`, `deepseek`, `hermes`, `pi`, `grok`,
+`antigravity`, `copilot`, `cursor`, `kiro`, `cline`, `kilo`) or the direct `ureq` OpenAI-compatible HTTP streaming runner (`"http"`), and
 renders diagrams locally via **D2**, PDF **`crop`**, and pure-Rust
 **`structure`** (with native PDFium and Poppler/mutool fallback; legacy `.svg`
 files continue to display). Optional practical exam code runs inside hardened,
@@ -66,8 +67,10 @@ localhost-owner ephemeral OCI containers (`src/sandbox/`).
 - **Rust/Axum backend, embedded Nuxt 4 SPA.** One standalone executable per OS
   built with Cargo and `rust-embed` (bundling local `web/dist`, `agent`, and
   `docs`).
-- **3 native CLIs + 1 direct HTTP runner.** Learners use their existing Claude
-  Code, Codex, or OpenCode (free pool, no account) CLI, or configure a direct
+- **Native CLIs + 1 direct HTTP runner.** Learners use an existing agent CLI
+  (Claude Code, Codex, OpenCode's free pool, Qwen, Aider, Goose, Crush, Amp,
+  DeepSeek Harness, Hermes, Pi, Grok Build, Antigravity, Copilot, Cursor, Kiro,
+  Cline, Kilo), or configure a direct
   OpenAI-compatible HTTP endpoint (`"http"` via `ureq`, e.g. Ollama, LM Studio,
   OpenRouter, Groq). When a job's AI runs out of usage or is signed out, the job
   runs again on the next AI of its tier's fallback chain
@@ -386,8 +389,11 @@ first, then new round-robin across topics, then weakest.
   an ephemeral loopback port and points the native window at it; set
   `CARREL_LIBRARY` to choose the library folder. Linux needs the WebKitGTK 4.1
   development packages to build the shell.
-- Providers shown in Settings: 3 native CLIs (`claude`, `codex`, `opencode`
-  with one-click install) plus direct `"http"` OpenAI-compatible runner.
+- Providers shown in Settings: every native CLI in `PROVIDER_IDS`
+  (`claude`, `codex`, `opencode` with one-click install, plus `qwen`, `aider`,
+  `goose`, `crush`, `amp`, `deepseek`, `hermes`, `pi`, `grok`, `antigravity`,
+  `copilot`, `cursor`, `kiro`, `cline`, `kilo`) plus the direct `"http"`
+  OpenAI-compatible runner.
   Managed tools: `d2` and Poppler. Optional OCI sandbox presets are pulled
   explicitly via Settings or `carrel-rs sandbox pull <preset>`.
 

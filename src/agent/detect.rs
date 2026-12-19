@@ -107,6 +107,15 @@ pub fn provider_name(id: &str) -> &str {
         "cline" => "Cline",
         "opencode" => "OpenCode",
         "kilo" => "Kilo Code",
+        "qwen" => "Qwen Code",
+        "aider" => "Aider",
+        "goose" => "Goose",
+        "crush" => "Crush",
+        "amp" => "Amp",
+        "deepseek" => "DeepSeek Harness",
+        "hermes" => "Hermes Agent",
+        "pi" => "Pi",
+        "grok" => "Grok Build",
         "http" => "HTTP (OpenAI-compatible)",
         _ => id,
     }
@@ -122,6 +131,14 @@ pub fn setup(id: &str) -> Option<ProviderSetup> {
         "cursor" if cfg!(windows) => "irm 'https://cursor.com/install?win32=true' | iex",
         "cursor" => "curl https://cursor.com/install -fsS | bash",
         "kiro" if !cfg!(windows) => "curl -fsSL https://cli.kiro.dev/install | bash",
+        "qwen" => "npm install -g @qwen-code/qwen-code",
+        "aider" => "python -m pip install aider-chat",
+        "goose" => {
+            "curl -fsSL https://github.com/block/goose/releases/download/stable/download_cli.sh | bash"
+        }
+        "crush" => "npm install -g @charmland/crush",
+        "amp" => "npm install -g @sourcegraph/amp",
+        "grok" => "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
         _ => "",
     };
     let login = match id {
@@ -132,6 +149,11 @@ pub fn setup(id: &str) -> Option<ProviderSetup> {
         "cursor" => "cursor-agent login",
         "cline" => "cline auth",
         "kiro" => "kiro-cli login",
+        "qwen" => "qwen",
+        "goose" => "goose configure",
+        "crush" => "crush",
+        "amp" => "amp login",
+        "grok" => "grok login",
         _ => "",
     };
     let doc = match id {
@@ -144,6 +166,15 @@ pub fn setup(id: &str) -> Option<ProviderSetup> {
         "cline" => "https://docs.cline.bot/cline-cli/getting-started",
         "opencode" => "https://opencode.ai/docs",
         "kilo" => "https://kilo.ai/docs/cli",
+        "qwen" => "https://qwenlm.github.io/qwen-code-docs/",
+        "aider" => "https://aider.chat/docs/",
+        "goose" => "https://block.github.io/goose/",
+        "crush" => "https://crush.charm.land/",
+        "amp" => "https://ampcode.com/docs",
+        "deepseek" => "https://github.com/deepseek-ai/deepseek-harness",
+        "hermes" => "https://hermesagent.com/docs/user-guide/cli",
+        "pi" => "https://docs.earendil.com/pi/latest/cli",
+        "grok" => "https://docs.grok.com/build/cli/headless-scripting",
         _ => "",
     };
     valid_provider(id).then_some(ProviderSetup {
@@ -166,6 +197,7 @@ fn binary_names(id: &str) -> &'static [&'static str] {
         "antigravity" => &["agy"],
         "cursor" => &["cursor-agent"],
         "kiro" => &["kiro-cli"],
+        "deepseek" => &["dsh"],
         _ => &["__id__"],
     }
 }
@@ -473,7 +505,17 @@ pub fn default_models(id: &str) -> Vec<String> {
                 })
                 .unwrap_or_default()
         }
-        _ => Vec::new(),
+        _ => crate::model::PROVIDER_MODELS
+            .iter()
+            .find(|(provider, _)| *provider == id)
+            .map(|(_, models)| {
+                models
+                    .iter()
+                    .filter(|model| !model.is_empty())
+                    .map(|model| (*model).to_owned())
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
 }
 

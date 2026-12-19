@@ -15,7 +15,7 @@ Before changing code, read the document that owns the area you are touching. Bef
 | [FAILURE_BEHAVIOR.md](FAILURE_BEHAVIOR.md) | Failure, drift, crash, concurrency, and security matrix with covering test names | Error handling, crash recovery, locking, timeouts, sandbox/chat lockdown, or covering contract tests |
 | [design.md](design.md) | High-level architecture, learning loop, prompt registry, live streaming, exam engine, app chat | Core architecture, `src/` component map, prompt placeholders, job budgets, packaging |
 | [visual-engine.md](visual-engine.md) | D2, PDF `crop`, and `structure` diagram engines, semantic SVG tokens, visual exam formats | Diagram engines, validators, SVG attributes, redraw/drill contracts |
-| [provider-fallbacks.md](provider-fallbacks.md) | 3 native AI CLIs (`claude`, `codex`, `opencode`), direct `"http"` `ureq` runner, free pools, tier fallback routing | Provider list, CLI flags, HTTP runner, fallback order, rate-limit detection |
+| [provider-fallbacks.md](provider-fallbacks.md) | Native AI CLIs (18 adapters), direct `"http"` `ureq` runner, free pools, tier fallback routing | Provider list, CLI flags, HTTP runner, fallback order, rate-limit detection |
 | [roadmap.md](roadmap.md) | Shipped Phase 0–4 status, measured metrics, architectural guardrails, deferred items | Roadmap status, pedagogy/programming priorities, superseded archive items |
 
 ## Frozen historical snapshots (do not edit)

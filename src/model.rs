@@ -21,6 +21,15 @@ pub const PROVIDER_IDS: &[&str] = &[
     "cline",
     "opencode",
     "kilo",
+    "qwen",
+    "aider",
+    "goose",
+    "crush",
+    "amp",
+    "deepseek",
+    "hermes",
+    "pi",
+    "grok",
     "http",
 ];
 
@@ -88,7 +97,7 @@ pub fn http_allowed_for_job(settings: &Value, kind: &str, tier: &str) -> bool {
 
 /// Provider and its three tier models, in Go's `FallbackOrder`: one table
 /// feeds both `tier_models` and `default_fallbacks` so they cannot drift.
-pub const PROVIDER_MODELS: [(&str, [&str; 3]); 9] = [
+pub const PROVIDER_MODELS: [(&str, [&str; 3]); 18] = [
     ("claude", ["haiku", "sonnet", "opus"]),
     ("codex", ["", "", ""]),
     ("antigravity", ["", "", ""]),
@@ -112,6 +121,15 @@ pub const PROVIDER_MODELS: [(&str, [&str; 3]); 9] = [
             "opencode/subq-savant-1.4-free",
         ],
     ),
+    ("qwen", ["", "", ""]),
+    ("aider", ["", "", ""]),
+    ("goose", ["", "", ""]),
+    ("crush", ["", "", ""]),
+    ("amp", ["", "", ""]),
+    ("deepseek", ["", "", ""]),
+    ("hermes", ["", "", ""]),
+    ("pi", ["", "", ""]),
+    ("grok", ["", "", ""]),
 ];
 
 /// Default tier of each agent job type (Go `DefaultTiers`).

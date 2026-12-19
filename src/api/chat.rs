@@ -51,11 +51,35 @@ const CLI_PROVIDERS: &[&str] = &[
     "cline",
     "opencode",
     "kilo",
+    "qwen",
+    "aider",
+    "goose",
+    "crush",
+    "amp",
+    "deepseek",
+    "hermes",
+    "pi",
+    "grok",
 ];
 
-/// Kiro's stream parser never emits a resumable session id; keep it stateless.
+/// Only providers whose adapter both accepts a resume flag and round-trips a
+/// session id may enter the resume path. Kiro, Aider, Goose, Crush, Amp,
+/// DeepSeek, Hermes and Pi stay stateless so chat never sends a resume-only
+/// prompt that loses history.
 pub fn supports_cli_resume(provider: &str) -> bool {
-    provider != "kiro"
+    matches!(
+        provider,
+        "claude"
+            | "codex"
+            | "antigravity"
+            | "copilot"
+            | "cursor"
+            | "cline"
+            | "opencode"
+            | "kilo"
+            | "qwen"
+            | "grok"
+    )
 }
 
 /// Reject empty, oversized, flag-like (`-foo`), or shell-unsafe session ids.

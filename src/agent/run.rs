@@ -121,7 +121,21 @@ fn command_line(spec: &Spec, work_dir: &Path) -> std::result::Result<CommandPlan
     if has_schema
         && matches!(
             spec.provider.as_str(),
-            "opencode" | "copilot" | "kilo" | "cursor" | "cline" | "kiro"
+            "opencode"
+                | "copilot"
+                | "kilo"
+                | "cursor"
+                | "cline"
+                | "kiro"
+                | "qwen"
+                | "aider"
+                | "goose"
+                | "crush"
+                | "amp"
+                | "deepseek"
+                | "hermes"
+                | "pi"
+                | "grok"
         )
     {
         prompt.push_str(&schema_note(&spec.schema));
@@ -393,6 +407,221 @@ fn command_line(spec: &Spec, work_dir: &Path) -> std::result::Result<CommandPlan
                 args.push(format!("--resume={session}"));
             }
             args
+        }
+        "qwen" => {
+            // The prompt goes over stdin: Qwen reads piped input in headless
+            // mode, and argv is capped at ~32 KiB on Windows.
+            if !spec.system_prompt.is_empty() {
+                prompt = format!("{}\n\n{prompt}", spec.system_prompt);
+            }
+            let mut args = vec![
+                "--output-format".into(),
+                "json".into(),
+                "--approval-mode".into(),
+                if spec.no_tools { "plan" } else { "yolo" }.into(),
+            ];
+            if !model.is_empty() {
+                args.extend(["-m".into(), model.into()]);
+            }
+            if spec.resume && !session.is_empty() {
+                args.extend(["--resume".into(), session.into()]);
+            }
+            let add_dir = if spec.study_dir.as_os_str().is_empty() {
+                &spec.course_dir
+            } else {
+                &spec.study_dir
+            };
+            if !spec.no_tools && !add_dir.as_os_str().is_empty() {
+                args.extend(["--include-directories".into(), path_text(add_dir)]);
+            }
+            return Ok(CommandPlan {
+                args,
+                stdin: format!("{prompt}\n").into_bytes(),
+                last_file,
+            });
+        }
+        "deepseek" => {
+            // `dsh --profile headless` answers one task; the task comes from
+            // stdin when the positional argument is omitted.
+            let mut args = vec![
+                "--profile".into(),
+                "headless".into(),
+                "--approval-policy".into(),
+                "never".into(),
+            ];
+            if spec.resume && !session.is_empty() {
+                args.extend(["--session-id".into(), session.into()]);
+            }
+            let add_dir = if spec.study_dir.as_os_str().is_empty() {
+                &spec.course_dir
+            } else {
+                &spec.study_dir
+            };
+            if !spec.no_tools && !add_dir.as_os_str().is_empty() {
+                args.extend([
+                    "--permission-mode".into(),
+                    "workspace-write".into(),
+                    "--add-dir".into(),
+                    path_text(add_dir),
+                ]);
+            }
+            return Ok(CommandPlan {
+                args,
+                stdin: format!("{prompt}\n").into_bytes(),
+                last_file,
+            });
+        }
+        "hermes" => {
+            let mut args = Vec::new();
+            if spec.resume && !session.is_empty() {
+                args.extend(["--resume".into(), session.into()]);
+            }
+            args.extend([
+                "chat".into(),
+                "--query-file".into(),
+                "-".into(),
+                "-Q".into(),
+            ]);
+            if !model.is_empty() {
+                args.extend(["--model".into(), model.into()]);
+            }
+            if !spec.no_tools {
+                args.push("--yolo".into());
+            }
+            return Ok(CommandPlan {
+                args,
+                stdin: format!("{prompt}\n").into_bytes(),
+                last_file,
+            });
+        }
+        "pi" => {
+            // Print mode: final assistant text only. Piped stdin becomes the
+            // first prompt, so long prompts never hit argv limits.
+            let mut args = vec!["--print".into()];
+            if !model.is_empty() {
+                args.extend(["--model".into(), model.into()]);
+            }
+            return Ok(CommandPlan {
+                args,
+                stdin: format!("{prompt}\n").into_bytes(),
+                last_file,
+            });
+        }
+        "grok" => {
+            // `-p` is required in headless mode, so the prompt stays in argv
+            // (Grok also reads piped stdin as extra context).
+            let mut args = vec![
+                "-p".into(),
+                prompt.clone(),
+                "--output-format".into(),
+                "json".into(),
+                "--no-auto-update".into(),
+            ];
+            if !model.is_empty() {
+                args.extend(["-m".into(), model.into()]);
+            }
+            if !spec.effort.is_empty() {
+                args.extend(["--effort".into(), spec.effort.clone()]);
+            }
+            if spec.resume && !session.is_empty() {
+                args.extend(["-r".into(), session.into()]);
+            }
+            if spec.no_tools {
+                args.extend(["--max-turns".into(), "1".into()]);
+            } else {
+                args.push("--always-approve".into());
+            }
+            return Ok(CommandPlan {
+                args,
+                stdin: Vec::new(),
+                last_file,
+            });
+        }
+        "aider" => {
+            let prompt_file = work_dir.join("aider-message.md");
+            fs::write(&prompt_file, &prompt)
+                .map_err(|error| format!("writing aider prompt file: {error}"))?;
+            let mut args = vec![
+                "--message-file".into(),
+                path_text(&prompt_file),
+                "--no-auto-commits".into(),
+                "--no-stream".into(),
+                "--no-pretty".into(),
+                "--no-suggest-shell-commands".into(),
+                "--no-check-update".into(),
+            ];
+            if spec.no_tools {
+                // Dry run: Aider still plans edits but never writes them.
+                args.push("--dry-run".into());
+            } else {
+                args.push("--yes-always".into());
+            }
+            if !model.is_empty() {
+                args.extend(["--model".into(), model.into()]);
+            }
+            return Ok(CommandPlan {
+                args,
+                stdin: Vec::new(),
+                last_file,
+            });
+        }
+        "goose" => {
+            if !spec.system_prompt.is_empty() {
+                prompt = format!("{}\n\n{prompt}", spec.system_prompt);
+            }
+            let mut args = vec![
+                "run".into(),
+                "-i".into(),
+                "-".into(),
+                "--output-format".into(),
+                "text".into(),
+                "--no-session".into(),
+            ];
+            if !model.is_empty() {
+                args.extend(["--model".into(), model.into()]);
+            }
+            return Ok(CommandPlan {
+                args,
+                stdin: format!("{prompt}\n").into_bytes(),
+                last_file,
+            });
+        }
+        "crush" => {
+            let mut args = Vec::new();
+            if !spec.no_tools {
+                args.push("-y".into());
+            }
+            args.push("run".into());
+            if !model.is_empty() {
+                args.extend(["-m".into(), model.into()]);
+            }
+            if !spec.effort.is_empty() {
+                args.extend(["--reasoning-effort".into(), spec.effort.clone()]);
+            }
+            if spec.resume && !session.is_empty() {
+                args.extend(["-s".into(), session.into()]);
+            }
+            args.push("--quiet".into());
+            return Ok(CommandPlan {
+                args,
+                stdin: format!("{prompt}\n").into_bytes(),
+                last_file,
+            });
+        }
+        "amp" => {
+            let mut args = vec!["-x".into()];
+            if !spec.no_tools {
+                args.push("--dangerously-allow-all".into());
+            }
+            if !spec.system_prompt.is_empty() {
+                prompt.push_str("\n\n");
+                prompt.push_str(&spec.system_prompt);
+            }
+            return Ok(CommandPlan {
+                args,
+                stdin: format!("{prompt}\n").into_bytes(),
+                last_file,
+            });
         }
         other => return Err(format!("unknown provider {other:?}")),
     };
@@ -814,7 +1043,73 @@ mod tests {
         assert!(cline.contains(&"--cwd".to_owned()));
         let kiro = command_line(&spec("kiro"), tmp.path()).unwrap().args;
         assert!(kiro.contains(&"--no-interactive".to_owned()));
+
+        let qwen = command_line(&spec("qwen"), tmp.path()).unwrap();
+        assert!(qwen.args.contains(&"--output-format".to_owned()));
+        assert!(qwen.args.contains(&"--resume".to_owned()));
+        assert!(qwen.args.contains(&"s-1".to_owned()));
+        assert!(!qwen.stdin.is_empty());
+
+        let aider = command_line(&spec("aider"), tmp.path()).unwrap();
+        assert!(aider.args.contains(&"--message-file".to_owned()));
+        assert!(aider.args.contains(&"--yes-always".to_owned()));
+        assert!(tmp.path().join("aider-message.md").is_file());
+        let mut aider_no_tools = spec("aider");
+        aider_no_tools.no_tools = true;
+        let aider_no_tools = command_line(&aider_no_tools, tmp.path()).unwrap().args;
+        assert!(aider_no_tools.contains(&"--dry-run".to_owned()));
+        assert!(!aider_no_tools.contains(&"--yes-always".to_owned()));
+
+        let goose = command_line(&spec("goose"), tmp.path()).unwrap();
+        assert_eq!(goose.args[..2], ["run", "-i"]);
+        assert!(!goose.stdin.is_empty());
+
+        let crush = command_line(&spec("crush"), tmp.path()).unwrap();
+        assert!(crush.args.contains(&"run".to_owned()));
+        assert!(crush.args.contains(&"-y".to_owned()));
+        assert!(crush.args.contains(&"-s".to_owned()));
+
+        let amp = command_line(&spec("amp"), tmp.path()).unwrap();
+        assert!(amp.args.contains(&"-x".to_owned()));
+        assert!(amp.args.contains(&"--dangerously-allow-all".to_owned()));
+        assert!(!amp.stdin.is_empty());
+
+        let deepseek = command_line(&spec("deepseek"), tmp.path()).unwrap();
+        assert_eq!(deepseek.args[..2], ["--profile", "headless"]);
+        assert!(!deepseek.stdin.is_empty());
+
+        let hermes = command_line(&spec("hermes"), tmp.path()).unwrap();
+        assert!(hermes.args.contains(&"chat".to_owned()));
+        assert!(hermes.args.contains(&"--query-file".to_owned()));
+        assert!(hermes.args.contains(&"--yolo".to_owned()));
+
+        let pi = command_line(&spec("pi"), tmp.path()).unwrap();
+        assert!(pi.args.contains(&"--print".to_owned()));
+        assert!(!pi.stdin.is_empty());
+
+        let grok = command_line(&spec("grok"), tmp.path()).unwrap();
+        assert!(grok.args.contains(&"-p".to_owned()));
+        assert!(grok.args.contains(&"--output-format".to_owned()));
+        assert!(grok.args.contains(&"--always-approve".to_owned()));
+        assert!(grok.args.contains(&"-r".to_owned()));
+        assert!(grok.stdin.is_empty());
+
         assert!(command_line(&spec("unknown-cli"), tmp.path()).is_err());
+    }
+
+    #[test]
+    fn every_registered_cli_provider_has_an_adapter_and_parser() {
+        let tmp = tempfile::tempdir().unwrap();
+        for id in crate::model::PROVIDER_IDS
+            .iter()
+            .filter(|id| **id != "http")
+        {
+            assert!(
+                command_line(&spec(id), tmp.path()).is_ok(),
+                "missing command_line adapter for {id}"
+            );
+            let _ = crate::agent::stream::parser(id);
+        }
     }
 
     #[test]

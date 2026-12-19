@@ -262,8 +262,23 @@ function toWireMessages(list: ChatMessage[], targetProvider?: string): ChatWireM
   })
 }
 
+// Mirrors carrel_rs::api::chat::supports_cli_resume: only providers whose
+// adapter accepts a resume flag and round-trips a session id.
+const RESUMABLE_CLI_PROVIDERS = new Set([
+  'claude',
+  'codex',
+  'antigravity',
+  'copilot',
+  'cursor',
+  'cline',
+  'opencode',
+  'kilo',
+  'qwen',
+  'grok',
+])
+
 function supportsCliResume(provider: string): boolean {
-  return provider !== 'http' && provider !== 'kiro'
+  return RESUMABLE_CLI_PROVIDERS.has(provider)
 }
 
 function clearThreadCliSession(thread: ChatThread, provider: string) {
