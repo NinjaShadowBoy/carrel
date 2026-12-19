@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Command,
@@ -18,38 +18,32 @@ import {
   DialogTitle,
 } from '@ui-sdk/vue/dialog'
 import { registerShortcut } from '@ui-sdk/core/shortcuts'
-import { onBeforeUnmount, onMounted } from 'vue'
 import { useAppStore } from '~/stores/app'
-import { useJobsStore } from '~/stores/jobs'
 import { useLibraryStore } from '~/stores/library'
 import { useUiStore } from '~/stores/ui'
+import { executeToolCall, getPaletteActions, type ActionContext } from '~/lib/actions'
 
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
 const libStore = useLibraryStore()
-const jobsStore = useJobsStore()
 const uiStore = useUiStore()
+const query = ref('')
 
 const activeCourseId = computed(() => (typeof route.params.id === 'string' ? route.params.id : null))
 const activeCourse = computed(() => libStore.cards.find((c) => c.id === activeCourseId.value))
-const courseTabs = computed(() => {
-  if (!activeCourseId.value) return []
-  const base = [
-    { value: 'tab:learn', label: t('tabs.learn'), icon: 'i-lucide-book-open' },
-    { value: 'tab:practice', label: t('tabs.practice'), icon: 'i-lucide-graduation-cap' },
-    { value: 'tab:glossary', label: t('tabs.glossary'), icon: 'i-lucide-book-a' },
-    { value: 'tab:reference', label: t('tabs.reference'), icon: 'i-lucide-file-text' },
-  ]
-  if (!appStore.onDevice) {
-    base.push(
-      { value: 'tab:sources', label: t('tabs.sources'), icon: 'i-lucide-folder-open' },
-      { value: 'tab:course-settings', label: t('tabs.settings'), icon: 'i-lucide-sliders-horizontal' },
-    )
-  }
-  return base
-})
+const actionCtx = computed<ActionContext>(() => ({
+  router,
+  routeName: route.name,
+  activeCourseId: activeCourseId.value,
+  activeExamInProgress: uiStore.activeExamInProgress,
+}))
+
+const paletteActions = computed(() => getPaletteActions(actionCtx.value))
+const courseActions = computed(() => paletteActions.value.filter((a) => a.group === 'course'))
+const navActions = computed(() => paletteActions.value.filter((a) => a.group === 'nav'))
+const utilityActions = computed(() => paletteActions.value.filter((a) => a.group === 'action'))
 
 let offShortcut: (() => void) | null = null
 onMounted(() => {
@@ -65,34 +59,37 @@ const open = computed({
   get: () => uiStore.commandPaletteOpen,
   set: (v: boolean) => {
     uiStore.commandPaletteOpen = v
+    if (!v) query.value = ''
   },
 })
 
 function run(value: string) {
+  const q = query.value.trim()
   open.value = false
-  if (value === 'nav:home') {
-    void router.push({ name: 'home' })
-  } else if (value === 'nav:new') {
-    void router.push({ name: 'new-course' })
-  } else if (value === 'nav:analytics') {
-    void router.push({ name: 'analytics' })
-  } else if (value === 'nav:settings') {
-    void router.push({ name: 'settings' })
-  } else if (value === 'nav:library') {
-    void router.push('/library')
-  } else if (value === 'act:tasks') {
-    jobsStore.openDrawer()
-  } else if (value === 'act:refresh-tools') {
-    void appStore.loadApp(true)
-  } else if (value === 'act:theme') {
-    void appStore.saveSettings({ theme: appStore.dark ? 'light' : 'dark' })
-  } else if (value.startsWith('tab:') && activeCourseId.value) {
-    const name = value.slice('tab:'.length)
-    void router.push({ name, params: { id: activeCourseId.value } })
-  } else if (value.startsWith('course:')) {
-    const id = value.slice('course:'.length)
-    void router.push({ name: 'learn', params: { id } })
+  if (value === 'ask:carrel') {
+    uiStore.openAssistant(q)
+    return
   }
+  if (value.startsWith('course:')) {
+    const id = value.slice('course:'.length)
+    void executeToolCall('navigate', { page: 'learn', course_id: id }, actionCtx.value)
+    return
+  }
+  if (value === 'act:refresh-tools') {
+    void appStore.loadApp(true)
+    return
+  }
+  const entry = paletteActions.value.find((a) => a.value === value)
+  if (!entry) return
+  if (entry.value === 'act:theme') {
+    void executeToolCall(
+      'update_settings',
+      { theme: appStore.dark ? 'light' : 'dark' },
+      actionCtx.value,
+    )
+    return
+  }
+  void executeToolCall(entry.tool, entry.args, actionCtx.value)
 }
 </script>
 
@@ -105,6 +102,7 @@ function run(value: string) {
         <div class="cmd-input-row">
           <UIcon name="i-lucide-search" class="size-4 text-muted shrink-0" aria-hidden="true" />
           <CommandInput
+            v-model="query"
             class="cmd-input"
             :aria-label="t('command.title')"
             :placeholder="t('command.placeholder')"
@@ -113,19 +111,31 @@ function run(value: string) {
         </div>
         <CommandEmpty class="cmd-empty">{{ t('command.empty') }}</CommandEmpty>
         <CommandList class="cmd-list">
-          <template v-if="courseTabs.length">
+          <CommandGroup class="cmd-group">
+            <CommandItem
+              value="ask:carrel"
+              :keywords="['assistant', 'ai', 'chat', 'ask', 'carrel']"
+              class="cmd-item"
+            >
+              <UIcon name="i-lucide-sparkles" class="size-4 text-primary shrink-0" aria-hidden="true" />
+              <span class="cmd-item-label">{{ query.trim() ? `${t('command.askCarrel')} “${query.trim()}”` : t('command.askCarrel') }}</span>
+              <span class="cmd-item-meta">{{ t('command.askCarrelHint') }}</span>
+            </CommandItem>
+          </CommandGroup>
+          <CommandSeparator class="cmd-sep" />
+          <template v-if="courseActions.length">
             <CommandGroup class="cmd-group">
               <CommandGroupLabel class="cmd-group-label">
                 {{ activeCourse?.short || activeCourse?.title || t('command.thisCourse') }}
               </CommandGroupLabel>
               <CommandItem
-                v-for="tab in courseTabs"
-                :key="tab.value"
-                :value="tab.value"
+                v-for="item in courseActions"
+                :key="item.value"
+                :value="item.value"
                 class="cmd-item"
               >
-                <UIcon :name="tab.icon" class="size-4 text-muted shrink-0" aria-hidden="true" />
-                <span class="cmd-item-label">{{ tab.label }}</span>
+                <UIcon :name="item.icon" class="size-4 text-muted shrink-0" aria-hidden="true" />
+                <span class="cmd-item-label">{{ t(item.labelKey) }}</span>
               </CommandItem>
             </CommandGroup>
             <CommandSeparator class="cmd-sep" />
@@ -147,41 +157,35 @@ function run(value: string) {
           <CommandSeparator v-if="libStore.cards.length" class="cmd-sep" />
           <CommandGroup class="cmd-group">
             <CommandGroupLabel class="cmd-group-label">{{ t('command.navigation') }}</CommandGroupLabel>
-            <CommandItem value="nav:home" class="cmd-item">
-              <UIcon name="i-lucide-library" class="size-4 text-muted shrink-0" aria-hidden="true" />
-              <span class="cmd-item-label">{{ t('command.home') }}</span>
-            </CommandItem>
-            <CommandItem v-if="!appStore.onDevice" value="nav:new" class="cmd-item">
-              <UIcon name="i-lucide-plus" class="size-4 text-muted shrink-0" aria-hidden="true" />
-              <span class="cmd-item-label">{{ t('command.newCourse') }}</span>
-            </CommandItem>
-            <CommandItem v-if="!appStore.onDevice" value="nav:analytics" class="cmd-item">
-              <UIcon name="i-lucide-bar-chart-2" class="size-4 text-muted shrink-0" aria-hidden="true" />
-              <span class="cmd-item-label">{{ t('command.analytics') }}</span>
-            </CommandItem>
-            <CommandItem v-if="!appStore.onDevice" value="nav:settings" class="cmd-item">
-              <UIcon name="i-lucide-settings" class="size-4 text-muted shrink-0" aria-hidden="true" />
-              <span class="cmd-item-label">{{ t('command.settings') }}</span>
-            </CommandItem>
-            <CommandItem v-if="!appStore.onDevice" value="nav:library" class="cmd-item">
-              <UIcon name="i-lucide-folder-sync" class="size-4 text-muted shrink-0" aria-hidden="true" />
-              <span class="cmd-item-label">{{ t('command.switchLibrary') }}</span>
+            <CommandItem
+              v-for="item in navActions"
+              :key="item.value"
+              :value="item.value"
+              class="cmd-item"
+            >
+              <UIcon :name="item.icon" class="size-4 text-muted shrink-0" aria-hidden="true" />
+              <span class="cmd-item-label">{{ t(item.labelKey) }}</span>
             </CommandItem>
           </CommandGroup>
           <CommandSeparator class="cmd-sep" />
           <CommandGroup class="cmd-group">
             <CommandGroupLabel class="cmd-group-label">{{ t('command.actions') }}</CommandGroupLabel>
-            <CommandItem value="act:tasks" class="cmd-item">
-              <UIcon name="i-lucide-activity" class="size-4 text-muted shrink-0" aria-hidden="true" />
-              <span class="cmd-item-label">{{ t('command.tasks') }}</span>
+            <CommandItem
+              v-for="item in utilityActions"
+              :key="item.value"
+              :value="item.value"
+              class="cmd-item"
+            >
+              <UIcon
+                :name="item.value === 'act:theme' ? (appStore.dark ? 'i-lucide-sun' : 'i-lucide-moon') : item.icon"
+                class="size-4 text-muted shrink-0"
+                aria-hidden="true"
+              />
+              <span class="cmd-item-label">{{ t(item.labelKey) }}</span>
             </CommandItem>
             <CommandItem v-if="!appStore.onDevice" value="act:refresh-tools" class="cmd-item">
               <UIcon name="i-lucide-refresh-cw" class="size-4 text-muted shrink-0" aria-hidden="true" />
               <span class="cmd-item-label">{{ t('command.refreshTools') }}</span>
-            </CommandItem>
-            <CommandItem value="act:theme" class="cmd-item">
-              <UIcon :name="appStore.dark ? 'i-lucide-sun' : 'i-lucide-moon'" class="size-4 text-muted shrink-0" aria-hidden="true" />
-              <span class="cmd-item-label">{{ t('command.toggleTheme') }}</span>
             </CommandItem>
           </CommandGroup>
         </CommandList>

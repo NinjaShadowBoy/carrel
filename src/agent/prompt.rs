@@ -208,6 +208,22 @@ pub fn schema_for(job_type: &str) -> Option<String> {
     String::from_utf8(file.data.into_owned()).ok()
 }
 
+/// Embedded system prompt for `POST /api/chat/turn`.
+pub fn chat_system_prompt() -> String {
+    EmbeddedAgent::get("app.chat.md")
+        .and_then(|file| String::from_utf8(file.data.into_owned()).ok())
+        .unwrap_or_else(|| "You are Carrel's study assistant. Use only declared tools.".to_owned())
+}
+
+/// Embedded JSON schema for the isolated CLI fallback of `POST /api/chat/turn`.
+pub fn chat_schema() -> String {
+    EmbeddedAgent::get("schemas/app.chat.json")
+        .and_then(|file| String::from_utf8(file.data.into_owned()).ok())
+        .unwrap_or_else(|| {
+            r#"{"type":"object","additionalProperties":false,"required":["reply","tool_calls"],"properties":{"reply":{"type":"string"},"tool_calls":{"type":"array"}}}"#.to_owned()
+        })
+}
+
 struct PartSpan<'a> {
     start: usize,
     end: usize,

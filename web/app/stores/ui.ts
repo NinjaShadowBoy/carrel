@@ -23,14 +23,29 @@ export interface Toast {
 
 let toastSeq = 0
 
+export type DashboardFilter = 'all' | 'due' | 'in_progress' | 'completed'
+export type DashboardSort = 'due' | 'alpha' | 'progress'
+export type DashboardView = 'grid' | 'list'
+
 export const uiConfirm = createConfirm<ConfirmRequest>()
 
 export const useUiStore = defineStore('ui', () => {
   const commandPaletteOpen = ref(false)
+  const assistantOpen = ref(false)
+  const assistantPrefill = ref('')
+  const dashboardFilter = ref<DashboardFilter>('all')
+  const dashboardSort = ref<DashboardSort>('due')
+  const dashboardView = ref<DashboardView>('grid')
+  const activeExamInProgress = ref(false)
   const reportOpen = ref(false)
   const reportJob = ref<string | null>(null)
   const whatsNewOpen = ref(false)
   const toasts = reactive<Toast[]>([])
+
+  function openAssistant(prefill = '') {
+    assistantPrefill.value = prefill
+    assistantOpen.value = true
+  }
 
   function openReport(jobId: string | null = null) {
     reportJob.value = jobId
@@ -70,10 +85,17 @@ export const useUiStore = defineStore('ui', () => {
 
   return {
     commandPaletteOpen,
+    assistantOpen,
+    assistantPrefill,
+    dashboardFilter,
+    dashboardSort,
+    dashboardView,
+    activeExamInProgress,
     reportOpen,
     reportJob,
     whatsNewOpen,
     toasts,
+    openAssistant,
     openReport,
     pushToast,
     dismissToast,

@@ -17,8 +17,11 @@ import { accentStyle, applyAccent } from '~/lib/color'
 import { daysUntil, fmtDate, fmtNumber, fmtPct } from '~/lib/format'
 import { confirmDialog } from '~/stores/confirm'
 import { reportError } from '~/stores/toasts'
+import { useUiStore, type DashboardFilter, type DashboardSort } from '~/stores/ui'
 
 const { t } = useI18n()
+const router = useRouter()
+const uiStore = useUiStore()
 
 applyAccent(null)
 
@@ -101,8 +104,68 @@ const askCommands = computed(() => {
     !!i.providers.find((p) => p.id === 'claude')?.available
 })
 
-const cards = computed(() => [...library.cards].sort((a, b) => a.title.localeCompare(b.title)))
 const totalDue = computed(() => library.cards.reduce((s, c) => s + (c.stats?.due ?? 0), 0))
+const avgProgress = computed(() => {
+  if (!library.cards.length) return 0
+  const sum = library.cards.reduce((s, c) => s + (c.stats?.mastery ?? 0), 0)
+  return sum / library.cards.length
+})
+const lastExamScore = computed(() => {
+  const scored = library.cards.filter((c) => c.stats?.last_score != null)
+  if (!scored.length) return null
+  return scored.sort((a, b) => (b.stats.last_score ?? 0) - (a.stats.last_score ?? 0))[0]!.stats.last_score!
+})
+const topDueCourse = computed(() =>
+  [...library.cards].filter((c) => (c.stats?.due ?? 0) > 0).sort((a, b) => (b.stats?.due ?? 0) - (a.stats?.due ?? 0))[0] ?? null,
+)
+const filterTabs = computed<{ id: DashboardFilter; label: string }[]>(() => [
+  { id: 'all', label: t('dashboard.filterAll') },
+  { id: 'due', label: t('dashboard.filterDue') },
+  { id: 'in_progress', label: t('dashboard.filterInProgress') },
+  { id: 'completed', label: t('dashboard.filterCompleted') },
+])
+const sortOptions = computed<{ value: DashboardSort; label: string }[]>(() => [
+  { value: 'due', label: t('dashboard.sortDue') },
+  { value: 'alpha', label: t('dashboard.sortAlpha') },
+  { value: 'progress', label: t('dashboard.sortProgress') },
+])
+const isCompleted = (c: CourseCard) =>
+  (c.stats?.lessons_planned ?? 0) > 0 && (c.stats?.lessons_done ?? 0) >= (c.stats?.lessons_planned ?? 0)
+const cards = computed(() => {
+  const f = uiStore.dashboardFilter
+  const filtered = library.cards.filter((c) => {
+    if (f === 'due') return (c.stats?.due ?? 0) > 0
+    if (f === 'completed') return isCompleted(c)
+    if (f === 'in_progress') return !isCompleted(c) && ((c.stats?.lessons_done ?? 0) > 0 || (c.stats?.lessons_ready ?? 0) > 0)
+    return true
+  })
+  const sort = uiStore.dashboardSort
+  return [...filtered].sort((a, b) => {
+    if (sort === 'due') {
+      const diff = (b.stats?.due ?? 0) - (a.stats?.due ?? 0)
+      return diff !== 0 ? diff : a.title.localeCompare(b.title)
+    }
+    if (sort === 'progress') {
+      const diff = (b.stats?.mastery ?? 0) - (a.stats?.mastery ?? 0)
+      return diff !== 0 ? diff : a.title.localeCompare(b.title)
+    }
+    return a.title.localeCompare(b.title)
+  })
+})
+const reviewing = ref(false)
+async function reviewNow() {
+  const c = topDueCourse.value
+  if (!c) return
+  reviewing.value = true
+  try {
+    const attempt = await api.createAttempt(c.id, { kind: 'sprint', count: 5, minutes: 5, mode: 'screen' })
+    await router.push({ name: 'attempt', params: { id: c.id, aid: attempt.id } })
+  } catch {
+    await router.push({ name: 'practice', params: { id: c.id } })
+  } finally {
+    reviewing.value = false
+  }
+}
 const running = (c: CourseCard) => activeJobs.value.filter((j) => j.course === c.id).length || c.running_jobs
 const examIn = (c: CourseCard) => (c.exam_date ? daysUntil(c.exam_date) : null)
 const showPace = (c: CourseCard) => {
@@ -152,7 +215,7 @@ const dup = (c: CourseCard) => {
             {{ $t('pkg.importButton') }}
             <input type="file" accept=".carrel" class="sr-only" @change="pick" />
           </UButton>
-          <UButton to="/library" variant="ghost" size="xs" icon="i-lucide-folder-sync">{{ $t('home.switchLibrary') }}</UButton>
+          <UButton to="/library" variant="ghost" size="xs" icon="i-lucide-folder-sync" class="desk-hide-switcher">{{ $t('home.switchLibrary') }}</UButton>
           <UButton to="/new" color="primary" variant="solid" icon="i-lucide-plus">{{ $t('home.newCourse') }}</UButton>
         </div>
       </div>
@@ -189,6 +252,86 @@ const dup = (c: CourseCard) => {
       </ul>
     </section>
 
+    <section v-if="library.loaded && library.cards.length" class="kpi-strip" :aria-label="$t('dashboard.kpiLabel')">
+      <div class="kpi-card is-due" :class="{ 'has-due': totalDue > 0 }">
+        <div class="kpi-body">
+          <span class="kpi-label">{{ $t('dashboard.dueToday', totalDue) }}</span>
+          <strong class="kpi-value num">{{ fmtNumber(totalDue) }}</strong>
+        </div>
+        <UButton
+          v-if="topDueCourse"
+          size="xs"
+          color="primary"
+          variant="solid"
+          icon="i-lucide-arrow-right"
+          trailing
+          :loading="reviewing"
+          @click="reviewNow"
+        >
+          {{ $t('dashboard.reviewNow') }}
+        </UButton>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">{{ $t('dashboard.avgProgress') }}</span>
+        <strong class="kpi-value num">{{ fmtPct(avgProgress) }}</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">{{ $t('dashboard.lastExamScore') }}</span>
+        <strong class="kpi-value num">
+          <template v-if="lastExamScore != null">{{ fmtNumber(lastExamScore, 1) }}<span class="kpi-sub">/20</span></template>
+          <span v-else class="kpi-sub">—</span>
+        </strong>
+      </div>
+    </section>
+
+    <div v-if="library.loaded && library.cards.length" class="dash-toolbar">
+      <div class="dash-tabs" role="tablist" :aria-label="$t('dashboard.filterLabel')">
+        <button
+          v-for="tab in filterTabs"
+          :key="tab.id"
+          type="button"
+          role="tab"
+          class="dash-tab"
+          :aria-selected="uiStore.dashboardFilter === tab.id"
+          :class="{ active: uiStore.dashboardFilter === tab.id }"
+          @click="uiStore.dashboardFilter = tab.id"
+        >
+          {{ tab.label }}
+        </button>
+      </div>
+      <div class="dash-controls">
+        <USelect
+          v-model="uiStore.dashboardSort"
+          :items="sortOptions"
+          size="xs"
+          class="dash-sort"
+          :aria-label="$t('dashboard.sortLabel')"
+        />
+        <div class="view-toggle" role="group" :aria-label="$t('dashboard.viewLabel')">
+          <button
+            type="button"
+            class="vt-btn"
+            :class="{ active: uiStore.dashboardView === 'grid' }"
+            :aria-label="$t('dashboard.viewGrid')"
+            :title="$t('dashboard.viewGrid')"
+            @click="uiStore.dashboardView = 'grid'"
+          >
+            <UIcon name="i-lucide-layout-grid" class="size-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            class="vt-btn"
+            :class="{ active: uiStore.dashboardView === 'list' }"
+            :aria-label="$t('dashboard.viewList')"
+            :title="$t('dashboard.viewList')"
+            @click="uiStore.dashboardView = 'list'"
+          >
+            <UIcon name="i-lucide-list" class="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="!library.loaded" class="grid-cards shelf" aria-busy="true">
       <div v-for="n in 4" :key="n" class="sheet p-4 space-y-4">
         <div class="flex items-center gap-3">
@@ -203,13 +346,19 @@ const dup = (c: CourseCard) => {
       </div>
     </div>
 
-    <UEmpty v-else-if="!cards.length" icon="i-lucide-library-big" :title="$t('home.emptyTitle')" :description="$t('home.emptyBody')">
+    <UEmpty v-else-if="!library.cards.length" icon="i-lucide-library-big" :title="$t('home.emptyTitle')" :description="$t('home.emptyBody')">
       <template v-if="!onDevice()" #actions>
         <UButton to="/new" color="primary" variant="solid" icon="i-lucide-plus">{{ $t('home.newCourse') }}</UButton>
       </template>
     </UEmpty>
 
-    <ul v-else class="grid-cards shelf">
+    <UEmpty v-else-if="!cards.length" icon="i-lucide-filter" :title="$t('dashboard.noMatches')">
+      <template #actions>
+        <UButton size="xs" variant="soft" @click="uiStore.dashboardFilter = 'all'">{{ $t('dashboard.filterAll') }}</UButton>
+      </template>
+    </UEmpty>
+
+    <ul v-else class="shelf" :class="uiStore.dashboardView === 'list' ? 'list-cards' : 'grid-cards'">
       <li
         v-for="c in cards"
         :key="c.id"
@@ -278,7 +427,7 @@ const dup = (c: CourseCard) => {
               <span v-if="running(c)" class="meta-live">
                 <span class="spin" style="width: 11px; height: 11px" aria-hidden="true"></span>{{ $t('home.running', running(c)) }}
               </span>
-              <span v-if="c.new_materials" class="meta-accent">{{ $t('home.newFiles', c.new_materials) }}</span>
+              <span v-if="c.new_materials" class="new-files-pill">{{ $t('home.newFiles', c.new_materials) }}</span>
               <span
                 v-if="examIn(c) !== null && examIn(c)! >= 0"
                 :class="{ 'meta-warn': examIn(c)! <= 14 }"
@@ -465,6 +614,129 @@ const dup = (c: CourseCard) => {
 .meta-live { display: inline-flex; align-items: center; gap: 6px; color: var(--primary); }
 .meta-accent { color: var(--primary); }
 .meta-warn { color: var(--warn); }
+.new-files-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+  font-size: 11.5px;
+}
+.new-files-pill::after { content: none !important; margin: 0 !important; }
+
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 18px;
+}
+.kpi-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
+.kpi-card.is-due {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.kpi-card.is-due.has-due {
+  background: linear-gradient(135deg, var(--warn-soft) 0%, var(--surface) 75%);
+  border-color: color-mix(in srgb, var(--warn) 32%, var(--rule));
+}
+.kpi-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kpi-label { font-size: var(--fs-sm); color: var(--muted); font-weight: 500; }
+.kpi-value { font: 650 1.4rem/1.1 var(--sans); color: var(--ink); }
+.kpi-sub { font-size: 0.9rem; font-weight: 500; color: var(--muted); }
+
+.dash-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  margin: 0 0 16px;
+}
+.dash-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid var(--rule);
+  background: var(--surface-2);
+}
+.dash-tab {
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 var(--fs-sm)/1.2 var(--sans);
+  cursor: pointer;
+  transition: background-color var(--t-fast), color var(--t-fast);
+}
+.dash-tab:hover { color: var(--ink); }
+.dash-tab.active {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-xs);
+}
+.dash-controls { display: inline-flex; align-items: center; gap: 8px; }
+.dash-sort { width: 158px; }
+.view-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--rule);
+  background: var(--surface-2);
+}
+.vt-btn {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.vt-btn.active { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-xs); }
+
+.list-cards { display: grid; gap: 10px; }
+.list-cards .card-main {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  padding: 14px 16px;
+}
+.list-cards .top { flex: 1 1 240px; min-height: 0; align-items: center; }
+.list-cards .facts { margin: 0; }
+.list-cards .foot {
+  flex: 1 1 220px;
+  border-top: 0;
+  padding-top: 0;
+}
+
+@media (min-width: 960px) {
+  .desk-hide-switcher { display: none; }
+}
+@media (max-width: 720px) {
+  .kpi-strip { grid-template-columns: 1fr; }
+}
 @media (prefers-reduced-motion: reduce) {
   .course-card, .course-card::before, .next-arrow, .mastery-fill { transition: none; }
   .course-card:hover, .next:hover .next-arrow { transform: none; }

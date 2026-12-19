@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppHeader from '~/components/AppHeader.vue'
+import AppSidebar from '~/components/AppSidebar.vue'
 import TaskQueueBar from '~/components/TaskQueueBar.vue'
 import CommandPalette from '~/components/CommandPalette.vue'
 import ConfirmHost from '~/components/ConfirmHost.vue'
@@ -11,14 +12,37 @@ import WhatsNew from '~/components/WhatsNew.vue'
 import { net } from '~/api/client'
 import { useAppStore } from '~/stores/app'
 import { useLibraryStore } from '~/stores/library'
+import { useUiStore } from '~/stores/ui'
 import { store } from '~/lib/storage'
 import { installApp, pwa, wasPairedDevice } from '~/lib/pwa'
 
+const AssistantPanel = defineAsyncComponent(() => import('~/components/AssistantPanel.vue'))
+
 const { t } = useI18n()
+const route = useRoute()
 const appStore = useAppStore()
 const libraryStore = useLibraryStore()
+const uiStore = useUiStore()
 const pairedBefore = wasPairedDevice()
 const retrying = ref(false)
+const assistantMounted = ref(false)
+
+watch(
+  () => uiStore.assistantOpen,
+  (isOpen) => {
+    if (isOpen) assistantMounted.value = true
+  },
+  { immediate: true },
+)
+
+const showSidebar = computed(
+  () =>
+    !route.meta.bare &&
+    route.name !== 'welcome' &&
+    route.name !== 'pair' &&
+    !appStore.unpaired &&
+    !(pairedBefore && !appStore.info),
+)
 
 async function retry() {
   retrying.value = true
@@ -55,55 +79,61 @@ onMounted(() => {
 <template>
   <UApp :toaster="{ position: 'bottom-right', duration: 0 }">
     <a href="#main" class="skip-link">{{ t('app.skip') }}</a>
-    <AppHeader />
-    <TaskQueueBar />
-    <div v-if="net.offline || net.browserOffline" class="offline-bar noprint" role="status">
-      <UIcon name="i-lucide-wifi-off" class="size-4 flex-none" />
-      <span>{{ t('offline.bar') }}</span>
-    </div>
-    <div v-else-if="appStore.info?.library_status === 'unavailable'" class="offline-bar noprint" role="alert">
-      <UIcon name="i-lucide-hard-drive-off" class="size-4 flex-none" />
-      <span class="install-text">{{ t('lifecycle.libraryUnavailable') }}</span>
-      <UButton to="/library" size="xs" color="warning" variant="solid">
-        {{ t('home.switchLibrary') }}
-      </UButton>
-    </div>
-    <div v-if="showInstall" class="install-bar noprint" role="region" :aria-label="t('phone.installTitle')">
-      <UIcon name="i-lucide-smartphone" class="size-4 flex-none" />
-      <span class="install-text">{{ pwa.prompt ? t('phone.installHint') : t('phone.installIos') }}</span>
-      <UButton v-if="pwa.prompt" size="xs" color="primary" variant="solid" @click="installApp">
-        {{ t('phone.installBtn') }}
-      </UButton>
-      <UButton
-        size="xs"
-        variant="ghost"
-        color="neutral"
-        square
-        icon="i-lucide-x"
-        :aria-label="t('common.close')"
-        @click="dismissInstall"
-      />
-    </div>
-    <main id="main" tabindex="-1">
-      <div v-if="appStore.error && !appStore.info" class="page narrow">
-        <UAlert
-          v-if="pairedBefore"
-          color="warning"
-          icon="i-lucide-wifi-off"
-          :title="t('phone.pcOfflineTitle')"
-          :description="t('phone.pcOfflineBody')"
-        >
-          <template #actions>
-            <UButton size="xs" color="primary" variant="solid" :loading="retrying" @click="retry">
-              {{ t('phone.retry') }}
-            </UButton>
-          </template>
-        </UAlert>
-        <UAlert v-else color="error" icon="i-lucide-circle-alert" :title="t('app.unreachable')" :description="appStore.error" />
+    <div class="app-shell" :class="{ 'has-sidebar': showSidebar }">
+      <AppSidebar v-if="showSidebar" />
+      <div class="app-shell-main">
+        <AppHeader />
+        <TaskQueueBar />
+        <div v-if="net.offline || net.browserOffline" class="offline-bar noprint" role="status">
+          <UIcon name="i-lucide-wifi-off" class="size-4 flex-none" />
+          <span>{{ t('offline.bar') }}</span>
+        </div>
+        <div v-else-if="appStore.info?.library_status === 'unavailable'" class="offline-bar noprint" role="alert">
+          <UIcon name="i-lucide-hard-drive-off" class="size-4 flex-none" />
+          <span class="install-text">{{ t('lifecycle.libraryUnavailable') }}</span>
+          <UButton to="/library" size="xs" color="warning" variant="solid">
+            {{ t('home.switchLibrary') }}
+          </UButton>
+        </div>
+        <div v-if="showInstall" class="install-bar noprint" role="region" :aria-label="t('phone.installTitle')">
+          <UIcon name="i-lucide-smartphone" class="size-4 flex-none" />
+          <span class="install-text">{{ pwa.prompt ? t('phone.installHint') : t('phone.installIos') }}</span>
+          <UButton v-if="pwa.prompt" size="xs" color="primary" variant="solid" @click="installApp">
+            {{ t('phone.installBtn') }}
+          </UButton>
+          <UButton
+            size="xs"
+            variant="ghost"
+            color="neutral"
+            square
+            icon="i-lucide-x"
+            :aria-label="t('common.close')"
+            @click="dismissInstall"
+          />
+        </div>
+        <main id="main" tabindex="-1">
+          <div v-if="appStore.error && !appStore.info" class="page narrow">
+            <UAlert
+              v-if="pairedBefore"
+              color="warning"
+              icon="i-lucide-wifi-off"
+              :title="t('phone.pcOfflineTitle')"
+              :description="t('phone.pcOfflineBody')"
+            >
+              <template #actions>
+                <UButton size="xs" color="primary" variant="solid" :loading="retrying" @click="retry">
+                  {{ t('phone.retry') }}
+                </UButton>
+              </template>
+            </UAlert>
+            <UAlert v-else color="error" icon="i-lucide-circle-alert" :title="t('app.unreachable')" :description="appStore.error" />
+          </div>
+          <NuxtPage v-else />
+        </main>
       </div>
-      <NuxtPage v-else />
-    </main>
+    </div>
     <CommandPalette />
+    <AssistantPanel v-if="assistantMounted" />
     <JobsDrawer />
     <WhatsNew />
     <ConfirmHost />
@@ -112,6 +142,16 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.app-shell {
+  min-height: 100vh;
+  display: flex;
+}
+.app-shell-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
 .offline-bar,
 .install-bar {
   display: flex;

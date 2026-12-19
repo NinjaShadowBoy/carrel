@@ -1,5 +1,10 @@
 //! Composition of config, library and the response models.
 
+use crate::agent::{
+    detect as agent_detect,
+    http::HttpConfig,
+    run::{RealRunner, Runner},
+};
 use crate::config::Config;
 use crate::fsutil::{self, FsError};
 use crate::library::Library;
@@ -10,7 +15,7 @@ use crate::model::{
 };
 use serde_json::{Value, json};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex, RwLock,
     atomic::{AtomicBool, AtomicU16, Ordering},
@@ -67,6 +72,27 @@ impl MaterialPreparer for DefaultMaterialPreparer {
     }
 }
 
+pub type CliFinder = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
+
+/// Injectable backend for `POST /api/chat/turn` so contract tests run
+/// deterministically against a loopback HTTP stub or scripted CLI runner.
+#[derive(Clone)]
+pub struct ChatBackend {
+    pub http_config: Option<HttpConfig>,
+    pub cli_runner: Arc<dyn Runner>,
+    pub cli_finder: CliFinder,
+}
+
+impl Default for ChatBackend {
+    fn default() -> Self {
+        Self {
+            http_config: None,
+            cli_runner: Arc::new(RealRunner),
+            cli_finder: Arc::new(agent_detect::find_binary),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AppState {
     current: Arc<RwLock<LibrarySnapshot>>,
@@ -78,6 +104,7 @@ pub struct AppState {
     switch_lock: Arc<Mutex<()>>,
     providers: InfoDetector,
     tools: Option<InfoDetector>,
+    chat_backend: Arc<ChatBackend>,
     pub version: String,
 }
 
@@ -98,6 +125,7 @@ impl AppState {
             switch_lock: Arc::new(Mutex::new(())),
             providers: offline_providers(),
             tools: None,
+            chat_backend: Arc::new(ChatBackend::default()),
             version: version.to_owned(),
         })
     }
@@ -120,6 +148,7 @@ impl AppState {
             switch_lock: Arc::new(Mutex::new(())),
             providers: offline_providers(),
             tools: None,
+            chat_backend: Arc::new(ChatBackend::default()),
             version: version.to_owned(),
         }
     }
@@ -187,6 +216,17 @@ impl AppState {
     pub fn with_tools_detector(mut self, tools: InfoDetector) -> Self {
         self.tools = Some(tools);
         self
+    }
+
+    /// Override the chat relay backend (used by offline contract tests).
+    #[allow(dead_code)]
+    pub fn with_chat_backend(mut self, backend: ChatBackend) -> Self {
+        self.chat_backend = Arc::new(backend);
+        self
+    }
+
+    pub fn chat_backend(&self) -> Arc<ChatBackend> {
+        Arc::clone(&self.chat_backend)
     }
 
     /// False until a library is opened, matching Go's `App.Library() == nil`.

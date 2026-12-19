@@ -2,6 +2,7 @@ pub mod analytics;
 pub mod app;
 pub mod authoring_routes;
 pub mod changelog;
+pub mod chat;
 pub mod content_routes;
 pub mod course_cards;
 pub mod courses;
@@ -163,6 +164,7 @@ pub fn app_with_shared_parts(
         .merge(lifecycle_routes::router())
         .merge(remote_routes::router())
         .merge(tools_routes::router())
+        .merge(chat::router())
         .fallback(api_not_found)
         .layer(Extension(store))
         .layer(Extension(executor))
@@ -196,6 +198,7 @@ pub enum ApiError {
     NotFound(&'static str),
     NotFoundMsg(String),
     BadRequest(String),
+    Forbidden(String),
     Conflict(String),
     NoLibrary,
     LibraryUnavailable {
@@ -235,6 +238,12 @@ impl ApiError {
                 "BAD_REQUEST",
                 message.clone(),
                 "Review the input fields and try again.".to_owned(),
+            ),
+            Self::Forbidden(message) => (
+                StatusCode::FORBIDDEN,
+                "FORBIDDEN",
+                message.clone(),
+                "This action is blocked for safety or permission reasons.".to_owned(),
             ),
             Self::Conflict(message) => (
                 StatusCode::CONFLICT,
@@ -477,6 +486,7 @@ fn library_free(method: &Method, path: &str) -> bool {
                 | (&Method::DELETE, "/app/library/recent")
                 | (&Method::DELETE, "/jobs")
                 | (&Method::POST, "/debug/client-error")
+                | (&Method::POST, "/chat/turn")
         )
         || (*method == Method::POST && path.starts_with("/jobs/") && path.ends_with("/cancel"))
         || (*method == Method::DELETE && path.starts_with("/jobs/"))

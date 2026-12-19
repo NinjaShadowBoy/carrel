@@ -858,3 +858,69 @@ export interface ReferenceInput {
   lang?: Lang
   markdown: string
 }
+
+// ---------------------------------------------------------------- search & syllabus order
+
+export interface CourseSearchHit {
+  file: string
+  page?: number
+  title?: string
+  snippet: string
+  score: number
+}
+
+export interface CourseSearchResponse {
+  hits: CourseSearchHit[]
+}
+
+export interface SyllabusOrderModule {
+  id: string
+  lessons: string[]
+}
+
+export interface SyllabusOrderBody {
+  modules: SyllabusOrderModule[]
+}
+
+// ---------------------------------------------------------------- app chat
+
+export interface ChatToolDef {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+}
+
+export interface ChatToolCall {
+  id: string
+  name: string
+  arguments: Record<string, unknown>
+}
+
+export interface ChatWireMessage {
+  role: 'user' | 'assistant' | 'tool'
+  content: string
+  tool_call_id?: string
+  name?: string
+  tool_calls?: ChatToolCall[]
+}
+
+export interface ChatTurnRequest {
+  messages: ChatWireMessage[]
+  context: Record<string, unknown>
+  tools: ChatToolDef[]
+  provider?: string
+  model?: string
+}
+
+export interface ChatUsage {
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens?: number
+}
+
+export type ChatStreamEvent =
+  | { type: 'delta'; text: string }
+  | { type: 'tool_call'; id: string; name: string; arguments: Record<string, unknown> }
+  | { type: 'usage'; input_tokens: number; output_tokens: number; cache_read_tokens: number }
+  | { type: 'done' }
+  | { type: 'error'; message: string }

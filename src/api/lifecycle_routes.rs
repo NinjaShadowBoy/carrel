@@ -18,7 +18,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path as StdPath, PathBuf},
     sync::Arc,
@@ -33,6 +33,7 @@ pub fn router() -> Router<AppState> {
             "/courses/{id}/lessons/{lid}",
             put(update_lesson).delete(delete_lesson),
         )
+        .route("/courses/{id}/syllabus/order", put(reorder_syllabus))
         .route(
             "/courses/{id}/syllabus/modules/{mid}",
             put(update_module).delete(delete_module),
@@ -931,6 +932,103 @@ async fn delete_lesson(
     hub.publish(json!({ "type": "changed", "course": id, "what": "lesson", "id": lid }));
     hub.publish(json!({ "type": "changed", "course": id, "what": "glossary" }));
     Ok(Json(DeleteResponse::permanent(Some(deps.len()))))
+}
+
+#[derive(Debug, Deserialize)]
+struct ReorderModule {
+    id: String,
+    lessons: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReorderSyllabusBody {
+    modules: Vec<ReorderModule>,
+}
+
+async fn reorder_syllabus(
+    State(state): State<AppState>,
+    Extension(hub): Extension<Arc<EventHub>>,
+    Path(id): Path<String>,
+    payload: Result<Json<ReorderSyllabusBody>, JsonRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let (_root, dir) = course_dir(&state, &id)?;
+    let Json(body) = payload.map_err(|e| ApiError::BadRequest(e.body_text()))?;
+    let syl_path = dir.join("study").join("syllabus.json");
+    fsutil::with_path_lock(&syl_path, || -> Result<(), ApiError> {
+        let mut doc = fsutil::read_json::<Value>(&syl_path)?
+            .ok_or(ApiError::NotFound("syllabus not found"))?;
+        let Some(existing_modules) = doc.get("modules").and_then(Value::as_array) else {
+            return Err(ApiError::BadRequest("syllabus has no modules array".into()));
+        };
+
+        let mut mod_map: BTreeMap<String, Value> = BTreeMap::new();
+        let mut lesson_map: BTreeMap<String, Value> = BTreeMap::new();
+        for m in existing_modules {
+            let Some(mid) = m.get("id").and_then(Value::as_str) else {
+                return Err(ApiError::BadRequest("existing module missing id".into()));
+            };
+            mod_map.insert(mid.to_owned(), m.clone());
+            if let Some(lessons) = m.get("lessons").and_then(Value::as_array) {
+                for l in lessons {
+                    let Some(lid) = l.get("id").and_then(Value::as_str) else {
+                        return Err(ApiError::BadRequest("existing lesson missing id".into()));
+                    };
+                    lesson_map.insert(lid.to_owned(), l.clone());
+                }
+            }
+        }
+
+        let mut seen_mods: BTreeSet<String> = BTreeSet::new();
+        let mut seen_lessons: BTreeSet<String> = BTreeSet::new();
+        let mut rebuilt: Vec<Value> = Vec::with_capacity(body.modules.len());
+
+        for req_mod in &body.modules {
+            if !seen_mods.insert(req_mod.id.clone()) {
+                return Err(ApiError::BadRequest(format!(
+                    "duplicate module id: {}",
+                    req_mod.id
+                )));
+            }
+            let Some(mut mod_val) = mod_map.remove(&req_mod.id) else {
+                return Err(ApiError::BadRequest(format!(
+                    "unknown module id: {}",
+                    req_mod.id
+                )));
+            };
+            let mut new_lessons: Vec<Value> = Vec::with_capacity(req_mod.lessons.len());
+            for lid in &req_mod.lessons {
+                if !seen_lessons.insert(lid.clone()) {
+                    return Err(ApiError::BadRequest(format!("duplicate lesson id: {lid}")));
+                }
+                let Some(lesson_val) = lesson_map.remove(lid) else {
+                    return Err(ApiError::BadRequest(format!("unknown lesson id: {lid}")));
+                };
+                new_lessons.push(lesson_val);
+            }
+            mod_val["lessons"] = Value::Array(new_lessons);
+            rebuilt.push(mod_val);
+        }
+
+        if let Some(missing_mod) = mod_map.keys().next() {
+            return Err(ApiError::BadRequest(format!(
+                "missing module id: {missing_mod}"
+            )));
+        }
+        if let Some(missing_lesson) = lesson_map.keys().next() {
+            return Err(ApiError::BadRequest(format!(
+                "missing lesson id: {missing_lesson}"
+            )));
+        }
+
+        doc["modules"] = Value::Array(rebuilt);
+        doc["updated"] = Value::String(timeutil::now_iso());
+        schema::stamp_schema(&mut doc);
+        fsutil::write_json_atomic(&syl_path, &doc)?;
+        Ok(())
+    })?;
+
+    hub.publish(json!({ "type": "changed", "course": id, "what": "syllabus" }));
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Debug, Default, Deserialize)]

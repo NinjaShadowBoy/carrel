@@ -5,9 +5,12 @@ import type { AnalyticsQuery, AnalyticsReport } from './analytics'
 import type {
   AppInfo,
   Attempt,
+  ChatStreamEvent,
+  ChatTurnRequest,
   CourseCandidate,
   CourseCard,
   CourseDetail,
+  CourseSearchResponse,
   Course,
   CreateLessonBody,
   DebugLogsResponse,
@@ -50,6 +53,7 @@ import type {
   RepairResponse,
   Settings,
   SubmitBody,
+  SyllabusOrderModule,
   Text,
   Thread,
   ProviderTest,
@@ -341,6 +345,12 @@ export const api = {
     return del<DeleteResponse>(`${c(id)}${q.length ? `?${q.join('&')}` : ''}`)
   },
   repairCourse: (id: string) => post<RepairResponse>(`${c(id)}/repair`),
+  searchCourse: (id: string, q: string, k?: number, lessons?: string[]) => {
+    const params = [`q=${enc(q)}`]
+    if (k != null) params.push(`k=${enc(String(k))}`)
+    if (lessons?.length) params.push(`lessons=${enc(lessons.join(','))}`)
+    return get<CourseSearchResponse>(`${c(id)}/search?${params.join('&')}`)
+  },
   materials: (id: string, path = '') => get<MaterialsListing>(`${c(id)}/materials?path=${enc(path)}`),
   glossary: (id: string) => get<Glossary>(studyPaths.glossary(id)),
   createGlossaryTerm: (id: string, body: GlossaryTermInput) =>
@@ -387,6 +397,8 @@ export const api = {
     put<CourseDetail>(`${c(id)}/syllabus/modules/${enc(mid)}`, body),
   deleteModule: (id: string, mid: string, force = false) =>
     del<DeleteResponse>(`${c(id)}/syllabus/modules/${enc(mid)}${force ? '?force=true' : ''}`),
+  reorderSyllabus: (id: string, modules: SyllabusOrderModule[]) =>
+    put<{ ok: true }>(`${c(id)}/syllabus/order`, { modules }),
   saveProgress: (id: string, lid: string, body: ProgressUpdate) =>
     put<LessonProgress>(`${l(id, lid)}/progress`, body),
   createThread: (id: string, lid: string, body: NewThread) => post<Thread>(`${l(id, lid)}/threads`, body),
@@ -482,3 +494,144 @@ export const api = {
 }
 
 export const EVENTS_URL = `${API_BASE}/events`
+
+/** Streams a chat turn via POST /api/chat/turn using fetch + ReadableStream SSE parsing. */
+export async function streamChatTurn(
+  body: ChatTurnRequest,
+  onEvent: (ev: ChatStreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (net.offline || net.browserOffline) {
+    throw new ApiError(0, 'You are currently offline; assistant requests require a connection.', undefined, {
+      code: 'OFFLINE',
+      hint: 'Check that Carrel is running and your connection is restored, then try again.',
+    })
+  }
+  const res = await fetch(`${API_BASE}/chat/turn`, {
+    method: 'POST',
+    headers: {
+      Accept: 'text/event-stream',
+      'Content-Type': 'application/json',
+      'X-Carrel': '1',
+    },
+    body: JSON.stringify(body),
+    signal,
+  })
+  if (!res.ok) {
+    const reqId = res.headers.get('X-Request-Id') ?? undefined
+    const text = await res.text()
+    let data: Record<string, unknown> | null = null
+    if (text) {
+      try {
+        const parsed: unknown = JSON.parse(text)
+        if (parsed && typeof parsed === 'object') data = parsed as Record<string, unknown>
+      } catch {
+        data = null
+      }
+    }
+    const msg =
+      (typeof data?.message === 'string' && data.message) ||
+      (typeof data?.error === 'string' && data.error) ||
+      res.statusText ||
+      `HTTP ${res.status}`
+    throw new ApiError(res.status, msg, reqId, {
+      code: typeof data?.code === 'string' ? data.code : undefined,
+      hint: typeof data?.hint === 'string' ? data.hint : undefined,
+    })
+  }
+  if (!res.body) {
+    throw new ApiError(0, 'Streaming response body is empty', undefined, { code: 'EMPTY_STREAM' })
+  }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let eventName = ''
+  let dataLines: string[] = []
+
+  const flush = () => {
+    if (!dataLines.length) {
+      eventName = ''
+      return
+    }
+    const raw = dataLines.join('\n')
+    const name = eventName || 'message'
+    eventName = ''
+    dataLines = []
+    if (!raw) return
+    let parsed: Record<string, unknown> = {}
+    try {
+      const val: unknown = JSON.parse(raw)
+      if (val && typeof val === 'object') parsed = val as Record<string, unknown>
+    } catch {
+      if (name === 'error') onEvent({ type: 'error', message: raw })
+      return
+    }
+    if (name === 'delta') {
+      onEvent({ type: 'delta', text: typeof parsed.text === 'string' ? parsed.text : '' })
+    } else if (name === 'tool_call') {
+      const rawArgs = parsed.arguments
+      let args: Record<string, unknown> = {}
+      if (typeof rawArgs === 'string') {
+        try {
+          const p: unknown = JSON.parse(rawArgs)
+          if (p && typeof p === 'object' && !Array.isArray(p)) args = p as Record<string, unknown>
+        } catch {
+          args = {}
+        }
+      } else if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
+        args = rawArgs as Record<string, unknown>
+      }
+      onEvent({
+        type: 'tool_call',
+        id: typeof parsed.id === 'string' ? parsed.id : '',
+        name: typeof parsed.name === 'string' ? parsed.name : '',
+        arguments: args,
+      })
+    } else if (name === 'usage') {
+      onEvent({
+        type: 'usage',
+        input_tokens: typeof parsed.input_tokens === 'number' ? parsed.input_tokens : 0,
+        output_tokens: typeof parsed.output_tokens === 'number' ? parsed.output_tokens : 0,
+        cache_read_tokens: typeof parsed.cache_read_tokens === 'number' ? parsed.cache_read_tokens : 0,
+      })
+    } else if (name === 'done') {
+      onEvent({ type: 'done' })
+    } else if (name === 'error') {
+      onEvent({
+        type: 'error',
+        message: typeof parsed.message === 'string' ? parsed.message : 'Assistant stream error',
+      })
+    }
+  }
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split(/\r?\n/)
+      buffer = lines.pop() ?? ''
+      for (const line of lines) {
+        if (line === '') {
+          flush()
+        } else if (line.startsWith(':')) {
+          // comment / heartbeat
+        } else if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim()
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).replace(/^ /, ''))
+        }
+      }
+    }
+    buffer += decoder.decode()
+    if (buffer.trim()) {
+      for (const line of buffer.split(/\r?\n/)) {
+        if (line.startsWith('event:')) eventName = line.slice(6).trim()
+        else if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''))
+      }
+    }
+    flush()
+  } finally {
+    reader.releaseLock()
+  }
+}

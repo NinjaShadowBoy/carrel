@@ -424,6 +424,301 @@ pub fn run_http_with_config(
     })
 }
 
+/// Events emitted live by `stream_chat_http` during a chat turn.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChatStreamEvent {
+    Delta(String),
+    ToolCall {
+        id: String,
+        name: String,
+        arguments: Value,
+    },
+    Usage {
+        input_tokens: i64,
+        output_tokens: i64,
+        cache_read_tokens: i64,
+    },
+}
+
+#[derive(Default)]
+struct ToolCallAccum {
+    id: String,
+    name: String,
+    args: String,
+}
+
+fn flush_tool_calls(
+    pending: &mut std::collections::BTreeMap<usize, ToolCallAccum>,
+    emit: &mut dyn FnMut(ChatStreamEvent) -> bool,
+) -> bool {
+    let items = std::mem::take(pending);
+    for (idx, acc) in items {
+        if acc.name.is_empty() {
+            continue;
+        }
+        let id = if acc.id.is_empty() {
+            format!("call-{idx}")
+        } else {
+            acc.id
+        };
+        let arguments = if acc.args.trim().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str::<Value>(&acc.args)
+                .ok()
+                .filter(Value::is_object)
+                .unwrap_or_else(|| json!({}))
+        };
+        if !emit(ChatStreamEvent::ToolCall {
+            id,
+            name: acc.name,
+            arguments,
+        }) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Stream an OpenAI-compatible chat turn with function calling (`tools`).
+/// Returning `false` from `emit` cancels the stream immediately.
+pub fn stream_chat_http(
+    cfg: &HttpConfig,
+    model_override: &str,
+    messages: Vec<Value>,
+    tools: Vec<Value>,
+    timeout: Duration,
+    cancel: Option<&CancelToken>,
+    emit: &mut dyn FnMut(ChatStreamEvent) -> bool,
+) -> Result<(), String> {
+    if cfg.endpoint.trim().is_empty() {
+        return Err("HTTP endpoint is not configured".to_owned());
+    }
+    let model = if !model_override.trim().is_empty() {
+        model_override.trim().to_owned()
+    } else if !cfg.model.trim().is_empty() {
+        cfg.model.trim().to_owned()
+    } else {
+        "default".to_owned()
+    };
+    let deadline = Instant::now() + timeout;
+    check_stop(cancel, deadline)?;
+
+    let url = chat_completions_url(&cfg.endpoint);
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(10).min(timeout)))
+            .timeout_global(Some(timeout))
+            .http_status_as_error(false)
+            .build(),
+    );
+
+    let mut body = json!({
+        "model": model,
+        "messages": messages,
+        "stream": true,
+        "stream_options": { "include_usage": true },
+    });
+    if !tools.is_empty() {
+        body["tools"] = Value::Array(tools);
+    }
+
+    let mut req = agent
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "text/event-stream, application/json")
+        .header("User-Agent", "carrel");
+    if !cfg.api_key.is_empty() {
+        req = req.header("Authorization", &format!("Bearer {}", cfg.api_key));
+    }
+    let mut resp = req
+        .send_json(body)
+        .map_err(|err| redact_secret(&format!("HTTP request failed: {err}"), &cfg.api_key))?;
+    let status = resp.status().as_u16();
+    if !(200..300).contains(&status) {
+        let err_body = resp.body_mut().read_to_string().unwrap_or_default();
+        return Err(redact_secret(
+            &format!(
+                "HTTP {status}: {}",
+                super::stream::clip_bytes(err_body.trim(), 500)
+            ),
+            &cfg.api_key,
+        ));
+    }
+
+    let content_type = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    if content_type.contains("application/json") && !content_type.contains("text/event-stream") {
+        let raw = resp
+            .body_mut()
+            .read_to_string()
+            .map_err(|err| redact_secret(&format!("HTTP read failed: {err}"), &cfg.api_key))?;
+        let val: Value = serde_json::from_str(&raw)
+            .map_err(|err| redact_secret(&format!("HTTP invalid JSON: {err}"), &cfg.api_key))?;
+        if let Some(msg) = val
+            .get("choices")
+            .and_then(|c| c.get(0))
+            .and_then(|c| c.get("message"))
+        {
+            if let Some(text) = msg.get("content").and_then(Value::as_str)
+                && !text.is_empty()
+                && !emit(ChatStreamEvent::Delta(text.to_owned()))
+            {
+                return Ok(());
+            }
+            if let Some(calls) = msg.get("tool_calls").and_then(Value::as_array) {
+                for (idx, tc) in calls.iter().enumerate() {
+                    let Some(name) = tc
+                        .get("function")
+                        .and_then(|f| f.get("name"))
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        continue;
+                    };
+                    let id = tc
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map_or_else(|| format!("call-{idx}"), str::to_owned);
+                    let arguments = match tc.get("function").and_then(|f| f.get("arguments")) {
+                        Some(Value::String(s)) => serde_json::from_str::<Value>(s)
+                            .ok()
+                            .filter(Value::is_object)
+                            .unwrap_or_else(|| json!({})),
+                        Some(v) if v.is_object() => v.clone(),
+                        _ => json!({}),
+                    };
+                    if !emit(ChatStreamEvent::ToolCall {
+                        id,
+                        name: name.to_owned(),
+                        arguments,
+                    }) {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        if let Some(u) = val.get("usage").filter(|u| u.is_object()) {
+            let parsed = parse_usage(u);
+            let _ = emit(ChatStreamEvent::Usage {
+                input_tokens: parsed.input_tokens,
+                output_tokens: parsed.output_tokens,
+                cache_read_tokens: parsed.cache_read_tokens.unwrap_or(0),
+            });
+        }
+        return Ok(());
+    }
+
+    let reader = BufReader::new(resp.into_body().into_reader());
+    let (tx, rx) = mpsc::sync_channel::<Result<String, String>>(64);
+    std::thread::spawn(move || {
+        for line in reader.lines() {
+            match line {
+                Ok(text) => {
+                    if tx.send(Ok(text)).is_err() {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    let _ = tx.send(Err(err.to_string()));
+                    break;
+                }
+            }
+        }
+    });
+
+    let mut pending_calls: std::collections::BTreeMap<usize, ToolCallAccum> =
+        std::collections::BTreeMap::new();
+    loop {
+        check_stop(cancel, deadline)?;
+        let line = match rx.recv_timeout(POLL_INTERVAL) {
+            Ok(Ok(line)) => line,
+            Ok(Err(err)) => {
+                return Err(redact_secret(
+                    &format!("HTTP stream error: {err}"),
+                    &cfg.api_key,
+                ));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with(':') {
+            continue;
+        }
+        let Some(data) = trimmed.strip_prefix("data:").map(str::trim) else {
+            continue;
+        };
+        if data == "[DONE]" {
+            break;
+        }
+        let Ok(chunk) = serde_json::from_str::<Value>(data) else {
+            continue;
+        };
+        if let Some(choice) = chunk.get("choices").and_then(|c| c.get(0)) {
+            if let Some(delta) = choice.get("delta") {
+                if let Some(content) = delta.get("content").and_then(Value::as_str)
+                    && !content.is_empty()
+                    && !emit(ChatStreamEvent::Delta(content.to_owned()))
+                {
+                    return Ok(());
+                }
+                if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+                    for tc in calls {
+                        let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                        let entry = pending_calls.entry(idx).or_default();
+                        if let Some(id) = tc.get("id").and_then(Value::as_str)
+                            && !id.is_empty()
+                        {
+                            entry.id = id.to_owned();
+                        }
+                        if let Some(func) = tc.get("function") {
+                            if let Some(name) = func.get("name").and_then(Value::as_str)
+                                && !name.is_empty()
+                            {
+                                entry.name.push_str(name);
+                            }
+                            if let Some(args) = func.get("arguments").and_then(Value::as_str)
+                                && !args.is_empty()
+                            {
+                                entry.args.push_str(args);
+                            }
+                        }
+                    }
+                }
+            }
+            if choice
+                .get("finish_reason")
+                .is_some_and(|r| r.as_str().is_some_and(|s| !s.is_empty()))
+                && !pending_calls.is_empty()
+                && !flush_tool_calls(&mut pending_calls, emit)
+            {
+                return Ok(());
+            }
+        }
+        if let Some(u) = chunk.get("usage").filter(|u| u.is_object()) {
+            let parsed = parse_usage(u);
+            if !emit(ChatStreamEvent::Usage {
+                input_tokens: parsed.input_tokens,
+                output_tokens: parsed.output_tokens,
+                cache_read_tokens: parsed.cache_read_tokens.unwrap_or(0),
+            }) {
+                return Ok(());
+            }
+        }
+    }
+    if !pending_calls.is_empty() {
+        let _ = flush_tool_calls(&mut pending_calls, emit);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -14,6 +14,7 @@ use crate::{
     library::{first_heading, reference_sheets},
     materials::{self, MaterialsState, Seen, is_digestable_role, is_truth, match_rule, resolve},
     model::RefSheet,
+    search as course_search,
 };
 use axum::{
     Json,
@@ -42,6 +43,30 @@ pub struct MaterialsQuery {
 pub struct LangQuery {
     #[serde(default)]
     lang: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SearchQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    k: usize,
+    #[serde(default)]
+    lessons: Option<bool>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SearchHit {
+    file: String,
+    page: Option<i32>,
+    title: Option<String>,
+    snippet: String,
+    score: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SearchResponse {
+    hits: Vec<SearchHit>,
 }
 
 #[derive(Debug, Serialize)]
@@ -650,4 +675,46 @@ pub async fn reference(
         }
     }
     Err(ApiError::NotFound("reference not found"))
+}
+
+pub async fn search(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<SearchQuery>,
+) -> Result<Json<SearchResponse>, ApiError> {
+    let course = support::course_dir(&state, &id)?;
+    if let Some(msg) = course_search::restricted_error(&course) {
+        return Err(ApiError::Forbidden(msg));
+    }
+    let query = q.q.trim().to_owned();
+    if query.is_empty() {
+        return Ok(Json(SearchResponse { hits: Vec::new() }));
+    }
+    let k = if q.k == 0 { 10 } else { q.k.min(50) };
+    let kinds = match q.lessons {
+        Some(false) => vec![course_search::KIND_PAGE],
+        Some(true) | None => Vec::new(),
+    };
+    let opt = course_search::Options {
+        k,
+        kinds,
+        files: Vec::new(),
+    };
+    let hits = tokio::task::spawn_blocking(move || course_search::search(&course, &query, &opt))
+        .await
+        .map_err(|e| ApiError::Fs(FsError::Invalid(format!("search task failed: {e}"))))?;
+    let hits = hits
+        .into_iter()
+        .map(|hit| {
+            let is_lesson = hit.kind == course_search::KIND_LESSON;
+            SearchHit {
+                file: if is_lesson { hit.lesson } else { hit.file },
+                page: (!is_lesson && hit.page > 0).then_some(hit.page as i32),
+                title: (!hit.heading.is_empty()).then_some(hit.heading),
+                snippet: course_search::snippet(&hit.text, 240),
+                score: hit.score,
+            }
+        })
+        .collect();
+    Ok(Json(SearchResponse { hits }))
 }

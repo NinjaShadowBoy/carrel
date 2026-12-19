@@ -2,7 +2,7 @@
 definePageMeta({ name: 'attempt', bare: true })
 // Dispatches an attempt to its screen, like v1 attemptView:
 // not started -> start; in progress -> runner or paper sheet; otherwise review.
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ExamPaper from '~/components/exam/ExamPaper.vue'
 import ExamReview from '~/components/exam/ExamReview.vue'
@@ -12,13 +12,26 @@ import { api } from '~/api/client'
 import type { Attempt } from '~/api/types'
 import { useCourse } from '~/stores/course'
 import { onChanged, onJob } from '~/stores/jobs'
+import { useUiStore } from '~/stores/ui'
 
 const route = useRoute()
 const ctx = useCourse()
+const uiStore = useUiStore()
 const id = computed(() => ctx.id.value)
 const aid = computed(() => String(route.params.aid))
 const a = ref<Attempt | null>(null)
 const error = ref<string | null>(null)
+
+watch(
+  () => a.value?.status,
+  (status) => {
+    uiStore.activeExamInProgress = status === 'in_progress'
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => {
+  uiStore.activeExamInProgress = false
+})
 
 async function load() {
   try {

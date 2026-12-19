@@ -27,6 +27,7 @@ pub fn router() -> Router<AppState> {
         .route("/courses/{id}/resources", get(course::resources))
         .route("/courses/{id}/reference", get(course::reference_list))
         .route("/courses/{id}/reference/{slug}", get(course::reference))
+        .route("/courses/{id}/search", get(course::search))
         .route("/courses/{id}/lessons/{lid}/asset", get(diagrams::asset))
         .route(
             "/courses/{id}/lessons/{lid}/diagrams/{name}/variants",
