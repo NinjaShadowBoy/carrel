@@ -212,8 +212,24 @@ fn assert_log_free_frames(emitted: &[Value]) {
     }
 }
 
+struct PauseReset;
+
+impl Drop for PauseReset {
+    fn drop(&mut self) {
+        carrel_rs::agent::fallback::clear_pause("claude");
+        carrel_rs::agent::fallback::clear_pause("codex");
+        carrel_rs::agent::fallback::clear_pause("opencode");
+    }
+}
+
 #[tokio::test]
 async fn scripted_reply_finishes_job_with_result_usage_and_events() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    let _reset = PauseReset;
+    carrel_rs::agent::fallback::clear_pause("claude");
+    carrel_rs::agent::fallback::clear_pause("codex");
+    carrel_rs::agent::fallback::clear_pause("opencode");
     let (dir, _) = build_library();
     let hub = Arc::new(EventHub::default());
     let mut rx = hub.subscribe();
@@ -291,6 +307,9 @@ async fn scripted_reply_finishes_job_with_result_usage_and_events() {
 
 #[tokio::test]
 async fn provider_error_fails_job_with_error_and_log() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    let _reset = PauseReset;
     let (dir, _) = build_library();
     let hub = Arc::new(EventHub::default());
     let mut rx = hub.subscribe();
@@ -396,6 +415,9 @@ async fn supported_kinds_use_placeholder_free_inline_prompts() {
     }
     assert!(prompt_for("unknown.job").is_none());
 
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    let _reset = PauseReset;
     let (dir, _) = build_library();
     let hub = Arc::new(EventHub::default());
     let store = JobStore::default();
@@ -439,6 +461,9 @@ async fn supported_kinds_use_placeholder_free_inline_prompts() {
 
 #[tokio::test]
 async fn provider_logs_are_capped_at_250_entries() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    let _reset = PauseReset;
     let (dir, _) = build_library();
     let hub = Arc::new(EventHub::default());
     let store = JobStore::default();
@@ -490,6 +515,9 @@ fn changed_parts_maps_paths_in_go_order_with_first_seen_dedup() {
 
 #[tokio::test]
 async fn changed_paths_publish_provider_parts_and_kind_overlay() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    let _reset = PauseReset;
     let (dir, _) = build_library();
     let hub = Arc::new(EventHub::default());
     let mut rx = hub.subscribe();
@@ -1708,6 +1736,8 @@ async fn wave7_materials_digest_vision_batch_updates_digest_and_pending() {
     let (dir, _) = build_library();
     let cfg = tempfile::tempdir().unwrap();
     let _env = ConfigEnv::set(cfg.path());
+    let _reset = PauseReset;
+    carrel_rs::agent::fallback::clear_pause("claude");
     let course_dir = dir.path().join("C");
     std::fs::write(course_dir.join("slides.pdf"), b"%PDF-1.4\nfake").unwrap();
 
@@ -2057,6 +2087,9 @@ async fn p0_failover_clears_previous_provider_model_and_skips_when_cancelled() {
     let (dir, _) = build_library();
     let cfg = tempfile::tempdir().unwrap();
     let _env = ConfigEnv::set(cfg.path());
+    let _reset = PauseReset;
+    carrel_rs::agent::fallback::clear_pause("claude");
+    carrel_rs::agent::fallback::clear_pause("codex");
     std::fs::write(
         cfg.path().join("config.json"),
         r#"{"settings":{"provider":"claude","fallbacks":{"balanced":[{"provider":"codex","model":""}]}}}"#,
@@ -2137,11 +2170,12 @@ async fn live_usage_sse_and_failover_activity_are_emitted() {
         }
     }
 
-    carrel_rs::agent::fallback::clear_pause("claude");
-    carrel_rs::agent::fallback::clear_pause("codex");
     let (dir, _) = build_library();
     let cfg = tempfile::tempdir().unwrap();
     let _env = ConfigEnv::set(cfg.path());
+    let _reset = PauseReset;
+    carrel_rs::agent::fallback::clear_pause("claude");
+    carrel_rs::agent::fallback::clear_pause("codex");
     write_provider_config(cfg.path());
 
     let hub = Arc::new(EventHub::default());

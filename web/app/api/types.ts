@@ -13,6 +13,14 @@ export type ISO = string
 
 // ---------------------------------------------------------------- app
 
+export interface SandboxStatus {
+  available: boolean
+  runtime?: string
+  daemon_running: boolean
+  cached_presets: string[]
+  presets: string[]
+}
+
 export interface AppInfo {
   version: string
   library: { path: string; name: string } | null // null on first run
@@ -23,6 +31,7 @@ export interface AppInfo {
   tools?: {
     d2: { installed: boolean; managed?: boolean; version?: string; path?: string }
     pdf: { installed: boolean; backend?: string; managed?: boolean; version?: string; auto_installable?: boolean; hint?: string }
+    sandbox?: SandboxStatus
   }
   routing?: RoutingInfo
   /** only on a paired device (the phone listener); absent on the PC */
@@ -138,6 +147,8 @@ export interface Settings {
   http_has_key?: boolean
   /** Model ID sent to the OpenAI-compatible HTTP endpoint */
   http_model?: string
+  /** Opt-in: allow isolated container execution for practical exam code items (localhost only) */
+  practical_runner_enabled?: boolean
 }
 export interface ProviderInfo {
   id: ProviderId
@@ -581,6 +592,22 @@ export interface Answer {
   choice?: number | number[] | boolean[] | string | ParsonsLine[]; text?: string
   confidence?: 'sure' | 'unsure' | 'guess'; time_ms?: number
 }
+export interface TestCaseResult {
+  name: string
+  passed: boolean
+  expected?: string
+  actual?: string
+  stderr?: string
+  weight: number
+}
+export type ExecStatus = 'ok' | 'compile_error' | 'timeout' | 'runtime_error' | 'unavailable'
+export interface ExecResult {
+  preset: string
+  status: ExecStatus
+  duration_ms: number
+  compile_stderr?: string
+  cases: TestCaseResult[]
+}
 export interface AttemptItem {
   n: number; concept: string; concept_title: Text; topic: string; variant: string
   points: number
@@ -588,6 +615,7 @@ export interface AttemptItem {
   q: Question
   answer: Answer | null
   auto: { pts: number; max: number } | null // closed part, auto-graded
+  exec?: ExecResult
   grading: null | {
     status: 'pending' | 'graded' | 'error'; pts?: number; max?: number
     points?: { id: string; award: 0 | 0.5 | 1; evidence: string; comment: string }[]

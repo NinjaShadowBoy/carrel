@@ -534,6 +534,14 @@ pub(super) fn validate(
                 check_text(&diagram.caption);
             }
 
+            if !variant.env.trim().is_empty() && !crate::sandbox::is_valid_preset(&variant.env) {
+                errors.push(format!(
+                    "{vid}: unknown sandbox env {:?} (expected one of: {})",
+                    variant.env,
+                    crate::sandbox::preset_ids().join(", ")
+                ));
+            }
+
             let has_matcher = match variant.matcher.as_ref().filter(|v| !v.is_null()) {
                 Some(raw) => {
                     match serde_json::from_value::<crate::exam::types::Matcher>(raw.clone()) {

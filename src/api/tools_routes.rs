@@ -9,10 +9,11 @@ use crate::config::config_dir;
 use crate::fsutil;
 use axum::{
     Extension, Json, Router,
-    extract::Path,
+    extract::{Path, State},
     http::StatusCode,
     routing::{delete, post},
 };
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
@@ -25,6 +26,7 @@ pub fn router() -> Router<AppState> {
         .route("/tools/d2/install", post(install_d2_route))
         .route("/tools/pdf/install", post(install_pdf_route))
         .route("/tools/opencode/install", post(install_opencode))
+        .route("/tools/sandbox/pull", post(pull_sandbox_preset))
         .route("/tools/{name}", delete(uninstall_tool))
         .route("/providers/{id}/test", post(test_provider))
         .route("/providers/{id}/signin", post(signin))
@@ -115,6 +117,44 @@ async fn signin(
             .map_err(ApiError::BadRequest)?;
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct PullPresetBody {
+    preset: String,
+}
+
+async fn pull_sandbox_preset(
+    State(state): State<AppState>,
+    Extension(hub): Extension<Arc<EventHub>>,
+    body: String,
+) -> Result<Json<Value>, ApiError> {
+    let payload: PullPresetBody = serde_json::from_str(&body)
+        .map_err(|_| ApiError::BadRequest("invalid JSON body".to_owned()))?;
+    let preset = payload.preset.trim().to_owned();
+    if !crate::sandbox::is_valid_preset(&preset) {
+        return Err(ApiError::BadRequest(format!(
+            "unknown sandbox preset {preset:?} (expected one of: {})",
+            crate::sandbox::preset_ids().join(", ")
+        )));
+    }
+    let sandbox = state.sandbox();
+    let result = tokio::task::spawn_blocking(move || sandbox.pull_preset(&preset))
+        .await
+        .map_err(|error| ApiError::BadRequest(format!("sandbox pull failed: {error}")))?
+        .map_err(|error| match error {
+            crate::sandbox::SandboxError::InvalidPreset(p) => {
+                ApiError::BadRequest(format!("unknown sandbox preset {p:?}"))
+            }
+            crate::sandbox::SandboxError::Unavailable(msg) => ApiError::SandboxUnavailable(msg),
+            other => ApiError::BadRequest(other.to_string()),
+        })?;
+    hub.publish(json!({ "type": "changed", "what": "settings" }));
+    Ok(Json(json!({
+        "ok": result.ok,
+        "preset": result.preset,
+        "image": result.image,
+    })))
 }
 
 async fn uninstall_tool(

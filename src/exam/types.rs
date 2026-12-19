@@ -1,4 +1,5 @@
 #![allow(unused_imports, dead_code, non_snake_case)]
+use crate::sandbox::ExecResult;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
@@ -380,6 +381,8 @@ pub struct Item {
     pub answer: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto: Option<Auto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exec: Option<ExecResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grading: Option<Grading>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -451,6 +454,8 @@ pub struct PendingItem {
     pub sources: Vec<String>,
     pub answer: Value,
     pub auto: Option<PendingAuto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exec: Option<ExecResult>,
     pub contest: Option<Contest>,
 }
 

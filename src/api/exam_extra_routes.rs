@@ -37,6 +37,7 @@ pub fn router() -> Router<AppState> {
         .route("/courses/{id}/exam/asset", get(asset))
         .route("/courses/{id}/exam/attempts/{aid}/contest", post(contest))
         .route("/courses/{id}/exam/attempts/{aid}/grade", post(grade))
+        .route("/courses/{id}/exam/attempts/{aid}/run", post(run_sample))
         .route(
             "/courses/{id}/exam/attempts/{aid}/scans/{file}",
             delete(delete_scan),
@@ -166,6 +167,91 @@ pub async fn grade(
     }
     let job = enqueue_grade_job(&jobs, &executor, &id, &aid).await;
     Ok(Json(job))
+}
+
+#[derive(Deserialize)]
+struct RunSampleBody {
+    item: usize,
+    #[serde(default)]
+    code: String,
+}
+
+/// Execute ONLY `q.sample_tests` during an in-progress attempt (`Scope::Owner`).
+pub async fn run_sample(
+    State(state): State<AppState>,
+    Path((id, aid)): Path<(String, String)>,
+    body: String,
+) -> Result<Json<Value>, ApiError> {
+    let payload: RunSampleBody = serde_json::from_str(&body)
+        .map_err(|_| ApiError::BadRequest("invalid JSON body".to_owned()))?;
+    if payload.code.len() > crate::sandbox::MAX_CODE_BYTES {
+        return Err(ApiError::TooLarge(format!(
+            "code exceeds {}-byte limit",
+            crate::sandbox::MAX_CODE_BYTES
+        )));
+    }
+    let enabled = crate::config::Config::load()
+        .settings
+        .get("practical_runner_enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !enabled {
+        return Err(ApiError::ForbiddenWithHint {
+            message: "practical code runner is disabled".to_owned(),
+            hint: "Enable `practical_runner_enabled` in Settings on the PC to run sample tests."
+                .to_owned(),
+        });
+    }
+    let exam_store = store_for(&state, &id)?;
+    let attempt = exam_store.load_attempt(&aid).map_err(domain_error)?;
+    if attempt.status != crate::exam::AttemptStatus::InProgress {
+        return Err(ApiError::BadRequest(
+            "sample tests can only run while the attempt is in progress".to_owned(),
+        ));
+    }
+    let target_n = payload.item as i64;
+    let Some(item) = attempt.items.iter().find(|it| it.n == target_n) else {
+        return Err(ApiError::NotFound("item does not exist"));
+    };
+    let preset = item
+        .q
+        .get("env")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::BadRequest("item has no sandbox env preset".to_owned()))?
+        .to_owned();
+    if !crate::sandbox::is_valid_preset(&preset) {
+        return Err(ApiError::BadRequest(format!(
+            "unknown sandbox preset {preset:?}"
+        )));
+    }
+    let sample_tests = item
+        .q
+        .get("sample_tests")
+        .filter(|v| !v.is_null())
+        .cloned()
+        .ok_or_else(|| ApiError::BadRequest("item has no sample_tests".to_owned()))?;
+    let req = crate::sandbox::ExecRequest {
+        preset,
+        code: payload.code,
+        tests: sample_tests,
+    };
+    let sandbox = state.sandbox();
+    let result = tokio::task::spawn_blocking(move || sandbox.run(&req))
+        .await
+        .map_err(|error| ApiError::BadRequest(format!("sandbox runner failed: {error}")))?
+        .map_err(|error| match error {
+            crate::sandbox::SandboxError::CodeTooLarge { size, limit } => ApiError::TooLarge(
+                format!("code size ({size} bytes) exceeds {limit}-byte limit"),
+            ),
+            crate::sandbox::SandboxError::InvalidPreset(p) => {
+                ApiError::BadRequest(format!("unknown sandbox preset {p:?}"))
+            }
+            crate::sandbox::SandboxError::Unavailable(msg) => ApiError::SandboxUnavailable(msg),
+            other => ApiError::BadRequest(other.to_string()),
+        })?;
+    as_value(result)
 }
 
 pub async fn export(

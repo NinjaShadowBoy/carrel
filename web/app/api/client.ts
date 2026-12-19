@@ -28,6 +28,7 @@ import type {
   RemoteStatus,
   ExamExport,
   ExamSummary,
+  ExecResult,
   Glossary,
   GlossaryTerm,
   GlossaryTermInput,
@@ -313,6 +314,8 @@ export const api = {
   installD2: () => post<Job>('tools/d2/install'),
   installPdf: () => post<Job>('tools/pdf/install'),
   installOpenCode: () => post<Job>('tools/opencode/install'),
+  pullSandboxPreset: (preset: string) =>
+    post<{ ok: boolean; preset: string; image?: string }>('tools/sandbox/pull', { preset }),
   uninstallTool: (name: string) =>
     del<{ ok: boolean; tool: string; removed: boolean }>(`tools/${enc(name)}`),
   testProvider: (id: string) => post<ProviderTest>(`providers/${enc(id)}/test`),
@@ -448,6 +451,8 @@ export const api = {
   deleteScan: (id: string, aid: string, file: string) =>
     del<DeleteResponse>(`${a(id, aid)}/scans/${enc(file)}`),
   grade: (id: string, aid: string) => post<Job>(`${a(id, aid)}/grade`),
+  runExamCode: (id: string, aid: string, item: number, code: string) =>
+    post<ExecResult>(`${a(id, aid)}/run`, { item, code }),
   examExport: (id: string) => get<ExamExport>(`${c(id)}/exam/export`),
   examImport: (id: string, bundle: unknown) => post<{ added: number }>(`${c(id)}/exam/import`, bundle),
 

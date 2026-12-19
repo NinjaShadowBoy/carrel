@@ -251,7 +251,16 @@ async function submit(auto: boolean) {
           @select-region="(regionId: string) => { if (it!.q.format === 'hotspot') { x.choice = regionId; save() } }"
         />
         <p class="prompt"><Tx :t="it.q.prompt" v-bind="tp" /></p>
-        <QuestionInputs :key="it.n" :q="it.q" :answer="x" :lang="attempt.lang" :n="it.n" @change="save" />
+        <QuestionInputs
+          :key="it.n"
+          :q="it.q"
+          :answer="x"
+          :lang="attempt.lang"
+          :n="it.n"
+          :course-id="ctx.id.value"
+          :attempt-id="attempt.id"
+          @change="save"
+        />
         <div class="conf">
           <span id="conf-l" class="label">{{ $t('exam.confidence') }}</span>
           <CarrelSegmented

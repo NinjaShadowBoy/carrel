@@ -18,6 +18,7 @@ pub mod model;
 pub mod pdf;
 pub mod procutil;
 pub mod remote;
+pub mod sandbox;
 pub mod schema;
 pub mod search;
 pub mod telemetry;

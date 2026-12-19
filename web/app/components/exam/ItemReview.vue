@@ -7,6 +7,7 @@ import Tx from '../Tx.vue'
 import Disclosure from '../ui/Disclosure.vue'
 import DiagramFigure from '../lesson/DiagramFigure.vue'
 import CodeEditor from './CodeEditor.vue'
+import ExecResultsPanel from './ExecResultsPanel.vue'
 import type { AttemptItem, AttemptLang, Lang, ParsonsLine } from '../../api/types'
 import { courseFileUrl } from '../../api/client'
 import { fmtClock, fmtNumber, fmtPct } from '../../lib/format'
@@ -219,9 +220,23 @@ function send() {
         <CodeEditor readonly :model-value="x.text" :language="q.language" :filename="q.filename" :min-rows="4" />
       </div>
       <p v-else class="muted small">{{ $t('exam.noWritten') }}</p>
+      <ExecResultsPanel
+        v-if="it.exec"
+        :result="it.exec"
+        :title="$t('exam.sandbox.execSummary')"
+        :default-open="false"
+        class="mb-3"
+      />
     </template>
     <div v-else-if="x.text" class="answer-text">{{ x.text }}</div>
     <p v-else-if="q.rubric?.length" class="muted small">{{ $t('exam.noWritten') }}</p>
+    <ExecResultsPanel
+      v-if="q.format !== 'code_write' && it.exec"
+      :result="it.exec"
+      :title="$t('exam.sandbox.execSummary')"
+      :default-open="false"
+      class="mb-3"
+    />
 
     <p v-if="it.grading?.status === 'error'" class="err small">{{ it.grading.error }}</p>
     <div v-if="graded?.feedback" class="feedback"><b>{{ $t('exam.feedback') }}</b> {{ graded.feedback }}</div>

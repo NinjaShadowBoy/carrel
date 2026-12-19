@@ -37,10 +37,15 @@ in `summary`.
   `canonical_set`) are already auto-scored into `auto` when `choice_points` is
   set; grade only rubric points if present.
 - For `code_write`, read the learner's code in `answer.text`, compare against
-  `model_answer` and any `tests` (hidden during the attempt), and check edge
-  cases, correctness, and clarity against each rubric point. Minor syntax typos
-  that do not change logic earn 0.5 at best; code that fails the core algorithm
-  or invariant earns 0 for that point.
+  `model_answer`, any `tests` (hidden during the attempt), and `exec` (when
+  the local sandbox runner executed `tests` post-submit; `exec.status` may be
+  `ok`, `compile_error`, `timeout`, `runtime_error`, or `unavailable`, with
+  per-case results in `exec.cases`). If `exec` already auto-scored test cases
+  into `auto`, grade only rubric points (code quality, complexity, invariants,
+  or explanations). When `exec.status` is `unavailable`, grade strictly from
+  reading the code against `model_answer`, `tests`, and the rubric. Minor
+  syntax typos that do not change logic earn 0.5 at best; code that fails the
+  core algorithm or invariant earns 0 for that point.
 - Blank answer: every point 0, `comment` "No answer.".
 - `comment` per point: a few words, only when the point is not fully
   awarded; empty otherwise.

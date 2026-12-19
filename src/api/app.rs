@@ -59,6 +59,9 @@ pub async fn info(
     }
     info.recent_libraries.clear();
     info.providers = without_provider_paths(&info.providers);
+    if let Some(tools) = &mut info.tools {
+        strip_sandbox_paths(tools);
+    }
 
     let mut response = Json(DeviceAppInfo {
         info,
@@ -90,6 +93,13 @@ fn without_provider_paths(providers: &Value) -> Value {
                 .collect(),
         ),
         _ => providers.clone(),
+    }
+}
+
+fn strip_sandbox_paths(tools: &mut Value) {
+    if let Some(sandbox) = tools.get_mut("sandbox").and_then(Value::as_object_mut) {
+        sandbox.remove("path");
+        sandbox.remove("binary");
     }
 }
 

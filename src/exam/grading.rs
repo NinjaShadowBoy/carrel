@@ -3,6 +3,7 @@
 
 use super::types::{Attempt, AttemptStatus, Auto, GradingStatus, Item, Matcher, Score};
 use crate::fsutil::FsError;
+use crate::sandbox::{ExecResult, is_valid_preset};
 use serde_json::Value;
 
 const CLOSED: &[&str] = &[
@@ -290,6 +291,62 @@ pub(crate) fn auto_grade_item(item: &mut Item) {
     });
 }
 
+pub(crate) fn has_sandbox_tests(item: &Item) -> bool {
+    let valid_env = item
+        .q
+        .get("env")
+        .and_then(Value::as_str)
+        .is_some_and(is_valid_preset);
+    let has_tests = match item.q.get("tests") {
+        None | Some(Value::Null) => false,
+        Some(Value::Array(list)) => !list.is_empty(),
+        Some(Value::String(s)) => !s.trim().is_empty(),
+        Some(Value::Object(map)) => !map.is_empty(),
+        Some(_) => true,
+    };
+    valid_env && has_tests
+}
+
+/// Apply a post-submit sandbox `ExecResult` to an item.
+/// Returns `true` when the item received an objective auto score.
+pub(crate) fn apply_exec_result(item: &mut Item, exec: ExecResult) {
+    let choice_points = item
+        .q
+        .get("choice_points")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    if exec.status != "unavailable" && choice_points != 0.0 {
+        if !exec.cases.is_empty() {
+            let total: f64 = exec
+                .cases
+                .iter()
+                .map(|c| if c.weight > 0.0 { c.weight } else { 1.0 })
+                .sum();
+            let passed: f64 = exec
+                .cases
+                .iter()
+                .filter(|c| c.passed)
+                .map(|c| if c.weight > 0.0 { c.weight } else { 1.0 })
+                .sum();
+            if total > 0.0 {
+                item.auto = Some(Auto {
+                    pts: round(choice_points * passed / total),
+                    max: choice_points,
+                });
+            }
+        } else if matches!(
+            exec.status.as_str(),
+            "compile_error" | "timeout" | "runtime_error"
+        ) {
+            item.auto = Some(Auto {
+                pts: 0.0,
+                max: choice_points,
+            });
+        }
+    }
+    item.exec = Some(exec);
+}
+
 pub(crate) fn is_closed(format: &str) -> bool {
     CLOSED.contains(&format)
 }
@@ -301,7 +358,8 @@ pub(crate) fn item_done(item: &Item) -> bool {
         .get("choice_points")
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
-    let auto_gradable = CLOSED.contains(&format) || has_valid_matcher(&item.q);
+    let auto_gradable =
+        CLOSED.contains(&format) || has_valid_matcher(&item.q) || has_sandbox_tests(item);
     if auto_gradable && choice_points != 0.0 && item.auto.is_none() {
         return false;
     }
@@ -406,6 +464,7 @@ pub fn grade_locally(attempt: &mut Attempt, _now: &str) -> Result<i64, FsError> 
             .is_some_and(|c| c.resolution.is_empty());
         let matcher = parse_matcher(&item.q);
         let closed_key = CLOSED.contains(&format) && key.is_some() && choice_points != 0.0;
+        let sandbox_scored = has_sandbox_tests(item) && item.auto.is_some();
         let auto_score = matcher.is_some() && choice_points != 0.0 || closed_key;
 
         if auto_score {
@@ -441,11 +500,11 @@ pub fn grade_locally(attempt: &mut Attempt, _now: &str) -> Result<i64, FsError> 
         if contest_pending {
             pending_contest.push(item.n);
         }
-        if !auto_score && !rubric_graded && !rubric_pending && !contest_pending {
+        if !auto_score && !sandbox_scored && !rubric_graded && !rubric_pending && !contest_pending {
             missing = Some(item.n);
             break;
         }
-        if !auto_score && rubric_graded && !contest_pending {
+        if !auto_score && (sandbox_scored || rubric_graded) && !contest_pending {
             graded += 1;
         }
     }

@@ -9,7 +9,7 @@ use carrel_rs::{api, doctor, fsutil, visual};
 use clap::{Parser, Subcommand};
 use commands::{
     grade_command, merge_command, pages_command, pending_command, recompute_command,
-    search_command, tools_command, validate_command,
+    sandbox_command, search_command, tools_command, validate_command,
 };
 use serve::{ServeArgs, serve_command};
 use std::path::PathBuf;
@@ -110,8 +110,20 @@ pub(super) enum Commands {
         #[command(subcommand)]
         action: ToolsAction,
     },
+    Sandbox {
+        #[command(subcommand)]
+        action: SandboxAction,
+    },
     Doctor,
     Version,
+}
+
+#[derive(Subcommand)]
+pub(super) enum SandboxAction {
+    /// Show container runtime and cached preset image status.
+    Status,
+    /// Pull one compiled preset OCI image (python, sql, c-gcc, rust, java-jdk, elixir).
+    Pull { preset: String },
 }
 
 #[derive(Subcommand)]
@@ -296,6 +308,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(flag);
         }
         Commands::Tools { action } => tools_command(action),
+        Commands::Sandbox { action } => sandbox_command(action),
         Commands::Doctor => {
             use std::io::Write;
             let flag = doctor::command();

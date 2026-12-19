@@ -484,6 +484,7 @@ fn drill_items(
         q,
         answer: Value::Null,
         auto: None,
+        exec: None,
         grading: None,
         contest: None,
     };

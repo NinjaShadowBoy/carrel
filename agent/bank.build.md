@@ -57,10 +57,15 @@ Rules:
   `closed_concepts`.
 - For coding questions use `code_write`: set `language` (required, e.g.
   `python`, `c`, `cpp`, `rust`, `java`, `sql`, `elixir`, `bash`), optional
-  `filename`, `starter_code`, `env`, and `sample_tests` (shown to the learner),
-  plus at least one of `rubric`, `matcher`, or `tests` (`tests` and `matcher`
-  are stripped while the attempt is in progress). Keep the reference solution
-  in `model_answer`.
+  `filename`, `starter_code`, `env` (must be one of the 6 compiled sandbox
+  presets when set: `python`, `sql`, `c-gcc`, `rust`, `java-jdk`, `elixir`),
+  and `sample_tests` (public cases shown to and runnable by the learner during
+  the attempt via the local sandbox runner), plus at least one of `rubric`,
+  `matcher`, or `tests` (hidden grading cases executed post-submit when the
+  sandbox runner is enabled; `tests` and `matcher` are stripped while the
+  attempt is in progress). Test entries may be assertion strings or objects
+  with `{name, code|stdin, expected, weight}` (plus `schema`, `seed`,
+  `ordered` for `sql`). Keep the reference solution in `model_answer`.
 - Distractors are plausible: real misconceptions (see the concept's
   `misconceptions`), near-miss rules, confusion with a neighbouring concept.
   Options have the same length and grammar. No "all of the above".

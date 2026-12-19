@@ -164,10 +164,73 @@ pub async fn submit_attempt(
             .map_err(|e| ApiError::BadRequest(format!("invalid JSON body: {e}")))?
     };
     let store = store_for(&state, &id)?;
-    let attempt = store.submit(&aid, parsed).map_err(ApiError::from)?;
+    let mut attempt = store.submit(&aid, parsed).map_err(ApiError::from)?;
+    let settings = crate::config::Config::load().settings;
+    let runner_enabled = settings
+        .get("practical_runner_enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if runner_enabled && attempt.mode != "paper" {
+        let jobs_to_run: Vec<(i64, crate::sandbox::ExecRequest)> = attempt
+            .items
+            .iter()
+            .filter_map(|item| {
+                let preset = item.q.get("env").and_then(Value::as_str)?.trim();
+                if !crate::sandbox::is_valid_preset(preset) {
+                    return None;
+                }
+                let tests = item.q.get("tests").filter(|v| !v.is_null())?;
+                let empty = match tests {
+                    Value::Array(a) => a.is_empty(),
+                    Value::String(s) => s.trim().is_empty(),
+                    Value::Object(m) => m.is_empty(),
+                    _ => false,
+                };
+                if empty {
+                    return None;
+                }
+                let code = item
+                    .answer
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .or_else(|| item.answer.get("choice").and_then(Value::as_str))
+                    .unwrap_or("")
+                    .to_owned();
+                Some((
+                    item.n,
+                    crate::sandbox::ExecRequest {
+                        preset: preset.to_owned(),
+                        code,
+                        tests: tests.clone(),
+                    },
+                ))
+            })
+            .collect();
+        if !jobs_to_run.is_empty() {
+            let sandbox = state.sandbox();
+            let results = tokio::task::spawn_blocking(move || {
+                jobs_to_run
+                    .into_iter()
+                    .map(|(n, req)| {
+                        let preset = req.preset.clone();
+                        let exec = sandbox.run(&req).unwrap_or_else(|err| {
+                            crate::sandbox::ExecResult::unavailable(preset, err.to_string())
+                        });
+                        (n, exec)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default();
+            if !results.is_empty() {
+                attempt = store
+                    .apply_exec_results(&aid, results)
+                    .map_err(ApiError::from)?;
+            }
+        }
+    }
     hub.publish(json!({ "type": "changed", "course": id, "what": "exam" }));
-    let auto_grade = crate::config::Config::load()
-        .settings
+    let auto_grade = settings
         .get("auto_grade")
         .and_then(Value::as_bool)
         .unwrap_or(false);

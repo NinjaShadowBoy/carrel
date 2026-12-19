@@ -13,6 +13,7 @@ use crate::model::{
     AppInfo, Course, CourseCard, CourseDetail, CourseStats, LessonDetail, LibraryRef, NextLesson,
     RoutingInfo, Syllabus,
 };
+use crate::sandbox::{OfflineSandbox, SandboxRuntime};
 use serde_json::{Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -105,6 +106,7 @@ pub struct AppState {
     providers: InfoDetector,
     tools: Option<InfoDetector>,
     chat_backend: Arc<ChatBackend>,
+    sandbox: Arc<dyn SandboxRuntime>,
     pub version: String,
 }
 
@@ -126,6 +128,7 @@ impl AppState {
             providers: offline_providers(),
             tools: None,
             chat_backend: Arc::new(ChatBackend::default()),
+            sandbox: Arc::new(OfflineSandbox::unavailable()),
             version: version.to_owned(),
         })
     }
@@ -149,6 +152,7 @@ impl AppState {
             providers: offline_providers(),
             tools: None,
             chat_backend: Arc::new(ChatBackend::default()),
+            sandbox: Arc::new(OfflineSandbox::unavailable()),
             version: version.to_owned(),
         }
     }
@@ -227,6 +231,17 @@ impl AppState {
 
     pub fn chat_backend(&self) -> Arc<ChatBackend> {
         Arc::clone(&self.chat_backend)
+    }
+
+    /// Override the practical exam sandbox runtime (production injects `OciRuntime`;
+    /// offline contract tests inject `OfflineSandbox`).
+    pub fn with_sandbox(mut self, sandbox: Arc<dyn SandboxRuntime>) -> Self {
+        self.sandbox = sandbox;
+        self
+    }
+
+    pub fn sandbox(&self) -> Arc<dyn SandboxRuntime> {
+        Arc::clone(&self.sandbox)
     }
 
     /// False until a library is opened, matching Go's `App.Library() == nil`.
@@ -396,6 +411,22 @@ impl AppState {
                 self.tools.as_ref().map(|detector| detector(false)),
             )
         };
+        let sandbox_status = self.sandbox.detect(refresh);
+        let tools = Some(match tools {
+            Some(Value::Object(mut map)) => {
+                if !map.contains_key("sandbox") {
+                    map.insert(
+                        "sandbox".to_owned(),
+                        serde_json::to_value(sandbox_status).unwrap_or(Value::Null),
+                    );
+                }
+                Value::Object(map)
+            }
+            Some(other) => other,
+            None => json!({
+                "sandbox": sandbox_status,
+            }),
+        });
         let library_status = library.as_ref().map(|l| {
             if Path::new(&l.path).is_dir() {
                 "ok".to_owned()

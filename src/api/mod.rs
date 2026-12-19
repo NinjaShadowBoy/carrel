@@ -199,11 +199,16 @@ pub enum ApiError {
     NotFoundMsg(String),
     BadRequest(String),
     Forbidden(String),
+    ForbiddenWithHint {
+        message: String,
+        hint: String,
+    },
     Conflict(String),
     NoLibrary,
     LibraryUnavailable {
         path: String,
     },
+    SandboxUnavailable(String),
     HasDependents {
         message: String,
         dependents: Vec<DependentRef>,
@@ -245,6 +250,12 @@ impl ApiError {
                 message.clone(),
                 "This action is blocked for safety or permission reasons.".to_owned(),
             ),
+            Self::ForbiddenWithHint { message, hint } => (
+                StatusCode::FORBIDDEN,
+                "FORBIDDEN",
+                message.clone(),
+                hint.clone(),
+            ),
             Self::Conflict(message) => (
                 StatusCode::CONFLICT,
                 "CONFLICT",
@@ -262,6 +273,12 @@ impl ApiError {
                 "LIBRARY_UNAVAILABLE",
                 format!("Library folder is unavailable: {path}"),
                 "Reconnect the drive or folder, or switch to another library.".to_owned(),
+            ),
+            Self::SandboxUnavailable(message) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "SANDBOX_UNAVAILABLE",
+                message.clone(),
+                "Install podman or docker, start its daemon, and pull the required preset image (e.g. `carrel-rs sandbox pull python`).".to_owned(),
             ),
             Self::HasDependents { message, .. } => (
                 StatusCode::CONFLICT,

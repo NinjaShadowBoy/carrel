@@ -147,7 +147,8 @@ fn defaults() -> Map<String, Value> {
         "provider": "claude",
         "model": "",
         "auto_grade": true,
-        "max_parallel_jobs": 2
+        "max_parallel_jobs": 2,
+        "practical_runner_enabled": false
     })
     .as_object()
     .cloned()
@@ -394,6 +395,17 @@ impl Config {
                 }
             } else {
                 settings.insert("max_parallel_jobs".to_string(), json!(2));
+            }
+
+            // Validate practical_runner_enabled.
+            if let Some(v) = settings.get("practical_runner_enabled") {
+                if !v.is_boolean() {
+                    return Err(FsError::Invalid(
+                        "practical_runner_enabled must be a boolean".to_string(),
+                    ));
+                }
+            } else {
+                settings.insert("practical_runner_enabled".to_string(), Value::Bool(false));
             }
 
             // Validate provider.

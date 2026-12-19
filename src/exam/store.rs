@@ -114,6 +114,7 @@ impl Store {
                         pts: pending_number(auto.pts),
                         max: pending_number(auto.max),
                     }),
+                    exec: item.exec.clone(),
                     contest: item.contest.clone(),
                 });
             }
@@ -521,6 +522,7 @@ impl Store {
                     q: v,
                     answer: Value::Null,
                     auto: None,
+                    exec: None,
                     grading: None,
                     contest: None,
                 });
@@ -605,6 +607,31 @@ impl Store {
                 a.needs_transcription = true;
             }
             a.status = AttemptStatus::Submitted;
+            super::grading::finalize(&mut a);
+            self.save_attempt_locked(&a)?;
+            self.recompute()?;
+            Ok(a)
+        })
+    }
+
+    /// Persist post-submit sandbox test results without holding any lock across
+    /// container execution. Updates `item.exec` / `item.auto`, finalizes, and
+    /// recomputes progress.
+    pub fn apply_exec_results(
+        &self,
+        id: &str,
+        results: Vec<(i64, crate::sandbox::ExecResult)>,
+    ) -> Result<Attempt, FsError> {
+        self.with_attempts_lock(|| {
+            let mut a = self.load_attempt(id)?;
+            if a.status == AttemptStatus::InProgress {
+                return Err(FsError::Invalid("attempt not submitted yet".into()));
+            }
+            for (n, exec) in results {
+                if let Some(it) = a.items.iter_mut().find(|it| it.n == n) {
+                    super::grading::apply_exec_result(it, exec);
+                }
+            }
             super::grading::finalize(&mut a);
             self.save_attempt_locked(&a)?;
             self.recompute()?;

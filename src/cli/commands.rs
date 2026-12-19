@@ -1,7 +1,7 @@
 //! Offline CLI subcommands: validate, recompute, pending, grade, merge, search, pages, tools.
 
-use super::ToolsAction;
-use carrel_rs::{config, digest, exam, fsutil, library, model, pdf, search, visual};
+use super::{SandboxAction, ToolsAction};
+use carrel_rs::{config, digest, exam, fsutil, library, model, pdf, sandbox, search, visual};
 use std::path::Path;
 
 /// Go's `courseDirArg` plus `Validate`: prints findings and returns the exit flag.
@@ -340,6 +340,29 @@ pub(super) fn tools_command(action: ToolsAction) -> Result<(), Box<dyn std::erro
                     }
                 }
             }
+            Ok(())
+        }
+    }
+}
+
+pub(super) fn sandbox_command(action: SandboxAction) -> Result<(), Box<dyn std::error::Error>> {
+    use sandbox::SandboxRuntime as _;
+    let runtime = sandbox::OciRuntime;
+    match action {
+        SandboxAction::Status => {
+            let status = runtime.detect(true);
+            println!("Sandbox: {}", sandbox::format_status_line(&status));
+            println!("  Available presets: {}", status.presets.join(", "));
+            if status.cached_presets.is_empty() {
+                println!("  Cached presets:    none");
+            } else {
+                println!("  Cached presets:    {}", status.cached_presets.join(", "));
+            }
+            Ok(())
+        }
+        SandboxAction::Pull { preset } => {
+            let pulled = runtime.pull_preset(preset.trim())?;
+            println!("Pulled preset {} ({})", pulled.preset, pulled.image);
             Ok(())
         }
     }

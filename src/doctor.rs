@@ -110,6 +110,14 @@ pub fn render_live_for(
     };
     let _ = writeln!(out, "  {:<12} {pdf_line}", "PDF tools:");
 
+    let sb_status = crate::sandbox::SandboxRuntime::detect(&crate::sandbox::OciRuntime, false);
+    let _ = writeln!(
+        out,
+        "  {:<12} {}",
+        "Sandbox:",
+        crate::sandbox::format_status_line(&sb_status)
+    );
+
     let _ = writeln!(out, "  {:<12} {}", "AI CLIs:", ready_clis(&RealProbe));
 
     // Storage health: schemas, instance lock, and backups.

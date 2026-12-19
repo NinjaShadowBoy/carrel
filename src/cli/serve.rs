@@ -2,7 +2,8 @@
 
 use axum::{Router, middleware};
 use carrel_rs::{
-    agent, analytics, api, app, config, fsutil, jobs, library, lock, pdf, remote, telemetry, visual,
+    agent, analytics, api, app, config, fsutil, jobs, library, lock, pdf, remote, sandbox,
+    telemetry, visual,
 };
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -82,22 +83,31 @@ pub(super) fn provider_detector() -> app::InfoDetector {
 }
 
 pub(super) fn tools_detector() -> app::InfoDetector {
+    use sandbox::SandboxRuntime as _;
     Arc::new(|force| {
-        let (d2, pdf) = if force {
+        let (d2, pdf, sb) = if force {
             std::thread::scope(|scope| {
                 let d2 = scope.spawn(|| visual::detect_d2(true));
                 let pdf = scope.spawn(|| pdf::detect_pdf_tool(true));
+                let sb = scope.spawn(|| sandbox::OciRuntime.detect(true));
                 (
                     d2.join().unwrap_or_default(),
                     pdf.join().unwrap_or_default(),
+                    sb.join()
+                        .unwrap_or_else(|_| sandbox::SandboxStatus::unavailable()),
                 )
             })
         } else {
-            (visual::detect_d2(false), pdf::detect_pdf_tool(false))
+            (
+                visual::detect_d2(false),
+                pdf::detect_pdf_tool(false),
+                sandbox::OciRuntime.detect(false),
+            )
         };
         serde_json::json!({
             "d2": d2,
             "pdf": pdf,
+            "sandbox": sb,
         })
     })
 }
@@ -235,7 +245,8 @@ pub(super) async fn serve_command(args: ServeArgs) -> Result<(), Box<dyn std::er
         None => app::AppState::new_without_library(env!("CARGO_PKG_VERSION")),
     }
     .with_detectors(provider_detector())
-    .with_tools_detector(tools_detector());
+    .with_tools_detector(tools_detector())
+    .with_sandbox(Arc::new(sandbox::OciRuntime));
     if let Err(err) = state.enable_instance_lock(port) {
         if let Some(root) = &library_root
             && let lock::LockStatus::Locked(Some(holder)) = lock::LibraryLock::inspect(root)

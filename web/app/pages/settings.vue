@@ -10,7 +10,7 @@ import FallbackChain from '~/components/FallbackChain.vue'
 import ProviderIcon from '~/components/ProviderIcon.vue'
 import { api } from '~/api/client'
 import type { Settings, Tier, UsageReport } from '~/api/types'
-import { app, loadApp, saveSettings } from '~/stores/app'
+import { app, loadApp, saveSettings, useAppStore } from '~/stores/app'
 import { useTrackedJob } from '~/composables/useTrackedJob'
 import { confirmDialog } from '~/stores/confirm'
 import { reportError, toast } from '~/stores/toasts'
@@ -19,6 +19,7 @@ import { fmtUsage } from '~/lib/format'
 import { whatsNewOpen } from '~/stores/whatsnew'
 
 const { t } = useI18n()
+const appStore = useAppStore()
 applyAccent(null)
 onMounted(() => {
   void refreshProviders()
@@ -103,6 +104,39 @@ async function uninstallTool(name: 'd2' | 'pdf') {
     reportError(e)
   } finally {
     uninstalling.value = ''
+  }
+}
+
+const DEFAULT_SANDBOX_PRESETS = ['python', 'sql', 'c-gcc', 'rust', 'java-jdk', 'elixir']
+const sandbox = computed(() => app.info?.tools?.sandbox)
+const sandboxPresets = computed(() =>
+  sandbox.value?.presets?.length ? sandbox.value.presets : DEFAULT_SANDBOX_PRESETS,
+)
+const sandboxRuntimeLabel = computed(() => {
+  const sb = sandbox.value
+  if (!sb?.runtime) return t('settings.sandbox.notInstalled')
+  const name = sb.runtime.charAt(0).toUpperCase() + sb.runtime.slice(1)
+  return sb.daemon_running ? name : `${name} · ${t('settings.sandbox.daemonStopped')}`
+})
+const sandboxRuntimeColor = computed<'success' | 'warning' | 'neutral'>(() => {
+  const sb = sandbox.value
+  if (sb?.available && sb.daemon_running) return 'success'
+  if (sb?.runtime && !sb.daemon_running) return 'warning'
+  return 'neutral'
+})
+const isPresetCached = (preset: string) => !!sandbox.value?.cached_presets?.includes(preset)
+const pullingPreset = ref('')
+async function pullPreset(preset: string) {
+  if (pullingPreset.value) return
+  pullingPreset.value = preset
+  try {
+    await api.pullSandboxPreset(preset)
+    await loadApp(true)
+    toast({ kind: 'ok', title: t('settings.sandbox.pulledToast', { preset }) })
+  } catch (e) {
+    reportError(e, t('settings.sandbox.pullFailed', { preset }))
+  } finally {
+    pullingPreset.value = ''
   }
 }
 async function resetAllSettings() {
@@ -545,6 +579,48 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
         </label>
       </section>
 
+      <section v-if="!appStore.onDevice" class="grp">
+        <div class="h-row">
+          <h2 class="h mb-0">{{ $t('settings.sandbox.title') }}</h2>
+          <UBadge :color="sandboxRuntimeColor" variant="soft" size="sm">
+            {{ sandboxRuntimeLabel }}
+          </UBadge>
+        </div>
+        <div class="switches mt-3">
+          <USwitch
+            :model-value="!!s.practical_runner_enabled"
+            :label="$t('settings.sandbox.toggle')"
+            :description="$t('settings.sandbox.toggleHint')"
+            @update:model-value="set('practical_runner_enabled', $event)"
+          />
+        </div>
+        <div class="sandbox-presets mt-4">
+          <span class="label">{{ $t('settings.sandbox.presets') }}</span>
+          <ul class="preset-grid">
+            <li v-for="preset in sandboxPresets" :key="preset" class="preset-card">
+              <span class="preset-name mono">{{ preset }}</span>
+              <span class="preset-acts">
+                <UBadge v-if="isPresetCached(preset)" color="success" variant="soft" size="xs">
+                  <UIcon name="i-lucide-check" class="size-3 mr-0.5" aria-hidden="true" />
+                  {{ $t('settings.sandbox.cached') }}
+                </UBadge>
+                <UButton
+                  size="xs"
+                  :variant="isPresetCached(preset) ? 'ghost' : 'outline'"
+                  color="neutral"
+                  icon="i-lucide-download"
+                  :loading="pullingPreset === preset"
+                  :disabled="!sandbox?.daemon_running || (!!pullingPreset && pullingPreset !== preset)"
+                  @click="pullPreset(preset)"
+                >
+                  {{ pullingPreset === preset ? $t('settings.sandbox.pulling') : $t('settings.sandbox.pull') }}
+                </UButton>
+              </span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
       <section class="grp">
         <Collapsible class="adv-collapse">
           <CollapsibleTrigger class="adv-trigger">
@@ -608,6 +684,11 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
 .reqs li { display: flex; gap: 4px 8px; align-items: center; flex-wrap: wrap; min-height: 28px; }
 .req-hint { flex-basis: 100%; }
 .req-action { margin-left: auto; }
+.sandbox-presets { display: grid; gap: 8px; }
+.preset-grid { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.preset-card { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); }
+.preset-name { font-size: var(--fs-sm); font-weight: 600; color: var(--ink); }
+.preset-acts { display: inline-flex; align-items: center; gap: 6px; }
 .route-pick { margin-top: 12px; }
 /* the provider list ends the AI group: its closing rule would double the group divider */
 .grp :deep(.prov-list .prov:last-child) { border-bottom: 0; }
@@ -637,6 +718,7 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
 }
 .tier-card-grid .field { margin-bottom: 0; }
 .h-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.h-row .h { margin-bottom: 0; }
 .http-trig-label { display: inline-flex; align-items: center; gap: 8px; }
 .http-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .http-grid {

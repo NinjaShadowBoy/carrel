@@ -1,18 +1,29 @@
 <script setup lang="ts">
 // Answer inputs per format (port of v1 renderInputs). Mutates `answer` in place
 // and emits `change` so the runner can save the draft.
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Toggle, ToggleGroup } from '@ui-sdk/vue/toggle'
 import Tx from '../Tx.vue'
 import CarrelSegmented from '../ui/CarrelSegmented.vue'
 import CodeEditor from './CodeEditor.vue'
-import type { AttemptLang, ItemAnswer, ParsonsLine, Question } from '../../api/types'
+import ExecResultsPanel from './ExecResultsPanel.vue'
+import { api, ApiError } from '../../api/client'
+import type { AttemptLang, ExecResult, ItemAnswer, ParsonsLine, Question } from '../../api/types'
+import { useAppStore } from '../../stores/app'
 import { LETTERS, txProps } from './common'
 
-const props = defineProps<{ q: Question; answer: ItemAnswer; lang?: AttemptLang; n: number }>()
+const props = defineProps<{
+  q: Question
+  answer: ItemAnswer
+  lang?: AttemptLang
+  n: number
+  courseId?: string
+  attemptId?: string
+}>()
 const emit = defineEmits<{ change: [] }>()
 const { t } = useI18n()
+const appStore = useAppStore()
 const opts = computed(() => props.q.options ?? [])
 const tp = computed(() => txProps(props.lang))
 const name = computed(() => `q${props.n}`)
@@ -144,6 +155,42 @@ if (isCodeWrite.value && props.q.starter_code && (props.answer.text == null || p
 function onText(v: string) {
   props.answer.text = v
   emit('change')
+}
+
+const canRunSampleTests = computed(
+  () =>
+    isCodeWrite.value &&
+    !!props.q.env &&
+    !!props.courseId &&
+    !!props.attemptId &&
+    !appStore.onDevice &&
+    !!appStore.info?.settings?.practical_runner_enabled &&
+    !!appStore.info?.tools?.sandbox?.available,
+)
+const runningSample = ref(false)
+const execResult = ref<ExecResult | null>(null)
+const runError = ref<{ unavailable: boolean; message: string } | null>(null)
+
+async function runSampleTests() {
+  if (!canRunSampleTests.value || runningSample.value) return
+  runningSample.value = true
+  runError.value = null
+  try {
+    const res = await api.runExamCode(props.courseId!, props.attemptId!, props.n, props.answer.text ?? '')
+    execResult.value = res
+  } catch (e) {
+    execResult.value = null
+    if (e instanceof ApiError && (e.status === 503 || e.code === 'SANDBOX_UNAVAILABLE')) {
+      runError.value = { unavailable: true, message: t('exam.sandbox.unavailableHint') }
+    } else {
+      runError.value = {
+        unavailable: false,
+        message: e instanceof Error && e.message ? e.message : t('exam.sandbox.runFailed'),
+      }
+    }
+  } finally {
+    runningSample.value = false
+  }
 }
 </script>
 
@@ -322,7 +369,20 @@ function onText(v: string) {
     </div>
 
     <div v-else-if="q.format === 'code_write'" class="code-write">
-      <div v-if="q.env" class="code-env mono">{{ $t('exam.codeEditor.env', { env: q.env }) }}</div>
+      <div v-if="q.env || canRunSampleTests" class="code-write-bar">
+        <div v-if="q.env" class="code-env mono">{{ $t('exam.codeEditor.env', { env: q.env }) }}</div>
+        <UButton
+          v-if="canRunSampleTests"
+          size="xs"
+          color="primary"
+          variant="soft"
+          icon="i-lucide-play"
+          :loading="runningSample"
+          @click="runSampleTests"
+        >
+          {{ runningSample ? $t('exam.sandbox.running') : $t('exam.sandbox.runSampleTests') }}
+        </UButton>
+      </div>
       <CodeEditor
         :id="`code-${n}`"
         :model-value="answer.text ?? ''"
@@ -332,6 +392,20 @@ function onText(v: string) {
         :min-rows="10"
         :placeholder="$t('exam.ph.codeWrite')"
         @update:model-value="onText"
+      />
+      <UAlert
+        v-if="runError"
+        :color="runError.unavailable ? 'warning' : 'error'"
+        icon="i-lucide-circle-alert"
+        :title="runError.unavailable ? $t('exam.sandbox.unavailable') : $t('exam.sandbox.runFailed')"
+        :description="runError.message"
+        class="mt-1"
+      />
+      <ExecResultsPanel
+        v-if="execResult"
+        :result="execResult"
+        :title="$t('exam.sandbox.resultsTitle')"
+        :default-open="true"
       />
     </div>
 
@@ -430,6 +504,7 @@ function onText(v: string) {
 .out-label { font: 600 var(--fs-sm) var(--sans); color: var(--muted); }
 .code-input :deep(textarea) { font-family: var(--mono); font-size: .875rem; }
 .code-write { display: grid; gap: 6px; margin-bottom: 14px; }
+.code-write-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .code-env { justify-self: start; padding: 2px 8px; border-radius: var(--radius-s); border: 1px solid var(--rule); background: var(--surface-2); color: var(--muted); font-size: var(--fs-xs); }
 .parsons { display: grid; gap: 8px; margin-bottom: 14px; }
 .p-label { margin: 0; font: 600 var(--fs-sm) var(--sans); color: var(--muted); }
