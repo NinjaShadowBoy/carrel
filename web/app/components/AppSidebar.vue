@@ -18,6 +18,8 @@ const appStore = useAppStore()
 const libStore = useLibraryStore()
 const uiStore = useUiStore()
 
+const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent)
+const assistantKbd = isMac ? '⌘J' : 'Ctrl J'
 const collapsed = ref(false)
 
 const courseCount = computed(() => libStore.cards.length)
@@ -134,11 +136,14 @@ async function toggleTheme() {
       <button
         type="button"
         class="sb-item sb-assistant-row"
-        :title="collapsed ? t('assistant.title') : undefined"
+        :title="collapsed ? `${t('assistant.title')} (${assistantKbd})` : undefined"
         @click="openAssistant"
       >
         <UIcon name="i-lucide-sparkles" class="size-4 shrink-0" aria-hidden="true" />
-        <span v-if="!collapsed" class="sb-item-label">{{ t('sidebar.assistantTitle') }}</span>
+        <template v-if="!collapsed">
+          <span class="sb-item-label">{{ t('sidebar.assistantTitle') }}</span>
+          <kbd class="sb-kbd">{{ assistantKbd }}</kbd>
+        </template>
       </button>
 
       <div class="sb-foot">
@@ -290,6 +295,15 @@ async function toggleTheme() {
 }
 .sb-assistant-row {
   color: var(--ink-2);
+}
+.sb-kbd {
+  font: 500 10.5px/1.2 var(--sans);
+  color: var(--muted);
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  flex: none;
 }
 .sb-foot {
   display: flex;

@@ -199,6 +199,51 @@ const numbered = computed(() => {
   return map
 })
 
+function moduleMenuItems(m: Mod) {
+  const group: { label: string; icon: string; color?: 'error'; onSelect: () => void }[] = []
+  if (canStart('lesson.create') && skippable(m).length && !allSkipped(m)) {
+    group.push({
+      label: t('learn.skipPart'),
+      icon: 'i-lucide-skip-forward',
+      onSelect: () => void setSkipped(skippable(m).filter((l) => !l.skipped).map((l) => l.id), true, true),
+    })
+  }
+  if (!onDevice()) {
+    group.push({
+      label: t('lifecycle.rename'),
+      icon: 'i-lucide-pencil',
+      onSelect: () => startRenameModule(m),
+    })
+    group.push({
+      label: t('lifecycle.delete'),
+      icon: 'i-lucide-trash-2',
+      color: 'error',
+      onSelect: () => void removeModule(m),
+    })
+  }
+  return group.length ? [group] : []
+}
+
+function lessonMenuItems(m: Mod, l: SyllabusLesson) {
+  const group: { label: string; icon: string; color?: 'error'; onSelect: () => void }[] = []
+  if (canStart('lesson.create') && (l.status === 'planned' || l.skipped)) {
+    group.push({
+      label: l.skipped ? t('learn.unskip') : t('learn.skip'),
+      icon: l.skipped ? 'i-lucide-undo-2' : 'i-lucide-skip-forward',
+      onSelect: () => void setSkipped([l.id], !l.skipped),
+    })
+  }
+  if (!onDevice()) {
+    group.push({
+      label: t('lifecycle.deleteLesson'),
+      icon: 'i-lucide-trash-2',
+      color: 'error',
+      onSelect: () => void removeLesson(m, l),
+    })
+  }
+  return group.length ? [group] : []
+}
+
 // ------------------------------------------------ direct CRUD (lessons, modules, records)
 const showNewLesson = ref(false)
 const creatingLesson = ref(false)
@@ -519,23 +564,17 @@ async function removeRecord(r: LearningRecord) {
               <span class="small muted num">{{ $t('learn.moduleProgress', { done: doneCount(m.lessons), total: m.lessons.length }) }}</span>
             </template>
             <span v-else class="small muted">{{ $t('learn.moduleEmpty') }}</span>
-            <template v-if="canStart('lesson.create') && skippable(m).length && !allSkipped(m)">
+            <UDropdownMenu v-if="editingModId !== m.id && moduleMenuItems(m).length" :items="moduleMenuItems(m)">
               <UButton
                 class="row-hover-act"
                 variant="ghost"
+                color="neutral"
                 size="xs"
-                icon="i-lucide-skip-forward"
-                :title="$t('learn.skipPartHint')"
-                data-agent-confirm
-                @click="setSkipped(skippable(m).filter((l) => !l.skipped).map((l) => l.id), true, true)"
-              >
-                {{ $t('learn.skipPart') }}
-              </UButton>
-            </template>
-            <template v-if="!onDevice() && editingModId !== m.id">
-              <UButton class="row-hover-act" variant="ghost" color="neutral" size="xs" square icon="i-lucide-pencil" :aria-label="$t('lifecycle.rename')" :title="$t('lifecycle.rename')" @click="startRenameModule(m)" />
-              <UButton class="row-hover-act" variant="ghost" color="neutral" size="xs" square icon="i-lucide-trash-2" :aria-label="$t('lifecycle.delete')" :title="$t('lifecycle.delete')" @click="removeModule(m)" />
-            </template>
+                square
+                icon="i-lucide-ellipsis"
+                :aria-label="$t('common.more')"
+              />
+            </UDropdownMenu>
           </header>
           <div v-if="skippedIn(m).length" class="skip-bar">
             <span class="grow small">{{ $t('learn.skippedInfo', skippedIn(m).length) }}</span>
@@ -581,17 +620,6 @@ async function removeRecord(r: LearningRecord) {
                 </p>
               </div>
               <div class="l-act">
-                <UButton
-                  v-if="canStart('lesson.create') && (l.status === 'planned' || l.skipped)"
-                  class="row-hover-act"
-                  variant="ghost"
-                  size="xs"
-                  color="neutral"
-                  :icon="l.skipped ? 'i-lucide-undo-2' : 'i-lucide-skip-forward'"
-                  :aria-label="l.skipped ? $t('learn.unskip') : $t('learn.skip')"
-                  :title="l.skipped ? $t('learn.unskip') : $t('learn.skip')"
-                  @click="setSkipped([l.id], !l.skipped)"
-                />
                 <JobButton
                   v-if="l.status === 'planned' && !l.skipped && canStart('lesson.create')"
                   :job="lessonJob(l.id)"
@@ -603,18 +631,17 @@ async function removeRecord(r: LearningRecord) {
                 <UButton v-else-if="l.status !== 'planned'" variant="ghost" size="xs" @click="open(l)">
                   {{ l.status === 'done' ? $t('learn.review') : l.status === 'reading' ? $t('learn.continue') : $t('learn.read') }}
                 </UButton>
-                <UButton
-                  v-if="!onDevice()"
-                  class="row-hover-act"
-                  variant="ghost"
-                  color="neutral"
-                  size="xs"
-                  square
-                  icon="i-lucide-trash-2"
-                  :aria-label="$t('lifecycle.deleteLesson')"
-                  :title="$t('lifecycle.deleteLesson')"
-                  @click="removeLesson(m, l)"
-                />
+                <UDropdownMenu v-if="lessonMenuItems(m, l).length" :items="lessonMenuItems(m, l)">
+                  <UButton
+                    class="row-hover-act"
+                    variant="ghost"
+                    color="neutral"
+                    size="xs"
+                    square
+                    icon="i-lucide-ellipsis"
+                    :aria-label="$t('common.more')"
+                  />
+                </UDropdownMenu>
               </div>
             </li>
           </ol>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppHeader from '~/components/AppHeader.vue'
 import AppSidebar from '~/components/AppSidebar.vue'
@@ -13,6 +13,7 @@ import { net } from '~/api/client'
 import { useAppStore } from '~/stores/app'
 import { useLibraryStore } from '~/stores/library'
 import { useUiStore } from '~/stores/ui'
+import { registerShortcut } from '@ui-sdk/core/shortcuts'
 import { store } from '~/lib/storage'
 import { installApp, pwa, wasPairedDevice } from '~/lib/pwa'
 
@@ -71,8 +72,16 @@ function dismissInstall() {
   store.set(INSTALL_DISMISSED, true)
 }
 
+let offAssistantShortcut: (() => void) | null = null
 onMounted(() => {
   void appStore.loadApp()
+  offAssistantShortcut = registerShortcut('mod+j', () => {
+    if (!showSidebar.value) return
+    uiStore.assistantOpen = !uiStore.assistantOpen
+  })
+})
+onBeforeUnmount(() => {
+  offAssistantShortcut?.()
 })
 </script>
 

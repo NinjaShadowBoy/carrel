@@ -1,6 +1,6 @@
 <script setup lang="ts">
 definePageMeta({ name: 'home' })
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Tx from '~/components/Tx.vue'
 import AiSetupCard from '~/components/AiSetupCard.vue'
@@ -85,9 +85,40 @@ function imported() {
   void loadCourses()
   void loadPending()
 }
+const focusedCard = ref(-1)
+function onHomeKey(ev: KeyboardEvent) {
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return
+  const el = ev.target as HTMLElement | null
+  if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
+  if (document.querySelector('[role="dialog"]')) return
+  const list = cards.value
+  if (ev.key === 'r' && topDueCourse.value && !reviewing.value) {
+    ev.preventDefault()
+    void reviewNow()
+    return
+  }
+  if (!list.length) return
+  if (ev.key === 'j') {
+    ev.preventDefault()
+    focusedCard.value = focusedCard.value < 0 ? 0 : Math.min(list.length - 1, focusedCard.value + 1)
+    document.querySelectorAll<HTMLAnchorElement>('.course-card .stretched')[focusedCard.value]?.focus()
+  } else if (ev.key === 'k') {
+    ev.preventDefault()
+    focusedCard.value = focusedCard.value <= 0 ? 0 : focusedCard.value - 1
+    document.querySelectorAll<HTMLAnchorElement>('.course-card .stretched')[focusedCard.value]?.focus()
+  } else if (ev.key === 'Enter' && focusedCard.value >= 0 && list[focusedCard.value]) {
+    if (el?.classList.contains('stretched')) return
+    ev.preventDefault()
+    void router.push({ name: 'learn', params: { id: list[focusedCard.value]!.id } })
+  }
+}
 onMounted(() => {
   void loadCourses()
   void loadPending()
+  window.addEventListener('keydown', onHomeKey)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onHomeKey)
 })
 onChanged(() => {
   void loadCourses()

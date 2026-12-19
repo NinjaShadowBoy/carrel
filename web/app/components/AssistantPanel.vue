@@ -26,10 +26,22 @@ const listEl = ref<HTMLElement | null>(null)
 const inputEl = ref<HTMLTextAreaElement | null>(null)
 
 const activeCourseId = computed(() => (typeof route.params.id === 'string' ? route.params.id : null))
+const activeLessonId = computed(() => (typeof route.params.lid === 'string' ? route.params.lid : null))
+const dismissedCtxKey = ref('')
+const ctxKey = computed(() => `${activeCourseId.value ?? ''}/${activeLessonId.value ?? ''}`)
+watch(ctxKey, () => {
+  dismissedCtxKey.value = ''
+})
+const activeCourseShort = computed(() => {
+  if (!activeCourseId.value) return ''
+  const c = libStore.cards.find((x) => x.id === activeCourseId.value)
+  return c?.short || c?.id || activeCourseId.value
+})
+const contextAttached = computed(() => !!activeCourseId.value && dismissedCtxKey.value !== ctxKey.value)
 const actionCtx = computed<ActionContext>(() => ({
   router,
   routeName: route.name,
-  activeCourseId: activeCourseId.value,
+  activeCourseId: contextAttached.value ? activeCourseId.value : null,
   activeExamInProgress: uiStore.activeExamInProgress,
 }))
 
@@ -85,6 +97,11 @@ async function submit(text?: string) {
 }
 
 function onKeydown(ev: KeyboardEvent) {
+  if (ev.key === 'Escape') {
+    ev.preventDefault()
+    open.value = false
+    return
+  }
   if (ev.key === 'Enter' && !ev.shiftKey) {
     ev.preventDefault()
     void submit()
@@ -294,15 +311,33 @@ function formatArgs(args: Record<string, unknown>): string {
             </button>
           </div>
           <form class="asst-form" @submit.prevent="submit()">
-            <textarea
-              ref="inputEl"
-              v-model="draft"
-              class="asst-input"
-              rows="2"
-              :placeholder="t('assistant.placeholder')"
-              :aria-label="t('assistant.placeholder')"
-              @keydown="onKeydown"
-            />
+            <div class="asst-composer">
+              <div v-if="contextAttached" class="asst-ctx-row">
+                <span class="asst-ctx-pill">
+                  <UIcon name="i-lucide-at-sign" class="size-3 shrink-0" aria-hidden="true" />
+                  <span class="truncate">{{ activeCourseShort }}</span>
+                  <span v-if="activeLessonId" class="asst-ctx-lesson truncate">/ {{ activeLessonId }}</span>
+                  <button
+                    type="button"
+                    class="asst-ctx-x"
+                    :aria-label="t('assistant.removeContext')"
+                    :title="t('assistant.removeContext')"
+                    @click="dismissedCtxKey = ctxKey"
+                  >
+                    <UIcon name="i-lucide-x" class="size-3" aria-hidden="true" />
+                  </button>
+                </span>
+              </div>
+              <textarea
+                ref="inputEl"
+                v-model="draft"
+                class="asst-input"
+                rows="2"
+                :placeholder="t('assistant.placeholder')"
+                :aria-label="t('assistant.placeholder')"
+                @keydown="onKeydown"
+              />
+            </div>
             <div class="asst-send-col">
               <UButton
                 v-if="chatStore.streaming"
@@ -326,6 +361,10 @@ function formatArgs(args: Record<string, unknown>): string {
               />
             </div>
           </form>
+          <div class="asst-kbd-row" aria-hidden="true">
+            <span><kbd>↩</kbd> {{ t('assistant.hintSend') }}</span>
+            <span><kbd>Esc</kbd> {{ t('assistant.hintClose') }}</span>
+          </div>
         </footer>
       </aside>
     </div>
@@ -453,10 +492,10 @@ function formatArgs(args: Record<string, unknown>): string {
 .asst-undone { font-size: 11px; color: var(--muted); font-style: italic; }
 .asst-proposal {
   width: 100%;
-  border: 1px solid var(--primary-line);
-  border-radius: 10px;
-  background: var(--surface);
-  padding: 10px 12px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 9px;
+  background: var(--bg);
+  padding: 11px 12px;
   display: grid;
   gap: 8px;
 }
@@ -499,20 +538,76 @@ function formatArgs(args: Record<string, unknown>): string {
 }
 .asst-mini-chip:hover { border-color: var(--primary-line); color: var(--primary); }
 .asst-form { display: flex; align-items: flex-end; gap: 8px; }
-.asst-input {
+.asst-composer {
   flex: 1;
   min-width: 0;
-  resize: none;
-  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
   border-radius: 9px;
   border: 1px solid var(--rule-strong);
   background: var(--bg);
+  transition: border-color var(--t-fast);
+}
+.asst-composer:focus-within { border-color: var(--primary); }
+.asst-ctx-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 8px 0;
+}
+.asst-ctx-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--rule);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font: 500 11px/1.4 var(--sans);
+}
+.asst-ctx-lesson { color: var(--muted); }
+.asst-ctx-x {
+  display: inline-grid;
+  place-items: center;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.asst-ctx-x:hover { color: var(--ink); }
+.asst-input {
+  width: 100%;
+  min-width: 0;
+  resize: none;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
   color: var(--ink);
   font: 400 var(--fs-ui)/1.4 var(--sans);
   outline: none;
 }
-.asst-input:focus { border-color: var(--primary); }
-.asst-send-col { flex: none; }
+.asst-send-col { flex: none; padding-bottom: 2px; }
+.asst-kbd-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.asst-kbd-row kbd {
+  padding: 0 4px;
+  border-radius: 3px;
+  border: 1px solid var(--rule);
+  background: var(--surface-2);
+  font: 500 10px/1.4 var(--sans);
+  color: var(--ink-2);
+}
 .assistant-fade-enter-active,
 .assistant-fade-leave-active { transition: opacity 160ms var(--ease); }
 .assistant-fade-enter-from,

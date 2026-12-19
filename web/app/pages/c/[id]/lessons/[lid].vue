@@ -110,8 +110,60 @@ const primarySource = computed(() => {
   if (!ps) return null
   const href = ps.url.startsWith('source:') ? courseFileUrl(id.value, ps.url.slice(7)) : safeHttpUrl(ps.url)
   if (!href) return null
-  return { title: ps.title, href }
+  return { title: ps.title, href, isLocal: ps.url.startsWith('source:'), isPdf: /\.pdf(\?|$|#)/i.test(ps.url) }
 })
+
+const inspectorSources = computed(() => {
+  const out: { key: string; title: string; href: string; isLocal: boolean; isPdf: boolean }[] = []
+  const seen = new Set<string>()
+  if (primarySource.value) {
+    seen.add(primarySource.value.href)
+    out.push({ key: 'primary', ...primarySource.value })
+  }
+  const syl = flat.value[here.value]?.sources ?? []
+  for (const raw of syl) {
+    const isLocal = raw.startsWith('source:')
+    const href = isLocal ? courseFileUrl(id.value, raw.slice(7)) : safeHttpUrl(raw)
+    if (!href || seen.has(href)) continue
+    seen.add(href)
+    const label = isLocal ? raw.slice(7) : raw.replace(/^https?:\/\/(www\.)?/, '')
+    out.push({ key: raw, title: label, href, isLocal, isPdf: /\.pdf(\?|$|#)/i.test(raw) })
+  }
+  return out
+})
+const inspectorOpen = ref(false)
+const activeSourceKey = ref('')
+const activeInspectorSource = computed(
+  () => inspectorSources.value.find((s) => s.key === activeSourceKey.value) ?? inspectorSources.value[0] ?? null,
+)
+watch(lid, () => {
+  inspectorOpen.value = false
+  activeSourceKey.value = ''
+})
+
+function lessonBarMenuItems() {
+  if (onDevice()) return []
+  return [
+    [
+      {
+        label: t('lifecycle.editLesson'),
+        icon: 'i-lucide-pencil',
+        onSelect: () => (editingLesson.value ? (editingLesson.value = false) : openEditLesson()),
+      },
+      {
+        label: t('share.lesson'),
+        icon: 'i-lucide-share',
+        onSelect: () => shareLesson(),
+      },
+      {
+        label: t('lifecycle.deleteLesson'),
+        icon: 'i-lucide-trash-2',
+        color: 'error' as const,
+        onSelect: () => void deleteCurrentLesson(),
+      },
+    ],
+  ]
+}
 
 // ---------------------------------------------------------------- quiz progress
 const quizCtx: QuizCtx = {
@@ -462,11 +514,19 @@ onBeforeUnmount(() => {
         <UButton v-if="toc.length > 1" variant="ghost" size="xs" :icon="allFolded ? 'i-lucide-chevrons-up-down' : 'i-lucide-chevrons-down-up'" @click="foldAll(!allFolded)">
           {{ allFolded ? $t('lesson.expandAll') : $t('lesson.collapseAll') }}
         </UButton>
-        <UButton v-if="!onDevice()" variant="ghost" size="xs" icon="i-lucide-pencil" @click="editingLesson ? (editingLesson = false) : openEditLesson()">
-          {{ $t('lifecycle.editLesson') }}
+        <UButton
+          v-if="inspectorSources.length"
+          :variant="inspectorOpen ? 'soft' : 'ghost'"
+          :color="inspectorOpen ? 'primary' : 'neutral'"
+          size="xs"
+          icon="i-lucide-panel-right"
+          @click="inspectorOpen = !inspectorOpen"
+        >
+          {{ $t('lesson.sources') }} ({{ inspectorSources.length }})
         </UButton>
-        <UButton v-if="!onDevice()" variant="ghost" color="error" size="xs" icon="i-lucide-trash-2" :aria-label="$t('lifecycle.deleteLesson')" :title="$t('lifecycle.deleteLesson')" @click="deleteCurrentLesson" />
-        <UButton v-if="!onDevice()" variant="ghost" size="xs" icon="i-lucide-share" @click="shareLesson">{{ $t('share.lesson') }}</UButton>
+        <UDropdownMenu v-if="!onDevice()" :items="lessonBarMenuItems()">
+          <UButton variant="ghost" color="neutral" size="xs" square icon="i-lucide-ellipsis" :aria-label="$t('common.more')" />
+        </UDropdownMenu>
         <LangToggle />
       </div>
 
@@ -625,6 +685,44 @@ onBeforeUnmount(() => {
       </div>
 
       <SelectionToolbar :rect="sel?.rect ?? null" :quote="sel?.anchor.quote ?? ''" @act="onAct" @close="sel = null" />
+    <Transition name="fade">
+      <aside v-if="inspectorOpen && inspectorSources.length" class="src-inspector noprint" :aria-label="$t('lesson.sources')">
+        <header class="src-insp-head">
+          <span class="src-insp-title">{{ $t('lesson.sources') }}</span>
+          <UButton variant="ghost" color="neutral" size="xs" square icon="i-lucide-x" :aria-label="$t('lesson.sourcesClose')" @click="inspectorOpen = false" />
+        </header>
+        <ul class="src-insp-list">
+          <li v-for="src in inspectorSources" :key="src.key">
+            <button
+              type="button"
+              class="src-insp-item"
+              :class="{ active: activeInspectorSource?.key === src.key }"
+              @click="activeSourceKey = src.key"
+            >
+              <UIcon :name="src.isPdf ? 'i-lucide-file-text' : 'i-lucide-link'" class="size-3.5 shrink-0" aria-hidden="true" />
+              <span class="truncate">{{ src.title }}</span>
+            </button>
+            <a :href="src.href" target="_blank" rel="noopener" class="src-insp-ext" :title="$t('lesson.openExternal')">
+              <UIcon name="i-lucide-external-link" class="size-3.5" aria-hidden="true" />
+            </a>
+          </li>
+        </ul>
+        <div v-if="activeInspectorSource" class="src-insp-view">
+          <iframe
+            v-if="activeInspectorSource.isLocal && activeInspectorSource.isPdf"
+            :src="activeInspectorSource.href"
+            :title="activeInspectorSource.title"
+            class="src-insp-frame"
+          />
+          <div v-else class="src-insp-fallback">
+            <p class="small muted m-0">{{ activeInspectorSource.isLocal ? activeInspectorSource.title : $t('lesson.previewUnsupported') }}</p>
+            <UButton :to="activeInspectorSource.href" target="_blank" size="xs" variant="soft" trailing-icon="i-lucide-external-link">
+              {{ $t('lesson.openExternal') }}
+            </UButton>
+          </div>
+        </div>
+      </aside>
+    </Transition>
     </template>
   </div>
 </template>
@@ -707,11 +805,10 @@ onBeforeUnmount(() => {
 .col :deep(.thread-slot:empty) { display: none; }
 .l-end { max-width: var(--read); margin-top: 52px; }
 .end-actions {
-  padding: 22px 24px;
-  border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--rule));
-  border-radius: 12px;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 3%, var(--surface)) 0%, var(--surface) 60%);
-  box-shadow: var(--shadow-s);
+  padding: 20px 22px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--surface);
 }
 .end-actions h2, .questions h2 { font-size: 1.08rem; margin: 0 0 6px; }
 .end-actions .row { margin-top: 14px; }
@@ -735,4 +832,49 @@ onBeforeUnmount(() => {
 .q-list:empty { display: none; }
 .tutor-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 10px; }
 .ask-box { margin-top: 14px; }
+.src-inspector {
+  position: fixed;
+  top: var(--header-h);
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  width: min(460px, 100vw);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-left: 1px solid var(--rule-strong);
+  box-shadow: var(--shadow-pop);
+}
+.src-insp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+.src-insp-title { font: 600 var(--fs-sm)/1.2 var(--sans); color: var(--ink); }
+.src-insp-list { list-style: none; margin: 0; padding: 8px 10px; display: grid; gap: 4px; border-bottom: 1px solid var(--rule); max-height: 180px; overflow-y: auto; }
+.src-insp-list li { display: flex; align-items: center; gap: 4px; }
+.src-insp-item {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+.src-insp-item:hover { background: var(--surface-2); color: var(--ink); }
+.src-insp-item.active { background: var(--surface-2); color: var(--ink); font-weight: 600; }
+.src-insp-ext { display: grid; place-items: center; width: 26px; height: 26px; color: var(--muted); border-radius: 6px; flex: none; }
+.src-insp-ext:hover { background: var(--surface-2); color: var(--ink); }
+.src-insp-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.src-insp-frame { flex: 1; width: 100%; border: 0; background: var(--bg); }
+.src-insp-fallback { padding: 20px; display: grid; justify-items: start; gap: 10px; }
 </style>
