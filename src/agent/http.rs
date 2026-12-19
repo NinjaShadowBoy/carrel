@@ -427,6 +427,16 @@ pub fn run_http_with_config(
 /// Events emitted live by `stream_chat_http` during a chat turn.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChatStreamEvent {
+    Thinking {
+        text: String,
+        delta: bool,
+        duration_ms: Option<u64>,
+    },
+    Activity {
+        kind: String,
+        text: String,
+        phase: String,
+    },
     Delta(String),
     ToolCall {
         id: String,
@@ -663,6 +673,19 @@ pub fn stream_chat_http(
         };
         if let Some(choice) = chunk.get("choices").and_then(|c| c.get(0)) {
             if let Some(delta) = choice.get("delta") {
+                if let Some(reasoning) = delta
+                    .get("reasoning_content")
+                    .or_else(|| delta.get("reasoning"))
+                    .and_then(Value::as_str)
+                    && !reasoning.is_empty()
+                    && !emit(ChatStreamEvent::Thinking {
+                        text: reasoning.to_owned(),
+                        delta: true,
+                        duration_ms: None,
+                    })
+                {
+                    return Ok(());
+                }
                 if let Some(content) = delta.get("content").and_then(Value::as_str)
                     && !content.is_empty()
                     && !emit(ChatStreamEvent::Delta(content.to_owned()))

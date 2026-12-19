@@ -20,6 +20,26 @@ import { canStart } from '../stores/app'
 import { courseColor, courseShort } from '../stores/library'
 import { elapsed, fmtClock, fmtRelative } from '../lib/format'
 import { useNow } from '../lib/now'
+import { useResizable } from '../composables/useResizable'
+
+const jobsResize = useResizable({
+  storageKey: 'carrel.jobs.width',
+  defaultSize: 440,
+  min: 320,
+  max: () => (typeof window !== 'undefined' ? Math.min(920, Math.round(window.innerWidth * 0.9)) : 800),
+  axis: 'horizontal',
+  direction: -1,
+})
+
+watch(
+  () => jobsResize.size.value,
+  (w) => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.style.setProperty('--jobs-w', `${w}px`)
+    }
+  },
+  { immediate: true },
+)
 
 const { t } = useI18n()
 const router = useRouter()
@@ -151,9 +171,22 @@ watch(focusedJob, (jid) => {
     side="right"
     :title="t('jobs.title')"
     :description="jobList.length ? summary : undefined"
-    :ui="{ content: 'max-w-full sm:max-w-[440px] xl:max-w-[480px]', header: 'sm:px-4', body: 'px-4 pt-2 pb-10 sm:px-4 sm:pt-2 sm:pb-10' }"
+    :ui="{ content: 'max-w-full sm:max-w-none w-[min(100vw,var(--jobs-w,440px))]', header: 'sm:px-4', body: 'px-4 pt-2 pb-10 sm:px-4 sm:pt-2 sm:pb-10' }"
   >
     <template #body>
+      <div
+        class="jobs-resize-handle"
+        :class="{ 'is-dragging': jobsResize.dragging.value }"
+        role="separator"
+        aria-orientation="vertical"
+        :aria-valuenow="jobsResize.size.value"
+        :aria-valuemin="320"
+        tabindex="0"
+        aria-label="Resize tasks drawer"
+        @pointerdown="jobsResize.onPointerDown"
+        @dblclick="jobsResize.reset"
+        @keydown="jobsResize.onKeydown"
+      />
       <div id="jobs-drawer">
         <div v-if="finished.length" class="mb-2 flex justify-end">
           <UButton size="xs" variant="ghost" color="neutral" icon="i-lucide-trash-2" @click="jobsStore.clearFinished()">
@@ -204,6 +237,32 @@ watch(focusedJob, (jid) => {
 </template>
 
 <style scoped>
+.jobs-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 7px;
+  cursor: col-resize;
+  z-index: 30;
+  touch-action: none;
+}
+.jobs-resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+.jobs-resize-handle:hover::after,
+.jobs-resize-handle:focus-visible::after,
+.jobs-resize-handle.is-dragging::after {
+  background: var(--primary);
+}
+.jobs-resize-handle:focus-visible { outline: none; }
 /* rows slide between groups as a task starts or finishes */
 .job-enter-active, .job-leave-active { transition: opacity 220ms ease, transform 220ms cubic-bezier(0.23, 1, 0.32, 1); }
 .job-enter-from { opacity: 0; transform: translateY(-6px); }

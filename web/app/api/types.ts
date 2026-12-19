@@ -101,7 +101,7 @@ export interface Pairing {
   scope: DeviceScope
   expires: string
 }
-export type ProviderId = 'claude' | 'codex' | 'opencode' | 'http'
+export type ProviderId = 'claude' | 'codex' | 'antigravity' | 'opencode' | 'http'
 export type Tier = 'fast' | 'balanced' | 'deep'
 /** One step in a tier's ordered provider/model fallback chain (docs/provider-fallbacks.md). */
 export interface FallbackStep {
@@ -925,6 +925,8 @@ export interface ChatUsage {
 }
 
 export type ChatStreamEvent =
+  | { type: 'thinking'; text: string; delta: boolean; duration_ms?: number | null }
+  | { type: 'activity'; kind: string; text: string; phase: string }
   | { type: 'delta'; text: string }
   | { type: 'tool_call'; id: string; name: string; arguments: Record<string, unknown> }
   | { type: 'usage'; input_tokens: number; output_tokens: number; cache_read_tokens: number }

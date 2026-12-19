@@ -62,6 +62,18 @@ const topicsSel = computed({
 
 const pending = computed(() => s.value?.attempts.filter((a) => a.status === 'submitted') ?? [])
 const open = computed(() => s.value?.attempts.find((a) => a.status === 'in_progress'))
+const abandoning = ref(false)
+async function abandonOpen(aid: string) {
+  abandoning.value = true
+  try {
+    await api.abandonAttempt(id.value, aid)
+    await load()
+  } catch (e) {
+    reportError(e)
+  } finally {
+    abandoning.value = false
+  }
+}
 const bankBuild = findJob('bank.build', id.value)
 const bankExtend = findJob('bank.extend', id.value)
 
@@ -220,6 +232,7 @@ async function removeAttempt(a: AttemptSummary) {
       <UAlert v-if="open" color="info" icon="i-lucide-info" orientation="horizontal" class="my-3.5" :description="$t('practice.inProgress')">
         <template #actions>
           <UButton size="xs" color="primary" variant="solid" :to="{ name: 'attempt', params: { id, aid: open.id } }">{{ $t('practice.resume') }}</UButton>
+          <UButton v-if="canStudy()" size="xs" color="neutral" variant="ghost" :loading="abandoning" @click="abandonOpen(open.id)">{{ $t('practice.abandon') }}</UButton>
         </template>
       </UAlert>
       <UAlert v-for="a in pending" :key="a.id" color="warning" icon="i-lucide-hourglass" orientation="horizontal" class="my-3.5">

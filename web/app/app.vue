@@ -140,9 +140,9 @@ onBeforeUnmount(() => {
           <NuxtPage v-else />
         </main>
       </div>
+      <AssistantPanel v-if="assistantMounted" />
     </div>
     <CommandPalette />
-    <AssistantPanel v-if="assistantMounted" />
     <JobsDrawer />
     <WhatsNew />
     <ConfirmHost />

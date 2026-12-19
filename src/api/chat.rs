@@ -6,7 +6,7 @@ use crate::{
         http::{ChatStreamEvent, HttpConfig, active_config, stream_chat_http},
         prompt::{chat_schema, chat_system_prompt},
         run::Spec,
-        stream::extract_json,
+        stream::{ActivityDetail, extract_json},
     },
     api::ApiError,
     app::{AppState, ChatBackend},
@@ -29,7 +29,7 @@ use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 
 const CHAT_BODY_LIMIT: usize = 64 * 1024;
 const CHAT_TIMEOUT: Duration = Duration::from_secs(120);
-const CLI_PROVIDERS: &[&str] = &["claude", "codex", "opencode"];
+const CLI_PROVIDERS: &[&str] = &["claude", "codex", "antigravity", "opencode"];
 
 /// Exact server-side allowlist of client-executable chat tools.
 pub const ALLOWED_TOOLS: &[&str] = &[
@@ -122,6 +122,26 @@ fn send_event(tx: &mpsc::Sender<Bytes>, event: &str, data: &Value) -> bool {
 
 fn send_stream_event(tx: &mpsc::Sender<Bytes>, event: ChatStreamEvent) -> bool {
     match event {
+        ChatStreamEvent::Thinking {
+            text,
+            delta,
+            duration_ms,
+        } => {
+            if text.is_empty() && duration_ms.is_none() {
+                true
+            } else {
+                send_event(
+                    tx,
+                    "thinking",
+                    &json!({ "text": text, "delta": delta, "duration_ms": duration_ms }),
+                )
+            }
+        }
+        ChatStreamEvent::Activity { kind, text, phase } => send_event(
+            tx,
+            "activity",
+            &json!({ "kind": kind, "text": text, "phase": phase }),
+        ),
         ChatStreamEvent::Delta(text) => {
             if text.is_empty() {
                 true
@@ -398,9 +418,109 @@ fn run_cli_fallback(
         ..Spec::default()
     };
 
+    let mut on_log = |entry: crate::agent::stream::Log| match entry.detail {
+        Some(ActivityDetail::Thinking { delta, duration_ms }) => {
+            let _ = send_stream_event(
+                tx,
+                ChatStreamEvent::Thinking {
+                    text: entry.text,
+                    delta,
+                    duration_ms,
+                },
+            );
+        }
+        Some(ActivityDetail::Text { .. }) => {
+            // Raw CLI output is structured JSON; emit clean reply once parsed below.
+        }
+        Some(ActivityDetail::Substep { label, .. }) => {
+            let _ = send_stream_event(
+                tx,
+                ChatStreamEvent::Activity {
+                    kind: "substep".to_owned(),
+                    text: label,
+                    phase: "info".to_owned(),
+                },
+            );
+        }
+        Some(ActivityDetail::Failover {
+            from_provider,
+            to_provider,
+            to_model,
+            reason,
+        }) => {
+            let _ = send_stream_event(
+                tx,
+                ChatStreamEvent::Activity {
+                    kind: "failover".to_owned(),
+                    text: format!("{from_provider} → {to_provider}/{to_model}: {reason}"),
+                    phase: "info".to_owned(),
+                },
+            );
+        }
+        Some(ActivityDetail::Tool {
+            name,
+            phase,
+            target,
+            ..
+        }) => {
+            let text = match target {
+                Some(t) if !t.is_empty() => format!("{name} {t}"),
+                _ => name,
+            };
+            let _ = send_stream_event(
+                tx,
+                ChatStreamEvent::Activity {
+                    kind: "tool".to_owned(),
+                    text,
+                    phase,
+                },
+            );
+        }
+        Some(ActivityDetail::FileChanged { path, action, .. }) => {
+            let _ = send_stream_event(
+                tx,
+                ChatStreamEvent::Activity {
+                    kind: "file".to_owned(),
+                    text: format!("{action} {path}"),
+                    phase: "info".to_owned(),
+                },
+            );
+        }
+        None if entry.kind == "thinking" => {
+            let _ = send_stream_event(
+                tx,
+                ChatStreamEvent::Thinking {
+                    text: entry.text,
+                    delta: false,
+                    duration_ms: None,
+                },
+            );
+        }
+        None if !entry.text.trim().is_empty() && entry.kind != "text" => {
+            let _ = send_stream_event(
+                tx,
+                ChatStreamEvent::Activity {
+                    kind: entry.kind,
+                    text: entry.text,
+                    phase: "info".to_owned(),
+                },
+            );
+        }
+        None => {}
+    };
+    let mut on_usage = |u: crate::agent::stream::Usage| {
+        let _ = send_stream_event(
+            tx,
+            ChatStreamEvent::Usage {
+                input_tokens: u.input_tokens,
+                output_tokens: u.output_tokens,
+                cache_read_tokens: u.cache_read_tokens.unwrap_or(0),
+            },
+        );
+    };
     let result = backend
         .cli_runner
-        .run_with_usage(spec, &mut |_| {}, &mut |_| {})?;
+        .run_with_usage(spec, &mut on_log, &mut on_usage)?;
 
     let structured = result.structured.or_else(|| extract_json(&result.text));
     if let Some(obj) = structured.as_ref().and_then(Value::as_object) {

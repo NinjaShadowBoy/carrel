@@ -287,6 +287,7 @@ pub fn live_models_with_options(id: &str, bin: &Path, force: bool) -> Vec<String
 
     let args: &[&str] = match id {
         "opencode" => &["models", "--pure"],
+        "antigravity" => &["models"],
         _ => return Vec::new(),
     };
     let started = Instant::now();

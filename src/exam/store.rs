@@ -374,187 +374,339 @@ impl Store {
     pub fn new_attempt(&self, opts: NewOpts) -> Result<Attempt, FsError> {
         self.with_attempts_lock(|| {
             let bank = self.load_bank()?;
-            let concepts = bank
-                .get("concepts")
+            let progress = fsutil::read_json::<Value>(&self.progress_path())
+                .ok()
+                .flatten();
+            let states = super::summary::states(progress.as_ref());
+            let today = timeutil::today_date();
+            let mut rng = Rng::from_clock();
+            self.new_attempt_at(opts, &bank, &states, &today, &mut rng)
+        })
+    }
+
+    fn new_attempt_at(
+        &self,
+        opts: NewOpts,
+        bank: &Value,
+        states: &HashMap<String, ConceptState>,
+        today: &str,
+        rng: &mut Rng,
+    ) -> Result<Attempt, FsError> {
+        let all_concepts = bank
+            .get("concepts")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if all_concepts.is_empty() {
+            return Err(FsError::Invalid("the exam bank is empty".into()));
+        }
+
+        let kind = if opts.kind.is_empty() {
+            "exam".to_owned()
+        } else {
+            opts.kind.clone()
+        };
+        let default_count = if kind == "sprint" { 5_i64 } else { 8_i64 };
+        let count = if opts.count <= 0 {
+            default_count
+        } else {
+            opts.count
+        };
+
+        let topics_filter: std::collections::HashSet<String> = if opts.topics.is_empty() {
+            bank.get("topics")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|t| t.get("id").and_then(Value::as_str).map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            opts.topics.iter().cloned().collect()
+        };
+
+        let mut concepts: Vec<Value> = all_concepts
+            .iter()
+            .filter(|c| {
+                let topic = c.get("topic").and_then(Value::as_str).unwrap_or("");
+                topics_filter.is_empty() || topics_filter.contains(topic)
+            })
+            .cloned()
+            .collect();
+
+        if !opts.concepts.is_empty() && kind != "lesson" {
+            let want: std::collections::HashSet<&str> =
+                opts.concepts.iter().map(String::as_str).collect();
+            concepts.retain(|c| {
+                c.get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| want.contains(id))
+            });
+        }
+
+        let closed_only = kind == "sprint" || opts.closed_only;
+        if closed_only {
+            concepts.retain(super::summary::has_pure_closed);
+            if concepts.is_empty() {
+                return Err(FsError::Invalid(
+                    "no auto-gradable closed questions in the exam bank".into(),
+                ));
+            }
+        }
+
+        let mut relearn_src: Option<Attempt> = None;
+        let chosen: Vec<Value> = match kind.as_str() {
+            "relearn" => {
+                if opts.from.trim().is_empty() {
+                    return Err(FsError::Invalid(
+                        "relearn needs from (the attempt id)".into(),
+                    ));
+                }
+                let src = self.load_attempt(&opts.from)?;
+                let weak: std::collections::HashSet<String> = src
+                    .items
+                    .iter()
+                    .filter(|it| {
+                        super::grading::item_done(it) && {
+                            let pts = it.auto.as_ref().map_or(0.0, |a| a.pts)
+                                + it.grading.as_ref().and_then(|g| g.pts).unwrap_or(0.0);
+                            let ratio = if it.points == 0.0 {
+                                0.0
+                            } else {
+                                pts / it.points
+                            };
+                            ratio < 0.8
+                        }
+                    })
+                    .map(|it| it.concept.clone())
+                    .collect();
+                relearn_src = Some(src);
+                let out: Vec<Value> = concepts
+                    .into_iter()
+                    .filter(|c| {
+                        c.get("id")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| weak.contains(id))
+                    })
+                    .collect();
+                if out.is_empty() {
+                    return Err(FsError::Invalid(
+                        "nothing to relearn: no graded item below 80% in that attempt".into(),
+                    ));
+                }
+                out
+            }
+            "lesson" => {
+                let mut seen = std::collections::HashSet::new();
+                let mut out = Vec::new();
+                for id in &opts.concepts {
+                    if !seen.insert(id.as_str()) {
+                        continue;
+                    }
+                    if let Some(c) = all_concepts
+                        .iter()
+                        .find(|c| c.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                        && (!closed_only || super::summary::has_pure_closed(c))
+                    {
+                        out.push(c.clone());
+                    }
+                }
+                if out.is_empty() {
+                    return Err(FsError::Invalid(
+                        "none of the lesson's concepts are in the exam bank".into(),
+                    ));
+                }
+                out
+            }
+            "exam" | "sprint" => {
+                let mut shuffled = concepts;
+                rng.shuffle(&mut shuffled);
+
+                let mut due: Vec<(bool, String, Value)> = Vec::new();
+                let mut fresh: Vec<(usize, f64, Value)> = Vec::new();
+                let mut later: Vec<(i64, String, Value)> = Vec::new();
+                let mut topic_rank: HashMap<String, usize> = HashMap::new();
+
+                for c in shuffled {
+                    let cid = c.get("id").and_then(Value::as_str).unwrap_or("");
+                    match states.get(cid) {
+                        None => {
+                            let topic = c
+                                .get("topic")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_owned();
+                            let rank = topic_rank.entry(topic).or_insert(0);
+                            let r = *rank;
+                            *rank += 1;
+                            fresh.push((r, rng.next_f64(), c));
+                        }
+                        Some(st) if !st.due.is_empty() && st.due.as_str() <= today => {
+                            due.push((!st.confident_error, st.due.clone(), c));
+                        }
+                        Some(st) => {
+                            later.push((st.box_index, st.due.clone(), c));
+                        }
+                    }
+                }
+
+                due.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+                fresh.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+                later.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+                let mut ordered: Vec<Value> = due
+                    .into_iter()
+                    .map(|(_, _, c)| c)
+                    .chain(fresh.into_iter().map(|(_, _, c)| c))
+                    .chain(later.into_iter().map(|(_, _, c)| c))
+                    .collect();
+                if ordered.is_empty() {
+                    return Err(FsError::Invalid("no concepts available".into()));
+                }
+                if (count as usize) < ordered.len() {
+                    ordered.truncate(count as usize);
+                }
+                ordered
+            }
+            other => {
+                return Err(FsError::Invalid(format!("bad kind {other:?}")));
+            }
+        };
+
+        let chosen = interleave(chosen);
+        let mode = if opts.mode == "paper" {
+            "paper".to_owned()
+        } else {
+            "screen".to_owned()
+        };
+        let lang = if ["fr", "en", "both"].contains(&opts.lang.as_str()) {
+            opts.lang.clone()
+        } else if self.primary.is_empty() {
+            "en".to_owned()
+        } else {
+            self.primary.clone()
+        };
+
+        let mut used_formats: HashMap<String, usize> = HashMap::new();
+        let mut items: Vec<Item> = Vec::new();
+        let mut total_min = 0.0_f64;
+        for c in &chosen {
+            let mut variants: Vec<Value> = c
+                .get("variants")
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            if concepts.is_empty() {
-                return Err(FsError::Invalid("the exam bank is empty".into()));
+            if closed_only {
+                variants.retain(super::summary::is_pure_closed);
             }
-            let topics_filter: std::collections::HashSet<String> = if opts.topics.is_empty() {
-                bank.get("topics")
-                    .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|t| t.get("id").and_then(Value::as_str).map(str::to_owned))
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            } else {
-                opts.topics.iter().cloned().collect()
-            };
-
-            let mut chosen: Vec<Value> = Vec::new();
-            for c in &concepts {
-                let topic = c.get("topic").and_then(Value::as_str).unwrap_or("");
-                if !topics_filter.is_empty() && !topics_filter.contains(topic) {
-                    continue;
-                }
-                if !opts.concepts.is_empty()
-                    && !opts
-                        .concepts
-                        .iter()
-                        .any(|id| id == c.get("id").and_then(Value::as_str).unwrap_or(""))
-                {
-                    let kind = if opts.kind.is_empty() {
-                        "exam"
-                    } else {
-                        &opts.kind
-                    };
-                    if kind != "lesson" {
-                        continue;
-                    }
-                }
-                chosen.push(c.clone());
+            if variants.is_empty() {
+                continue;
             }
-            if opts.concepts.iter().any(|_| true) {
-                let kind = if opts.kind.is_empty() {
-                    "exam"
-                } else {
-                    &opts.kind
-                };
-                if kind == "lesson" {
-                    let mut filtered = Vec::new();
-                    for id in &opts.concepts {
-                        if let Some(c) = concepts
-                            .iter()
-                            .find(|c| c.get("id").and_then(Value::as_str) == Some(id))
-                        {
-                            filtered.push(c.clone());
-                        }
-                    }
-                    if !filtered.is_empty() {
-                        chosen = filtered;
-                    }
-                }
-            }
-            if chosen.is_empty() {
-                return Err(FsError::Invalid("no concepts available".into()));
-            }
-            let count = if opts.count <= 0 {
-                chosen.len() as i64
-            } else {
-                opts.count
-            };
-            if count < chosen.len() as i64 {
-                chosen.truncate(count as usize);
-            }
-
-            let kind = if opts.kind.is_empty() {
-                "exam".to_owned()
-            } else {
-                opts.kind.clone()
-            };
-            let mode = if opts.mode == "paper" {
-                "paper".to_owned()
-            } else {
-                "screen".to_owned()
-            };
-            let lang = if ["fr", "en", "both"].contains(&opts.lang.as_str()) {
-                opts.lang.clone()
-            } else {
-                if self.primary.is_empty() {
-                    "en".to_owned()
-                } else {
-                    self.primary.clone()
-                }
-            };
-
-            let mut items: Vec<Item> = Vec::new();
-            let mut total_min = 0.0_f64;
-            for (i, c) in chosen.iter().enumerate() {
-                let variants = c
-                    .get("variants")
-                    .and_then(Value::as_array)
-                    .cloned()
+            let cid = c.get("id").and_then(Value::as_str).unwrap_or("");
+            let base_state = states.get(cid);
+            let relearn_state = if let Some(src) = &relearn_src {
+                let failed_variant = src
+                    .items
+                    .iter()
+                    .find(|it| it.concept == cid)
+                    .map(|it| it.variant.clone())
                     .unwrap_or_default();
-                if variants.is_empty() {
-                    continue;
+                let mut cloned = base_state.cloned().unwrap_or_default();
+                if !failed_variant.is_empty() {
+                    cloned.history.push(HistoryEntry {
+                        variant: failed_variant,
+                        r: 0.0,
+                        ..HistoryEntry::default()
+                    });
                 }
-                let v = variants[0].clone();
-                let points = v
-                    .get("choice_points")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0)
-                    + v.get("rubric")
-                        .and_then(Value::as_array)
-                        .map(|r| {
-                            r.iter()
-                                .filter_map(|p| p.get("pts").and_then(Value::as_f64))
-                                .sum()
-                        })
-                        .unwrap_or(0.0);
-                let minutes = v.get("minutes").and_then(Value::as_f64).unwrap_or(3.0);
-                total_min += minutes;
-                let sources = c
-                    .get("sources")
-                    .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_owned)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                items.push(Item {
-                    n: (i + 1) as i64,
-                    concept: c.get("id").and_then(Value::as_str).unwrap_or("").to_owned(),
-                    concept_title: c.get("title").cloned().unwrap_or(Value::Null),
-                    topic: c
-                        .get("topic")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned(),
-                    variant: v.get("id").and_then(Value::as_str).unwrap_or("").to_owned(),
-                    points,
-                    sources,
-                    q: v,
-                    answer: Value::Null,
-                    auto: None,
-                    exec: None,
-                    grading: None,
-                    contest: None,
-                });
-            }
-
-            let minutes = if opts.minutes > 0.0 {
-                opts.minutes as i64
+                Some(cloned)
             } else {
-                (total_min.max(5.0)) as i64
+                None
             };
+            let st_ref = relearn_state.as_ref().or(base_state);
+            let Some(v) = pick_variant(&variants, st_ref, &used_formats, rng) else {
+                continue;
+            };
+            let fmt = v
+                .get("format")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            *used_formats.entry(fmt).or_insert(0) += 1;
+            let points = v
+                .get("choice_points")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0)
+                + v.get("rubric")
+                    .and_then(Value::as_array)
+                    .map(|r| {
+                        r.iter()
+                            .filter_map(|p| p.get("pts").and_then(Value::as_f64))
+                            .sum()
+                    })
+                    .unwrap_or(0.0);
+            let minutes = v.get("minutes").and_then(Value::as_f64).unwrap_or(3.0);
+            total_min += minutes;
+            let sources = c
+                .get("sources")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            items.push(Item {
+                n: (items.len() + 1) as i64,
+                concept: cid.to_owned(),
+                concept_title: c.get("title").cloned().unwrap_or(Value::Null),
+                topic: c
+                    .get("topic")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                variant: v.get("id").and_then(Value::as_str).unwrap_or("").to_owned(),
+                points,
+                sources,
+                q: v,
+                answer: Value::Null,
+                auto: None,
+                exec: None,
+                grading: None,
+                contest: None,
+            });
+        }
 
-            let id = new_attempt_id();
-            let created = now_iso();
-            let attempt = Attempt {
-                id,
-                course: self.course.clone(),
-                mode,
-                kind,
-                status: AttemptStatus::InProgress,
-                created,
-                started: None,
-                finished: None,
-                limit_min: minutes,
-                bank_version: bank.get("version").cloned().unwrap_or(Value::Null),
-                lang,
-                needs_transcription: false,
-                items,
-                score: None,
-            };
-            self.save_attempt_locked(&attempt)?;
-            Ok(attempt)
-        })
+        let minutes = if opts.minutes > 0.0 {
+            opts.minutes as i64
+        } else if kind == "sprint" {
+            5
+        } else {
+            (total_min.max(5.0)) as i64
+        };
+
+        let id = new_attempt_id();
+        let created = now_iso();
+        let attempt = Attempt {
+            id,
+            course: self.course.clone(),
+            mode,
+            kind,
+            status: AttemptStatus::InProgress,
+            created,
+            started: None,
+            finished: None,
+            limit_min: minutes,
+            bank_version: bank.get("version").cloned().unwrap_or(Value::Null),
+            lang,
+            needs_transcription: false,
+            items,
+            score: None,
+        };
+        self.save_attempt_locked(&attempt)?;
+        Ok(attempt)
     }
 
     pub fn start(&self, id: &str) -> Result<Attempt, FsError> {
@@ -917,6 +1069,115 @@ fn format_day(days: i64) -> String {
 
 fn round3(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn from_clock() -> Self {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9e37_79b9_7f4a_7c15);
+        Self(seed.max(1))
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x.max(1);
+        x
+    }
+
+    fn next_f64(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 * (1.0 / ((1_u64 << 53) as f64))
+    }
+
+    fn shuffle<T>(&mut self, slice: &mut [T]) {
+        for i in (1..slice.len()).rev() {
+            let j = (self.next_u64() as usize) % (i + 1);
+            slice.swap(i, j);
+        }
+    }
+}
+
+fn interleave(chosen: Vec<Value>) -> Vec<Value> {
+    let mut order: Vec<String> = Vec::new();
+    let mut buckets: HashMap<String, std::collections::VecDeque<Value>> = HashMap::new();
+    for c in chosen {
+        let topic = c
+            .get("topic")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        if !buckets.contains_key(&topic) {
+            order.push(topic.clone());
+        }
+        buckets.entry(topic).or_default().push_back(c);
+    }
+    let mut out = Vec::new();
+    loop {
+        let mut progressed = false;
+        for t in &order {
+            if let Some(item) = buckets.get_mut(t).and_then(|q| q.pop_front()) {
+                out.push(item);
+                progressed = true;
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+    out
+}
+
+fn pick_variant(
+    variants: &[Value],
+    state: Option<&ConceptState>,
+    used_formats: &HashMap<String, usize>,
+    rng: &mut Rng,
+) -> Option<Value> {
+    let (hist, box_idx) = match state {
+        Some(st) => (st.history.as_slice(), st.box_index),
+        None => (&[][..], 0_i64),
+    };
+    let last = hist.last();
+    let target = (1 + box_idx / 2) as f64;
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    for h in hist {
+        *seen.entry(h.variant.as_str()).or_insert(0) += 1;
+    }
+    let mut best: Option<&Value> = None;
+    let mut best_cost = f64::INFINITY;
+    for v in variants {
+        let vid = v.get("id").and_then(Value::as_str).unwrap_or("");
+        let fmt = v.get("format").and_then(Value::as_str).unwrap_or("");
+        let level = v
+            .get("level")
+            .and_then(Value::as_f64)
+            .filter(|l| *l > 0.0)
+            .unwrap_or(1.0);
+        let mut cost = 10.0 * (level - target).abs()
+            + 5.0 * seen.get(vid).copied().unwrap_or(0) as f64
+            + 3.0 * used_formats.get(fmt).copied().unwrap_or(0) as f64;
+        if let Some(last_entry) = last {
+            if !vid.is_empty() && vid == last_entry.variant {
+                cost += 100.0;
+            }
+            if last_entry.r < 0.8 && !fmt.is_empty() && fmt == last_entry.format {
+                cost += 50.0;
+            }
+        }
+        cost += rng.next_f64();
+        if cost < best_cost {
+            best_cost = cost;
+            best = Some(v);
+        }
+    }
+    best.cloned()
 }
 
 #[cfg(test)]
@@ -1304,5 +1565,149 @@ mod tests {
         assert_eq!(parsed.box_index, 3);
         assert_eq!(parsed.stability, 0.0);
         assert_eq!(parsed.reps, 0);
+    }
+
+    #[test]
+    fn sprint_prioritizes_overdue_and_confident_errors_over_future_concepts() {
+        let dir = tempfile::tempdir().unwrap();
+        let exam = dir.path().join("exam");
+        std::fs::create_dir_all(exam.join("attempts")).unwrap();
+        let bank = json!({
+            "course": "K8S",
+            "version": 1,
+            "topics": [{"id": "t1", "title": "T1"}, {"id": "t2", "title": "T2"}],
+            "concepts": [
+                {"id": "future-1", "topic": "t1", "title": "F1", "variants": [{"id": "f1.a", "format": "mcq", "key": 0, "choice_points": 1}]},
+                {"id": "future-2", "topic": "t1", "title": "F2", "variants": [{"id": "f2.a", "format": "mcq", "key": 0, "choice_points": 1}]},
+                {"id": "open-due", "topic": "t1", "title": "Open", "variants": [{"id": "o.a", "format": "short", "rubric": [{"id": "r1", "pts": 2}]}]},
+                {"id": "due-old", "topic": "t1", "title": "DueOld", "variants": [
+                    {"id": "do.a", "format": "mcq", "key": 0, "choice_points": 1},
+                    {"id": "do.b", "format": "multi", "key": [0], "choice_points": 2}
+                ]},
+                {"id": "due-ce", "topic": "t2", "title": "DueCE", "variants": [{"id": "dc.a", "format": "mcq", "key": 0, "choice_points": 1}]},
+                {"id": "brand-new", "topic": "t2", "title": "New", "variants": [{"id": "bn.a", "format": "mcq", "key": 0, "choice_points": 1}]}
+            ]
+        });
+        let progress = json!({
+            "course": "K8S",
+            "concepts": {
+                "future-1": {"box": 5, "due": "2027-04-26", "seen": 4, "stability": 120.0},
+                "future-2": {"box": 2, "due": "2026-12-26", "seen": 3, "stability": 6.0},
+                "open-due": {"box": 0, "due": "2026-11-01", "seen": 1, "stability": 0.4},
+                "due-old": {
+                    "box": 1, "due": "2026-11-17", "seen": 2, "stability": 2.0,
+                    "history": [{"date": "2026-11-15", "variant": "do.a", "format": "mcq", "r": 0.0}]
+                },
+                "due-ce": {"box": 0, "due": "2026-12-01", "seen": 1, "confident_error": true, "stability": 0.4}
+            }
+        });
+        let states = super::super::summary::states(Some(&progress));
+        let store = Store::new(exam, "K8S".to_owned(), "en".to_owned());
+        let mut rng = Rng(42);
+        let attempt = store
+            .new_attempt_at(
+                NewOpts {
+                    kind: "sprint".into(),
+                    count: 3,
+                    ..NewOpts::default()
+                },
+                &bank,
+                &states,
+                "2026-12-19",
+                &mut rng,
+            )
+            .unwrap();
+
+        let ids: Vec<&str> = attempt.items.iter().map(|it| it.concept.as_str()).collect();
+        assert_eq!(attempt.limit_min, 5);
+        assert!(
+            ids.contains(&"due-ce"),
+            "expected confident error due-ce in {ids:?}"
+        );
+        assert!(
+            ids.contains(&"due-old"),
+            "expected overdue due-old in {ids:?}"
+        );
+        assert!(
+            ids.contains(&"brand-new"),
+            "expected new concept in {ids:?}"
+        );
+        assert!(
+            !ids.contains(&"future-1"),
+            "must not repeat future concept: {ids:?}"
+        );
+        assert!(
+            !ids.contains(&"open-due"),
+            "sprint must skip open-only concept: {ids:?}"
+        );
+
+        // Variant rotation: due-old saw do.a last with r=0.0, so sprint must pick do.b (multi).
+        let due_old_item = attempt
+            .items
+            .iter()
+            .find(|it| it.concept == "due-old")
+            .unwrap();
+        assert_eq!(due_old_item.variant, "do.b");
+    }
+
+    #[test]
+    fn relearn_selects_only_weak_concepts_and_avoids_failed_variant() {
+        let dir = tempfile::tempdir().unwrap();
+        let exam = dir.path().join("exam");
+        std::fs::create_dir_all(exam.join("attempts")).unwrap();
+        let bank = json!({
+            "course": "C",
+            "version": 1,
+            "topics": [{"id": "t1", "title": "T1"}],
+            "concepts": [
+                {"id": "c1", "topic": "t1", "title": "C1", "variants": [
+                    {"id": "c1.a", "format": "mcq", "key": 1, "choice_points": 1},
+                    {"id": "c1.b", "format": "multi", "key": [0], "choice_points": 1}
+                ]},
+                {"id": "c2", "topic": "t1", "title": "C2", "variants": [
+                    {"id": "c2.a", "format": "mcq", "key": 1, "choice_points": 1}
+                ]}
+            ]
+        });
+        std::fs::write(exam.join("bank.json"), serde_json::to_vec(&bank).unwrap()).unwrap();
+        let store = Store::new(exam, "C".to_owned(), "en".to_owned());
+        let first = store.new_attempt(NewOpts::default()).unwrap();
+        let c1_n = first.items.iter().find(|i| i.concept == "c1").unwrap().n;
+        let c2_n = first.items.iter().find(|i| i.concept == "c2").unwrap().n;
+        store
+            .submit(
+                &first.id,
+                SubmitBody {
+                    items: vec![
+                        SubmitItem {
+                            n: c1_n,
+                            answer: json!({"choice": 0}), // wrong
+                        },
+                        SubmitItem {
+                            n: c2_n,
+                            answer: json!({"choice": 1}), // right
+                        },
+                    ],
+                    started: String::new(),
+                },
+            )
+            .unwrap();
+
+        let retry = store
+            .new_attempt(NewOpts {
+                kind: "relearn".into(),
+                from: first.id.clone(),
+                ..NewOpts::default()
+            })
+            .unwrap();
+        assert_eq!(retry.items.len(), 1);
+        assert_eq!(retry.items[0].concept, "c1");
+        let failed_vid = &first
+            .items
+            .iter()
+            .find(|i| i.concept == "c1")
+            .unwrap()
+            .variant;
+        assert_ne!(&retry.items[0].variant, failed_vid);
     }
 }

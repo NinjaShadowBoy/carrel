@@ -21,7 +21,12 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/courses/{id}/materials", get(course::materials))
         .route("/courses/{id}/digests", get(course::digests))
-        .route("/courses/{id}/files", get(course::files))
+        .route(
+            "/courses/{id}/files",
+            get(course::files)
+                .post(course::upload_files)
+                .layer(DefaultBodyLimit::max(64 << 20)),
+        )
         .route("/courses/{id}/records", get(course::records))
         .route("/courses/{id}/glossary", get(course::glossary))
         .route("/courses/{id}/resources", get(course::resources))

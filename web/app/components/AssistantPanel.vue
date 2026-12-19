@@ -1,16 +1,26 @@
 <script setup lang="ts">
-// Lazy-loaded slide-over assistant drawer (0 kB added to entryJsGzip, 0 v-html).
-import { computed, nextTick, ref, watch } from 'vue'
+// Docked, drag-resizable agentic side panel (inspired by Cursor, Zed, Claude Code, Antigravity).
+// Lazy-loaded (0 kB added to entryJsGzip). Markdown & icons are DOMPurify-sanitized.
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
+import type { MaterialRole, ProviderId } from '~/api/types'
+import { api } from '~/api/client'
 import { useAppStore } from '~/stores/app'
-import { useChatStore } from '~/stores/chat'
-import { useJobsStore } from '~/stores/jobs'
+import { useChatStore, type ChatAttachmentMeta, type ChatMessage } from '~/stores/chat'
+import { openDrawer, useJobsStore } from '~/stores/jobs'
 import { useLibraryStore } from '~/stores/library'
 import { useUiStore } from '~/stores/ui'
+import { useResizable } from '~/composables/useResizable'
 import { isInActiveExam, type ActionContext } from '~/lib/actions'
 import { buildProactiveChips } from '~/lib/proactiveContext'
-import { reportError } from '~/stores/toasts'
+import { fmtClock, fmtCompact } from '~/lib/format'
+import { useNow } from '~/lib/now'
+import { reportError, toast } from '~/stores/toasts'
+import CarrelMarkdown from './CarrelMarkdown.vue'
+import ProviderIcon from './ProviderIcon.vue'
+import ModelPicker from './assistant/ModelPicker.vue'
+import ComposerMenu, { type ComposerMenuItem } from './assistant/ComposerMenu.vue'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -20,32 +30,199 @@ const libStore = useLibraryStore()
 const jobsStore = useJobsStore()
 const uiStore = useUiStore()
 const chatStore = useChatStore()
+const now = useNow(1000)
+
+const panelResize = useResizable({
+  storageKey: 'carrel.assistant.width',
+  defaultSize: 420,
+  min: 320,
+  max: () => (typeof window !== 'undefined' ? Math.min(920, Math.round(window.innerWidth * 0.62)) : 760),
+  axis: 'horizontal',
+  direction: -1,
+})
 
 const draft = ref('')
 const listEl = ref<HTMLElement | null>(null)
 const inputEl = ref<HTMLTextAreaElement | null>(null)
+const fileInputEl = ref<HTMLInputElement | null>(null)
+const modelPickerRef = ref<{ openPicker: () => void } | null>(null)
+
+interface PendingAttachment {
+  id: string
+  file: File
+  name: string
+  size: number
+  type: string
+  previewUrl?: string
+}
+
+const pendingFiles = ref<PendingAttachment[]>([])
+const draggingFiles = ref(false)
+const savingMsgId = ref<string | null>(null)
+const saveRole = ref<MaterialRole>('course')
+const runtimeFiles = new Map<string, File>()
+const previewUrls = new Map<string, string>()
+let attachSeq = 0
+
+function fmtBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function fmtMsgTime(iso: string): string {
+  try {
+    return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  } catch {
+    return ''
+  }
+}
+
+function addFiles(list: FileList | File[]) {
+  const arr = Array.from(list)
+  for (const file of arr) {
+    const id = `att_${Date.now()}_${++attachSeq}`
+    const isImg = file.type.startsWith('image/')
+    const previewUrl = isImg ? URL.createObjectURL(file) : undefined
+    if (previewUrl) previewUrls.set(id, previewUrl)
+    runtimeFiles.set(id, file)
+    pendingFiles.value.push({
+      id,
+      file,
+      name: file.name || `image-${attachSeq}.png`,
+      size: file.size,
+      type: file.type || 'application/octet-stream',
+      previewUrl,
+    })
+  }
+}
+
+function removePending(id: string) {
+  const url = previewUrls.get(id)
+  if (url) {
+    URL.revokeObjectURL(url)
+    previewUrls.delete(id)
+  }
+  runtimeFiles.delete(id)
+  pendingFiles.value = pendingFiles.value.filter((a) => a.id !== id)
+}
+
+function onFilePick(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  if (input.files?.length) addFiles(input.files)
+  input.value = ''
+}
+
+function onPaste(ev: ClipboardEvent) {
+  const files = ev.clipboardData?.files
+  if (files?.length) {
+    addFiles(files)
+  }
+}
+
+function onDropFiles(ev: DragEvent) {
+  draggingFiles.value = false
+  if (ev.dataTransfer?.files?.length) {
+    addFiles(ev.dataTransfer.files)
+  }
+}
+
+function isTextLike(file: File): boolean {
+  if (file.type.startsWith('text/')) return true
+  return /\.(md|txt|json|yaml|yml|toml|py|rs|ts|tsx|js|jsx|vue|css|html|sql|sh|c|h|cpp|java|go|tex|csv)$/i.test(file.name)
+}
+
+async function buildAttachmentWireText(atts: PendingAttachment[]): Promise<string> {
+  if (!atts.length) return ''
+  const lines: string[] = []
+  let textBudget = 12_000
+  for (const att of atts) {
+    lines.push(`[Attached file: ${att.name} (${att.type}, ${fmtBytes(att.size)})]`)
+    if (isTextLike(att.file) && att.size <= 16_000 && textBudget > 0) {
+      try {
+        const raw = await att.file.text()
+        const clipped = raw.slice(0, Math.min(4_000, textBudget))
+        textBudget -= clipped.length
+        lines.push(`\`\`\`\n${clipped}${raw.length > clipped.length ? '\n…' : ''}\n\`\`\``)
+      } catch {
+        /* ignore unreadable */
+      }
+    }
+  }
+  return lines.join('\n')
+}
+
+async function saveFilesToCourse(files: File[], courseId: string, msgId?: string) {
+  if (!files.length || !courseId) return
+  savingMsgId.value = msgId ?? 'pending'
+  try {
+    const res = await api.uploadCourseFiles(courseId, files, { role: saveRole.value })
+    const paths = res.files.map((f) => f.path)
+    if (msgId) {
+      chatStore.markAttachmentsSaved(msgId, courseId, paths)
+    } else {
+      pendingFiles.value = []
+    }
+    await libStore.loadCourses()
+    toast({
+      kind: 'ok',
+      title: t('assistant.uploadOk', { n: paths.length, course: courseLabel(courseId) }, paths.length),
+    })
+  } catch (e) {
+    reportError(e)
+  } finally {
+    savingMsgId.value = null
+  }
+}
+
+function filesForMessage(msg: ChatMessage): File[] {
+  return (msg.attachments ?? [])
+    .map((a) => runtimeFiles.get(a.id))
+    .filter((f): f is File => Boolean(f))
+}
+
+function previewForId(id: string): string | undefined {
+  return previewUrls.get(id)
+}
+
+onBeforeUnmount(() => {
+  for (const url of previewUrls.values()) URL.revokeObjectURL(url)
+  previewUrls.clear()
+})
+
+const threadsOpen = ref(false)
+const menuIndex = ref(0)
+const menuForce = ref<'slash' | 'mention' | null>(null)
+const thinkingOverrides = reactive<Record<string, boolean>>({})
+const toolOverrides = reactive<Record<string, boolean>>({})
+const copiedMsgId = ref<string | null>(null)
 
 const activeCourseId = computed(() => (typeof route.params.id === 'string' ? route.params.id : null))
 const activeLessonId = computed(() => (typeof route.params.lid === 'string' ? route.params.lid : null))
 const dismissedCtxKey = ref('')
+const extraCourses = ref<string[]>([])
 const ctxKey = computed(() => `${activeCourseId.value ?? ''}/${activeLessonId.value ?? ''}`)
 watch(ctxKey, () => {
   dismissedCtxKey.value = ''
 })
-const activeCourseShort = computed(() => {
-  if (!activeCourseId.value) return ''
-  const c = libStore.cards.find((x) => x.id === activeCourseId.value)
-  return c?.short || c?.id || activeCourseId.value
-})
+
+const courseLabel = (id: string) => {
+  const c = libStore.cards.find((x) => x.id === id)
+  return c?.short || c?.title || id
+}
 const contextAttached = computed(() => !!activeCourseId.value && dismissedCtxKey.value !== ctxKey.value)
+const attachedExtra = computed(() => extraCourses.value.filter((id) => id !== activeCourseId.value))
+
 const actionCtx = computed<ActionContext>(() => ({
   router,
   routeName: route.name,
-  activeCourseId: contextAttached.value ? activeCourseId.value : null,
+  activeCourseId: contextAttached.value ? activeCourseId.value : attachedExtra.value[0] ?? null,
   activeExamInProgress: uiStore.activeExamInProgress,
 }))
 
 const examGuardOn = computed(() => isInActiveExam(actionCtx.value))
+const activeJobCount = computed(() => jobsStore.activeJobs.length)
+const target = computed(() => chatStore.effectiveTarget)
 
 const chips = computed(() =>
   buildProactiveChips({
@@ -63,23 +240,172 @@ const open = computed({
   },
 })
 
+const liveElapsed = computed(() => {
+  void now.value
+  if (!chatStore.streamStartedAt) return ''
+  return fmtClock(Math.max(0, Date.now() - chatStore.streamStartedAt))
+})
+
+function autoGrow() {
+  const el = inputEl.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${Math.min(el.scrollHeight, 180)}px`
+}
+watch(draft, () => void nextTick(autoGrow))
+
+const slashCommands = computed<ComposerMenuItem[]>(() => [
+  { id: 'review', label: '/review', hint: t('assistant.cmdReview'), icon: 'i-lucide-zap' },
+  { id: 'exam', label: '/exam', hint: t('assistant.cmdExam'), icon: 'i-lucide-file-check-2' },
+  { id: 'search', label: '/search', hint: t('assistant.cmdSearch'), icon: 'i-lucide-search' },
+  { id: 'plan', label: '/plan', hint: t('assistant.cmdPlan'), icon: 'i-lucide-list-tree' },
+  { id: 'usage', label: '/usage', hint: t('assistant.cmdUsage'), icon: 'i-lucide-activity' },
+  { id: 'theme', label: '/theme', hint: t('assistant.cmdTheme'), icon: 'i-lucide-sun-moon' },
+  { id: 'model', label: '/model', hint: t('assistant.cmdModel'), icon: 'i-lucide-cpu' },
+  { id: 'settings', label: '/settings', hint: t('assistant.cmdSettings'), icon: 'i-lucide-settings' },
+  { id: 'clear', label: '/clear', hint: t('assistant.cmdClear'), icon: 'i-lucide-plus' },
+])
+
+const menuState = computed<{ mode: 'slash' | 'mention'; items: ComposerMenuItem[]; tokenStart: number } | null>(() => {
+  const courseItems = (q: string) =>
+    libStore.cards
+      .filter((c) => !c.restricted)
+      .filter(
+        (c) =>
+          !q ||
+          c.id.toLowerCase().includes(q) ||
+          c.short.toLowerCase().includes(q) ||
+          c.title.toLowerCase().includes(q),
+      )
+      .slice(0, 8)
+      .map((c) => ({
+        id: c.id,
+        label: c.short || c.title,
+        hint: c.title !== c.short ? c.title : undefined,
+        icon: 'i-lucide-book-open',
+        badge: c.stats?.due ? `${c.stats.due}` : undefined,
+      }))
+
+  if (menuForce.value === 'mention') {
+    const items = courseItems('')
+    return items.length ? { mode: 'mention', items, tokenStart: -1 } : null
+  }
+  if (menuForce.value === 'slash') {
+    return { mode: 'slash', items: slashCommands.value, tokenStart: -1 }
+  }
+  const val = draft.value
+  const slashMatch = /^\/([^\s]*)$/.exec(val)
+  if (slashMatch) {
+    const q = (slashMatch[1] ?? '').toLowerCase()
+    const items = slashCommands.value.filter(
+      (it) => it.id.includes(q) || (it.hint ?? '').toLowerCase().includes(q),
+    )
+    return items.length ? { mode: 'slash', items, tokenStart: 0 } : null
+  }
+  const atMatch = /(?:^|\s)@([^\s@]*)$/.exec(val)
+  if (atMatch) {
+    const items = courseItems((atMatch[1] ?? '').toLowerCase())
+    return items.length ? { mode: 'mention', items, tokenStart: val.lastIndexOf('@') } : null
+  }
+  return null
+})
+
+watch(
+  () => menuState.value?.items.length ?? 0,
+  () => {
+    menuIndex.value = 0
+  },
+)
+
+async function pickMenuItem(item: ComposerMenuItem) {
+  const state = menuState.value
+  if (!state) return
+  menuForce.value = null
+  if (state.mode === 'mention') {
+    if (!extraCourses.value.includes(item.id) && item.id !== activeCourseId.value) {
+      extraCourses.value.push(item.id)
+    } else if (item.id === activeCourseId.value) {
+      dismissedCtxKey.value = ''
+    }
+    if (state.tokenStart >= 0) {
+      draft.value = `${draft.value.slice(0, state.tokenStart)}`.trimEnd()
+      if (draft.value) draft.value += ' '
+    }
+    await nextTick()
+    inputEl.value?.focus()
+    return
+  }
+
+  draft.value = ''
+  if (item.id === 'clear') {
+    chatStore.newThread()
+  } else if (item.id === 'settings') {
+    open.value = false
+    void router.push({ name: 'settings' })
+  } else if (item.id === 'model') {
+    await nextTick()
+    modelPickerRef.value?.openPicker()
+  } else if (item.id === 'theme') {
+    const cur = appStore.info?.settings.theme ?? 'system'
+    try {
+      await appStore.saveSettings({ theme: cur === 'dark' ? 'light' : 'dark' })
+    } catch (e) {
+      reportError(e)
+    }
+  } else if (item.id === 'review') {
+    const cid =
+      actionCtx.value.activeCourseId ||
+      [...libStore.cards].sort((a, b) => (b.stats?.due ?? 0) - (a.stats?.due ?? 0))[0]?.id
+    if (cid) {
+      try {
+        const attempt = await api.createAttempt(cid, { kind: 'sprint', count: 5, minutes: 5, mode: 'screen' })
+        await router.push({ name: 'attempt', params: { id: cid, aid: attempt.id } })
+      } catch (e) {
+        reportError(e)
+      }
+    }
+  } else if (item.id === 'exam') {
+    if (actionCtx.value.activeCourseId) {
+      void router.push({ name: 'practice', params: { id: actionCtx.value.activeCourseId } })
+    } else {
+      await submit('Help me start an exam on my most due course.')
+    }
+  } else if (item.id === 'search') {
+    draft.value = 'Search the active course for '
+    await nextTick()
+    inputEl.value?.focus()
+  } else if (item.id === 'plan') {
+    await submit('Inspect my active course syllabus and propose next lessons or planning tasks.')
+  } else if (item.id === 'usage') {
+    await submit('Check my token usage and any running or recent background tasks.')
+  }
+}
+
 watch(
   () => [uiStore.assistantOpen, uiStore.assistantPrefill] as const,
   async ([isOpen, prefill]) => {
-    if (!isOpen) return
+    if (!isOpen) {
+      menuForce.value = null
+      threadsOpen.value = false
+      return
+    }
     if (prefill) {
       draft.value = prefill
       uiStore.assistantPrefill = ''
     }
     await nextTick()
     inputEl.value?.focus()
+    autoGrow()
     scrollToBottom()
   },
   { immediate: true },
 )
 
 watch(
-  () => chatStore.visibleMessages.map((m) => `${m.id}:${m.content.length}`).join('|'),
+  () =>
+    chatStore.visibleMessages
+      .map((m) => `${m.id}:${m.content.length}:${m.thinking?.length ?? 0}:${m.activities?.length ?? 0}`)
+      .join('|'),
   () => scrollToBottom(),
 )
 
@@ -91,12 +417,48 @@ function scrollToBottom() {
 
 async function submit(text?: string) {
   const prompt = (text ?? draft.value).trim()
-  if (!prompt || chatStore.streaming) return
-  if (!text) draft.value = ''
-  await chatStore.sendMessage(prompt, actionCtx.value)
+  const atts = text ? [] : [...pendingFiles.value]
+  if ((!prompt && !atts.length) || chatStore.streaming) return
+  menuForce.value = null
+  const wireAppend = await buildAttachmentWireText(atts)
+  const meta: ChatAttachmentMeta[] = atts.map((a) => ({
+    id: a.id,
+    name: a.name,
+    size: a.size,
+    type: a.type,
+  }))
+  if (!text) {
+    draft.value = ''
+    pendingFiles.value = []
+  }
+  await chatStore.sendMessage(prompt, actionCtx.value, [...attachedExtra.value], meta, wireAppend)
 }
 
 function onKeydown(ev: KeyboardEvent) {
+  const state = menuState.value
+  if (state) {
+    if (ev.key === 'ArrowDown') {
+      ev.preventDefault()
+      menuIndex.value = (menuIndex.value + 1) % state.items.length
+      return
+    }
+    if (ev.key === 'ArrowUp') {
+      ev.preventDefault()
+      menuIndex.value = (menuIndex.value - 1 + state.items.length) % state.items.length
+      return
+    }
+    if (ev.key === 'Enter' || ev.key === 'Tab') {
+      ev.preventDefault()
+      const chosen = state.items[menuIndex.value]
+      if (chosen) void pickMenuItem(chosen)
+      return
+    }
+    if (ev.key === 'Escape') {
+      ev.preventDefault()
+      menuForce.value = null
+      return
+    }
+  }
   if (ev.key === 'Escape') {
     ev.preventDefault()
     open.value = false
@@ -108,6 +470,30 @@ function onKeydown(ev: KeyboardEvent) {
   }
 }
 
+function isThinkingOpen(msg: ChatMessage, idx: number): boolean {
+  if (thinkingOverrides[msg.id] !== undefined) return thinkingOverrides[msg.id]!
+  return chatStore.streaming && idx === chatStore.visibleMessages.length - 1 && !msg.content
+}
+
+function thinkingLabel(msg: ChatMessage, idx: number): string {
+  const isLive = chatStore.streaming && idx === chatStore.visibleMessages.length - 1 && !msg.content
+  if (isLive) return t('assistant.thinking')
+  if (msg.thinkingMs && msg.thinkingMs > 0) return t('assistant.thoughtFor', { s: (msg.thinkingMs / 1000).toFixed(1) })
+  return t('assistant.reasoning')
+}
+
+async function copyMessage(msg: ChatMessage) {
+  try {
+    await navigator.clipboard.writeText(msg.content)
+    copiedMsgId.value = msg.id
+    window.setTimeout(() => {
+      if (copiedMsgId.value === msg.id) copiedMsgId.value = null
+    }, 1500)
+  } catch (e) {
+    reportError(e)
+  }
+}
+
 async function handleUndo(logId: string) {
   try {
     await chatStore.runUndo(logId)
@@ -116,14 +502,7 @@ async function handleUndo(logId: string) {
   }
 }
 
-async function approve(proposalId: string) {
-  await chatStore.approveProposal(proposalId, actionCtx.value)
-}
-
-function cancel(proposalId: string) {
-  chatStore.cancelProposal(proposalId)
-}
-
+const shortModel = (model?: string) => (!model ? '' : model.includes('/') ? model.split('/').pop()! : model)
 function formatArgs(args: Record<string, unknown>): string {
   try {
     const raw = JSON.stringify(args)
@@ -135,484 +514,693 @@ function formatArgs(args: Record<string, unknown>): string {
 </script>
 
 <template>
-  <Transition name="assistant-fade">
-    <div v-if="open" class="assistant-backdrop noprint" @click.self="open = false">
-      <aside class="assistant-drawer" role="dialog" aria-modal="true" :aria-label="t('assistant.title')">
-        <header class="asst-head">
-          <div class="asst-title-group">
-            <div class="min-w-0">
-              <h2 class="asst-title">{{ t('assistant.title') }}</h2>
-              <p class="asst-sub">{{ t('assistant.ephemeralHint') }}</p>
+  <aside
+    v-if="open"
+    class="asst-pane noprint"
+    :class="{ 'is-dragover': draggingFiles }"
+    :style="{ '--asst-w': `${panelResize.size.value}px` }"
+    role="complementary"
+    :aria-label="t('assistant.title')"
+    @dragover.prevent="draggingFiles = true"
+    @dragleave.self="draggingFiles = false"
+    @drop.prevent="onDropFiles"
+  >
+    <div v-if="draggingFiles" class="asst-drop-veil" aria-hidden="true">
+      <UIcon name="i-lucide-upload" class="size-6" />
+      <span>{{ t('assistant.dropFiles') }}</span>
+    </div>
+    <div
+      class="asst-resize"
+      :class="{ 'is-dragging': panelResize.dragging.value }"
+      role="separator"
+      aria-orientation="vertical"
+      :aria-valuenow="panelResize.size.value"
+      :aria-valuemin="320"
+      tabindex="0"
+      aria-label="Resize assistant panel"
+      @pointerdown="panelResize.onPointerDown"
+      @dblclick="panelResize.reset"
+      @keydown="panelResize.onKeydown"
+    />
+
+    <header class="asst-head">
+      <UPopover v-model:open="threadsOpen" :content="{ side: 'bottom', align: 'start', sideOffset: 4 }">
+        <button type="button" class="asst-thread-btn" :title="t('assistant.threads')">
+          <span class="asst-title truncate">{{ chatStore.activeThread.title || t('assistant.title') }}</span>
+          <UIcon name="i-lucide-chevron-down" class="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+        </button>
+        <template #content>
+          <div class="asst-thr-pop">
+            <button type="button" class="asst-thr-new" @click="chatStore.newThread(); threadsOpen = false">
+              <UIcon name="i-lucide-plus" class="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{{ t('assistant.newThread') }}</span>
+            </button>
+            <div class="asst-thr-list">
+              <div
+                v-for="thr in chatStore.threads"
+                :key="thr.id"
+                class="asst-thr-row"
+                :class="{ 'is-active': thr.id === chatStore.activeThreadId }"
+              >
+                <button
+                  type="button"
+                  class="asst-thr-item"
+                  @click="chatStore.switchThread(thr.id); threadsOpen = false"
+                >
+                  <span class="truncate">{{ thr.title || t('assistant.untitledThread') }}</span>
+                </button>
+                <button
+                  v-if="chatStore.threads.length > 1"
+                  type="button"
+                  class="asst-thr-del"
+                  :aria-label="t('assistant.deleteThread')"
+                  @click.stop="chatStore.deleteThread(thr.id)"
+                >
+                  <UIcon name="i-lucide-trash-2" class="size-3" aria-hidden="true" />
+                </button>
+              </div>
             </div>
           </div>
-          <div class="asst-head-actions">
-            <UButton
-              v-if="chatStore.visibleMessages.length"
-              variant="ghost"
-              color="neutral"
-              size="xs"
-              icon="i-lucide-trash-2"
-              :title="t('assistant.clear')"
-              :aria-label="t('assistant.clear')"
-              @click="chatStore.clearChat()"
-            >
-              {{ t('assistant.clear') }}
-            </UButton>
-            <UButton
-              variant="ghost"
-              color="neutral"
-              size="xs"
-              square
-              icon="i-lucide-x"
-              :aria-label="t('common.close')"
-              @click="open = false"
-            />
-          </div>
-        </header>
+        </template>
+      </UPopover>
 
-        <div v-if="examGuardOn" class="asst-guard" role="status">
-          <UIcon name="i-lucide-shield-alert" class="size-4 shrink-0" aria-hidden="true" />
-          <span>{{ t('assistant.examGuard') }}</span>
-        </div>
+      <div class="asst-head-actions">
+        <button v-if="activeJobCount > 0" type="button" class="asst-jobs-dot" :title="t('assistant.activeJobs', { n: activeJobCount }, activeJobCount)" @click="openDrawer()">
+          <UIcon name="i-lucide-loader-circle" class="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          <span class="tabular-nums">{{ activeJobCount }}</span>
+        </button>
+        <UButton variant="ghost" color="neutral" size="xs" square icon="i-lucide-square-pen" :title="t('assistant.newThread')" :aria-label="t('assistant.newThread')" @click="chatStore.newThread()" />
+        <UButton variant="ghost" color="neutral" size="xs" square icon="i-lucide-x" :aria-label="t('common.close')" @click="open = false" />
+      </div>
+    </header>
 
-        <div ref="listEl" class="asst-body">
-          <section v-if="!chatStore.visibleMessages.length" class="asst-empty">
-            <p class="asst-empty-lead">{{ t('assistant.welcome') }}</p>
-            <div v-if="chips.length" class="asst-chips">
+    <div v-if="examGuardOn" class="asst-guard" role="status">
+      <UIcon name="i-lucide-shield-alert" class="size-3.5 shrink-0" aria-hidden="true" />
+      <span>{{ t('assistant.examGuard') }}</span>
+    </div>
+
+    <div ref="listEl" class="asst-body">
+      <section v-if="!chatStore.visibleMessages.length" class="asst-empty">
+        <p class="asst-empty-lead">{{ t('assistant.welcome') }}</p>
+        <ul v-if="chips.length" class="asst-chips">
+          <li v-for="chip in chips" :key="chip.id">
+            <button type="button" class="asst-chip" @click="submit(chip.prompt)">
+              <UIcon :name="chip.icon" class="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+              <span class="flex-1 truncate">{{ chip.label }}</span>
+              <UIcon name="i-lucide-arrow-right" class="size-3.5 shrink-0 asst-chip-arr" aria-hidden="true" />
+            </button>
+          </li>
+        </ul>
+      </section>
+
+      <template v-else>
+        <article
+          v-for="(msg, idx) in chatStore.visibleMessages"
+          :key="msg.id"
+          class="asst-turn"
+          :class="`is-${msg.role}`"
+        >
+          <div v-if="msg.role === 'user'" class="asst-wa-wrap">
+            <div class="asst-wa-bubble">
+              <div v-if="msg.attachments?.length" class="asst-msg-atts">
+                <template v-for="att in msg.attachments" :key="att.id">
+                  <img
+                    v-if="previewForId(att.id)"
+                    :src="previewForId(att.id)"
+                    :alt="att.name"
+                    class="asst-att-thumb"
+                  />
+                  <div v-else class="asst-att-chip is-in-bubble">
+                    <UIcon name="i-lucide-file-text" class="size-3.5 shrink-0" aria-hidden="true" />
+                    <span class="truncate">{{ att.name }}</span>
+                    <span class="asst-att-size">{{ fmtBytes(att.size) }}</span>
+                  </div>
+                </template>
+              </div>
+              <div v-if="msg.content" class="asst-wa-text">{{ msg.content }}</div>
+              <div class="asst-wa-foot">
+                <span class="asst-wa-time tabular-nums">{{ fmtMsgTime(msg.at) }}</span>
+              </div>
+            </div>
+            <div v-if="msg.attachments?.length" class="asst-att-save-row">
+              <template v-if="msg.attachments[0]?.savedCourse">
+                <span class="asst-saved-tag">
+                  <UIcon name="i-lucide-check" class="size-3" aria-hidden="true" />
+                  {{ t('assistant.savedTo', { course: courseLabel(msg.attachments[0].savedCourse) }) }}
+                </span>
+              </template>
               <button
-                v-for="chip in chips"
-                :key="chip.id"
+                v-else-if="actionCtx.activeCourseId && filesForMessage(msg).length"
                 type="button"
-                class="asst-chip"
-                @click="submit(chip.prompt)"
+                class="asst-save-btn"
+                :disabled="savingMsgId === msg.id"
+                @click="saveFilesToCourse(filesForMessage(msg), actionCtx.activeCourseId!, msg.id)"
               >
-                <UIcon :name="chip.icon" class="size-3.5 shrink-0 text-muted" aria-hidden="true" />
-                <span class="flex-1 truncate">{{ chip.label }}</span>
-                <UIcon name="i-lucide-arrow-up-right" class="size-3.5 shrink-0 text-dimmed" aria-hidden="true" />
+                <UIcon name="i-lucide-folder-plus" class="size-3" aria-hidden="true" />
+                <span>{{ t('assistant.saveToCourse') }} → @{{ courseLabel(actionCtx.activeCourseId) }}</span>
               </button>
             </div>
-          </section>
+          </div>
 
-          <template v-else>
-            <article
-              v-for="msg in chatStore.visibleMessages"
-              :key="msg.id"
-              class="asst-msg"
-              :class="`is-${msg.role}`"
-            >
-              <div v-if="msg.content" class="asst-bubble">{{ msg.content }}</div>
+          <template v-else-if="msg.role === 'assistant'">
+            <!-- Quiet inline thinking disclosure -->
+            <div v-if="msg.thinking" class="asst-think">
+              <button type="button" class="asst-think-head" @click="thinkingOverrides[msg.id] = !isThinkingOpen(msg, idx)">
+                <UIcon :name="isThinkingOpen(msg, idx) ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" class="size-3 shrink-0" aria-hidden="true" />
+                <span>{{ thinkingLabel(msg, idx) }}</span>
+              </button>
+              <pre v-if="isThinkingOpen(msg, idx)" class="asst-think-body">{{ msg.thinking }}</pre>
+            </div>
 
-              <div v-if="msg.toolLogs?.length" class="asst-logs">
-                <div v-for="log in msg.toolLogs" :key="log.id" class="asst-log-pill" :class="{ 'is-err': !log.ok }">
-                  <UIcon
-                    :name="log.ok ? 'i-lucide-check-circle-2' : 'i-lucide-circle-x'"
-                    class="size-3.5 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span class="mono">{{ log.name }}</span>
-                  <span v-if="log.summary" class="asst-log-summary">{{ log.summary }}</span>
-                  <span v-else-if="log.error" class="asst-log-summary">{{ log.error }}</span>
-                  <button
-                    v-if="log.canUndo && !log.undone && chatStore.canUndo(log.id)"
-                    type="button"
-                    class="asst-undo-btn"
-                    @click="handleUndo(log.id)"
-                  >
-                    {{ t('assistant.undo') }}
+            <!-- Inline activity steps -->
+            <ul v-if="msg.activities?.length" class="asst-acts">
+              <li v-for="act in msg.activities" :key="act.id" class="asst-act-line">
+                <UIcon :name="act.kind === 'failover' ? 'i-lucide-arrow-left-right' : 'i-lucide-dot'" class="size-3.5 shrink-0" aria-hidden="true" />
+                <span class="truncate">{{ act.text }}</span>
+              </li>
+            </ul>
+
+            <!-- Compact inline tool rows (Zed / Claude Code style, no boxed cards) -->
+            <div v-if="msg.toolLogs?.length" class="asst-tools">
+              <div v-for="log in msg.toolLogs" :key="log.id" class="asst-tool" :class="{ 'is-err': !log.ok }">
+                <div class="asst-tool-row">
+                  <UIcon :name="log.ok ? 'i-lucide-check' : 'i-lucide-x'" class="size-3 shrink-0" aria-hidden="true" />
+                  <span class="asst-tool-name mono">{{ log.name }}</span>
+                  <span v-if="log.summary || log.error" class="asst-tool-sum truncate">{{ log.summary || log.error }}</span>
+                  <button v-if="log.canUndo && !log.undone && chatStore.canUndo(log.id)" type="button" class="asst-link-btn" @click="handleUndo(log.id)">{{ t('assistant.undo') }}</button>
+                  <span v-else-if="log.undone" class="asst-muted-it">{{ t('assistant.undone') }}</span>
+                  <button v-if="log.argsPreview || log.outputPreview" type="button" class="asst-link-btn muted" @click="toolOverrides[log.id] = !toolOverrides[log.id]">
+                    {{ toolOverrides[log.id] ? t('assistant.hideDetails') : t('assistant.showDetails') }}
                   </button>
-                  <span v-else-if="log.undone" class="asst-undone">{{ t('assistant.undone') }}</span>
+                </div>
+                <div v-if="toolOverrides[log.id]" class="asst-tool-det">
+                  <pre v-if="log.argsPreview" class="asst-det-pre">{{ log.argsPreview }}</pre>
+                  <pre v-if="log.outputPreview" class="asst-det-pre">{{ log.outputPreview }}</pre>
                 </div>
               </div>
+            </div>
 
-              <section
-                v-if="msg.proposal"
-                class="asst-proposal"
-                :class="{
-                  'is-danger': msg.proposal.steps.some((s) => s.meta.danger),
-                  'is-resolved': msg.proposal.status !== 'pending',
-                }"
-              >
-                <header class="asst-prop-head">
-                  <UIcon
-                    :name="msg.proposal.steps.some((s) => s.meta.danger) ? 'i-lucide-alert-octagon' : 'i-lucide-shield-check'"
-                    class="size-4 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>{{ t('assistant.proposalTitle') }}</span>
-                  <span v-if="msg.proposal.status !== 'pending'" class="asst-prop-state">
-                    {{ msg.proposal.status === 'approved' ? t('assistant.approved') : t('assistant.cancelled') }}
-                  </span>
-                </header>
-                <ul class="asst-prop-steps">
-                  <li v-for="step in msg.proposal.steps" :key="step.id" class="asst-prop-step">
-                    <label class="asst-step-label">
-                      <input
-                        v-model="step.selected"
-                        type="checkbox"
-                        :disabled="msg.proposal.status !== 'pending'"
-                      />
-                      <span class="min-w-0 flex-1">
-                        <span class="asst-step-name" :class="{ 'is-danger': step.meta.danger }">
-                          {{ step.meta.title }}
-                        </span>
-                        <span v-if="step.meta.detail" class="asst-step-detail">{{ step.meta.detail }}</span>
-                        <span v-if="step.meta.providerMeta" class="asst-step-meta mono">
-                          {{ step.meta.providerMeta }}
-                        </span>
-                        <span v-else-if="formatArgs(step.arguments)" class="asst-step-meta mono">
-                          {{ formatArgs(step.arguments) }}
-                        </span>
+            <!-- Borderless editorial markdown response directly on canvas -->
+            <div v-if="msg.content" class="asst-md">
+              <CarrelMarkdown :source="msg.content" :course="actionCtx.activeCourseId || ''" compact />
+            </div>
+
+            <!-- Tier 2 proposal with clean 2px left accent rail -->
+            <section
+              v-if="msg.proposal"
+              class="asst-prop"
+              :class="{ 'is-danger': msg.proposal.steps.some((s) => s.meta.danger), 'is-resolved': msg.proposal.status !== 'pending' }"
+            >
+              <header class="asst-prop-head">
+                <span>{{ t('assistant.proposalTitle') }}</span>
+                <span v-if="msg.proposal.status !== 'pending'" class="asst-prop-state">
+                  {{ msg.proposal.status === 'approved' ? t('assistant.approved') : t('assistant.cancelled') }}
+                </span>
+              </header>
+              <ul class="asst-prop-steps">
+                <li v-for="step in msg.proposal.steps" :key="step.id">
+                  <label class="asst-step-label">
+                    <input v-model="step.selected" type="checkbox" :disabled="msg.proposal.status !== 'pending'" />
+                    <span class="min-w-0 flex-1">
+                      <span class="asst-step-name" :class="{ 'is-danger': step.meta.danger }">{{ step.meta.title }}</span>
+                      <span v-if="step.meta.detail" class="asst-step-detail">{{ step.meta.detail }}</span>
+                      <span v-if="step.meta.providerMeta || formatArgs(step.arguments)" class="asst-step-meta mono">
+                        {{ step.meta.providerMeta || formatArgs(step.arguments) }}
                       </span>
-                    </label>
-                  </li>
-                </ul>
-                <div v-if="msg.proposal.status === 'pending'" class="asst-prop-actions">
-                  <UButton
-                    size="xs"
-                    :color="msg.proposal.steps.some((s) => s.meta.danger) ? 'error' : 'primary'"
-                    variant="solid"
-                    :disabled="!msg.proposal.steps.some((s) => s.selected) || chatStore.streaming"
-                    @click="approve(msg.proposal.id)"
-                  >
-                    {{ t('assistant.approve') }}
-                  </UButton>
-                  <UButton size="xs" variant="ghost" color="neutral" @click="cancel(msg.proposal.id)">
-                    {{ t('assistant.cancel') }}
-                  </UButton>
-                </div>
-              </section>
-            </article>
+                    </span>
+                  </label>
+                </li>
+              </ul>
+              <div v-if="msg.proposal.status === 'pending'" class="asst-prop-actions">
+                <UButton size="xs" :color="msg.proposal.steps.some((s) => s.meta.danger) ? 'error' : 'primary'" variant="solid" :disabled="!msg.proposal.steps.some((s) => s.selected) || chatStore.streaming" @click="chatStore.approveProposal(msg.proposal.id, actionCtx)">
+                  {{ t('assistant.approve') }}
+                </UButton>
+                <UButton size="xs" variant="ghost" color="neutral" @click="chatStore.cancelProposal(msg.proposal.id)">
+                  {{ t('assistant.cancel') }}
+                </UButton>
+              </div>
+            </section>
 
-            <div v-if="chatStore.streaming" class="asst-typing" role="status">
-              <span class="spin" style="width: 12px; height: 12px" aria-hidden="true"></span>
-              <span>{{ t('assistant.thinking') }}</span>
+            <!-- Quiet footer metadata (provider · model · latency · tokens · copy) -->
+            <div v-if="msg.content || msg.usage" class="asst-meta">
+              <ProviderIcon v-if="msg.provider" :provider="msg.provider" :size="11" />
+              <span v-if="msg.provider">{{ shortModel(msg.model) || msg.provider }}</span>
+              <span v-if="msg.elapsedMs" class="tabular-nums">· {{ fmtClock(msg.elapsedMs) }}</span>
+              <span v-if="msg.usage" class="tabular-nums">· {{ fmtCompact(msg.usage.input_tokens) }}→{{ fmtCompact(msg.usage.output_tokens) }}</span>
+              <button
+                v-if="msg.content"
+                type="button"
+                class="asst-copy"
+                :title="copiedMsgId === msg.id ? t('assistant.copied') : t('assistant.copy')"
+                :aria-label="t('assistant.copy')"
+                @click="copyMessage(msg)"
+              >
+                <UIcon :name="copiedMsgId === msg.id ? 'i-lucide-check' : 'i-lucide-copy'" class="size-3" aria-hidden="true" />
+              </button>
             </div>
           </template>
+        </article>
 
-          <UAlert
-            v-if="chatStore.error"
-            color="error"
-            icon="i-lucide-circle-alert"
-            :description="chatStore.error"
-            class="mt-2"
-          />
+        <div v-if="chatStore.streaming" class="asst-typing" role="status">
+          <UIcon name="i-lucide-loader-circle" class="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          <span>{{ t('assistant.thinking') }}</span>
+          <span v-if="liveElapsed" class="tabular-nums">{{ liveElapsed }}</span>
         </div>
+      </template>
 
-        <footer class="asst-foot">
-          <div v-if="chatStore.visibleMessages.length && chips.length && !chatStore.streaming" class="asst-mini-chips">
-            <button
-              v-for="chip in chips.slice(0, 2)"
-              :key="chip.id"
-              type="button"
-              class="asst-mini-chip"
-              @click="submit(chip.prompt)"
-            >
-              {{ chip.label }}
-            </button>
-          </div>
-          <form class="asst-form" @submit.prevent="submit()">
-            <div class="asst-composer">
-              <div v-if="contextAttached" class="asst-ctx-row">
-                <span class="asst-ctx-pill">
-                  <UIcon name="i-lucide-at-sign" class="size-3 shrink-0" aria-hidden="true" />
-                  <span class="truncate">{{ activeCourseShort }}</span>
-                  <span v-if="activeLessonId" class="asst-ctx-lesson truncate">/ {{ activeLessonId }}</span>
-                  <button
-                    type="button"
-                    class="asst-ctx-x"
-                    :aria-label="t('assistant.removeContext')"
-                    :title="t('assistant.removeContext')"
-                    @click="dismissedCtxKey = ctxKey"
-                  >
-                    <UIcon name="i-lucide-x" class="size-3" aria-hidden="true" />
-                  </button>
-                </span>
-              </div>
-              <textarea
-                ref="inputEl"
-                v-model="draft"
-                class="asst-input"
-                rows="2"
-                :placeholder="t('assistant.placeholder')"
-                :aria-label="t('assistant.placeholder')"
-                @keydown="onKeydown"
-              />
-            </div>
-            <div class="asst-send-col">
-              <UButton
-                v-if="chatStore.streaming"
-                type="button"
-                size="sm"
-                color="error"
-                variant="soft"
-                icon="i-lucide-square"
-                :aria-label="t('assistant.stop')"
-                @click="chatStore.stop()"
-              />
-              <UButton
-                v-else
-                type="submit"
-                size="sm"
-                color="primary"
-                variant="solid"
-                icon="i-lucide-send"
-                :disabled="!draft.trim()"
-                :aria-label="t('assistant.send')"
-              />
-            </div>
-          </form>
-          <div class="asst-kbd-row" aria-hidden="true">
-            <span><kbd>↩</kbd> {{ t('assistant.hintSend') }}</span>
-            <span><kbd>Esc</kbd> {{ t('assistant.hintClose') }}</span>
-          </div>
-        </footer>
-      </aside>
+      <UAlert v-if="chatStore.error" color="error" icon="i-lucide-circle-alert" :description="chatStore.error" class="mt-2" />
     </div>
-  </Transition>
+
+    <footer class="asst-foot">
+      <div class="asst-composer-wrap">
+        <ComposerMenu v-if="menuState" :items="menuState.items" :active-index="menuIndex" :mode="menuState.mode" @hover="menuIndex = $event" @pick="pickMenuItem" />
+
+        <form class="asst-composer" @submit.prevent="submit()">
+          <div v-if="contextAttached || attachedExtra.length" class="asst-ctx-row">
+            <span v-if="contextAttached && activeCourseId" class="asst-ctx-pill">
+              <span class="truncate">@{{ courseLabel(activeCourseId) }}</span>
+              <span v-if="activeLessonId" class="asst-ctx-lesson truncate">/ {{ activeLessonId }}</span>
+              <button type="button" class="asst-ctx-x" :aria-label="t('assistant.removeContext')" @click="dismissedCtxKey = ctxKey">
+                <UIcon name="i-lucide-x" class="size-3" aria-hidden="true" />
+              </button>
+            </span>
+            <span v-for="cid in attachedExtra" :key="cid" class="asst-ctx-pill">
+              <span class="truncate">@{{ courseLabel(cid) }}</span>
+              <button type="button" class="asst-ctx-x" :aria-label="t('assistant.removeContext')" @click="extraCourses = extraCourses.filter((x) => x !== cid)">
+                <UIcon name="i-lucide-x" class="size-3" aria-hidden="true" />
+              </button>
+            </span>
+          </div>
+
+          <div v-if="pendingFiles.length" class="asst-pending-atts">
+            <div v-for="att in pendingFiles" :key="att.id" class="asst-pend-item">
+              <img v-if="att.previewUrl" :src="att.previewUrl" :alt="att.name" class="asst-pend-thumb" />
+              <UIcon v-else name="i-lucide-file-text" class="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+              <span class="asst-pend-name truncate">{{ att.name }}</span>
+              <span class="asst-att-size">{{ fmtBytes(att.size) }}</span>
+              <button type="button" class="asst-ctx-x" :aria-label="t('common.close')" @click="removePending(att.id)">
+                <UIcon name="i-lucide-x" class="size-3" aria-hidden="true" />
+              </button>
+            </div>
+            <div v-if="actionCtx.activeCourseId" class="asst-pend-actions">
+              <select v-model="saveRole" class="asst-role-sel" :aria-label="t('assistant.roleLabel')">
+                <option value="course">{{ t('assistant.roleCourse') }}</option>
+                <option value="exercise">{{ t('assistant.roleExercise') }}</option>
+                <option value="notes">{{ t('assistant.roleNotes') }}</option>
+              </select>
+              <button
+                type="button"
+                class="asst-save-btn"
+                :disabled="savingMsgId === 'pending'"
+                @click="saveFilesToCourse(pendingFiles.map((p) => p.file), actionCtx.activeCourseId!)"
+              >
+                <UIcon name="i-lucide-folder-plus" class="size-3" aria-hidden="true" />
+                <span>{{ t('assistant.saveToCourse') }} → @{{ courseLabel(actionCtx.activeCourseId) }}</span>
+              </button>
+            </div>
+          </div>
+
+          <input ref="fileInputEl" type="file" multiple class="sr-only" @change="onFilePick" />
+
+          <textarea
+            ref="inputEl"
+            v-model="draft"
+            class="asst-input"
+            rows="1"
+            :placeholder="t('assistant.placeholder')"
+            :aria-label="t('assistant.placeholder')"
+            @keydown="onKeydown"
+            @paste="onPaste"
+          />
+
+          <div class="asst-bar">
+            <ModelPicker ref="modelPickerRef" :provider="target.provider" :model="target.model" @select="(p: ProviderId, m: string) => chatStore.setTarget(p, m)" />
+            <div class="asst-bar-right">
+              <button type="button" class="asst-ico-btn" :title="t('assistant.attachFiles')" :aria-label="t('assistant.attachFiles')" @click="fileInputEl?.click()">
+                <UIcon name="i-lucide-paperclip" class="size-3.5" aria-hidden="true" />
+              </button>
+              <button type="button" class="asst-ico-btn" :title="t('assistant.attachContext')" :aria-label="t('assistant.attachContext')" @click="menuForce = menuForce === 'mention' ? null : 'mention'">
+                <UIcon name="i-lucide-at-sign" class="size-3.5" aria-hidden="true" />
+              </button>
+              <button type="button" class="asst-ico-btn" :title="t('assistant.slashTrigger')" :aria-label="t('assistant.slashTrigger')" @click="menuForce = menuForce === 'slash' ? null : 'slash'">
+                <UIcon name="i-lucide-slash" class="size-3.5" aria-hidden="true" />
+              </button>
+              <button v-if="chatStore.streaming" type="button" class="asst-send is-stop" :aria-label="t('assistant.stop')" @click="chatStore.stop()">
+                <UIcon name="i-lucide-square" class="size-3" aria-hidden="true" />
+              </button>
+              <button v-else type="submit" class="asst-send" :disabled="!draft.trim() && !pendingFiles.length" :aria-label="t('assistant.send')">
+                <UIcon name="i-lucide-arrow-up" class="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </footer>
+  </aside>
 </template>
 
 <style scoped>
-.assistant-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 880;
-  display: flex;
-  justify-content: flex-end;
-  background: var(--scrim);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
-}
-.assistant-drawer {
-  display: flex;
-  flex-direction: column;
-  width: min(440px, 100vw);
+.asst-pane {
+  position: sticky;
+  top: 0;
+  flex: none;
+  width: var(--asst-w, 420px);
   height: 100vh;
   height: 100dvh;
-  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
   color: var(--ink);
-  border-left: 1px solid var(--rule-strong);
-  box-shadow: var(--shadow-pop);
+  border-left: 1px solid var(--rule);
+  z-index: 40;
 }
+.asst-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  cursor: col-resize;
+  z-index: 50;
+  touch-action: none;
+}
+.asst-resize::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+.asst-resize:hover::after,
+.asst-resize:focus-visible::after,
+.asst-resize.is-dragging::after { background: var(--primary); }
+.asst-resize:focus-visible { outline: none; }
+
+@media (max-width: 900px) {
+  .asst-pane {
+    position: fixed;
+    right: 0;
+    width: min(100vw, var(--asst-w, 420px));
+    z-index: 880;
+    box-shadow: var(--shadow-pop);
+  }
+}
+
 .asst-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--rule);
-}
-.asst-title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.asst-mark {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--primary-soft);
-  color: var(--primary);
+  height: 44px;
+  padding: 0 10px 0 12px;
   flex: none;
-}
-.asst-title { margin: 0; font: 600 0.95rem/1.2 var(--sans); color: var(--ink); }
-.asst-sub { margin: 2px 0 0; font-size: 11.5px; color: var(--muted); }
-.asst-head-actions { display: flex; align-items: center; gap: 4px; flex: none; }
-.asst-guard {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
-  background: var(--warn-soft);
-  color: var(--warn);
-  font-size: var(--fs-xs);
   border-bottom: 1px solid var(--rule);
 }
-.asst-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.asst-empty { margin-top: 8px; display: grid; gap: 12px; }
-.asst-empty-lead { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
-.asst-chips { display: grid; gap: 6px; }
-.asst-chip {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 9px 11px;
-  border-radius: 8px;
-  border: 1px solid var(--rule);
-  background: var(--bg);
-  color: var(--ink);
-  font-size: var(--fs-sm);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color var(--t-fast), background-color var(--t-fast);
-}
-.asst-chip:hover { border-color: var(--rule-strong); background: var(--surface-2); }
-.asst-msg { display: flex; flex-direction: column; gap: 6px; }
-.asst-msg.is-user { align-items: flex-end; }
-.asst-msg.is-assistant { align-items: flex-start; }
-.asst-bubble {
-  max-width: 92%;
-  padding: 9px 12px;
-  border-radius: 10px;
-  font-size: var(--fs-ui);
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.asst-msg.is-user .asst-bubble { background: var(--primary-soft); color: var(--ink); border: 1px solid var(--primary-line); }
-.asst-msg.is-assistant .asst-bubble { background: var(--surface-2); color: var(--ink); border: 1px solid var(--rule); }
-.asst-logs { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
-.asst-log-pill {
+.asst-thread-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--rule);
-  background: var(--surface-2);
-  color: var(--ink-2);
-  font-size: 11.5px;
+  gap: 4px;
+  max-width: 260px;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
 }
-.asst-log-pill.is-err { background: var(--bad-soft); color: var(--bad); border-color: color-mix(in srgb, var(--bad) 30%, var(--rule)); }
-.asst-log-summary { color: var(--muted); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.asst-undo-btn {
-  margin-left: 2px;
-  padding: 1px 6px;
+.asst-thread-btn:hover { background: var(--surface-2); }
+.asst-title { font: 600 13px/1.2 var(--sans); }
+.asst-head-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.asst-jobs-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 0;
   border-radius: 999px;
-  border: 1px solid var(--primary-line);
-  background: var(--surface);
+  background: var(--primary-soft);
   color: var(--primary);
   font: 600 11px/1.3 var(--sans);
   cursor: pointer;
+  margin-right: 4px;
 }
-.asst-undone { font-size: 11px; color: var(--muted); font-style: italic; }
-.asst-proposal {
-  width: 100%;
-  border: 1px solid var(--rule-strong);
-  border-radius: 9px;
-  background: var(--bg);
-  padding: 11px 12px;
+
+.asst-thr-pop { width: 250px; padding: 4px; display: grid; gap: 3px; background: var(--surface); border-radius: 8px; }
+.asst-thr-new {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 8px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--primary);
+  font: 500 12px/1.3 var(--sans); cursor: pointer; text-align: left;
+}
+.asst-thr-new:hover { background: var(--primary-soft); }
+.asst-thr-list { display: grid; gap: 1px; max-height: 220px; overflow-y: auto; border-top: 1px solid var(--rule); padding-top: 3px; }
+.asst-thr-row { display: flex; align-items: center; gap: 2px; border-radius: 6px; }
+.asst-thr-row.is-active { background: var(--surface-2); }
+.asst-thr-item { flex: 1; min-width: 0; padding: 6px 8px; border: 0; background: transparent; color: var(--ink); font: 400 12px/1.3 var(--sans); text-align: left; cursor: pointer; }
+.asst-thr-del { padding: 5px 6px; border: 0; background: transparent; color: var(--muted); cursor: pointer; border-radius: 5px; }
+.asst-thr-del:hover { color: var(--bad); background: var(--bad-soft); }
+
+.asst-guard {
+  display: flex; align-items: center; gap: 7px; padding: 6px 14px;
+  background: var(--warn-soft); color: var(--warn); font-size: 11.5px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.asst-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.asst-empty { margin-top: 16vh; display: grid; gap: 14px; padding: 0 2px; }
+.asst-empty-lead { margin: 0; font: 500 14px/1.45 var(--sans); color: var(--ink-2); max-width: 32ch; }
+.asst-chips { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.asst-chip {
+  display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 6px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--ink-2);
+  font: 400 13px/1.3 var(--sans); text-align: left; cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.asst-chip:hover { background: var(--surface-2); color: var(--ink); }
+.asst-chip-arr { color: var(--muted); opacity: 0; transform: translateX(-2px); transition: opacity 120ms ease, transform 120ms ease; }
+.asst-chip:hover .asst-chip-arr { opacity: 1; transform: translateX(0); }
+
+.asst-turn { display: flex; flex-direction: column; gap: 8px; }
+.asst-turn.is-user { align-items: flex-end; }
+.asst-wa-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: 88%; }
+.asst-wa-bubble {
+  position: relative;
+  min-width: 68px;
+  padding: 7px 11px 5px;
+  border-radius: 14px 14px 3px 14px;
+  background: color-mix(in srgb, var(--primary) 15%, var(--surface));
+  color: var(--ink);
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.06);
+  overflow-wrap: anywhere;
+}
+.asst-wa-bubble::after {
+  content: '';
+  position: absolute;
+  right: -6px;
+  bottom: 0;
+  width: 7px;
+  height: 10px;
+  background: color-mix(in srgb, var(--primary) 15%, var(--surface));
+  clip-path: polygon(0 0, 0 100%, 100% 100%);
+}
+.asst-wa-text { font: 400 13.5px/1.45 var(--sans); white-space: pre-wrap; }
+.asst-wa-foot { display: flex; justify-content: flex-end; margin-top: 2px; }
+.asst-wa-time { font: 400 10px/1 var(--sans); color: var(--muted); opacity: 0.85; }
+.asst-msg-atts { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 5px; }
+.asst-att-thumb { max-width: 180px; max-height: 140px; border-radius: 9px; object-fit: cover; display: block; }
+.asst-att-chip {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
+  padding: 4px 7px; border-radius: 7px; background: var(--surface);
+  color: var(--ink-2); font: 500 11.5px/1.2 var(--sans);
+}
+.asst-att-chip.is-in-bubble { background: color-mix(in srgb, var(--surface) 75%, transparent); }
+.asst-att-size { font-size: 10.5px; color: var(--muted); flex: none; }
+.asst-att-save-row { display: flex; justify-content: flex-end; }
+.asst-save-btn {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+  border: 1px solid var(--primary-line); border-radius: 999px;
+  background: var(--primary-soft); color: var(--primary);
+  font: 500 11px/1.4 var(--sans); cursor: pointer;
+}
+.asst-save-btn:hover { background: color-mix(in srgb, var(--primary) 18%, var(--surface)); }
+.asst-save-btn:disabled { opacity: 0.5; cursor: wait; }
+.asst-saved-tag { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--ok); font-weight: 500; }
+
+.asst-drop-veil {
+  position: absolute; inset: 8px; z-index: 60;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  border: 2px dashed var(--primary); border-radius: 12px;
+  background: color-mix(in srgb, var(--primary-soft) 92%, var(--surface));
+  color: var(--primary); font: 600 13.5px/1.2 var(--sans); pointer-events: none;
+}
+.asst-pending-atts {
+  display: flex; flex-direction: column; gap: 5px;
+  padding: 8px 10px 4px; border-bottom: 1px solid var(--rule);
+}
+.asst-pend-item {
+  display: flex; align-items: center; gap: 6px; padding: 3px 6px;
+  border-radius: 6px; background: var(--surface-2); font-size: 11.5px; color: var(--ink-2);
+}
+.asst-pend-thumb { width: 26px; height: 26px; border-radius: 4px; object-fit: cover; flex: none; }
+.asst-pend-name { flex: 1; min-width: 0; font-weight: 500; }
+.asst-pend-actions { display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
+.asst-role-sel {
+  padding: 2px 6px; border-radius: 5px; border: 1px solid var(--rule);
+  background: var(--bg); color: var(--ink-2); font: 500 11px/1.3 var(--sans);
+}
+
+.asst-think-head {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 0;
+  border: 0; background: transparent; color: var(--muted);
+  font: 500 12px/1.3 var(--sans); cursor: pointer;
+}
+.asst-think-head:hover { color: var(--ink); }
+.asst-think-body {
+  margin: 4px 0 0 5px; padding: 2px 0 2px 11px;
+  border-left: 1.5px solid var(--rule-strong);
+  max-height: 200px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: 400 11.5px/1.5 var(--mono); color: var(--muted);
+}
+
+.asst-acts { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.asst-act-line { display: flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--muted); }
+
+.asst-tools { display: grid; gap: 3px; }
+.asst-tool.is-err .asst-tool-row { color: var(--bad); }
+.asst-tool-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); padding: 1px 0; }
+.asst-tool-name { color: var(--ink-2); font-weight: 500; flex: none; }
+.asst-tool-sum { flex: 1; min-width: 0; }
+.asst-link-btn {
+  flex: none; padding: 0 3px; border: 0; background: transparent;
+  color: var(--primary); font: 500 11px/1.3 var(--sans); cursor: pointer;
+}
+.asst-link-btn.muted { color: var(--muted); }
+.asst-link-btn:hover { text-decoration: underline; }
+.asst-muted-it { flex: none; font-size: 11px; font-style: italic; color: var(--muted); }
+.asst-tool-det { margin: 4px 0 2px 6px; padding-left: 10px; border-left: 1.5px solid var(--rule); display: grid; gap: 4px; }
+.asst-det-pre {
+  margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--surface-2);
+  max-height: 150px; overflow: auto; font: 400 11px/1.45 var(--mono); color: var(--ink-2);
+}
+
+.asst-md { font: 400 13.5px/1.6 var(--sans); color: var(--ink); overflow-wrap: anywhere; }
+.asst-md :deep(p:first-child) { margin-top: 0; }
+.asst-md :deep(p:last-child) { margin-bottom: 0; }
+.asst-md :deep(a) { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
+.asst-md :deep(a:hover) { opacity: 0.85; }
+.asst-md :deep(h1),
+.asst-md :deep(h2),
+.asst-md :deep(h3) { margin: 14px 0 6px; font-weight: 600; line-height: 1.3; color: var(--ink); }
+.asst-md :deep(h1) { font-size: 1.15em; }
+.asst-md :deep(h2) { font-size: 1.05em; }
+.asst-md :deep(h3) { font-size: 1em; }
+.asst-md :deep(ul),
+.asst-md :deep(ol) { margin: 6px 0; padding-left: 20px; }
+.asst-md :deep(li) { margin: 2px 0; }
+.asst-md :deep(blockquote) { margin: 8px 0; padding: 2px 0 2px 12px; border-left: 2px solid var(--rule-strong); color: var(--ink-2); }
+.asst-md :deep(hr) { margin: 12px 0; border: 0; border-top: 1px solid var(--rule); }
+.asst-md :deep(table) { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 12.5px; display: block; overflow-x: auto; }
+.asst-md :deep(th),
+.asst-md :deep(td) { padding: 5px 8px; border: 1px solid var(--rule); text-align: left; }
+.asst-md :deep(th) { background: var(--surface-2); font-weight: 600; }
+.asst-md :deep(:not(pre) > code) {
+  padding: 1px 5px; border-radius: 4px; background: var(--surface-2);
+  font: 500 0.88em/1.3 var(--mono); color: var(--ink);
+}
+.asst-md :deep(.code-block) { margin: 8px 0; border-radius: 8px; border: 1px solid var(--rule); overflow: hidden; }
+.asst-md :deep(pre) { margin: 0; overflow-x: auto; font: 400 12px/1.5 var(--mono); }
+
+.asst-prop {
+  border-left: 2px solid var(--primary);
+  background: var(--surface);
+  padding: 10px 12px;
+  border-radius: 0 7px 7px 0;
   display: grid;
   gap: 8px;
 }
-.asst-proposal.is-danger { border-color: color-mix(in srgb, var(--bad) 45%, var(--rule)); background: var(--bad-soft); }
-.asst-proposal.is-resolved { opacity: 0.78; }
-.asst-prop-head {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font: 600 var(--fs-sm)/1.2 var(--sans);
-  color: var(--ink);
-}
-.asst-proposal.is-danger .asst-prop-head { color: var(--bad); }
-.asst-prop-state { margin-left: auto; font-size: 11px; color: var(--muted); font-weight: 500; }
+.asst-prop.is-danger { border-left-color: var(--bad); background: var(--bad-soft); }
+.asst-prop.is-resolved { opacity: 0.72; }
+.asst-prop-head { display: flex; align-items: center; gap: 8px; font: 600 12.5px/1.2 var(--sans); color: var(--ink); }
+.asst-prop.is-danger .asst-prop-head { color: var(--bad); }
+.asst-prop-state { margin-left: auto; font: 500 11px/1 var(--sans); color: var(--muted); }
 .asst-prop-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .asst-step-label { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
-.asst-step-label input { margin-top: 3px; }
-.asst-step-name { display: block; font: 600 var(--fs-sm)/1.3 var(--sans); color: var(--ink); }
+.asst-step-label input { margin-top: 2px; }
+.asst-step-name { display: block; font: 500 12.5px/1.3 var(--sans); color: var(--ink); }
 .asst-step-name.is-danger { color: var(--bad); }
 .asst-step-detail { display: block; font-size: 12px; color: var(--ink-2); }
 .asst-step-meta { display: block; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-.asst-prop-actions { display: flex; align-items: center; gap: 8px; padding-top: 2px; }
-.asst-typing { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--muted); }
-.asst-foot {
-  border-top: 1px solid var(--rule);
-  padding: 10px 14px 14px;
-  background: var(--surface);
-  display: grid;
-  gap: 8px;
+.asst-prop-actions { display: flex; align-items: center; gap: 6px; }
+
+.asst-meta {
+  display: flex; align-items: center; gap: 5px;
+  font: 400 11px/1.2 var(--sans); color: var(--muted);
+  opacity: 0.75; transition: opacity 120ms ease;
 }
-.asst-mini-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.asst-mini-chip {
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--rule);
-  background: var(--surface-2);
-  color: var(--ink-2);
-  font-size: 11.5px;
-  cursor: pointer;
+.asst-turn:hover .asst-meta { opacity: 1; }
+.asst-copy {
+  margin-left: auto; padding: 2px 4px; border: 0; border-radius: 4px;
+  background: transparent; color: var(--muted); cursor: pointer;
 }
-.asst-mini-chip:hover { border-color: var(--primary-line); color: var(--primary); }
-.asst-form { display: flex; align-items: flex-end; gap: 8px; }
+.asst-copy:hover { color: var(--ink); background: var(--surface-2); }
+
+.asst-typing { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
+
+.asst-foot { padding: 8px 12px 12px; flex: none; }
+.asst-composer-wrap { position: relative; }
 .asst-composer {
-  flex: 1;
-  min-width: 0;
   display: flex;
   flex-direction: column;
-  border-radius: 9px;
-  border: 1px solid var(--rule-strong);
-  background: var(--bg);
-  transition: border-color var(--t-fast);
-}
-.asst-composer:focus-within { border-color: var(--primary); }
-.asst-ctx-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 6px 8px 0;
-}
-.asst-ctx-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  max-width: 100%;
-  padding: 1px 6px;
-  border-radius: 5px;
+  border-radius: 11px;
   border: 1px solid var(--rule);
-  background: var(--surface-2);
-  color: var(--ink-2);
-  font: 500 11px/1.4 var(--sans);
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.asst-composer:focus-within {
+  border-color: var(--rule-strong);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+}
+.asst-ctx-row { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 10px 0; }
+.asst-ctx-pill {
+  display: inline-flex; align-items: center; gap: 3px; max-width: 100%;
+  padding: 1px 6px; border-radius: 5px; background: var(--surface-2);
+  color: var(--ink-2); font: 500 11px/1.5 var(--sans);
 }
 .asst-ctx-lesson { color: var(--muted); }
-.asst-ctx-x {
-  display: inline-grid;
-  place-items: center;
-  margin-left: 2px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
+.asst-ctx-x { display: inline-grid; place-items: center; margin-left: 2px; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .asst-ctx-x:hover { color: var(--ink); }
 .asst-input {
-  width: 100%;
-  min-width: 0;
-  resize: none;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--ink);
-  font: 400 var(--fs-ui)/1.4 var(--sans);
-  outline: none;
+  width: 100%; min-width: 0; resize: none; max-height: 180px;
+  padding: 10px 12px 6px; border: 0; background: transparent;
+  color: var(--ink); font: 400 13.5px/1.45 var(--sans); outline: none;
 }
-.asst-send-col { flex: none; padding-bottom: 2px; }
-.asst-kbd-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  font-size: 11px;
-  color: var(--muted);
+.asst-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 8px 7px; }
+.asst-bar-right { display: flex; align-items: center; gap: 3px; flex: none; }
+.asst-ico-btn {
+  display: inline-grid; place-items: center; width: 26px; height: 26px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer;
 }
-.asst-kbd-row kbd {
-  padding: 0 4px;
-  border-radius: 3px;
-  border: 1px solid var(--rule);
-  background: var(--surface-2);
-  font: 500 10px/1.4 var(--sans);
-  color: var(--ink-2);
+.asst-ico-btn:hover { background: var(--surface-2); color: var(--ink); }
+.asst-send {
+  display: inline-grid; place-items: center; width: 26px; height: 26px;
+  border: 0; border-radius: 7px; background: var(--primary); color: #fff; cursor: pointer;
+  margin-left: 2px; transition: opacity 120ms ease;
 }
-.assistant-fade-enter-active,
-.assistant-fade-leave-active { transition: opacity 160ms var(--ease); }
-.assistant-fade-enter-from,
-.assistant-fade-leave-to { opacity: 0; }
+.asst-send:disabled { opacity: 0.35; cursor: not-allowed; }
+.asst-send.is-stop { background: var(--bad); }
 @media (prefers-reduced-motion: reduce) {
-  .assistant-fade-enter-active, .assistant-fade-leave-active { transition: none; }
+  .asst-resize::after, .asst-chip, .asst-chip-arr { transition: none; }
 }
 </style>

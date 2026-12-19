@@ -100,6 +100,7 @@ pub fn provider_name(id: &str) -> &str {
     match id {
         "claude" => "Claude Code",
         "codex" => "Codex",
+        "antigravity" => "Antigravity",
         "opencode" => "OpenCode",
         "http" => "HTTP (OpenAI-compatible)",
         _ => id,
@@ -115,11 +116,13 @@ pub fn setup(id: &str) -> Option<ProviderSetup> {
     let login = match id {
         "claude" => "claude",
         "codex" => "codex login",
+        "antigravity" => "agy login",
         _ => "",
     };
     let doc = match id {
         "claude" => "https://docs.anthropic.com/en/docs/claude-code/setup",
         "codex" => "https://developers.openai.com/codex/cli",
+        "antigravity" => "https://antigravity.google/docs/install?tab=cli",
         "opencode" => "https://opencode.ai/docs",
         _ => "",
     };
@@ -138,8 +141,11 @@ pub fn login_command(id: &str) -> &'static str {
     setup(id).map_or("", |info| info.login_cmd)
 }
 
-fn binary_names(_id: &str) -> &'static [&'static str] {
-    &["__id__"]
+fn binary_names(id: &str) -> &'static [&'static str] {
+    match id {
+        "antigravity" => &["agy"],
+        _ => &["__id__"],
+    }
 }
 
 fn is_file(path: &Path) -> bool {
@@ -466,7 +472,7 @@ impl DetectProbe for RealProbe {
     }
 
     fn models_for(&self, id: &str, bin: Option<&Path>, live: bool, force: bool) -> Vec<String> {
-        if id == "opencode" {
+        if matches!(id, "opencode" | "antigravity") {
             if !live {
                 if let Some(cached) = super::opencode::cached_live_models_for(id, bin, true)
                     && !cached.is_empty()

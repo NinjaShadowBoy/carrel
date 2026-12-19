@@ -718,3 +718,192 @@ pub async fn search(
         .collect();
     Ok(Json(SearchResponse { hits }))
 }
+
+/// `POST /courses/{id}/files` — upload user-supplied course materials (photos,
+/// PDFs, notes) safely into the course root (or a safe single-segment folder),
+/// never overwriting existing files, optionally setting a `materials.json` role.
+pub async fn upload_files(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    axum::extract::Extension(hub): axum::extract::Extension<
+        std::sync::Arc<crate::api::event_hub::EventHub>,
+    >,
+    spill: Option<axum::extract::Extension<std::sync::Arc<dyn crate::api::upload::UploadSpill>>>,
+    request: axum::extract::Request,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    use crate::api::upload::{PartData, SpillBudget, from_extension, read_part_with_budget};
+    use crate::exam::types::sanitize_scan_name;
+    use axum::extract::{FromRequest, Multipart};
+    use axum::http::header;
+
+    let spill = from_extension(spill);
+    let content_type = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let base = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if base != "multipart/form-data" {
+        return Err(ApiError::BadRequest(
+            "expected multipart/form-data upload".to_owned(),
+        ));
+    }
+
+    let course_dir = support::course_dir(&state, &id)?;
+    let mut multipart = Multipart::from_request(request, &state)
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("bad upload: {e}")))?;
+
+    let mut role = String::new();
+    let mut folder = String::new();
+    let mut parts: Vec<(String, PartData)> = Vec::new();
+    let budget = SpillBudget::new(64 << 20);
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("bad upload: {e}")))?
+    {
+        let field_name = field.name().unwrap_or("").to_owned();
+        match field_name.as_str() {
+            "role" => {
+                let text = field
+                    .text()
+                    .await
+                    .map_err(|e| ApiError::BadRequest(format!("bad role field: {e}")))?;
+                let trimmed = text.trim().to_owned();
+                if !trimmed.is_empty() && !crate::materials::valid_role(&trimmed) {
+                    return Err(ApiError::BadRequest(format!("invalid role: {trimmed}")));
+                }
+                role = trimmed;
+            }
+            "folder" => {
+                let text = field
+                    .text()
+                    .await
+                    .map_err(|e| ApiError::BadRequest(format!("bad folder field: {e}")))?;
+                let trimmed = text.trim().trim_matches('/').to_owned();
+                if !trimmed.is_empty() {
+                    if !fsutil::valid_name(&trimmed)
+                        || trimmed.eq_ignore_ascii_case("study")
+                        || trimmed.starts_with('.')
+                    {
+                        return Err(ApiError::BadRequest(
+                            "bad upload: unsafe folder name".to_owned(),
+                        ));
+                    }
+                    folder = trimmed;
+                }
+            }
+            "files[]" | "files" => {
+                let Some(raw_name) = field.file_name().map(str::to_owned) else {
+                    continue;
+                };
+                if !raw_name.is_empty() && fsutil::check_rel(&raw_name).is_err() {
+                    return Err(ApiError::BadRequest(
+                        "bad upload: unsafe file name".to_owned(),
+                    ));
+                }
+                let sanitized = sanitize_scan_name(&raw_name);
+                let data = read_part_with_budget(field, 64 << 20, spill.as_ref(), &budget, |e| {
+                    ApiError::BadRequest(format!("bad upload: {e}"))
+                })
+                .await?;
+                parts.push((sanitized, data));
+            }
+            _ => {}
+        }
+    }
+
+    if parts.is_empty() {
+        return Err(ApiError::BadRequest("no files attached".to_owned()));
+    }
+
+    let mut saved: Vec<serde_json::Value> = Vec::new();
+    let mut saved_paths: Vec<String> = Vec::new();
+    for (idx, (sanitized, data)) in parts.into_iter().enumerate() {
+        let name = if sanitized.is_empty() {
+            format!("upload-{}", idx + 1)
+        } else {
+            sanitized
+        };
+        if !fsutil::valid_name(&name) || name.starts_with('.') {
+            return Err(ApiError::BadRequest(
+                "bad upload: unsafe file name".to_owned(),
+            ));
+        }
+        let target_dir = if folder.is_empty() {
+            course_dir.clone()
+        } else {
+            fsutil::safe_join(&course_dir, &folder)?
+        };
+        std::fs::create_dir_all(&target_dir)
+            .map_err(|e| ApiError::Fs(FsError::from_io(Some(&target_dir), e)))?;
+        let ext = std::path::Path::new(&name)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        let stem = if ext.is_empty() {
+            name.as_str()
+        } else {
+            &name[..name.len() - ext.len() - 1]
+        };
+        let mut candidate = name.clone();
+        let mut suffix = 2_u32;
+        let dest = loop {
+            let rel = if folder.is_empty() {
+                candidate.clone()
+            } else {
+                format!("{folder}/{candidate}")
+            };
+            let path = fsutil::safe_join(&course_dir, &rel)?;
+            match std::fs::symlink_metadata(&path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break (rel, path),
+                Ok(_) => {
+                    candidate = if ext.is_empty() {
+                        format!("{stem}-{suffix}")
+                    } else {
+                        format!("{stem}-{suffix}.{ext}")
+                    };
+                    suffix += 1;
+                }
+                Err(e) => return Err(ApiError::Fs(FsError::from_io(Some(&path), e))),
+            }
+        };
+        let mut reader = data.into_reader()?;
+        fsutil::write_atomic_from_reader(&dest.1, &mut reader)?;
+        let size = std::fs::metadata(&dest.1).map(|m| m.len()).unwrap_or(0);
+        saved_paths.push(dest.0.clone());
+        saved.push(serde_json::json!({ "path": dest.0, "size": size }));
+    }
+
+    if !role.is_empty() {
+        let now = crate::timeutil::now_iso();
+        let paths_clone = saved_paths.clone();
+        let role_clone = role.clone();
+        let _ = crate::materials::update_state(&course_dir, |mat| {
+            for rel in &paths_clone {
+                mat.rules.retain(|r| r.path != *rel);
+                mat.rules.push(crate::materials::Rule {
+                    path: rel.clone(),
+                    role: role_clone.clone(),
+                    by: "user".to_owned(),
+                    why: None,
+                    at: Some(now.clone()),
+                });
+            }
+            Ok(())
+        });
+    }
+
+    hub.publish(serde_json::json!({
+        "type": "changed",
+        "course": id,
+        "what": "materials",
+    }));
+    Ok(Json(serde_json::json!({ "files": saved })))
+}

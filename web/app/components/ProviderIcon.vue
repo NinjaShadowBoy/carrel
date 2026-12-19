@@ -17,7 +17,13 @@ const safeSvg = computed(() => {
     .replace(/url\(#([^)]+)\)/g, `url(#$1-${uid})`)
   return DOMPurify.sanitize(scoped, { USE_PROFILES: { svg: true, svgFilters: true } })
 })
-const fallbackIcon = computed(() => (props.provider === 'http' ? 'i-lucide-globe' : 'i-lucide-bot'))
+const fallbackIcon = computed(() =>
+  props.provider === 'http'
+    ? 'i-lucide-globe'
+    : props.provider === 'antigravity'
+      ? 'i-lucide-orbit'
+      : 'i-lucide-bot',
+)
 </script>
 
 <template>

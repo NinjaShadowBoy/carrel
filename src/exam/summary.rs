@@ -134,7 +134,7 @@ fn round(value: f64, digits: i32) -> f64 {
     (value * scale).round() / scale
 }
 
-fn states(progress: Option<&Value>) -> HashMap<String, ConceptState> {
+pub(crate) fn states(progress: Option<&Value>) -> HashMap<String, ConceptState> {
     progress
         .and_then(|p| p.get("concepts"))
         .and_then(Value::as_object)
@@ -184,25 +184,25 @@ fn merge_lessons(bank: Vec<String>, syllabus: &[String]) -> Vec<String> {
     out
 }
 
-fn has_pure_closed(concept: &Value) -> bool {
+pub(crate) fn is_pure_closed(variant: &Value) -> bool {
+    let format = variant.get("format").and_then(Value::as_str).unwrap_or("");
+    let closed_points = variant
+        .get("choice_points")
+        .and_then(Value::as_f64)
+        .is_some_and(|points| points > 0.0);
+    let has_rubric = variant
+        .get("rubric")
+        .and_then(Value::as_array)
+        .is_some_and(|rubric| !rubric.is_empty());
+    let has_matcher = grading::has_valid_matcher(variant);
+    (grading::is_closed(format) || has_matcher) && closed_points && !has_rubric
+}
+
+pub(crate) fn has_pure_closed(concept: &Value) -> bool {
     concept
         .get("variants")
         .and_then(Value::as_array)
-        .is_some_and(|variants| {
-            variants.iter().any(|variant| {
-                let format = variant.get("format").and_then(Value::as_str).unwrap_or("");
-                let closed_points = variant
-                    .get("choice_points")
-                    .and_then(Value::as_f64)
-                    .is_some_and(|points| points > 0.0);
-                let has_rubric = variant
-                    .get("rubric")
-                    .and_then(Value::as_array)
-                    .is_some_and(|rubric| !rubric.is_empty());
-                let has_matcher = grading::has_valid_matcher(variant);
-                (grading::is_closed(format) || has_matcher) && closed_points && !has_rubric
-            })
-        })
+        .is_some_and(|variants| variants.iter().any(is_pure_closed))
 }
 
 fn duration_min(attempt: &Attempt) -> Option<f64> {

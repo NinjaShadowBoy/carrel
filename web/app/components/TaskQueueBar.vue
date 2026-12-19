@@ -20,8 +20,18 @@ import {
 import { courseColor } from '~/stores/library'
 import { elapsed, fmtClock, fmtCompact } from '~/lib/format'
 import { useNow } from '~/lib/now'
+import { useResizable } from '~/composables/useResizable'
 import ProviderIcon from './ProviderIcon.vue'
 import JobLog from './JobLog.vue'
+
+const dockResize = useResizable({
+  storageKey: 'carrel.taskDock.height',
+  defaultSize: 220,
+  min: 110,
+  max: () => (typeof window !== 'undefined' ? Math.min(620, Math.round(window.innerHeight * 0.7)) : 500),
+  axis: 'vertical',
+  direction: 1,
+})
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -262,7 +272,11 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
       </div>
     </div>
 
-    <div v-if="currentJob && dockOpen" class="task-dock">
+    <div
+      v-if="currentJob && dockOpen"
+      class="task-dock"
+      :style="{ height: `${dockResize.size.value}px`, '--job-log-max-h': `${Math.max(72, dockResize.size.value - 44)}px` }"
+    >
       <div class="task-dock-head">
         <span class="small muted">{{ t('jobs.log') }}</span>
         <UButton
@@ -278,6 +292,19 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
       <div class="task-dock-body">
         <JobLog :job="currentJob" :tail="200" />
       </div>
+      <div
+        class="task-dock-resize"
+        :class="{ 'is-dragging': dockResize.dragging.value }"
+        role="separator"
+        aria-orientation="horizontal"
+        :aria-valuenow="dockResize.size.value"
+        :aria-valuemin="110"
+        tabindex="0"
+        aria-label="Resize task log dock"
+        @pointerdown="dockResize.onPointerDown"
+        @dblclick="dockResize.reset"
+        @keydown="dockResize.onKeydown"
+      />
     </div>
   </section>
 </template>
@@ -382,13 +409,39 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
 .tb-pill:hover { border-color: var(--rule-strong); color: var(--ink); }
 .tb-btn { flex: none; }
 .task-dock {
-  max-height: 260px;
+  position: relative;
   display: flex;
   flex-direction: column;
   border-top: 1px solid var(--rule);
   background: var(--surface);
-  padding: 6px var(--gutter) 10px;
+  padding: 6px var(--gutter) 12px;
 }
+.task-dock-resize {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -3px;
+  height: 7px;
+  cursor: row-resize;
+  z-index: 20;
+  touch-action: none;
+}
+.task-dock-resize::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 3px;
+  height: 2px;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+.task-dock-resize:hover::after,
+.task-dock-resize:focus-visible::after,
+.task-dock-resize.is-dragging::after {
+  background: var(--primary);
+}
+.task-dock-resize:focus-visible { outline: none; }
 .task-dock-head {
   display: flex;
   align-items: center;

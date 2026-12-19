@@ -2,7 +2,7 @@
 
 Carrel keeps its AI provider layer lean and reliable: **3 native headless CLIs** (`claude`, `codex`, `opencode`) for agentic authoring plus **1 direct OpenAI-compatible HTTP streaming runner** (`"http"` via `ureq`) for fast, zero-tool single-shot jobs.
 
-Six legacy CLI adapters (`antigravity`, `cursor`, `copilot`, `kiro`, `cline`, `kilo`) were removed in Phase 0 (`15e2d19`), and the direct `ureq` HTTP runner shipped in Phase 1 (`dce3f9c`). See [DECISIONS.md](DECISIONS.md) for why Carrel does not migrate core runners to ACP.
+Five legacy CLI adapters (`cursor`, `copilot`, `kiro`, `cline`, `kilo`) were removed in Phase 0 (`15e2d19`), `antigravity` (`agy` CLI) was restored as a 4th native headless CLI with live `agy models` discovery and `stream-json` parsing, and the direct `ureq` HTTP runner shipped in Phase 1 (`dce3f9c`). See [DECISIONS.md](DECISIONS.md) for why Carrel does not migrate core runners to ACP.
 
 ## Providers
 

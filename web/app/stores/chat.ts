@@ -1,10 +1,10 @@
 // Ephemeral proactive assistant chat store.
-// Strictly persisted in browser sessionStorage (`carrel.assistant.chat`, max 24 messages / 50 KB).
+// Strictly persisted in browser sessionStorage (`carrel.assistant.chat`, capped at 50 KB).
 // Never writes to the learner's library folder.
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { streamChatTurn } from '~/api/client'
-import type { ChatToolCall, ChatUsage, ChatWireMessage } from '~/api/types'
+import type { ChatToolCall, ChatUsage, ChatWireMessage, ProviderId } from '~/api/types'
 import {
   describeToolCall,
   executeToolCall,
@@ -23,7 +23,10 @@ import { useLibraryStore } from './library'
 import { useUiStore } from './ui'
 
 export const CHAT_STORAGE_KEY = 'carrel.assistant.chat'
+export const CHAT_THREADS_KEY = 'carrel.assistant.threads'
+export const CHAT_PREFS_KEY = 'carrel.assistant.prefs'
 export const CHAT_MAX_MESSAGES = 24
+export const CHAT_MAX_THREADS = 8
 export const CHAT_MAX_BYTES = 50 * 1024
 export const CHAT_MAX_AUTO_HOPS = 5
 
@@ -34,8 +37,17 @@ export interface ChatToolLog {
   ok: boolean
   summary?: string
   error?: string
+  argsPreview?: string
+  outputPreview?: string
   canUndo?: boolean
   undone?: boolean
+}
+
+export interface ChatActivityItem {
+  id: string
+  kind: string
+  text: string
+  phase: string
 }
 
 export interface ChatProposalStep {
@@ -52,17 +64,46 @@ export interface ChatProposal {
   steps: ChatProposalStep[]
 }
 
+export interface ChatAttachmentMeta {
+  id: string
+  name: string
+  size: number
+  type: string
+  savedCourse?: string
+  savedPaths?: string[]
+}
+
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant' | 'tool'
   content: string
   at: string
+  provider?: string
+  model?: string
+  thinking?: string
+  thinkingMs?: number
+  activities?: ChatActivityItem[]
+  elapsedMs?: number
+  attachments?: ChatAttachmentMeta[]
   toolCalls?: ChatToolCall[]
   toolCallId?: string
   toolName?: string
   toolLogs?: ChatToolLog[]
   proposal?: ChatProposal
   usage?: ChatUsage
+}
+
+export interface ChatThread {
+  id: string
+  title: string
+  updatedAt: string
+  messages: ChatMessage[]
+}
+
+interface ChatPrefs {
+  provider: ProviderId | ''
+  model: string
+  expanded: boolean
 }
 
 let msgSeq = 0
@@ -75,6 +116,15 @@ function byteLength(s: string): number {
   return s.length * 2
 }
 
+function previewText(raw: unknown, max = 1200): string {
+  try {
+    const s = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2)
+    return s.length > max ? `${s.slice(0, max)}…` : s
+  } catch {
+    return ''
+  }
+}
+
 /** Enforce both 24-message cap and 50 KB serialized byte cap, keeping newest messages. */
 export function trimChatHistory(list: ChatMessage[]): ChatMessage[] {
   let out = list.length > CHAT_MAX_MESSAGES ? list.slice(-CHAT_MAX_MESSAGES) : [...list]
@@ -84,26 +134,96 @@ export function trimChatHistory(list: ChatMessage[]): ChatMessage[] {
   return out
 }
 
-function readSession(): ChatMessage[] {
-  if (typeof window === 'undefined' || !window.sessionStorage) return []
-  try {
-    const raw = window.sessionStorage.getItem(CHAT_STORAGE_KEY)
-    if (!raw) return []
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return trimChatHistory(parsed as ChatMessage[])
-  } catch {
-    return []
+function trimThreads(list: ChatThread[]): ChatThread[] {
+  let out = list.slice(0, CHAT_MAX_THREADS).map((t) => ({
+    ...t,
+    messages: trimChatHistory(t.messages),
+  }))
+  while (out.length > 1 && byteLength(JSON.stringify(out)) > CHAT_MAX_BYTES) {
+    out = out.slice(0, -1)
+  }
+  return out
+}
+
+function makeThread(messages: ChatMessage[] = []): ChatThread {
+  const firstUser = messages.find((m) => m.role === 'user')?.content.trim()
+  return {
+    id: uid('thr'),
+    title: firstUser ? firstUser.slice(0, 48) : '',
+    updatedAt: new Date().toISOString(),
+    messages,
   }
 }
 
-function writeSession(list: ChatMessage[]) {
+function readThreads(): ChatThread[] {
+  if (typeof window === 'undefined' || !window.sessionStorage) return [makeThread()]
+  try {
+    const rawThreads = window.sessionStorage.getItem(CHAT_THREADS_KEY)
+    if (rawThreads) {
+      const parsed: unknown = JSON.parse(rawThreads)
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return trimThreads(parsed as ChatThread[])
+      }
+    }
+    // Migrate single legacy thread if present.
+    const rawLegacy = window.sessionStorage.getItem(CHAT_STORAGE_KEY)
+    if (rawLegacy) {
+      const parsed: unknown = JSON.parse(rawLegacy)
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return [makeThread(trimChatHistory(parsed as ChatMessage[]))]
+      }
+    }
+  } catch {
+    /* ignore corrupt sessionStorage */
+  }
+  return [makeThread()]
+}
+
+function writeThreads(list: ChatThread[], activeId: string) {
   if (typeof window === 'undefined' || !window.sessionStorage) return
   try {
-    const trimmed = trimChatHistory(list)
-    window.sessionStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(trimmed))
+    const trimmed = trimThreads(list)
+    window.sessionStorage.setItem(CHAT_THREADS_KEY, JSON.stringify(trimmed))
+    const active = trimmed.find((t) => t.id === activeId) ?? trimmed[0]
+    if (active) {
+      window.sessionStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(active.messages))
+    }
   } catch {
     /* sessionStorage quota exceeded or disabled */
+  }
+}
+
+function readPrefs(): ChatPrefs {
+  const fallback: ChatPrefs = { provider: '', model: '', expanded: false }
+  if (typeof window === 'undefined' || !window.sessionStorage) return fallback
+  try {
+    const raw = window.sessionStorage.getItem(CHAT_PREFS_KEY)
+    if (!raw) return fallback
+    const p = JSON.parse(raw) as Partial<ChatPrefs>
+    const provider =
+      p.provider === 'claude' ||
+      p.provider === 'codex' ||
+      p.provider === 'antigravity' ||
+      p.provider === 'opencode' ||
+      p.provider === 'http'
+        ? p.provider
+        : ''
+    return {
+      provider,
+      model: typeof p.model === 'string' ? p.model : '',
+      expanded: Boolean(p.expanded),
+    }
+  } catch {
+    return fallback
+  }
+}
+
+function writePrefs(prefs: ChatPrefs) {
+  if (typeof window === 'undefined' || !window.sessionStorage) return
+  try {
+    window.sessionStorage.setItem(CHAT_PREFS_KEY, JSON.stringify(prefs))
+  } catch {
+    /* ignore */
   }
 }
 
@@ -122,11 +242,33 @@ function toWireMessages(list: ChatMessage[]): ChatWireMessage[] {
 }
 
 export const useChatStore = defineStore('chat', () => {
-  const messages = ref<ChatMessage[]>(readSession())
+  const initialThreads = readThreads()
+  const threads = ref<ChatThread[]>(initialThreads)
+  const activeThreadId = ref<string>(initialThreads[0]!.id)
+  const prefs = readPrefs()
+
+  const selectedProvider = ref<ProviderId | ''>(prefs.provider)
+  const selectedModel = ref<string>(prefs.model)
+  const expanded = ref<boolean>(prefs.expanded)
+
   const streaming = ref(false)
+  const streamStartedAt = ref<number | null>(null)
   const error = ref<string | null>(null)
   const lastUsage = ref<ChatUsage | null>(null)
   let abortCtrl: AbortController | null = null
+
+  const activeThread = computed<ChatThread>(() => {
+    const found = threads.value.find((t) => t.id === activeThreadId.value)
+    if (found) return found
+    return threads.value[0]!
+  })
+
+  const messages = computed<ChatMessage[]>({
+    get: () => activeThread.value.messages,
+    set: (next) => {
+      activeThread.value.messages = next
+    },
+  })
 
   const hasPendingProposal = computed(() =>
     messages.value.some((m) => m.proposal?.status === 'pending'),
@@ -135,23 +277,113 @@ export const useChatStore = defineStore('chat', () => {
     messages.value.filter((m) => m.role !== 'tool'),
   )
 
+  const effectiveTarget = computed<{ provider: ProviderId; model: string }>(() => {
+    const appStore = useAppStore()
+    const providers = appStore.info?.providers ?? []
+    const settings = appStore.info?.settings
+    if (selectedProvider.value) {
+      const pInfo = providers.find((p) => p.id === selectedProvider.value)
+      if (!pInfo || pInfo.available) {
+        return {
+          provider: selectedProvider.value,
+          model: selectedModel.value,
+        }
+      }
+    }
+    const defaultProv = (settings?.provider || providers.find((p) => p.available)?.id || 'opencode') as ProviderId
+    return {
+      provider: defaultProv,
+      model: selectedProvider.value === defaultProv && selectedModel.value ? selectedModel.value : (settings?.model || ''),
+    }
+  })
+
   function persist() {
-    messages.value = trimChatHistory(messages.value)
-    writeSession(messages.value)
+    activeThread.value.messages = trimChatHistory(activeThread.value.messages)
+    activeThread.value.updatedAt = new Date().toISOString()
+    threads.value = trimThreads(threads.value)
+    if (!threads.value.some((t) => t.id === activeThreadId.value)) {
+      activeThreadId.value = threads.value[0]!.id
+    }
+    writeThreads(threads.value, activeThreadId.value)
   }
 
-  function pushMessage(msg: ChatMessage) {
-    messages.value.push(msg)
+  function persistPrefs() {
+    writePrefs({
+      provider: selectedProvider.value,
+      model: selectedModel.value,
+      expanded: expanded.value,
+    })
+  }
+
+  function setTarget(provider: ProviderId | '', model: string) {
+    selectedProvider.value = provider
+    selectedModel.value = model
+    persistPrefs()
+  }
+
+  function toggleExpanded() {
+    expanded.value = !expanded.value
+    persistPrefs()
+  }
+
+  function pushMessage(msg: ChatMessage): ChatMessage {
+    activeThread.value.messages.push(msg)
+    if (!activeThread.value.title && msg.role === 'user' && msg.content.trim()) {
+      activeThread.value.title = msg.content.trim().slice(0, 48)
+    }
     persist()
-    return messages.value[messages.value.length - 1]!
+    return activeThread.value.messages[activeThread.value.messages.length - 1]!
+  }
+
+  function newThread() {
+    stop()
+    error.value = null
+    // Reuse an empty active thread instead of piling up blanks.
+    if (activeThread.value.messages.length === 0) return
+    const existingBlank = threads.value.find((t) => t.messages.length === 0)
+    if (existingBlank) {
+      activeThreadId.value = existingBlank.id
+      persist()
+      return
+    }
+    const thr = makeThread()
+    threads.value.unshift(thr)
+    activeThreadId.value = thr.id
+    persist()
+  }
+
+  function switchThread(id: string) {
+    if (id === activeThreadId.value) return
+    if (!threads.value.some((t) => t.id === id)) return
+    stop()
+    error.value = null
+    activeThreadId.value = id
+    writeThreads(threads.value, activeThreadId.value)
+  }
+
+  function deleteThread(id: string) {
+    const idx = threads.value.findIndex((t) => t.id === id)
+    if (idx === -1) return
+    if (id === activeThreadId.value) stop()
+    threads.value.splice(idx, 1)
+    if (threads.value.length === 0) {
+      const fresh = makeThread()
+      threads.value.push(fresh)
+      activeThreadId.value = fresh.id
+    } else if (id === activeThreadId.value) {
+      activeThreadId.value = threads.value[0]!.id
+    }
+    persist()
   }
 
   function clearChat() {
     stop()
-    messages.value = []
+    activeThread.value.messages = []
+    activeThread.value.title = ''
     error.value = null
     lastUsage.value = null
     undoHandlers.clear()
+    persist()
     if (typeof window !== 'undefined' && window.sessionStorage) {
       try {
         window.sessionStorage.removeItem(CHAT_STORAGE_KEY)
@@ -167,6 +399,7 @@ export const useChatStore = defineStore('chat', () => {
       abortCtrl = null
     }
     streaming.value = false
+    streamStartedAt.value = null
   }
 
   function canUndo(logId: string): boolean {
@@ -178,7 +411,7 @@ export const useChatStore = defineStore('chat', () => {
     if (!fn) return
     await fn()
     undoHandlers.delete(logId)
-    for (const m of messages.value) {
+    for (const m of activeThread.value.messages) {
       const log = m.toolLogs?.find((l) => l.id === logId)
       if (log) {
         log.undone = true
@@ -188,7 +421,7 @@ export const useChatStore = defineStore('chat', () => {
     persist()
   }
 
-  async function runAssistantLoop(ctx: ActionContext) {
+  async function runAssistantLoop(ctx: ActionContext, extraCourseIds: string[] = []) {
     const appStore = useAppStore()
     const lib = useLibraryStore()
     const jobs = useJobsStore()
@@ -197,6 +430,7 @@ export const useChatStore = defineStore('chat', () => {
     streaming.value = true
     error.value = null
     abortCtrl = new AbortController()
+    const target = effectiveTarget.value
 
     try {
       for (let hop = 0; hop < CHAT_MAX_AUTO_HOPS; hop++) {
@@ -208,16 +442,27 @@ export const useChatStore = defineStore('chat', () => {
           courses: lib.cards,
           jobs: jobs.jobList,
         })
+        if (extraCourseIds.length) {
+          snapshot.pinned_courses = extraCourseIds.filter((cid) => !lib.cards.find((c) => c.id === cid)?.restricted)
+        }
         const tools = getToolDefinitions({
           ...ctx,
           activeExamInProgress: ctx.activeExamInProgress ?? ui.activeExamInProgress,
         })
+
+        const hopStart = Date.now()
+        streamStartedAt.value = hopStart
+        let thinkingStart: number | null = null
 
         const assistantMsg = pushMessage({
           id: uid('a'),
           role: 'assistant',
           content: '',
           at: new Date().toISOString(),
+          provider: target.provider,
+          model: target.model || undefined,
+          thinking: '',
+          activities: [],
           toolCalls: [],
           toolLogs: [],
         })
@@ -227,14 +472,35 @@ export const useChatStore = defineStore('chat', () => {
 
         await streamChatTurn(
           {
-            messages: toWireMessages(messages.value.slice(0, -1)),
+            messages: toWireMessages(activeThread.value.messages.slice(0, -1)),
             context: snapshot,
             tools,
-            provider: appStore.info?.settings.provider,
-            model: appStore.info?.settings.model || undefined,
+            provider: target.provider,
+            model: target.model || undefined,
           },
           (ev) => {
-            if (ev.type === 'delta') {
+            if (ev.type === 'thinking') {
+              if (thinkingStart === null) thinkingStart = Date.now()
+              if (ev.text) {
+                assistantMsg.thinking = ev.delta
+                  ? `${assistantMsg.thinking ?? ''}${ev.text}`
+                  : [assistantMsg.thinking, ev.text].filter(Boolean).join('\n')
+              }
+              if (ev.duration_ms && ev.duration_ms > 0) {
+                assistantMsg.thinkingMs = ev.duration_ms
+              } else if (thinkingStart !== null) {
+                assistantMsg.thinkingMs = Date.now() - thinkingStart
+              }
+            } else if (ev.type === 'activity') {
+              if (!ev.text) return
+              assistantMsg.activities = [
+                ...(assistantMsg.activities ?? []),
+                { id: uid('act'), kind: ev.kind, text: ev.text, phase: ev.phase },
+              ].slice(-20)
+            } else if (ev.type === 'delta') {
+              if (thinkingStart !== null && !assistantMsg.thinkingMs) {
+                assistantMsg.thinkingMs = Date.now() - thinkingStart
+              }
               assistantMsg.content += ev.text
             } else if (ev.type === 'tool_call') {
               receivedCalls.push({ id: ev.id || uid('tc'), name: ev.name, arguments: ev.arguments })
@@ -253,10 +519,15 @@ export const useChatStore = defineStore('chat', () => {
           abortCtrl.signal,
         )
 
+        assistantMsg.elapsedMs = Date.now() - hopStart
+        if (thinkingStart !== null && !assistantMsg.thinkingMs) {
+          assistantMsg.thinkingMs = Date.now() - thinkingStart
+        }
+
         if (streamErr) {
           error.value = streamErr
-          if (!assistantMsg.content && !receivedCalls.length) {
-            messages.value = messages.value.filter((m) => m.id !== assistantMsg.id)
+          if (!assistantMsg.content && !assistantMsg.thinking && !receivedCalls.length) {
+            activeThread.value.messages = activeThread.value.messages.filter((m) => m.id !== assistantMsg.id)
           }
           persist()
           return
@@ -275,7 +546,6 @@ export const useChatStore = defineStore('chat', () => {
           const check = isToolAllowed(tc.name, tc.arguments, ctx)
           const tier = getActionTier(tc.name)
           if (!check.allowed || tier === null) {
-            // Execute through gate to get uniform refusal message.
             autoCalls.push(tc)
           } else if (tier === 2) {
             // Tier 2 ALWAYS pauses for mandatory human click — NEVER auto-run.
@@ -285,7 +555,6 @@ export const useChatStore = defineStore('chat', () => {
           }
         }
 
-        // Execute Tier 0 / Tier 1 / blocked calls immediately.
         for (const tc of autoCalls) {
           const tier = getActionTier(tc.name) ?? 0
           const res = await executeToolCall(tc.name, tc.arguments, ctx)
@@ -302,6 +571,8 @@ export const useChatStore = defineStore('chat', () => {
               ok: res.ok,
               summary: res.summary,
               error: res.error,
+              argsPreview: previewText(tc.arguments, 800),
+              outputPreview: previewText(res.output, 1000),
               canUndo: Boolean(res.undo && tier === 1 && res.ok),
               undone: false,
             },
@@ -317,7 +588,6 @@ export const useChatStore = defineStore('chat', () => {
         }
 
         if (approvalCalls.length) {
-          // Pause loop and attach a Proposal Card for explicit human approval.
           assistantMsg.proposal = {
             id: uid('prop'),
             status: 'pending',
@@ -340,25 +610,58 @@ export const useChatStore = defineStore('chat', () => {
       error.value = e instanceof Error ? e.message : String(e)
     } finally {
       streaming.value = false
+      streamStartedAt.value = null
       abortCtrl = null
       persist()
     }
   }
 
-  async function sendMessage(text: string, ctx: ActionContext) {
+  async function sendMessage(
+    text: string,
+    ctx: ActionContext,
+    extraCourseIds: string[] = [],
+    attachments: ChatAttachmentMeta[] = [],
+    wireAppend = '',
+  ) {
     const clean = text.trim()
-    if (!clean || streaming.value) return
-    pushMessage({
+    if ((!clean && !attachments.length) || streaming.value) return
+    const displayText = clean
+    const wireText = wireAppend ? `${clean}${clean ? '\n\n' : ''}${wireAppend}` : clean
+    const pushed = pushMessage({
       id: uid('u'),
       role: 'user',
-      content: clean,
+      content: displayText,
       at: new Date().toISOString(),
+      attachments: attachments.length ? attachments : undefined,
     })
-    await runAssistantLoop(ctx)
+    if (wireText !== displayText) {
+      // Send enriched attachment context on wire while keeping the bubble clean.
+      const prevContent = pushed.content
+      pushed.content = wireText
+      try {
+        await runAssistantLoop(ctx, extraCourseIds)
+      } finally {
+        pushed.content = prevContent
+        persist()
+      }
+      return
+    }
+    await runAssistantLoop(ctx, extraCourseIds)
+  }
+
+  function markAttachmentsSaved(msgId: string, courseId: string, paths: string[]) {
+    const msg = activeThread.value.messages.find((m) => m.id === msgId)
+    if (!msg?.attachments?.length) return
+    msg.attachments = msg.attachments.map((a) => ({
+      ...a,
+      savedCourse: courseId,
+      savedPaths: paths,
+    }))
+    persist()
   }
 
   async function approveProposal(proposalId: string, ctx: ActionContext) {
-    const msg = messages.value.find((m) => m.proposal?.id === proposalId)
+    const msg = activeThread.value.messages.find((m) => m.proposal?.id === proposalId)
     const prop = msg?.proposal
     if (!msg || !prop || prop.status !== 'pending' || streaming.value) return
     prop.status = 'approved'
@@ -387,6 +690,8 @@ export const useChatStore = defineStore('chat', () => {
           ok: res.ok,
           summary: res.summary,
           error: res.error,
+          argsPreview: previewText(step.arguments, 800),
+          outputPreview: previewText(res.output, 1000),
           canUndo: false,
         },
       ]
@@ -403,7 +708,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function cancelProposal(proposalId: string) {
-    const msg = messages.value.find((m) => m.proposal?.id === proposalId)
+    const msg = activeThread.value.messages.find((m) => m.proposal?.id === proposalId)
     const prop = msg?.proposal
     if (!msg || !prop || prop.status !== 'pending') return
     prop.status = 'cancelled'
@@ -421,17 +726,33 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function reloadFromSession() {
-    messages.value = readSession()
+    const loaded = readThreads()
+    threads.value = loaded
+    activeThreadId.value = loaded[0]!.id
   }
 
   return {
+    threads,
+    activeThreadId,
+    activeThread,
     messages,
     visibleMessages,
+    selectedProvider,
+    selectedModel,
+    effectiveTarget,
+    expanded,
     streaming,
+    streamStartedAt,
     error,
     lastUsage,
     hasPendingProposal,
+    setTarget,
+    toggleExpanded,
+    newThread,
+    switchThread,
+    deleteThread,
     sendMessage,
+    markAttachmentsSaved,
     approveProposal,
     cancelProposal,
     canUndo,

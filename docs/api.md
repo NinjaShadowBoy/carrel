@@ -668,9 +668,20 @@ can be resumed.
 
 ## Chat
 
-`POST /chat/turn` (`Scope::Study`, `64 KiB` body limit) streams an assistant
-turn as SSE (`text/event-stream`) with events: `delta`, `tool_call`, `usage`,
-`done`, `error`.
+- `POST /courses/:id/files` (`Scope::Owner`, `multipart/form-data`, `64 MiB` limit):
+  uploads `files[]` (or `files`) into the course root (or optional safe
+  single-segment `folder`, blocking `study/` and dotfiles), auto-suffixes
+  collisions without overwriting, optionally sets `materials.json` `role`
+  (`course` | `exercise` | `notes`), publishes SSE `changed` (`what:
+  "materials"`), and returns `{ files: [{ path, size }] }`.
+- `POST /chat/turn` (`Scope::Study`, `64 KiB` body limit) streams an assistant
+turn as SSE (`text/event-stream`) with events: `thinking`, `activity`,
+`delta`, `tool_call`, `usage`, `done`, `error`.
+
+- `thinking` carries `{text, delta, duration_ms}` from OpenAI-compatible
+  `reasoning_content`/`reasoning` deltas and CLI thinking logs.
+- `activity` carries `{kind, text, phase}` from live CLI progress logs
+  (`substep`, `failover`, `tool`, `file`).
 
 - Client messages may not pass the `system` role (the server owns the system
   prompt from `agent/app.chat.md`).

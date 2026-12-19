@@ -366,6 +366,13 @@ export const api = {
   deleteDigest: (id: string, path: string) =>
     del<DeleteResponse>(`${c(id)}/digests?path=${enc(path)}`),
   files: (id: string) => get<MaterialsOverview>(`${c(id)}/files`),
+  uploadCourseFiles: (id: string, files: File[], opts?: { role?: MaterialRole | ''; folder?: string }) => {
+    const fd = new FormData()
+    if (opts?.role) fd.append('role', opts.role)
+    if (opts?.folder) fd.append('folder', opts.folder)
+    for (const f of files) fd.append('files[]', f, f.name)
+    return post<{ files: { path: string; size: number }[] }>(`${c(id)}/files`, fd)
+  },
   setFileRole: (id: string, path: string, role: MaterialRole | '') =>
     put<MaterialsOverview>(`${c(id)}/files/role`, { path, role }),
   prepareDigests: (id: string) => post<{ jobs: string[] }>(`${c(id)}/digests`),
@@ -571,7 +578,21 @@ export async function streamChatTurn(
       if (name === 'error') onEvent({ type: 'error', message: raw })
       return
     }
-    if (name === 'delta') {
+    if (name === 'thinking') {
+      onEvent({
+        type: 'thinking',
+        text: typeof parsed.text === 'string' ? parsed.text : '',
+        delta: Boolean(parsed.delta),
+        duration_ms: typeof parsed.duration_ms === 'number' ? parsed.duration_ms : null,
+      })
+    } else if (name === 'activity') {
+      onEvent({
+        type: 'activity',
+        kind: typeof parsed.kind === 'string' ? parsed.kind : 'info',
+        text: typeof parsed.text === 'string' ? parsed.text : '',
+        phase: typeof parsed.phase === 'string' ? parsed.phase : 'info',
+      })
+    } else if (name === 'delta') {
       onEvent({ type: 'delta', text: typeof parsed.text === 'string' ? parsed.text : '' })
     } else if (name === 'tool_call') {
       const rawArgs = parsed.arguments

@@ -109,7 +109,7 @@ fn command_line(spec: &Spec, work_dir: &Path) -> std::result::Result<CommandPlan
     let model = spec.model.as_str();
     let session = spec.session.as_str();
     let has_schema = !spec.schema.trim().is_empty();
-    let schema_file = if has_schema && spec.provider == "codex" {
+    let schema_file = if has_schema && matches!(spec.provider.as_str(), "codex" | "antigravity") {
         let path = work_dir.join("schema.json");
         fs::write(&path, spec.schema.as_bytes())
             .map_err(|error| format!("writing schema file: {error}"))?;
@@ -224,6 +224,54 @@ fn command_line(spec: &Spec, work_dir: &Path) -> std::result::Result<CommandPlan
             }
             args.push("-".into());
             args
+        }
+        "antigravity" => {
+            let mut args = vec![
+                "--input-format".into(),
+                "stream-json".into(),
+                "--output-format".into(),
+                "stream-json".into(),
+                "--disable-slash-commands".into(),
+            ];
+            if spec.no_tools {
+                args.push("--sandbox".into());
+            } else {
+                args.extend([
+                    "--mode".into(),
+                    "accept-edits".into(),
+                    "--dangerously-skip-permissions".into(),
+                ]);
+            }
+            if !model.is_empty() {
+                args.extend(["--model".into(), model.into()]);
+            }
+            if !spec.effort.is_empty() {
+                args.extend(["--effort".into(), spec.effort.clone()]);
+            }
+            if spec.resume && !session.is_empty() {
+                args.extend(["--conversation".into(), session.into()]);
+            }
+            if let Some(ref sf) = schema_file {
+                args.extend(["--json-schema".into(), path_text(sf)]);
+            }
+            let add_dir = if spec.study_dir.as_os_str().is_empty() {
+                &spec.course_dir
+            } else {
+                &spec.study_dir
+            };
+            if !add_dir.as_os_str().is_empty() {
+                args.extend(["--add-dir".into(), path_text(add_dir)]);
+            }
+            args.push("-p=".into());
+            let stdin =
+                serde_json::json!({"event":"user","message":{"role":"user","content":prompt}})
+                    .to_string()
+                    + "\n";
+            return Ok(CommandPlan {
+                args,
+                stdin: stdin.into_bytes(),
+                last_file,
+            });
         }
         "opencode" => {
             let mut args = vec![
@@ -646,7 +694,12 @@ mod tests {
         assert!(!opencode.contains(&"--standalone".to_owned()));
         assert!(opencode.contains(&"-s".to_owned()));
 
-        assert!(command_line(&spec("antigravity"), tmp.path()).is_err());
+        let mut agy_spec = spec("antigravity");
+        agy_spec.schema = r#"{"type":"object"}"#.into();
+        let agy = command_line(&agy_spec, tmp.path()).unwrap().args;
+        assert!(agy.contains(&"--output-format".to_owned()));
+        assert!(agy.contains(&"stream-json".to_owned()));
+        assert!(agy.contains(&"--json-schema".to_owned()));
         assert!(command_line(&spec("kilo"), tmp.path()).is_err());
     }
 
