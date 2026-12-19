@@ -76,17 +76,21 @@ two lessons in the syllabus and write the first.
 
 For every concept the lesson teaches, make sure `exam/bank.json` has the
 concept (topic = the lesson's module, `lessons` includes this lesson id) with
-at least 3 variants in at least 2 formats: one level-1 recall, one level-2
-explain or discriminate, one level-3 application (exercise, spot_error, or
-justify_options on a scenario) where the material allows. Follow the bank
-rules: atomic rubric points (2 to 4, each one checkable fact or step),
-plausible distractors, numbers recomputed, `sources` with pages, model answers
-a top student would write in the time given. Do not copy the lesson's quiz
-blocks into the bank: the exam must test the concept with new wording. For
-bilingual courses, bank `Text` fields carry both languages. Where the topic
-fits, add a rubric-free `code_trace` (trace a snippet) or `parsons` (order code
-lines) variant: sprints pick only such auto-gradable closed variants and grade
-them instantly, with no AI job.
+2 diverse variants upfront in 2 different formats: one auto-gradable closed
+variant (level 1, for 0-token sprints) and one applied/open or `code_write`
+variant (level 2 or 3: `exercise`, `spot_error`, `justify_options`, `open`, or
+`code_write` where the topic involves writing code). Additional variants are
+added lazily via `bank.extend` when the learner has a lapse or a
+confident error on that concept. Follow the bank rules: atomic rubric points
+(2 to 4, each one checkable fact or step), plausible distractors, numbers
+recomputed, `sources` with pages, model answers a top student would write in
+the time given. Do not copy the lesson's quiz blocks into the bank: the exam
+must test the concept with new wording. For bilingual courses, bank `Text`
+fields carry both languages. Where the topic fits, make the closed variant a
+rubric-free `code_trace` (trace a snippet), `parsons` (order code lines), or
+an objective `matcher` variant (`numeric_tol`, `exact_output`, `canonical_set`):
+sprints pick only such auto-gradable closed variants and grade them instantly,
+with no AI job.
 
 Also submit new glossary terms (with `lessons` including this lesson) through the merge command above.
 

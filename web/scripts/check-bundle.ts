@@ -58,6 +58,7 @@ const metrics = {
 
 const heavyMarkers: Record<string, RegExp> = {
   katex: /katex/i,
+  codemirror: /@codemirror|EditorView|lezer/i,
 }
 const heavyFound = new Map<string, string>()
 for (const f of entryJs) {

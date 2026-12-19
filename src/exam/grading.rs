@@ -1,7 +1,7 @@
 //! Deterministic offline grading for submitted attempts. Closed formats are
 //! scored locally; rubric/open parts stay pending for a provider.
 
-use super::types::{Attempt, AttemptStatus, Auto, GradingStatus, Item, Score};
+use super::types::{Attempt, AttemptStatus, Auto, GradingStatus, Item, Matcher, Score};
 use crate::fsutil::FsError;
 use serde_json::Value;
 
@@ -224,6 +224,25 @@ fn auto_points(item: &Item, format: &str, key: &Value, choice_points: f64) -> f6
     round(value)
 }
 
+fn parse_matcher(q: &Value) -> Option<Matcher> {
+    let raw = q.get("matcher").filter(|v| !v.is_null())?;
+    let matcher: Matcher = serde_json::from_value(raw.clone()).ok()?;
+    matcher.is_valid().then_some(matcher)
+}
+
+pub(crate) fn has_valid_matcher(q: &Value) -> bool {
+    parse_matcher(q).is_some()
+}
+
+fn matcher_answer(item: &Item) -> &str {
+    item.answer
+        .get("choice")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .or_else(|| item.answer.get("text").and_then(Value::as_str))
+        .unwrap_or("")
+}
+
 fn has_rubric(item: &Item) -> bool {
     item.q
         .get("rubric")
@@ -236,16 +255,32 @@ pub(crate) fn needs_rubric(item: &Item) -> bool {
 }
 
 /// Go's `AutoGrade` for one item after its answer changed: score a closed
-/// item from its key, and drop stale auto credit on every other item.
+/// or matcher-backed item deterministically, and drop stale auto credit otherwise.
 pub(crate) fn auto_grade_item(item: &mut Item) {
     let format = item.q.get("format").and_then(Value::as_str).unwrap_or("");
-    let key = item.q.get("key").filter(|value| !value.is_null());
     let choice_points = item
         .q
         .get("choice_points")
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
-    if !CLOSED.contains(&format) || key.is_none() || choice_points == 0.0 {
+    if choice_points == 0.0 {
+        item.auto = None;
+        return;
+    }
+    if let Some(matcher) = parse_matcher(&item.q) {
+        let pts = if matcher.matches(matcher_answer(item)) {
+            round(choice_points)
+        } else {
+            0.0
+        };
+        item.auto = Some(Auto {
+            pts,
+            max: choice_points,
+        });
+        return;
+    }
+    let key = item.q.get("key").filter(|value| !value.is_null());
+    if !CLOSED.contains(&format) || key.is_none() {
         item.auto = None;
         return;
     }
@@ -266,7 +301,8 @@ pub(crate) fn item_done(item: &Item) -> bool {
         .get("choice_points")
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
-    if CLOSED.contains(&format) && choice_points != 0.0 && item.auto.is_none() {
+    let auto_gradable = CLOSED.contains(&format) || has_valid_matcher(&item.q);
+    if auto_gradable && choice_points != 0.0 && item.auto.is_none() {
         return false;
     }
     !has_rubric(item)
@@ -368,12 +404,23 @@ pub fn grade_locally(attempt: &mut Attempt, _now: &str) -> Result<i64, FsError> 
             .contest
             .as_ref()
             .is_some_and(|c| c.resolution.is_empty());
-        let closed = CLOSED.contains(&format) && key.is_some() && choice_points != 0.0;
+        let matcher = parse_matcher(&item.q);
+        let closed_key = CLOSED.contains(&format) && key.is_some() && choice_points != 0.0;
+        let auto_score = matcher.is_some() && choice_points != 0.0 || closed_key;
 
-        if closed {
+        if auto_score {
             let newly_scored = item.auto.is_none();
+            let pts = if let Some(ref m) = matcher {
+                if m.matches(matcher_answer(item)) {
+                    round(choice_points)
+                } else {
+                    0.0
+                }
+            } else {
+                auto_points(item, format, key.unwrap_or(&Value::Null), choice_points)
+            };
             item.auto = Some(Auto {
-                pts: auto_points(item, format, key.unwrap_or(&Value::Null), choice_points),
+                pts,
                 max: choice_points,
             });
             if !has_rubric(item)
@@ -394,11 +441,11 @@ pub fn grade_locally(attempt: &mut Attempt, _now: &str) -> Result<i64, FsError> 
         if contest_pending {
             pending_contest.push(item.n);
         }
-        if !closed && !rubric_graded && !rubric_pending && !contest_pending {
+        if !auto_score && !rubric_graded && !rubric_pending && !contest_pending {
             missing = Some(item.n);
             break;
         }
-        if !closed && rubric_graded && !contest_pending {
+        if !auto_score && rubric_graded && !contest_pending {
             graded += 1;
         }
     }
@@ -480,5 +527,100 @@ mod tests {
         assert_eq!(grade_locally(&mut attempt, "now").unwrap(), 1);
         assert_eq!(attempt.score.as_ref().map(|s| s.pts), Some(2.0));
         assert_eq!(attempt.status, AttemptStatus::Graded);
+    }
+
+    #[test]
+    fn objective_matchers_grade_offline_with_zero_ai() {
+        // numeric_tol: dot & comma decimals, whitespace, units, strict rejection of non-numeric junk
+        let mut numeric_attempt = Attempt {
+            status: AttemptStatus::Submitted,
+            items: vec![
+                Item {
+                    n: 1,
+                    points: 2.0,
+                    q: json!({
+                        "format": "short",
+                        "choice_points": 2.0,
+                        "matcher": {"kind": "numeric_tol", "expected": 2.75, "tol": 0.01}
+                    }),
+                    answer: json!({"text": "  2,752 ms "}),
+                    ..Item::default()
+                },
+                Item {
+                    n: 2,
+                    points: 2.0,
+                    q: json!({
+                        "format": "short",
+                        "choice_points": 2.0,
+                        "matcher": {"kind": "numeric_tol", "expected": 42.0, "tol": 0.0}
+                    }),
+                    answer: json!({"text": "42 and 43"}),
+                    ..Item::default()
+                },
+            ],
+            ..Attempt::default()
+        };
+        assert_eq!(grade_locally(&mut numeric_attempt, "now").unwrap(), 2);
+        assert_eq!(
+            numeric_attempt.items[0].auto.as_ref().map(|a| a.pts),
+            Some(2.0)
+        );
+        assert_eq!(
+            numeric_attempt.items[1].auto.as_ref().map(|a| a.pts),
+            Some(0.0)
+        );
+
+        // exact_output: CRLF normalization, trim & ignore_case flags
+        let mut exact_attempt = Attempt {
+            status: AttemptStatus::Submitted,
+            items: vec![Item {
+                n: 1,
+                points: 3.0,
+                q: json!({
+                    "format": "code_write",
+                    "language": "python",
+                    "choice_points": 3.0,
+                    "matcher": {
+                        "kind": "exact_output",
+                        "expected": "Hello\nWorld",
+                        "trim": true,
+                        "ignore_case": true
+                    }
+                }),
+                answer: json!({"text": "  hello\r\nWORLD\n"}),
+                ..Item::default()
+            }],
+            ..Attempt::default()
+        };
+        assert_eq!(grade_locally(&mut exact_attempt, "now").unwrap(), 1);
+        assert_eq!(
+            exact_attempt.items[0].auto.as_ref().map(|a| a.pts),
+            Some(3.0)
+        );
+        assert_eq!(exact_attempt.status, AttemptStatus::Graded);
+
+        // canonical_set: comma/newline splitting, deduplication, order-insensitive
+        let mut set_attempt = Attempt {
+            status: AttemptStatus::Submitted,
+            items: vec![Item {
+                n: 1,
+                points: 2.0,
+                q: json!({
+                    "format": "short",
+                    "choice_points": 2.0,
+                    "matcher": {
+                        "kind": "canonical_set",
+                        "expected": ["Atomicity", "Consistency", "Isolation"],
+                        "ignore_case": true
+                    }
+                }),
+                answer: json!({"text": "isolation, atomicity\nconsistency, atomicity"}),
+                ..Item::default()
+            }],
+            ..Attempt::default()
+        };
+        assert_eq!(grade_locally(&mut set_attempt, "now").unwrap(), 1);
+        assert_eq!(set_attempt.items[0].auto.as_ref().map(|a| a.pts), Some(2.0));
+        assert!(has_valid_matcher(&set_attempt.items[0].q));
     }
 }

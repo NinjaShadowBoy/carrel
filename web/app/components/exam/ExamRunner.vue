@@ -106,6 +106,7 @@ const onVis = () => {
 }
 
 function onKeydown(e: KeyboardEvent) {
+  if ((e.target as HTMLElement | null)?.closest?.('.cm-editor')) return
   if (e.altKey && e.key === 'ArrowLeft') {
     e.preventDefault()
     go(cur.value - 1)
@@ -196,7 +197,7 @@ async function submit(auto: boolean) {
 </script>
 
 <template>
-  <div class="runner">
+  <div class="runner" :class="{ wide: it?.q.format === 'code_write' }">
     <UAlert v-if="!it" color="warning" icon="i-lucide-circle-alert" :description="$t('ux.examEmpty')" />
 
     <template v-else>
@@ -278,7 +279,8 @@ async function submit(auto: boolean) {
 </template>
 
 <style scoped>
-.runner { max-width: 760px; margin: 8px auto 0; min-width: 0; }
+.runner { max-width: 760px; margin: 8px auto 0; min-width: 0; transition: max-width var(--t) var(--ease); }
+.runner.wide { max-width: 880px; }
 .runner-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .draft-status { display: inline-flex; align-items: center; gap: 4px; min-height: 20px; }
 .qnav { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 18px; }

@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n'
 import { Toggle, ToggleGroup } from '@ui-sdk/vue/toggle'
 import Tx from '../Tx.vue'
 import CarrelSegmented from '../ui/CarrelSegmented.vue'
+import CodeEditor from './CodeEditor.vue'
 import type { AttemptLang, ItemAnswer, ParsonsLine, Question } from '../../api/types'
 import { LETTERS, txProps } from './common'
 
@@ -131,6 +132,15 @@ const placeholder = computed(() =>
       ? t('exam.ph.justify')
       : t('exam.ph.answer'),
 )
+const isCodeWrite = computed(() => props.q.format === 'code_write')
+const useCodeEditorForText = computed(
+  () => !!props.q.has_text && !!props.q.language && ['open', 'exercise', 'spot_error'].includes(props.q.format),
+)
+// Pre-seed starter_code once when a code_write item starts empty.
+// isAnswered() rejects unmodified starter_code so this never falsely marks it done.
+if (isCodeWrite.value && props.q.starter_code && (props.answer.text == null || props.answer.text === '')) {
+  props.answer.text = props.q.starter_code
+}
 function onText(v: string) {
   props.answer.text = v
   emit('change')
@@ -311,9 +321,35 @@ function onText(v: string) {
       </p>
     </div>
 
-    <template v-if="q.has_text">
+    <div v-else-if="q.format === 'code_write'" class="code-write">
+      <div v-if="q.env" class="code-env mono">{{ $t('exam.codeEditor.env', { env: q.env }) }}</div>
+      <CodeEditor
+        :id="`code-${n}`"
+        :model-value="answer.text ?? ''"
+        :language="q.language"
+        :filename="q.filename"
+        :starter-code="q.starter_code"
+        :min-rows="10"
+        :placeholder="$t('exam.ph.codeWrite')"
+        @update:model-value="onText"
+      />
+    </div>
+
+    <template v-if="!isCodeWrite && q.has_text">
       <label class="sr-only" :for="`txt-${n}`">{{ placeholder }}</label>
+      <CodeEditor
+        v-if="useCodeEditorForText"
+        :id="`txt-${n}`"
+        :model-value="answer.text ?? ''"
+        :language="q.language"
+        :filename="q.filename"
+        :starter-code="q.starter_code"
+        :min-rows="q.format === 'open' || q.format === 'exercise' ? 10 : 6"
+        :placeholder="placeholder"
+        @update:model-value="onText"
+      />
       <UTextarea
+        v-else
         :id="`txt-${n}`"
         autoresize
         :rows="q.format === 'open' || q.format === 'exercise' ? 10 : 5"
@@ -393,6 +429,8 @@ function onText(v: string) {
 .code-line::before { content: counter(codeline); display: inline-block; width: 2.25em; margin-right: 10px; text-align: right; color: var(--muted); user-select: none; }
 .out-label { font: 600 var(--fs-sm) var(--sans); color: var(--muted); }
 .code-input :deep(textarea) { font-family: var(--mono); font-size: .875rem; }
+.code-write { display: grid; gap: 6px; margin-bottom: 14px; }
+.code-env { justify-self: start; padding: 2px 8px; border-radius: var(--radius-s); border: 1px solid var(--rule); background: var(--surface-2); color: var(--muted); font-size: var(--fs-xs); }
 .parsons { display: grid; gap: 8px; margin-bottom: 14px; }
 .p-label { margin: 0; font: 600 var(--fs-sm) var(--sans); color: var(--muted); }
 .p-empty { margin: 0; padding: 10px 12px; border: 1px dashed var(--rule-strong); border-radius: var(--radius); background: var(--surface-2); color: var(--muted); font: 400 var(--fs-sm)/1.5 var(--sans); }

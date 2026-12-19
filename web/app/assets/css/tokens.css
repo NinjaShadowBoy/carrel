@@ -40,6 +40,14 @@
   --figure-bg: #ffffff;
   --figure-rule: #e6e4e0;
 
+  /* semantic syntax tokens (aligned with .prose .tk-*) */
+  --code-kw: #1d4ed8;
+  --code-str: #a15c07;
+  --code-type: #0f766e;
+  --code-num: #7c3aed;
+  --code-com: #62605b;
+  --code-fn: #181715;
+
   /* adaptive diagram tokens (light default) */
   --diag-bg: #ffffff;
   --diag-surface: #faf9f7;
@@ -152,6 +160,13 @@
     --highlight-active: #6b5a12;
     --figure-rule: #2a2926;
 
+    --code-kw: #8fb4ff;
+    --code-str: #e8b64c;
+    --code-type: #5eead4;
+    --code-num: #c4b5fd;
+    --code-com: #9e9c95;
+    --code-fn: #efeeea;
+
     --diag-bg: #181816;
     --diag-surface: #201f1d;
     --diag-surface-2: #2a2926;
@@ -213,6 +228,13 @@
   --highlight-active: #6b5a12;
   --figure-rule: #2a2926;
 
+  --code-kw: #8fb4ff;
+  --code-str: #e8b64c;
+  --code-type: #5eead4;
+  --code-num: #c4b5fd;
+  --code-com: #9e9c95;
+  --code-fn: #efeeea;
+
   --diag-bg: #181816;
   --diag-surface: #201f1d;
   --diag-surface-2: #2a2926;
@@ -251,6 +273,12 @@
 
 @media print {
   :root, :root[data-theme="dark"] {
+    --code-kw: #1d4ed8;
+    --code-str: #854d0e;
+    --code-type: #0f766e;
+    --code-num: #6d28d9;
+    --code-com: #52525b;
+    --code-fn: #181715;
     --diag-bg: #ffffff;
     --diag-surface: #fafafa;
     --diag-surface-2: #f4f4f5;

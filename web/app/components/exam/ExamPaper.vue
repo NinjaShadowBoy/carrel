@@ -25,6 +25,7 @@ const box = (q: Question) => {
   if (['mcq', 'pick_false', 'multi'].includes(q.format)) return q.has_text ? 'box' : ''
   if (q.format === 'justify_options') return 'box big'
   if (q.format === 'code_trace') return 'code_trace'
+  if (q.format === 'code_write') return 'code_write'
   if (q.format === 'parsons') return 'parsons'
   if (q.format === 'order') return 'order'
   if (q.format === 'label_diagram') return 'label_diagram'
@@ -73,6 +74,10 @@ async function finish() {
         />
         <p class="prompt"><Tx :t="it.q.prompt" v-bind="tp" /></p>
         <pre v-if="it.q.format === 'code_trace' && it.q.code" class="snippet">{{ it.q.code }}</pre>
+        <div v-else-if="it.q.format === 'code_write' && (it.q.starter_code || it.q.filename || it.q.language)" class="paper-code-head">
+          <span v-if="it.q.filename || it.q.language" class="small muted mono">{{ [it.q.filename, it.q.language].filter(Boolean).join(' · ') }}</span>
+          <pre v-if="it.q.starter_code" class="snippet">{{ it.q.starter_code }}</pre>
+        </div>
         <ol v-if="it.q.options?.length" type="A" class="popts" :class="{ 'code-opts': it.q.format === 'parsons' }">
           <li v-for="(o, i) in it.q.options" :key="i"><Tx :t="o" v-bind="tp" /><span v-if="it.q.format === 'justify_options'">&nbsp; [T] [F]</span></li>
         </ol>
@@ -90,6 +95,7 @@ async function finish() {
           {{ $t('exam.parsons.paperLine') }}
           <span class="blanks"><span v-for="(_, li) in it.q.options ?? []" :key="li" class="mr-3">____</span></span>
         </p>
+        <div v-else-if="box(it.q) === 'code_write'" class="box big code-box"></div>
         <div v-else-if="box(it.q)" :class="box(it.q)"></div>
         <div class="confbox">{{ $t('exam.confidenceBoxes') }} [S] [U] [G] <span class="muted">({{ $t('exam.confidenceLegend') }})</span></div>
       </div>
@@ -110,6 +116,8 @@ async function finish() {
 .snippet { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 4px; background: var(--surface-2); color: var(--ink); font: 400 .875rem/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .code-opts { font-family: var(--mono); font-size: .875rem; }
 .box.small-box { min-height: 72px; }
+.box.code-box { font-family: var(--mono); min-height: 280px; }
+.paper-code-head { margin: 8px 0; }
 .blanks { font-family: var(--mono); }
 .confbox { font-size: var(--fs-sm); margin-top: 8px; }
 @media print {

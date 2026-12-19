@@ -33,6 +33,14 @@ in `summary`.
 - For `pick_false` and `justify_options`, the closed choice is already scored.
   Grade only the justification; a justification that argues for the wrong
   choice earns nothing.
+- Items with a deterministic `matcher` (`numeric_tol`, `exact_output`,
+  `canonical_set`) are already auto-scored into `auto` when `choice_points` is
+  set; grade only rubric points if present.
+- For `code_write`, read the learner's code in `answer.text`, compare against
+  `model_answer` and any `tests` (hidden during the attempt), and check edge
+  cases, correctness, and clarity against each rubric point. Minor syntax typos
+  that do not change logic earn 0.5 at best; code that fails the core algorithm
+  or invariant earns 0 for that point.
 - Blank answer: every point 0, `comment` "No answer.".
 - `comment` per point: a few words, only when the point is not fully
   awarded; empty otherwise.

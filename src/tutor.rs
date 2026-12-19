@@ -235,7 +235,7 @@ fn line_end_positions(text: &str) -> Vec<(usize, usize, usize)> {
     lines
 }
 
-/// Extract ```` ```(d2|fig|fig.json|plantuml) ```` fenced diagram blocks in order.
+/// Extract ```` ```(d2|fig|fig.json) ```` fenced diagram blocks in order.
 pub fn find_diagram_fences(text: &str) -> Vec<DiagramFence> {
     let lines = line_end_positions(text);
     let mut out = Vec::new();
@@ -245,7 +245,7 @@ pub fn find_diagram_fences(text: &str) -> Vec<DiagramFence> {
         let trimmed_end = text[l_start..l_end].trim_end_matches([' ', '\t']);
         if let Some(tag_raw) = trimmed_end.strip_prefix("```") {
             let tag = tag_raw.to_ascii_lowercase();
-            if matches!(tag.as_str(), "d2" | "fig" | "fig.json" | "plantuml") {
+            if matches!(tag.as_str(), "d2" | "fig" | "fig.json") {
                 let mut j = i + 1;
                 while j < lines.len() {
                     let (c_start, c_end, c_next) = lines[j];
@@ -287,41 +287,13 @@ pub fn find_diagram_fences(text: &str) -> Vec<DiagramFence> {
 
 pub fn tutor_diagram_format(lang: &str) -> (&'static str, &'static str, &'static str) {
     match lang.to_ascii_lowercase().as_str() {
-        "d2" => (".d2", "d2", "D2"),
         "fig" | "fig.json" => (".fig.json", "fig", "Visual engine"),
-        _ => (".puml", "plantuml", "PlantUML"),
-    }
-}
-
-fn diagram_kind(src: &str) -> &'static str {
-    let s = src.to_ascii_lowercase();
-    if s.contains("c4") && s.contains("component(") {
-        "c4-component"
-    } else if s.contains("c4") && s.contains("container") {
-        "c4-container"
-    } else if s.contains("c4") {
-        "c4-context"
-    } else if s.contains("@startmindmap") || s.contains("\nmindmap") {
-        "mindmap"
-    } else if s.contains("participant ") || (s.contains("actor ") && s.contains("->")) {
-        "sequence"
-    } else if s.contains("[*]") {
-        "state"
-    } else if s.contains("start\n")
-        || s.contains("start\r\n")
-        || (s.contains(':') && (s.contains(";\n") || s.contains(";\r\n")))
-    {
-        "activity"
-    } else if s.contains("class ") {
-        "class"
-    } else {
-        "other"
+        _ => (".d2", "d2", "D2"),
     }
 }
 
 pub fn tutor_diagram_meta(lang: &str, src: &str) -> (String, String) {
     match lang.to_ascii_lowercase().as_str() {
-        "d2" => (String::new(), "d2".to_owned()),
         "fig" | "fig.json" => {
             if let Ok(fig) = crate::visual::envelope::parse_fig(src.as_bytes()) {
                 let caption = fig.title.resolve("en", "fr");
@@ -335,21 +307,7 @@ pub fn tutor_diagram_meta(lang: &str, src: &str) -> (String, String) {
                 (String::new(), "fig".to_owned())
             }
         }
-        _ => {
-            let caption = src
-                .lines()
-                .find_map(|line| {
-                    let trimmed = line.trim_start();
-                    let rest = trimmed.strip_prefix("title")?;
-                    if rest.is_empty() || !rest.starts_with(char::is_whitespace) {
-                        return None;
-                    }
-                    let val = rest.trim();
-                    (!val.is_empty()).then(|| val.to_owned())
-                })
-                .unwrap_or_default();
-            (caption, diagram_kind(src).to_owned())
-        }
+        _ => (String::new(), "d2".to_owned()),
     }
 }
 
@@ -637,13 +595,6 @@ mod tests {
         assert_eq!(
             tutor_diagram_meta("d2", &fences[1].src),
             (String::new(), "d2".to_owned())
-        );
-        assert_eq!(
-            tutor_diagram_meta(
-                "plantuml",
-                "@startuml\ntitle Auth flow\nactor Alice\nAlice -> Bob: hi\n@enduml"
-            ),
-            ("Auth flow".to_owned(), "sequence".to_owned())
         );
 
         let dir = tempfile::tempdir().unwrap();

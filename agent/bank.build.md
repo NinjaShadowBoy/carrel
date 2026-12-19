@@ -8,18 +8,21 @@ provided in `# Input` / `Context`; open `exam/bank.json` only right before you
 edit it.
 
 For each concept in scope, use the lesson text and cited course pages already
-provided in `# Input` / `Context`, then make sure the concept has at least 3
-variants in at least 2 formats, spanning levels. A concept whose lesson was never written
-(the learner skipped that part, or it is still planned) is built from the
-syllabus lesson's `sources` and the course files (their digests) directly:
-the questions then serve as a placement test, so cover the whole concept as
-the course teaches it, not only its basics. The levels:
+provided in `# Input` / `Context`, then make sure the concept has at least 2
+diverse variants in 2 different formats (1 closed for 0-token sprints + 1
+applied/open or `code_write`). When running `bank.extend` after a lapse or
+confident error, add a fresh variant targeting the recorded misconception. A
+concept whose lesson was never written (the learner skipped that part, or it is
+still planned) is built from the syllabus lesson's `sources` and the course
+files (their digests) directly: the questions then serve as a placement test,
+so cover the whole concept as the course teaches it, not only its basics. The
+levels:
 
 - level 1, recall: `mcq`, `short`, `multi`, `label_diagram`, `hotspot`,
   `code_trace` (trace a short snippet), `parsons` (order its lines)
 - level 2, explain or discriminate: `pick_false`, `justify_options`, `open`
 - level 3, apply: `exercise`, `spot_error`, `order`, `justify_options` on a
-  scenario
+  scenario, `code_write` (write code in a target language)
 
 Rules:
 
@@ -40,12 +43,24 @@ Rules:
   irreplaceable PDF slide figures; rendered with `{{carrel}} render`).
 - For zero-token grading include a `code_trace` variant (`code`, optional
   `language` and `match`: `""`/`trimmed`, `exact`, `collapsed`,
-  `case_insensitive`; `key` is one accepted trace or an array of them) or a
+  `case_insensitive`; `key` is one accepted trace or an array of them), a
   `parsons` variant (`options` are the lines, `key` is an ordered index array,
   or `{line, indent}` objects when `indent: true`; distractors may be left out
-  of the key). Keep their `rubric` empty: a rubric-free closed variant makes the
-  concept eligible for an instant, 0-token `sprint` and counts in
+  of the key), or an objective `matcher` with `choice_points` and empty
+  `rubric`:
+  - `{"kind": "numeric_tol", "expected": 3.14, "tol": 0.01}` (accepts `.` or
+    `,` decimals and trailing units)
+  - `{"kind": "exact_output", "expected": "ok\n", "trim": true, "ignore_case": false}`
+  - `{"kind": "canonical_set", "expected": ["a", "b"], "ignore_case": true}`
+  Never use fuzzy keyword bags. A rubric-free closed or matcher-backed variant
+  makes the concept eligible for an instant, 0-token `sprint` and counts in
   `closed_concepts`.
+- For coding questions use `code_write`: set `language` (required, e.g.
+  `python`, `c`, `cpp`, `rust`, `java`, `sql`, `elixir`, `bash`), optional
+  `filename`, `starter_code`, `env`, and `sample_tests` (shown to the learner),
+  plus at least one of `rubric`, `matcher`, or `tests` (`tests` and `matcher`
+  are stripped while the attempt is in progress). Keep the reference solution
+  in `model_answer`.
 - Distractors are plausible: real misconceptions (see the concept's
   `misconceptions`), near-miss rules, confusion with a neighbouring concept.
   Options have the same length and grammar. No "all of the above".

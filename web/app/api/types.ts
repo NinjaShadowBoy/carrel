@@ -221,6 +221,9 @@ export interface CourseDetail extends CourseCard {
     lapses: number
     confident_error: boolean
     lessons: string[]
+    stability?: number
+    difficulty?: number
+    reps?: number
   }[]
 }
 export interface Syllabus {
@@ -544,7 +547,18 @@ export interface DiagramVariantsManifest {
 }
 
 export type Format = 'mcq' | 'multi' | 'pick_false' | 'justify_options' | 'order'
-  | 'label_diagram' | 'hotspot' | 'code_trace' | 'parsons' | 'short' | 'open' | 'exercise' | 'spot_error'
+  | 'label_diagram' | 'hotspot' | 'code_trace' | 'code_write' | 'parsons' | 'short' | 'open' | 'exercise' | 'spot_error'
+export interface ConceptState {
+  box: number
+  due?: string
+  last?: ISO
+  seen?: number
+  lapses?: number
+  confident_error?: boolean
+  stability?: number
+  difficulty?: number
+  reps?: number
+}
 export interface ParsonsLine {
   line: number
   indent: number
@@ -554,6 +568,7 @@ export interface Question { // a bank variant, copied into the attempt
   id: string; format: Format; level?: 1 | 2 | 3; minutes?: number
   prompt: Text; options?: Text[]; targets?: string[]; choice_points?: number
   code?: string; language?: string; match?: CodeTraceMatch; indent?: boolean
+  filename?: string; starter_code?: string; env?: string; sample_tests?: unknown
   diagram?: DiagramRef
   // hidden while the attempt is in_progress:
   key?: number | number[] | boolean[] | string | string[] | ParsonsLine[]
@@ -595,6 +610,7 @@ export interface ExamSummary {
   concepts: {
     id: string; title: Text; topic: string; variants: number
     box?: number; lapses?: number; seen?: number; confident_error?: boolean; due?: string // absent if never seen
+    stability?: number; difficulty?: number; reps?: number
     last_r: number | null; lessons: string[]
   }[]
   attempts: {

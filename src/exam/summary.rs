@@ -1,6 +1,7 @@
 //! Dashboard summary, ported from the Go `exam.Summary`. Only derived rows are
 //! returned: no question variant (`q`), answer or exam secret is ever included.
 
+use super::fsrs;
 use super::grading;
 use super::types::{Attempt, AttemptStatus, Score};
 use serde::{Deserialize, Serialize};
@@ -39,6 +40,12 @@ pub struct ConceptState {
     pub history: Vec<HistoryEntry>,
     #[serde(default)]
     pub due: String,
+    #[serde(default)]
+    pub stability: f64,
+    #[serde(default)]
+    pub difficulty: f64,
+    #[serde(default)]
+    pub reps: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -137,7 +144,17 @@ fn states(progress: Option<&Value>) -> HashMap<String, ConceptState> {
                 .filter_map(|(id, value)| {
                     serde_json::from_value::<ConceptState>(value.clone())
                         .ok()
-                        .map(|state| (id.clone(), state))
+                        .map(|mut state| {
+                            if state.stability <= 0.0
+                                && state.difficulty <= 0.0
+                                && (state.seen > 0 || state.box_index > 0)
+                            {
+                                let (s, d) = fsrs::migrate_from_box(state.box_index);
+                                state.stability = s;
+                                state.difficulty = d;
+                            }
+                            (id.clone(), state)
+                        })
                 })
                 .collect()
         })
@@ -182,7 +199,8 @@ fn has_pure_closed(concept: &Value) -> bool {
                     .get("rubric")
                     .and_then(Value::as_array)
                     .is_some_and(|rubric| !rubric.is_empty());
-                grading::is_closed(format) && closed_points && !has_rubric
+                let has_matcher = grading::has_valid_matcher(variant);
+                (grading::is_closed(format) || has_matcher) && closed_points && !has_rubric
             })
         })
 }

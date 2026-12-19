@@ -437,7 +437,6 @@ pub struct AppInfo {
     pub recent_libraries: Vec<String>,
     pub settings: Value,
     pub providers: Value,
-    pub plantuml: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Value>,
     pub routing: RoutingInfo,

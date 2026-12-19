@@ -382,8 +382,6 @@ impl AppState {
             recent_libraries: cfg.recent_libraries.clone(),
             settings,
             providers,
-            // Kept for GET /api/app wire compatibility with settings UI.
-            plantuml: json!({"java": false, "jar": false}),
             tools,
             routing: RoutingInfo::defaults(),
         }

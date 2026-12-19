@@ -18,6 +18,7 @@ const FORMATS: &[&str] = &[
     "label_diagram",
     "hotspot",
     "code_trace",
+    "code_write",
     "parsons",
     "short",
     "open",
@@ -100,6 +101,13 @@ struct Variant {
     diagram: Option<DiagramRef>,
     solution_diagram: Option<DiagramRef>,
     code: String,
+    language: String,
+    filename: String,
+    starter_code: String,
+    env: String,
+    sample_tests: Value,
+    tests: Value,
+    matcher: Option<Value>,
     #[serde(rename = "match")]
     match_mode: String,
     indent: bool,
@@ -526,6 +534,29 @@ pub(super) fn validate(
                 check_text(&diagram.caption);
             }
 
+            let has_matcher = match variant.matcher.as_ref().filter(|v| !v.is_null()) {
+                Some(raw) => {
+                    match serde_json::from_value::<crate::exam::types::Matcher>(raw.clone()) {
+                        Ok(matcher) => {
+                            if !matcher.is_valid() {
+                                errors.push(format!("{vid}: invalid matcher parameters"));
+                            }
+                            if variant.rubric.is_empty() && variant.choice_points == 0.0 {
+                                errors.push(format!(
+                                    "{vid}: matcher without rubric requires choice_points"
+                                ));
+                            }
+                            true
+                        }
+                        Err(err) => {
+                            errors.push(format!("{vid}: bad matcher: {err}"));
+                            false
+                        }
+                    }
+                }
+                None => false,
+            };
+
             if CLOSED.contains(&fmt) {
                 if fmt != "hotspot" && fmt != "code_trace" && variant.options.is_empty() {
                     errors.push(format!("{vid}: closed format without options"));
@@ -690,7 +721,23 @@ pub(super) fn validate(
                     }
                     _ => {}
                 }
-            } else if variant.rubric.is_empty() {
+            } else if fmt == "code_write" {
+                if variant.language.trim().is_empty() {
+                    errors.push(format!("{vid}: code_write requires language"));
+                }
+                let has_tests = match &variant.tests {
+                    Value::Null => false,
+                    Value::Array(list) => !list.is_empty(),
+                    Value::String(s) => !s.trim().is_empty(),
+                    Value::Object(map) => !map.is_empty(),
+                    _ => true,
+                };
+                if variant.rubric.is_empty() && !has_matcher && !has_tests {
+                    errors.push(format!(
+                        "{vid}: code_write requires at least one of rubric, matcher, or tests"
+                    ));
+                }
+            } else if variant.rubric.is_empty() && !has_matcher {
                 errors.push(format!("{vid}: open format without rubric"));
             }
 
@@ -788,4 +835,112 @@ pub(super) fn validate(
         }
     }
     (errors, warnings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn base_info() -> CourseInfo {
+        CourseInfo {
+            languages: vec!["en".to_owned()],
+            primary_language: "en".to_owned(),
+            ..CourseInfo::default()
+        }
+    }
+
+    #[test]
+    fn code_write_and_matcher_validation() {
+        let dir = tempfile::tempdir().unwrap();
+        let valid = json!({
+            "topics": [{"id": "m1", "title": "M1"}],
+            "concepts": [{
+                "id": "c1",
+                "topic": "m1",
+                "title": "Add",
+                "sources": ["notes.md"],
+                "variants": [
+                    {
+                        "id": "c1.a",
+                        "format": "code_write",
+                        "language": "python",
+                        "prompt": "Write add(a, b)",
+                        "model_answer": "def add(a, b): return a + b",
+                        "tests": ["assert add(1, 2) == 3"]
+                    },
+                    {
+                        "id": "c1.b",
+                        "format": "short",
+                        "prompt": "Compute 2+2",
+                        "model_answer": "4",
+                        "choice_points": 1,
+                        "matcher": {"kind": "numeric_tol", "expected": 4.0, "tol": 0.0}
+                    }
+                ]
+            }]
+        });
+        let (errors, _) = validate(
+            &serde_json::to_vec(&valid).unwrap(),
+            &base_info(),
+            &["m1".to_owned()],
+            dir.path(),
+        );
+        assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+
+        let invalid = json!({
+            "topics": [{"id": "m1", "title": "M1"}],
+            "concepts": [{
+                "id": "c1",
+                "topic": "m1",
+                "title": "Bad",
+                "sources": ["notes.md"],
+                "variants": [
+                    {
+                        "id": "c1.bad_code",
+                        "format": "code_write",
+                        "prompt": "Missing language and grading",
+                        "model_answer": "pass"
+                    },
+                    {
+                        "id": "c1.bad_matcher",
+                        "format": "short",
+                        "prompt": "Bad matcher",
+                        "model_answer": "x",
+                        "matcher": {"kind": "canonical_set", "expected": []}
+                    }
+                ]
+            }]
+        });
+        let (errors, _) = validate(
+            &serde_json::to_vec(&invalid).unwrap(),
+            &base_info(),
+            &["m1".to_owned()],
+            dir.path(),
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("code_write requires language")),
+            "expected language error in {errors:?}"
+        );
+        assert!(
+            errors.iter().any(
+                |e| e.contains("code_write requires at least one of rubric, matcher, or tests")
+            ),
+            "expected rubric/matcher/tests error in {errors:?}"
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("invalid matcher parameters")),
+            "expected invalid matcher error in {errors:?}"
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("matcher without rubric requires choice_points")),
+            "expected choice_points error in {errors:?}"
+        );
+    }
 }

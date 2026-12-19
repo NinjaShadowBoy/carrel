@@ -84,7 +84,206 @@ pub const SECRET_FIELDS: &[&str] = &[
     "model_answer",
     "explanation",
     "solution_diagram",
+    "tests",
+    "matcher",
 ];
+
+fn default_tol() -> f64 {
+    1e-6
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Strictly objective deterministic answer matchers (no fuzzy keyword bags).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Matcher {
+    NumericTol {
+        expected: f64,
+        #[serde(default = "default_tol")]
+        tol: f64,
+    },
+    ExactOutput {
+        expected: String,
+        #[serde(default = "default_true")]
+        trim: bool,
+        #[serde(default)]
+        ignore_case: bool,
+    },
+    CanonicalSet {
+        expected: Vec<String>,
+        #[serde(default = "default_true")]
+        ignore_case: bool,
+    },
+}
+
+fn parse_numeric_with_unit(raw: &str) -> Option<f64> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    if matches!(bytes.get(i), Some(b'+' | b'-')) {
+        i += 1;
+    }
+    let mut has_digit = false;
+    let mut sep_pos: Option<usize> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_digit() {
+            has_digit = true;
+            i += 1;
+        } else if (b == b'.' || b == b',') && sep_pos.is_none() {
+            sep_pos = Some(i);
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    if !has_digit {
+        return None;
+    }
+    if matches!(bytes.get(i), Some(b'e' | b'E')) {
+        let exp_start = i;
+        i += 1;
+        if matches!(bytes.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        let mut exp_digits = false;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            exp_digits = true;
+            i += 1;
+        }
+        if !exp_digits {
+            i = exp_start;
+        }
+    }
+    let num_str = &s[..i];
+    let rest = s[i..].trim_start();
+    if !rest.is_empty() {
+        let mut chars = rest.chars();
+        let first = chars.next()?;
+        let valid_first = first.is_alphabetic() || matches!(first, '%' | '°' | 'µ' | 'μ' | 'Ω');
+        let valid_rest = chars.all(|c| {
+            c.is_alphanumeric() || matches!(c, '%' | '°' | 'µ' | 'μ' | 'Ω' | '/' | '^' | '-' | '·')
+        });
+        if !valid_first || !valid_rest {
+            return None;
+        }
+    }
+    let normalized = if num_str.contains(',') {
+        num_str.replace(',', ".")
+    } else {
+        num_str.to_owned()
+    };
+    normalized.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn canonical_items(
+    values: impl Iterator<Item = String>,
+    ignore_case: bool,
+) -> std::collections::BTreeSet<String> {
+    values
+        .map(|s| {
+            let trimmed = s.trim();
+            if ignore_case {
+                trimmed.to_lowercase()
+            } else {
+                trimmed.to_owned()
+            }
+        })
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn normalize_newlines(s: &str) -> String {
+    s.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+impl Matcher {
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::NumericTol { expected, tol } => {
+                expected.is_finite() && tol.is_finite() && *tol >= 0.0
+            }
+            Self::ExactOutput { .. } => true,
+            Self::CanonicalSet { expected, .. } => {
+                !expected.is_empty() && expected.iter().any(|s| !s.trim().is_empty())
+            }
+        }
+    }
+
+    pub fn matches(&self, raw: &str) -> bool {
+        match self {
+            Self::NumericTol { expected, tol } => {
+                if !expected.is_finite() || !tol.is_finite() || *tol < 0.0 {
+                    return false;
+                }
+                parse_numeric_with_unit(raw).is_some_and(|got| (got - expected).abs() <= *tol)
+            }
+            Self::ExactOutput {
+                expected,
+                trim,
+                ignore_case,
+            } => {
+                let mut got = normalize_newlines(raw);
+                let mut want = normalize_newlines(expected);
+                if *trim {
+                    got = got.trim().to_owned();
+                    want = want.trim().to_owned();
+                }
+                if *ignore_case {
+                    got = got.to_lowercase();
+                    want = want.to_lowercase();
+                }
+                got == want
+            }
+            Self::CanonicalSet {
+                expected,
+                ignore_case,
+            } => {
+                let want = canonical_items(expected.iter().cloned(), *ignore_case);
+                if want.is_empty() {
+                    return false;
+                }
+                let normalized = normalize_newlines(raw);
+                let got = canonical_items(
+                    normalized.split([',', '\n']).map(str::to_owned),
+                    *ignore_case,
+                );
+                got == want
+            }
+        }
+    }
+}
+
+/// Question variant schema supporting `code_write` and objective `matcher`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Question {
+    pub id: String,
+    pub format: String,
+    pub prompt: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filename: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub starter_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sample_tests: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tests: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matcher: Option<Matcher>,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct NewOpts {
@@ -292,11 +491,16 @@ pub fn public_attempt<T: AsRef<Attempt>>(a: T) -> Value {
             if let Some(q) = it.get_mut("q")
                 && let Some(qo) = q.as_object_mut()
             {
-                let has_text = qo
+                let has_rubric = qo
                     .get("rubric")
                     .and_then(Value::as_array)
                     .map(|r| !r.is_empty())
                     .unwrap_or(false);
+                let is_code_write = qo
+                    .get("format")
+                    .and_then(Value::as_str)
+                    .is_some_and(|f| f == "code_write");
+                let has_text = has_rubric || is_code_write;
                 for k in SECRET_FIELDS {
                     qo.remove(*k);
                 }

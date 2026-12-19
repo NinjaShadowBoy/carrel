@@ -1,3 +1,4 @@
+use super::fsrs;
 use super::summary::{ConceptState, HistoryEntry, Progress};
 use super::types::{
     Attempt, AttemptStatus, Contest, ExamExport, GradingStatus, Item, NewOpts, PendingAttempt,
@@ -722,10 +723,19 @@ impl Store {
         })
     }
 
-    /// Rebuild progress.json from completed attempts, as Go's `Recompute` does.
+    /// Read optional `exam_date` (YYYY-MM-DD) from the course's `study/course.json`.
+    fn course_exam_day(&self) -> Option<i64> {
+        let course_json = self.bank_dir.parent()?.join("course.json");
+        let meta = fsutil::read_json::<Value>(&course_json).ok()??;
+        let date = meta.get("exam_date").and_then(Value::as_str)?;
+        parse_day(date)
+    }
+
+    /// Rebuild progress.json from completed attempts using FSRS-5 scheduling.
     pub fn recompute(&self) -> Result<Value, FsError> {
-        const INTERVALS: [i64; 6] = [1, 2, 5, 12, 30, 60];
+        let exam_day = self.course_exam_day();
         let mut concepts: HashMap<String, ConceptState> = HashMap::new();
+        let mut last_days: HashMap<String, i64> = HashMap::new();
         for attempt in self.load_attempts()? {
             if attempt.status == AttemptStatus::InProgress {
                 continue;
@@ -760,22 +770,35 @@ impl Store {
                     .get("confidence")
                     .cloned()
                     .unwrap_or(Value::Null);
+                let conf_num = fsrs::parse_confidence(&confidence);
                 let time_ms = item.answer.get("time_ms").cloned().unwrap_or(Value::Null);
-                let interval = if ratio >= 0.8 {
-                    state.box_index = (state.box_index + 1).min(INTERVALS.len() as i64 - 1);
+                let elapsed_days = last_days
+                    .get(&item.concept)
+                    .map_or(0.0, |prev| (day - prev).max(0) as f64);
+                let rating = fsrs::rating_from_exam(ratio, conf_num);
+                let result = fsrs::review(
+                    state.stability,
+                    state.difficulty,
+                    state.reps,
+                    elapsed_days,
+                    rating,
+                    day,
+                    exam_day,
+                );
+                state.stability = result.stability;
+                state.difficulty = result.difficulty;
+                state.reps = result.reps;
+                state.box_index = result.box_index;
+                if ratio >= 0.8 {
                     state.confident_error = false;
-                    INTERVALS[state.box_index as usize]
-                } else if ratio >= 0.5 {
-                    1
-                } else {
-                    state.box_index = 0;
+                } else if ratio < 0.5 {
                     state.lapses += 1;
-                    if confidence.as_str() == Some("sure") {
+                    if conf_num >= 3 {
                         state.confident_error = true;
                     }
-                    1
-                };
-                state.due = format_day(day + interval);
+                }
+                last_days.insert(item.concept.clone(), day);
+                state.due = format_day(day + result.interval);
                 state.history.push(HistoryEntry {
                     date: format_day(day),
                     attempt: attempt.id.clone(),
@@ -1133,5 +1156,126 @@ mod tests {
         store.save_attempt(&graded).unwrap();
         assert!(store.start(&graded.id).is_err());
         assert_eq!(public_attempt(&graded)["items"][0]["q"]["key"], "secret");
+    }
+
+    #[test]
+    fn code_write_strips_tests_and_matcher_and_sets_has_text() {
+        use super::super::types::{Question, SECRET_FIELDS, public_attempt};
+
+        let raw = json!({
+            "id": "c1.code",
+            "format": "code_write",
+            "prompt": "Write add(a, b)",
+            "language": "python",
+            "filename": "add.py",
+            "starter_code": "def add(a, b):\n    pass\n",
+            "env": "python3",
+            "sample_tests": ["assert add(1, 2) == 3"],
+            "tests": ["assert add(-1, 5) == 4"],
+            "matcher": {"kind": "exact_output", "expected": "4", "trim": true, "ignore_case": false},
+            "choice_points": 2
+        });
+        let q: Question = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(q.format, "code_write");
+        assert_eq!(q.language.as_deref(), Some("python"));
+        assert_eq!(q.filename.as_deref(), Some("add.py"));
+        assert!(q.matcher.is_some());
+        assert!(SECRET_FIELDS.contains(&"tests"));
+        assert!(SECRET_FIELDS.contains(&"matcher"));
+
+        let attempt = Attempt {
+            id: "att-1".to_owned(),
+            course: "C".to_owned(),
+            status: AttemptStatus::InProgress,
+            items: vec![Item {
+                n: 1,
+                points: 2.0,
+                q: raw,
+                ..Item::default()
+            }],
+            ..Attempt::default()
+        };
+        let pub_view = public_attempt(&attempt);
+        let pub_q = &pub_view["items"][0]["q"];
+        assert!(pub_q.get("tests").is_none(), "tests must be stripped");
+        assert!(pub_q.get("matcher").is_none(), "matcher must be stripped");
+        assert_eq!(
+            pub_q["has_text"], true,
+            "rubric-free code_write must still render code editor"
+        );
+        assert_eq!(pub_q["language"], "python");
+        assert_eq!(pub_q["sample_tests"], json!(["assert add(1, 2) == 3"]));
+    }
+
+    #[test]
+    fn recompute_uses_fsrs5_and_caps_due_before_exam_date() {
+        let dir = tempfile::tempdir().unwrap();
+        let study = dir.path().join("study");
+        let exam = study.join("exam");
+        std::fs::create_dir_all(exam.join("attempts")).unwrap();
+        // Set exam_date 5 days after the review date so Easy (S0 ~ 15.69d) gets capped.
+        std::fs::write(
+            study.join("course.json"),
+            r#"{"id":"C","primary_language":"en","exam_date":"2026-05-06"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            exam.join("attempts").join("a1.json"),
+            r#"{
+                "id":"a1","course":"C","mode":"screen","kind":"exam","status":"graded",
+                "created":"2026-05-01T10:00:00Z","finished":"2026-05-01T10:05:00Z",
+                "limit_min":5,"bank_version":1,
+                "items":[{"n":1,"concept":"c1","concept_title":"C1","topic":"m1",
+                    "variant":"c1.a","points":2.0,"sources":[],
+                    "q":{"format":"mcq","choice_points":2},"answer":{"confidence":"sure"},
+                    "auto":{"pts":2.0,"max":2.0}}]
+            }"#,
+        )
+        .unwrap();
+
+        let store = Store::new(exam, "C".to_owned(), "en".to_owned());
+        let progress = store.recompute().unwrap();
+        let c1 = &progress["concepts"]["c1"];
+        assert_eq!(c1["reps"], 1);
+        assert!(c1["stability"].as_f64().unwrap() > 10.0);
+        assert!(c1["difficulty"].as_f64().unwrap() >= 1.0);
+        assert!(c1["difficulty"].as_f64().unwrap() <= 10.0);
+        assert_eq!(c1["box"], 3);
+        // Capped to 2026-05-05 (1 day before exam_date 2026-05-06), not 2026-05-17.
+        assert_eq!(c1["due"], "2026-05-05");
+    }
+
+    #[test]
+    fn legacy_progress_without_fsrs_fields_migrates_from_box() {
+        let bank = json!({
+            "topics": [{"id": "m1", "title": "M1"}],
+            "concepts": [{
+                "id": "c1", "topic": "m1", "title": "C1",
+                "variants": [{"id": "c1.a", "format": "short", "choice_points": 2,
+                    "matcher": {"kind": "numeric_tol", "expected": 5.0}}]
+            }]
+        });
+        let legacy_progress = json!({
+            "course": "C",
+            "concepts": {
+                "c1": {"box": 3, "lapses": 1, "seen": 4, "confident_error": false, "due": "2026-06-01"}
+            }
+        });
+        let summary = super::super::summary::build_summary(
+            "C",
+            &bank,
+            Some(&legacy_progress),
+            &[],
+            &HashMap::new(),
+            "2026-05-01",
+        );
+        let val = serde_json::to_value(summary).unwrap();
+        assert_eq!(val["closed_concepts"], 1);
+        assert_eq!(val["concepts"][0]["box"], 3);
+        // Also ensure ConceptState deserializes legacy JSON and fills stability/difficulty.
+        let parsed: ConceptState = serde_json::from_value(json!({"box": 3, "seen": 4})).unwrap();
+        assert_eq!(parsed.box_index, 3);
+        assert_eq!(parsed.stability, 0.0);
+        assert_eq!(parsed.reps, 0);
     }
 }

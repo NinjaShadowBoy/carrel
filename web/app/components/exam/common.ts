@@ -30,6 +30,10 @@ export function isAnswered(it: AttemptItem, x: ItemAnswer | undefined): boolean 
     hasChoice = Array.isArray(a.choice) && a.choice.length > 0
   } else if (CLOSED.includes(it.q.format)) {
     hasChoice = a.choice != null && !(Array.isArray(a.choice) && a.choice.some((e) => e === null))
+  } else if (it.q.format === 'code_write') {
+    const txt = (a.text ?? '').trim()
+    const starter = (it.q.starter_code ?? '').trim()
+    return txt.length > 0 && txt !== starter && !!a.confidence
   }
   const hasText = !it.q.has_text || (a.text ?? '').trim().length > 0
   return hasChoice && hasText && !!a.confidence

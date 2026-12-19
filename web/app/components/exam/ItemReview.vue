@@ -6,17 +6,25 @@ import { useI18n } from 'vue-i18n'
 import Tx from '../Tx.vue'
 import Disclosure from '../ui/Disclosure.vue'
 import DiagramFigure from '../lesson/DiagramFigure.vue'
-import type { AttemptItem, AttemptLang, ParsonsLine } from '../../api/types'
+import CodeEditor from './CodeEditor.vue'
+import type { AttemptItem, AttemptLang, Lang, ParsonsLine } from '../../api/types'
 import { courseFileUrl } from '../../api/client'
 import { fmtClock, fmtNumber, fmtPct } from '../../lib/format'
+import { tx } from '../../lib/text'
+import { useCourseOptional } from '../../stores/course'
+import { app } from '../../stores/app'
 import { LETTERS, itemDone, itemRatio, txProps } from './common'
 import PolishButton from '../ui/PolishButton.vue'
 
 const props = defineProps<{ it: AttemptItem; lang?: AttemptLang; course: string; contestable: boolean }>()
 const emit = defineEmits<{ contest: [n: number, note: string] }>()
 const { t } = useI18n()
+const ctx = useCourseOptional()
 const tp = computed(() => txProps(props.lang))
+const primaryLang = computed<Lang>(() => ctx?.primary.value ?? app.info?.settings.ui_lang ?? 'en')
+const activeLang = computed<Lang>(() => (props.lang === 'fr' || props.lang === 'en' ? props.lang : ctx?.lang.value ?? primaryLang.value))
 const q = computed(() => props.it.q)
+const modelCode = computed(() => tx(q.value.model_answer, activeLang.value, primaryLang.value))
 const x = computed(() => props.it.answer ?? {})
 const done = computed(() => itemDone(props.it))
 const r = computed(() => itemRatio(props.it))
@@ -205,7 +213,14 @@ function send() {
       <p v-else class="muted small">–</p>
     </template>
 
-    <div v-if="x.text" class="answer-text">{{ x.text }}</div>
+    <template v-if="q.format === 'code_write'">
+      <div v-if="x.text" class="code-review-block">
+        <span class="p-label">{{ $t('exam.codeEditor.yourCode') }}</span>
+        <CodeEditor readonly :model-value="x.text" :language="q.language" :filename="q.filename" :min-rows="4" />
+      </div>
+      <p v-else class="muted small">{{ $t('exam.noWritten') }}</p>
+    </template>
+    <div v-else-if="x.text" class="answer-text">{{ x.text }}</div>
     <p v-else-if="q.rubric?.length" class="muted small">{{ $t('exam.noWritten') }}</p>
 
     <p v-if="it.grading?.status === 'error'" class="err small">{{ it.grading.error }}</p>
@@ -233,7 +248,15 @@ function send() {
         exam-mode
         class="mb-3"
       />
-      <p class="model"><Tx :t="q.model_answer" v-bind="tp" /></p>
+      <CodeEditor
+        v-if="q.format === 'code_write' && modelCode"
+        readonly
+        :model-value="modelCode"
+        :language="q.language"
+        :filename="q.filename"
+        :min-rows="4"
+      />
+      <p v-else class="model"><Tx :t="q.model_answer" v-bind="tp" /></p>
       <p v-if="it.sources?.length" class="small srcs">
         <template v-for="(s, i) in it.sources" :key="s">
           <a v-if="sourceHref(s)" :href="sourceHref(s)!" target="_blank" rel="noopener">{{ s }}</a><span v-else>{{ s }}</span><template v-if="i < it.sources.length - 1"> · </template>
@@ -316,5 +339,6 @@ details { margin-top: 8px; }
 .p-line.ok .p-check { color: var(--ok); }
 .p-line.bad .p-check { color: var(--bad); }
 .p-list.expected .p-line { border-color: var(--rule); }
+.code-review-block { display: grid; gap: 4px; margin: 0 0 12px; }
 @media print { .item { break-inside: avoid; border: 0; padding: 0; } }
 </style>

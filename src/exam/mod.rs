@@ -1,5 +1,6 @@
 #![allow(unused_imports, dead_code, non_snake_case)]
 
+pub mod fsrs;
 pub mod grade;
 pub mod grading;
 pub mod store;
