@@ -507,6 +507,7 @@ fn library_free(method: &Method, path: &str) -> bool {
         )
         || (*method == Method::POST && path.starts_with("/jobs/") && path.ends_with("/cancel"))
         || (*method == Method::DELETE && path.starts_with("/jobs/"))
+        || (*method == Method::DELETE && path.starts_with("/chat/threads/"))
         || matches!(path, "/fs/dirs" | "/remote" | "/debug/logs")
         || path.starts_with("/remote/")
         || path.starts_with("/tools/")

@@ -588,3 +588,13 @@ folders and restricted folders are not searched. After a successful import,
 the file is renamed to `<name>.carrel.imported`. If that name is taken, the
 new name is `<name>-2.carrel.imported`, then `-3`, and so on. The file is
 never deleted.
+
+### Isolated chat session runtime dirs
+
+Per-thread empty working directories for resumable assistant CLI sessions live
+outside the learner's library under `<config>/runtime/chat/<owner>/<thread_id>/`
+(`<owner>` is `owner` or `dev-<sanitized-device-id>`). Per-turn scratch files
+(`prompt.md`, `schema.json`, `last-message.txt`) are written to a separate
+ephemeral tempdir and removed when the turn ends. `DELETE /api/chat/threads/:id`
+removes the thread's runtime dir, and startup recovery (`run_startup_recovery`
+when holding the config lock) removes entries older than 7 days.

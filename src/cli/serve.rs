@@ -186,9 +186,14 @@ pub(super) fn run_startup_recovery(
     let cfg_lock = lock::ConfigLock::try_acquire(cfg_dir);
     if cfg_lock.is_some() {
         let cleaned_cfg = fsutil::cleanup_stale_temps(cfg_dir);
-        if cleaned_cfg > 0 {
+        let cleaned_chat = carrel_rs::api::chat::cleanup_stale_chat_dirs(
+            cfg_dir,
+            std::time::Duration::from_secs(7 * 24 * 3600),
+        );
+        if cleaned_cfg > 0 || cleaned_chat > 0 {
             info!(
                 stale_temps = cleaned_cfg,
+                stale_chat_dirs = cleaned_chat,
                 "startup config recovery complete"
             );
         }

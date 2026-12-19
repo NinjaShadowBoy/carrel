@@ -249,6 +249,9 @@ fn required_scope(method: &Method, path: &str) -> Scope {
     if method == Method::POST && path == "/api/chat/turn" {
         return Scope::Study;
     }
+    if method == Method::DELETE && path.starts_with("/api/chat/threads/") {
+        return Scope::Study;
+    }
     // The request carries a real id, not Axum's `{id}` template.
     let job_tail = path.strip_prefix("/api/jobs/").unwrap_or_default();
     let job_parts: Vec<&str> = job_tail.split('/').collect();
@@ -440,6 +443,7 @@ async fn lan_gate(
         ));
     }
 
+    request.extensions_mut().insert(device);
     lan_response(next.run(request).await)
 }
 

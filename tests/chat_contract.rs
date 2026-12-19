@@ -715,3 +715,663 @@ async fn lan_scopes_enforce_read_study_owner_for_new_routes() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+struct SessionRunner {
+    specs: Arc<Mutex<Vec<Spec>>>,
+    next_results: Arc<Mutex<Vec<Result<RunResult, String>>>>,
+}
+
+impl Runner for SessionRunner {
+    fn run(&self, spec: Spec, _emit: &mut dyn FnMut(Log)) -> Result<RunResult, String> {
+        self.specs.lock().unwrap().push(spec);
+        let mut q = self.next_results.lock().unwrap();
+        if q.is_empty() {
+            Ok(RunResult {
+                structured: Some(json!({ "reply": "ok", "tool_calls": [] })),
+                session: "sess-default".to_owned(),
+                ..RunResult::default()
+            })
+        } else {
+            q.remove(0)
+        }
+    }
+}
+
+#[tokio::test]
+async fn chat_cli_session_resumes_reuses_course_dir_and_separates_work_dir() {
+    let (lib, web) = setup_library();
+    let runtime = tempfile::tempdir().unwrap();
+    let specs = Arc::new(Mutex::new(Vec::new()));
+    let next_results = Arc::new(Mutex::new(vec![
+        Ok(RunResult {
+            structured: Some(json!({ "reply": "First answer", "tool_calls": [] })),
+            session: "claude-sess-1".to_owned(),
+            ..RunResult::default()
+        }),
+        Ok(RunResult {
+            structured: Some(json!({ "reply": "Second answer", "tool_calls": [] })),
+            session: "claude-sess-1".to_owned(),
+            ..RunResult::default()
+        }),
+    ]));
+    let runner = SessionRunner {
+        specs: Arc::clone(&specs),
+        next_results,
+    };
+    let backend = ChatBackend {
+        http_config: Some(HttpConfig::default()),
+        cli_runner: Arc::new(runner),
+        cli_finder: Arc::new(|id| (id == "claude").then(|| PathBuf::from("/fake/claude"))),
+    };
+    let state = AppState::new(lib.path(), "test")
+        .unwrap()
+        .with_chat_backend(backend)
+        .with_chat_runtime_dir(runtime.path().to_path_buf());
+    let app = api::app(state, web.path().to_path_buf());
+
+    // Turn 1: fresh session (claude must NOT get non-UUID --session-id when resume=false).
+    let (status, body) = send(
+        &app,
+        Request::post("/api/chat/turn")
+            .header("Host", "127.0.0.1:4517")
+            .header("Content-Type", "application/json")
+            .body(Body::from(
+                json!({
+                    "provider": "claude",
+                    "thread_id": "thr-alpha",
+                    "messages": [{ "role": "user", "content": "Hello" }],
+                    "context": { "route": "/" }
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let ev1 = parse_sse_events(&body);
+    assert!(ev1.contains(&(
+        "session".into(),
+        json!({ "provider": "claude", "session_id": "claude-sess-1", "resumed": false })
+    )));
+    assert_eq!(ev1.last(), Some(&("done".into(), json!({}))));
+
+    // Turn 2: resume with delta only + updated <carrel_context>.
+    let (status, body) = send(
+        &app,
+        Request::post("/api/chat/turn")
+            .header("Host", "127.0.0.1:4517")
+            .header("Content-Type", "application/json")
+            .body(Body::from(
+                json!({
+                    "provider": "claude",
+                    "thread_id": "thr-alpha",
+                    "session_id": "claude-sess-1",
+                    "resume": true,
+                    "messages": [{ "role": "user", "content": "Follow up" }],
+                    "context": { "route": "/c/GDGE", "exam_active": true }
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let ev2 = parse_sse_events(&body);
+    assert!(ev2.contains(&(
+        "session".into(),
+        json!({ "provider": "claude", "session_id": "claude-sess-1", "resumed": true })
+    )));
+
+    let thread_dir = {
+        let recorded = specs.lock().unwrap();
+        assert_eq!(recorded.len(), 2);
+        assert!(!recorded[0].resume);
+        assert_eq!(recorded[0].session, "");
+        assert!(recorded[1].resume);
+        assert_eq!(recorded[1].session, "claude-sess-1");
+        assert_eq!(recorded[0].course_dir, recorded[1].course_dir);
+        assert_ne!(recorded[0].work_dir, recorded[1].work_dir);
+        assert!(recorded[0].course_dir.starts_with(runtime.path()));
+        assert!(recorded[1].prompt.contains("<carrel_context>"));
+        assert!(recorded[1].prompt.contains("exam_active"));
+        assert!(recorded[1].prompt.contains("Follow up"));
+        assert!(!recorded[1].prompt.contains("Hello"));
+        assert!(recorded[1].system_prompt.is_empty());
+        recorded[0].course_dir.clone()
+    };
+    assert!(thread_dir.is_dir());
+
+    // DELETE /api/chat/threads/:id cleans up the isolated dir.
+    let (status, _) = send(
+        &app,
+        Request::delete("/api/chat/threads/thr-alpha")
+            .header("Host", "127.0.0.1:4517")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!thread_dir.exists());
+}
+
+#[tokio::test]
+async fn chat_cli_stale_session_auto_retries_once_and_respects_auth_errors() {
+    let (lib, web) = setup_library();
+    let runtime = tempfile::tempdir().unwrap();
+    let specs = Arc::new(Mutex::new(Vec::new()));
+    let next_results = Arc::new(Mutex::new(vec![
+        // Turn 1: establish session
+        Ok(RunResult {
+            structured: Some(json!({ "reply": "hi", "tool_calls": [] })),
+            session: "codex-old".to_owned(),
+            ..RunResult::default()
+        }),
+        // Turn 2a: stale session with full_messages -> auto-retry once fresh
+        Err("session not found: codex-old".to_owned()),
+        Ok(RunResult {
+            structured: Some(json!({ "reply": "recovered", "tool_calls": [] })),
+            session: "codex-new".to_owned(),
+            ..RunResult::default()
+        }),
+        // Turn 3: stale session without full_messages -> emit reset + session_stale
+        Err("cannot resume thread codex-new".to_owned()),
+        // Turn 4: auth error -> must NOT retry
+        Err("unauthorized: invalid API key".to_owned()),
+    ]));
+    let runner = SessionRunner {
+        specs: Arc::clone(&specs),
+        next_results,
+    };
+    let backend = ChatBackend {
+        http_config: Some(HttpConfig::default()),
+        cli_runner: Arc::new(runner),
+        cli_finder: Arc::new(|id| (id == "codex").then(|| PathBuf::from("/fake/codex"))),
+    };
+    let state = AppState::new(lib.path(), "test")
+        .unwrap()
+        .with_chat_backend(backend)
+        .with_chat_runtime_dir(runtime.path().to_path_buf());
+    let app = api::app(state, web.path().to_path_buf());
+
+    // Turn 1
+    let _ = send(
+        &app,
+        Request::post("/api/chat/turn")
+            .header("Host", "127.0.0.1:4517")
+            .header("Content-Type", "application/json")
+            .body(Body::from(
+                json!({
+                    "provider": "codex",
+                    "thread_id": "thr-stale",
+                    "messages": [{ "role": "user", "content": "one" }]
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+
+    // Turn 2 (with full_messages): auto-retries once fresh
+    let (status, body) = send(
+        &app,
+        Request::post("/api/chat/turn")
+            .header("Host", "127.0.0.1:4517")
+            .header("Content-Type", "application/json")
+            .body(Body::from(
+                json!({
+                    "provider": "codex",
+                    "thread_id": "thr-stale",
+                    "session_id": "codex-old",
+                    "resume": true,
+                    "messages": [{ "role": "user", "content": "two" }],
+                    "full_messages": [
+                        { "role": "user", "content": "one" },
+                        { "role": "assistant", "content": "hi" },
+                        { "role": "user", "content": "two" }
+                    ]
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let ev2 = parse_sse_events(&body);
+    assert!(ev2.contains(&("delta".into(), json!({ "text": "recovered" }))));
+    assert!(ev2.contains(&(
+        "session".into(),
+        json!({ "provider": "codex", "session_id": "codex-new", "resumed": false })
+    )));
+
+    // Turn 3 (no full_messages): emits reset + error code=session_stale
+    let (_, body) = send(
+        &app,
+        Request::post("/api/chat/turn")
+            .header("Host", "127.0.0.1:4517")
+            .header("Content-Type", "application/json")
+            .body(Body::from(
+                json!({
+                    "provider": "codex",
+                    "thread_id": "thr-stale",
+                    "session_id": "codex-new",
+                    "resume": true,
+                    "messages": [{ "role": "user", "content": "three" }]
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    let ev3 = parse_sse_events(&body);
+    assert!(ev3.contains(&(
+        "session".into(),
+        json!({ "provider": "codex", "session_id": Value::Null, "reset": true })
+    )));
+    assert!(
+        ev3.iter()
+            .any(|(e, v)| e == "error" && v["code"] == "session_stale")
+    );
+
+    // Turn 4: auth error must NOT be treated as session_stale or retried
+    let (_, body) = send(
+        &app,
+        Request::post("/api/chat/turn")
+            .header("Host", "127.0.0.1:4517")
+            .header("Content-Type", "application/json")
+            .body(Body::from(
+                json!({
+                    "provider": "codex",
+                    "thread_id": "thr-stale",
+                    "session_id": "codex-new",
+                    "resume": true,
+                    "messages": [{ "role": "user", "content": "four" }],
+                    "full_messages": [{ "role": "user", "content": "four" }]
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    let ev4 = parse_sse_events(&body);
+    assert!(
+        ev4.iter()
+            .any(|(e, v)| e == "error" && v.get("code").is_none())
+    );
+    assert_eq!(specs.lock().unwrap().len(), 5);
+}
+
+#[tokio::test]
+async fn chat_cli_kiro_stays_stateless_and_rejects_bad_ids() {
+    let (lib, web) = setup_library();
+    let runtime = tempfile::tempdir().unwrap();
+    let specs = Arc::new(Mutex::new(Vec::new()));
+    let runner = SessionRunner {
+        specs: Arc::clone(&specs),
+        next_results: Arc::new(Mutex::new(Vec::new())),
+    };
+    let backend = ChatBackend {
+        http_config: Some(HttpConfig::default()),
+        cli_runner: Arc::new(runner),
+        cli_finder: Arc::new(|id| (id == "kiro").then(|| PathBuf::from("/fake/kiro"))),
+    };
+    let state = AppState::new(lib.path(), "test")
+        .unwrap()
+        .with_chat_backend(backend)
+        .with_chat_runtime_dir(runtime.path().to_path_buf());
+    let app = api::app(state, web.path().to_path_buf());
+
+    for bad_tid in ["../evil", "a/b", "CON", "a:b"] {
+        let (status, _) = send(
+            &app,
+            Request::post("/api/chat/turn")
+                .header("Host", "127.0.0.1:4517")
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "provider": "kiro",
+                        "thread_id": bad_tid,
+                        "messages": [{ "role": "user", "content": "hi" }]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "thread_id={bad_tid}");
+    }
+
+    for bad_sid in ["--resume", "-m", "bad id", "a/b"] {
+        let (status, _) = send(
+            &app,
+            Request::post("/api/chat/turn")
+                .header("Host", "127.0.0.1:4517")
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "provider": "kiro",
+                        "session_id": bad_sid,
+                        "messages": [{ "role": "user", "content": "hi" }]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "session_id={bad_sid}");
+    }
+
+    // Valid kiro request stays stateless even with thread_id + session_id + resume=true.
+    let (status, body) = send(
+        &app,
+        Request::post("/api/chat/turn")
+            .header("Host", "127.0.0.1:4517")
+            .header("Content-Type", "application/json")
+            .body(Body::from(
+                json!({
+                    "provider": "kiro",
+                    "thread_id": "thr-kiro",
+                    "session_id": "kiro-1",
+                    "resume": true,
+                    "messages": [{ "role": "user", "content": "hi" }]
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let events = parse_sse_events(&body);
+    assert!(!events.iter().any(|(e, _)| e == "session"));
+    let recorded = specs.lock().unwrap();
+    assert_eq!(recorded.len(), 1);
+    assert!(!recorded[0].resume);
+    assert_eq!(recorded[0].session, "");
+}
+
+struct BlockingCancelRunner {
+    started_tx: Arc<Mutex<Option<tokio::sync::oneshot::Sender<()>>>>,
+    cancelled_seen: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Runner for BlockingCancelRunner {
+    fn run(&self, spec: Spec, _emit: &mut dyn FnMut(Log)) -> Result<RunResult, String> {
+        if let Some(tx) = self.started_tx.lock().unwrap().take() {
+            let _ = tx.send(());
+        }
+        let cancel = spec.cancel.expect("cancel token wired");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            if cancel.is_cancelled() {
+                self.cancelled_seen
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                return Err("cancelled".to_owned());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        Ok(RunResult {
+            structured: Some(json!({ "reply": "late", "tool_calls": [] })),
+            session: "s-late".to_owned(),
+            ..RunResult::default()
+        })
+    }
+}
+
+#[tokio::test]
+async fn chat_cli_concurrent_turn_guard_and_sse_drop_cancels_subprocess() {
+    let (lib, web) = setup_library();
+    let runtime = tempfile::tempdir().unwrap();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let cancelled_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let runner = BlockingCancelRunner {
+        started_tx: Arc::new(Mutex::new(Some(started_tx))),
+        cancelled_seen: Arc::clone(&cancelled_seen),
+    };
+    let backend = ChatBackend {
+        http_config: Some(HttpConfig::default()),
+        cli_runner: Arc::new(runner),
+        cli_finder: Arc::new(|id| (id == "codex").then(|| PathBuf::from("/fake/codex"))),
+    };
+    let state = AppState::new(lib.path(), "test")
+        .unwrap()
+        .with_chat_backend(backend)
+        .with_chat_runtime_dir(runtime.path().to_path_buf());
+    let app = api::app(state, web.path().to_path_buf());
+
+    let res1 = app
+        .clone()
+        .oneshot(
+            Request::post("/api/chat/turn")
+                .header("Host", "127.0.0.1:4517")
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "provider": "codex",
+                        "thread_id": "thr-busy",
+                        "messages": [{ "role": "user", "content": "slow" }]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res1.status(), StatusCode::OK);
+    tokio::time::timeout(std::time::Duration::from_secs(2), started_rx)
+        .await
+        .expect("runner started")
+        .unwrap();
+
+    // Concurrent second turn on same (thread_id, provider) must return 409 CONFLICT.
+    let (status2, _) = send(
+        &app,
+        Request::post("/api/chat/turn")
+            .header("Host", "127.0.0.1:4517")
+            .header("Content-Type", "application/json")
+            .body(Body::from(
+                json!({
+                    "provider": "codex",
+                    "thread_id": "thr-busy",
+                    "messages": [{ "role": "user", "content": "overlap" }]
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status2, StatusCode::CONFLICT);
+
+    // Dropping the SSE response immediately cancels the running CLI subprocess.
+    drop(res1);
+    let wait_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !cancelled_seen.load(std::sync::atomic::Ordering::SeqCst)
+        && std::time::Instant::now() < wait_deadline
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    }
+    assert!(
+        cancelled_seen.load(std::sync::atomic::Ordering::SeqCst),
+        "dropping SSE receiver must cancel CLI subprocess"
+    );
+}
+
+#[tokio::test]
+async fn chat_cli_lan_device_cannot_hijack_owner_session() {
+    let (lib, web) = setup_library();
+    let runtime = tempfile::tempdir().unwrap();
+    let specs = Arc::new(Mutex::new(Vec::new()));
+    let runner = SessionRunner {
+        specs: Arc::clone(&specs),
+        next_results: Arc::new(Mutex::new(vec![
+            Ok(RunResult {
+                structured: Some(json!({ "reply": "owner", "tool_calls": [] })),
+                session: "owner-secret-sess".to_owned(),
+                ..RunResult::default()
+            }),
+            Ok(RunResult {
+                structured: Some(json!({ "reply": "phone", "tool_calls": [] })),
+                session: "phone-own-sess".to_owned(),
+                ..RunResult::default()
+            }),
+        ])),
+    };
+    let backend = ChatBackend {
+        http_config: Some(HttpConfig::default()),
+        cli_runner: Arc::new(runner),
+        cli_finder: Arc::new(|id| (id == "codex").then(|| PathBuf::from("/fake/codex"))),
+    };
+    let state = AppState::new(lib.path(), "test")
+        .unwrap()
+        .with_chat_backend(backend)
+        .with_chat_runtime_dir(runtime.path().to_path_buf());
+    let events = Arc::new(EventHub::default());
+    let remote = Arc::new(RemoteState::default());
+    remote
+        .set_runtime(RuntimeUpdate {
+            enabled: Some(true),
+            hosts: Some(vec!["pc.local".to_owned()]),
+            ..Default::default()
+        })
+        .unwrap();
+    let base = api::app_with_shared(state, web.path().to_path_buf(), events, remote.clone());
+    let hosts = LanHosts::with_primary_ip("192.168.1.10");
+    let remote_owner = Arc::clone(&remote);
+    let hosts_owner = hosts.clone();
+    let owner = base.clone().layer(middleware::from_fn(move |req, next| {
+        listener_gate(
+            ListenerMode::Owner,
+            hosts_owner.clone(),
+            remote_owner.clone(),
+            req,
+            next,
+        )
+    }));
+    let remote_lan = Arc::clone(&remote);
+    let hosts_lan = hosts.clone();
+    let lan = base.layer(middleware::from_fn(move |req, next| {
+        listener_gate(
+            ListenerMode::Lan,
+            hosts_lan.clone(),
+            remote_lan.clone(),
+            req,
+            next,
+        )
+    }));
+
+    // Owner creates session.
+    let (status, _) = send(
+        &owner,
+        Request::post("/api/chat/turn")
+            .header("Host", "127.0.0.1:4517")
+            .header("Content-Type", "application/json")
+            .body(Body::from(
+                json!({
+                    "provider": "codex",
+                    "thread_id": "shared-thr",
+                    "messages": [{ "role": "user", "content": "owner hi" }]
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Pair study phone and attempt to hijack owner-secret-sess.
+    remote.set_codes(["code-hijack-1"]);
+    let resp = owner
+        .clone()
+        .oneshot(
+            Request::post("/api/remote/pairing")
+                .header("Host", "127.0.0.1:4517")
+                .header("Content-Type", "application/json")
+                .body(Body::from(r#"{"scope":"study"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = lan
+        .clone()
+        .oneshot(
+            Request::post("/api/remote/pair")
+                .header("Host", "192.168.1.10:4580")
+                .header("Origin", "http://192.168.1.10:4580")
+                .header("X-Carrel", "1")
+                .header("Content-Type", "application/json")
+                .body(Body::from(r#"{"code":"code-hijack-1","name":"Phone"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let study_cookie = resp
+        .headers()
+        .get(axum::http::header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let (status, body) = send(
+        &lan,
+        Request::post("/api/chat/turn")
+            .header("Host", "192.168.1.10:4580")
+            .header("Origin", "http://192.168.1.10:4580")
+            .header("X-Carrel", "1")
+            .header("Content-Type", "application/json")
+            .header("Cookie", &study_cookie)
+            .body(Body::from(
+                json!({
+                    "provider": "codex",
+                    "thread_id": "shared-thr",
+                    "session_id": "owner-secret-sess",
+                    "resume": true,
+                    "messages": [{ "role": "user", "content": "hijack?" }]
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+
+    let recorded = specs.lock().unwrap();
+    assert_eq!(recorded.len(), 2);
+    assert!(!recorded[1].resume);
+    assert_eq!(recorded[1].session, "");
+    assert_ne!(recorded[0].course_dir, recorded[1].course_dir);
+}
+
+#[test]
+fn cleanup_stale_chat_dirs_removes_only_expired_threads() {
+    let cfg = tempfile::tempdir().unwrap();
+    let old_dir = cfg
+        .path()
+        .join("runtime")
+        .join("chat")
+        .join("owner")
+        .join("old-thr");
+    let fresh_dir = cfg
+        .path()
+        .join("runtime")
+        .join("chat")
+        .join("owner")
+        .join("fresh-thr");
+    std::fs::create_dir_all(&old_dir).unwrap();
+    std::fs::create_dir_all(&fresh_dir).unwrap();
+
+    // Sleep briefly and use a tiny max_age test only on old_dir? Use max_age=0 check after touch or skip flaky sleeps:
+    let removed_none =
+        api::chat::cleanup_stale_chat_dirs(cfg.path(), std::time::Duration::from_secs(3600));
+    assert_eq!(removed_none, 0);
+    assert!(old_dir.is_dir());
+    assert!(fresh_dir.is_dir());
+
+    let removed_all =
+        api::chat::cleanup_stale_chat_dirs(cfg.path(), std::time::Duration::from_secs(0));
+    assert_eq!(removed_all, 2);
+    assert!(!old_dir.exists());
+    assert!(!fresh_dir.exists());
+}

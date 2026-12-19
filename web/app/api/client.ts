@@ -620,12 +620,21 @@ export async function streamChatTurn(
         output_tokens: typeof parsed.output_tokens === 'number' ? parsed.output_tokens : 0,
         cache_read_tokens: typeof parsed.cache_read_tokens === 'number' ? parsed.cache_read_tokens : 0,
       })
+    } else if (name === 'session') {
+      onEvent({
+        type: 'session',
+        provider: typeof parsed.provider === 'string' ? parsed.provider : '',
+        session_id: typeof parsed.session_id === 'string' ? parsed.session_id : null,
+        resumed: Boolean(parsed.resumed),
+        reset: Boolean(parsed.reset),
+      })
     } else if (name === 'done') {
       onEvent({ type: 'done' })
     } else if (name === 'error') {
       onEvent({
         type: 'error',
         message: typeof parsed.message === 'string' ? parsed.message : 'Assistant stream error',
+        code: typeof parsed.code === 'string' ? parsed.code : undefined,
       })
     }
   }
@@ -659,5 +668,18 @@ export async function streamChatTurn(
     flush()
   } finally {
     reader.releaseLock()
+  }
+}
+
+/** Best-effort cleanup of a thread's server-side isolated CLI session dir. */
+export async function deleteChatThread(threadId: string): Promise<void> {
+  if (!threadId || net.offline || net.browserOffline || typeof fetch === 'undefined') return
+  try {
+    await fetch(`${API_BASE}/chat/threads/${encodeURIComponent(threadId)}`, {
+      method: 'DELETE',
+      headers: { 'X-Carrel': '1' },
+    })
+  } catch {
+    /* ignore cleanup failures */
   }
 }

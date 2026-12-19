@@ -3,32 +3,44 @@
 
 use crate::{
     agent::{
+        self,
         http::{ChatStreamEvent, HttpConfig, active_config, stream_chat_http},
         prompt::{chat_schema, chat_system_prompt},
         run::Spec,
         stream::{ActivityDetail, extract_json},
     },
-    api::ApiError,
-    app::{AppState, ChatBackend},
+    api::{ApiError, listener::ListenerMode},
+    app::{ActiveChatGuard, AppState, ChatBackend, ChatSessionKey, ChatSessionStore},
     config::Config,
+    fsutil,
     procutil::CancelToken,
+    remote::DeviceInfo,
 };
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     body::{Body, Bytes},
-    extract::{DefaultBodyLimit, State, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, Path as AxumPath, State, rejection::JsonRejection},
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{delete, post},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{convert::Infallible, path::PathBuf, time::Duration};
+use std::{
+    collections::HashSet,
+    convert::Infallible,
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 use tokio::sync::mpsc;
 use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 
 const CHAT_BODY_LIMIT: usize = 64 * 1024;
 const CHAT_TIMEOUT: Duration = Duration::from_secs(120);
+const MAX_SESSION_ID_LEN: usize = 128;
+const MAX_OC_FREE_RETRIES: usize = 3;
 const CLI_PROVIDERS: &[&str] = &[
     "claude",
     "codex",
@@ -40,6 +52,161 @@ const CLI_PROVIDERS: &[&str] = &[
     "opencode",
     "kilo",
 ];
+
+/// Kiro's stream parser never emits a resumable session id; keep it stateless.
+pub fn supports_cli_resume(provider: &str) -> bool {
+    provider != "kiro"
+}
+
+/// Reject empty, oversized, flag-like (`-foo`), or shell-unsafe session ids.
+pub fn is_valid_session_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_SESSION_ID_LEN
+        && !s.starts_with('-')
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+}
+
+fn sanitize_dir_segment(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .take(64)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        "anon".to_owned()
+    } else {
+        cleaned
+    }
+}
+
+struct ClientScope {
+    owner_key: String,
+    owner_dir: String,
+    is_lan: bool,
+}
+
+fn client_scope(mode: Option<&ListenerMode>, device: Option<&DeviceInfo>) -> ClientScope {
+    if matches!(mode, Some(ListenerMode::Lan))
+        && let Some(dev) = device
+    {
+        return ClientScope {
+            owner_key: format!("device:{}", dev.id),
+            owner_dir: format!("dev-{}", sanitize_dir_segment(&dev.id)),
+            is_lan: true,
+        };
+    }
+    ClientScope {
+        owner_key: "owner".to_owned(),
+        owner_dir: "owner".to_owned(),
+        is_lan: false,
+    }
+}
+
+fn is_stale_session_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    // Never treat auth, rate-limit, network, timeout, or cancel errors as stale sessions.
+    if lower.contains("unauthorized")
+        || lower.contains("authentication")
+        || lower.contains("api key")
+        || lower.contains("rate limit")
+        || lower.contains("quota")
+        || lower.contains("429")
+        || lower.contains("timeout")
+        || lower.contains("timed out")
+        || lower == "cancelled"
+        || lower.contains("connection refused")
+        || lower.contains("network")
+    {
+        return false;
+    }
+    [
+        "session not found",
+        "no such session",
+        "unknown session",
+        "invalid session",
+        "session expired",
+        "session does not exist",
+        "conversation not found",
+        "no such conversation",
+        "thread not found",
+        "cannot resume",
+        "failed to resume",
+        "could not resume",
+        "unable to resume",
+        "cannot change model",
+        "different model",
+        "model mismatch",
+        "model cannot be changed",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+fn is_opencode_model_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    agent::fallback::is_free_model_limit(err)
+        || lower.contains("unexpected server error")
+        || lower.contains("model not found")
+        || lower.contains("unknown model")
+        || lower.contains("not available")
+}
+
+/// Remove stale per-thread isolated CLI runtime directories under
+/// `<cfg_dir>/runtime/chat/` whose last modification time exceeds `max_age`.
+/// Called only during startup recovery before any chat requests are served.
+pub fn cleanup_stale_chat_dirs(cfg_dir: &Path, max_age: Duration) -> usize {
+    let root = cfg_dir.join("runtime").join("chat");
+    let Ok(owners) = fs::read_dir(&root) else {
+        return 0;
+    };
+    let now = SystemTime::now();
+    let mut removed = 0usize;
+    for owner_entry in owners.flatten() {
+        let Ok(ft) = owner_entry.file_type() else {
+            continue;
+        };
+        if !ft.is_dir() || ft.is_symlink() {
+            continue;
+        }
+        let owner_path = owner_entry.path();
+        let Ok(threads) = fs::read_dir(&owner_path) else {
+            continue;
+        };
+        let mut remaining = 0usize;
+        for thr_entry in threads.flatten() {
+            let Ok(tft) = thr_entry.file_type() else {
+                remaining += 1;
+                continue;
+            };
+            if tft.is_symlink() || !tft.is_dir() {
+                remaining += 1;
+                continue;
+            }
+            let thr_path = thr_entry.path();
+            let stale = fs::metadata(&thr_path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|mtime| now.duration_since(mtime).ok())
+                .is_some_and(|age| age >= max_age);
+            if stale && fs::remove_dir_all(&thr_path).is_ok() {
+                removed += 1;
+            } else {
+                remaining += 1;
+            }
+        }
+        if remaining == 0 {
+            let _ = fs::remove_dir(&owner_path);
+        }
+    }
+    removed
+}
 
 /// Exact server-side allowlist of client-executable chat tools.
 pub const ALLOWED_TOOLS: &[&str] = &[
@@ -69,6 +236,7 @@ pub fn is_allowed_tool(name: &str) -> bool {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/chat/turn", post(turn))
+        .route("/chat/threads/{id}", delete(delete_thread))
         .layer(DefaultBodyLimit::max(CHAT_BODY_LIMIT))
 }
 
@@ -114,6 +282,14 @@ pub struct ChatTurnRequest {
     pub provider: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default)]
+    pub thread_id: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub resume: bool,
+    #[serde(default)]
+    pub full_messages: Option<Vec<ChatMessage>>,
 }
 
 enum ChatTarget {
@@ -374,163 +550,355 @@ fn build_cli_prompt(
     prompt
 }
 
+fn build_cli_resume_prompt(context: &Value, messages: &[ChatMessage]) -> String {
+    let ctx_json = serde_json::to_string(context).unwrap_or_else(|_| "{}".to_owned());
+    let history_json = serde_json::to_string_pretty(messages).unwrap_or_else(|_| "[]".to_owned());
+    format!(
+        "<carrel_context>\n{ctx_json}\n</carrel_context>\n\n## New messages\n\n{history_json}\n\nRespond ONLY with a JSON object matching {{\"reply\": string, \"tool_calls\": [{{\"id\": string, \"name\": string, \"arguments\": object}}]}}. Use only previously allowed tools."
+    )
+}
+
+enum CourseIsolation {
+    Persistent(PathBuf),
+    Temp(tempfile::TempDir),
+}
+
+impl CourseIsolation {
+    fn path(&self) -> PathBuf {
+        match self {
+            Self::Persistent(p) => p.clone(),
+            Self::Temp(t) => t.path().to_path_buf(),
+        }
+    }
+}
+
+fn prepare_thread_course_dir(
+    runtime_root: &Path,
+    owner_dir: &str,
+    thread_id: &str,
+) -> Result<PathBuf, String> {
+    if !fsutil::valid_name(owner_dir) || !fsutil::valid_name(thread_id) {
+        return Err("invalid chat runtime directory segment".to_owned());
+    }
+    let rel = format!("{owner_dir}/{thread_id}");
+    let target = runtime_root.join(owner_dir).join(thread_id);
+    fs::create_dir_all(&target)
+        .map_err(|e| format!("failed to create isolated session directory: {e}"))?;
+    fsutil::safe_join(runtime_root, &rel)
+        .map_err(|e| format!("isolated session directory failed path check: {e}"))
+}
+
 struct CliFallbackArgs {
     provider: String,
     bin: PathBuf,
     model: String,
     system_prompt: String,
+    context: Value,
     tools: Vec<ChatToolDef>,
     messages: Vec<ChatMessage>,
+    full_messages: Option<Vec<ChatMessage>>,
+    thread_id: Option<String>,
+    owner_key: String,
+    owner_dir: String,
+    runtime_root: PathBuf,
+    resume_session: Option<String>,
+    sessions: Arc<ChatSessionStore>,
     cancel: CancelToken,
+    _active_guard: Option<ActiveChatGuard>,
+}
+
+enum CliOutcome {
+    Done {
+        provider: Option<String>,
+        session: Option<String>,
+        resumed: bool,
+    },
+    SessionStale {
+        provider: String,
+        message: String,
+    },
+    Cancelled,
 }
 
 fn run_cli_fallback(
     backend: &ChatBackend,
     args: CliFallbackArgs,
     tx: &mpsc::Sender<Bytes>,
-) -> Result<(), String> {
+) -> Result<CliOutcome, String> {
     let CliFallbackArgs {
         provider,
         bin,
-        model,
+        mut model,
         system_prompt,
+        context,
         tools,
         messages,
+        full_messages,
+        thread_id,
+        owner_key,
+        owner_dir,
+        runtime_root,
+        resume_session,
+        sessions,
         cancel,
+        _active_guard,
     } = args;
-    // CRITICAL SECURITY INVARIANT: isolate CLI execution in fresh empty tempdirs
-    // so prompt-injected course text can never read or write the library folder.
-    let empty_course_dir = tempfile::Builder::new()
-        .prefix("carrel-chat-iso-")
-        .tempdir()
-        .map_err(|e| format!("failed to create isolated directory: {e}"))?;
-    let empty_work_dir = tempfile::Builder::new()
-        .prefix("carrel-chat-work-")
-        .tempdir()
-        .map_err(|e| format!("failed to create isolated work directory: {e}"))?;
 
-    let tools_note = serde_json::to_string(&tools).unwrap_or_else(|_| "[]".to_owned());
-    let cli_system = format!("{system_prompt}\n\nAllowed tools (JSON): {tools_note}");
-    let prompt = build_cli_prompt(&provider, &system_prompt, &tools, &messages);
-    let spec = Spec {
-        provider,
-        bin,
-        model,
-        prompt,
-        course_dir: empty_course_dir.path().to_path_buf(),
-        study_dir: empty_course_dir.path().to_path_buf(),
-        work_dir: empty_work_dir.path().to_path_buf(),
-        no_tools: true,
-        schema: chat_schema(),
-        system_prompt: cli_system,
-        timeout: Some(CHAT_TIMEOUT),
-        cancel: Some(cancel),
-        ..Spec::default()
+    // CRITICAL SECURITY INVARIANT: isolate CLI execution in empty directories
+    // outside the library folder so prompt-injected text can never touch course files.
+    let isolation = if let Some(ref tid) = thread_id
+        && supports_cli_resume(&provider)
+    {
+        CourseIsolation::Persistent(prepare_thread_course_dir(&runtime_root, &owner_dir, tid)?)
+    } else {
+        let tmp = tempfile::Builder::new()
+            .prefix("carrel-chat-iso-")
+            .tempdir()
+            .map_err(|e| format!("failed to create isolated directory: {e}"))?;
+        CourseIsolation::Temp(tmp)
     };
+    let course_dir = isolation.path();
 
-    let mut on_log = |entry: crate::agent::stream::Log| match entry.detail {
-        Some(ActivityDetail::Thinking { delta, duration_ms }) => {
-            let _ = send_stream_event(
-                tx,
-                ChatStreamEvent::Thinking {
-                    text: entry.text,
-                    delta,
-                    duration_ms,
-                },
-            );
+    let session_key = thread_id.as_ref().map(|tid| ChatSessionKey {
+        owner: owner_key.clone(),
+        thread_id: tid.clone(),
+        provider: provider.clone(),
+    });
+    let mut use_resume = resume_session.filter(|_| supports_cli_resume(&provider));
+    let mut retried_stale = false;
+    let mut oc_retries = 0usize;
+    let mut tried_oc_free: HashSet<String> = HashSet::new();
+
+    if provider == "opencode" && agent::opencode::is_free_model(&model) && bin.exists() {
+        let live = agent::opencode::live_models("opencode", &bin);
+        let missing = !live.is_empty() && !live.iter().any(|m| m == &model);
+        let exhausted = agent::fallback::model_exhausted("opencode", &model);
+        if missing || exhausted {
+            tried_oc_free.insert(model.clone());
+            if let Some(alt) = agent::opencode::next_free(&bin, "balanced", &tried_oc_free) {
+                model = alt;
+            }
         }
-        Some(ActivityDetail::Text { .. }) => {
-            // Raw CLI output is structured JSON; emit clean reply once parsed below.
+    }
+
+    let result = loop {
+        if cancel.is_cancelled() || tx.is_closed() {
+            return Ok(CliOutcome::Cancelled);
         }
-        Some(ActivityDetail::Substep { label, .. }) => {
-            let _ = send_stream_event(
-                tx,
-                ChatStreamEvent::Activity {
-                    kind: "substep".to_owned(),
-                    text: label,
-                    phase: "info".to_owned(),
-                },
-            );
-        }
-        Some(ActivityDetail::Failover {
-            from_provider,
-            to_provider,
-            to_model,
-            reason,
-        }) => {
-            let _ = send_stream_event(
-                tx,
-                ChatStreamEvent::Activity {
-                    kind: "failover".to_owned(),
-                    text: format!("{from_provider} → {to_provider}/{to_model}: {reason}"),
-                    phase: "info".to_owned(),
-                },
-            );
-        }
-        Some(ActivityDetail::Tool {
-            name,
-            phase,
-            target,
-            ..
-        }) => {
-            let text = match target {
-                Some(t) if !t.is_empty() => format!("{name} {t}"),
-                _ => name,
+        // Always use a separate ephemeral work_dir per turn so prompt.md /
+        // schema.json / last-message.txt never accumulate in the thread dir.
+        let empty_work_dir = tempfile::Builder::new()
+            .prefix("carrel-chat-work-")
+            .tempdir()
+            .map_err(|e| format!("failed to create isolated work directory: {e}"))?;
+
+        let (prompt, cli_system, spec_session, is_resuming) = if let Some(ref sid) = use_resume {
+            (
+                build_cli_resume_prompt(&context, &messages),
+                String::new(),
+                sid.clone(),
+                true,
+            )
+        } else {
+            let history = if retried_stale {
+                full_messages.as_deref().unwrap_or(&messages)
+            } else {
+                &messages
             };
-            let _ = send_stream_event(
-                tx,
-                ChatStreamEvent::Activity {
-                    kind: "tool".to_owned(),
-                    text,
+            let tools_note = serde_json::to_string(&tools).unwrap_or_else(|_| "[]".to_owned());
+            (
+                build_cli_prompt(&provider, &system_prompt, &tools, history),
+                format!("{system_prompt}\n\nAllowed tools (JSON): {tools_note}"),
+                // Never pass a non-UUID session id when resume=false (claude uses --session-id).
+                String::new(),
+                false,
+            )
+        };
+
+        let spec = Spec {
+            provider: provider.clone(),
+            bin: bin.clone(),
+            model: model.clone(),
+            prompt,
+            course_dir: course_dir.clone(),
+            study_dir: course_dir.clone(),
+            work_dir: empty_work_dir.path().to_path_buf(),
+            session: spec_session,
+            resume: is_resuming,
+            no_tools: true,
+            schema: chat_schema(),
+            system_prompt: cli_system,
+            timeout: Some(CHAT_TIMEOUT),
+            cancel: Some(cancel.clone()),
+            ..Spec::default()
+        };
+
+        let cancel_log = cancel.clone();
+        let mut on_log = |entry: crate::agent::stream::Log| {
+            let ok = match entry.detail {
+                Some(ActivityDetail::Thinking { delta, duration_ms }) => send_stream_event(
+                    tx,
+                    ChatStreamEvent::Thinking {
+                        text: entry.text,
+                        delta,
+                        duration_ms,
+                    },
+                ),
+                Some(ActivityDetail::Text { .. }) => {
+                    // Raw CLI output is structured JSON; emit clean reply once parsed below.
+                    true
+                }
+                Some(ActivityDetail::Substep { label, .. }) => send_stream_event(
+                    tx,
+                    ChatStreamEvent::Activity {
+                        kind: "substep".to_owned(),
+                        text: label,
+                        phase: "info".to_owned(),
+                    },
+                ),
+                Some(ActivityDetail::Failover {
+                    from_provider,
+                    to_provider,
+                    to_model,
+                    reason,
+                }) => send_stream_event(
+                    tx,
+                    ChatStreamEvent::Activity {
+                        kind: "failover".to_owned(),
+                        text: format!("{from_provider} → {to_provider}/{to_model}: {reason}"),
+                        phase: "info".to_owned(),
+                    },
+                ),
+                Some(ActivityDetail::Tool {
+                    name,
                     phase,
-                },
-            );
-        }
-        Some(ActivityDetail::FileChanged { path, action, .. }) => {
-            let _ = send_stream_event(
+                    target,
+                    ..
+                }) => {
+                    let text = match target {
+                        Some(t) if !t.is_empty() => format!("{name} {t}"),
+                        _ => name,
+                    };
+                    send_stream_event(
+                        tx,
+                        ChatStreamEvent::Activity {
+                            kind: "tool".to_owned(),
+                            text,
+                            phase,
+                        },
+                    )
+                }
+                Some(ActivityDetail::FileChanged { path, action, .. }) => send_stream_event(
+                    tx,
+                    ChatStreamEvent::Activity {
+                        kind: "file".to_owned(),
+                        text: format!("{action} {path}"),
+                        phase: "info".to_owned(),
+                    },
+                ),
+                None if entry.kind == "thinking" => send_stream_event(
+                    tx,
+                    ChatStreamEvent::Thinking {
+                        text: entry.text,
+                        delta: false,
+                        duration_ms: None,
+                    },
+                ),
+                None if !entry.text.trim().is_empty() && entry.kind != "text" => send_stream_event(
+                    tx,
+                    ChatStreamEvent::Activity {
+                        kind: entry.kind,
+                        text: entry.text,
+                        phase: "info".to_owned(),
+                    },
+                ),
+                None => true,
+            };
+            if !ok {
+                cancel_log.cancel();
+            }
+        };
+        let cancel_usage = cancel.clone();
+        let mut on_usage = |u: crate::agent::stream::Usage| {
+            let ok = send_stream_event(
                 tx,
-                ChatStreamEvent::Activity {
-                    kind: "file".to_owned(),
-                    text: format!("{action} {path}"),
-                    phase: "info".to_owned(),
+                ChatStreamEvent::Usage {
+                    input_tokens: u.input_tokens,
+                    output_tokens: u.output_tokens,
+                    cache_read_tokens: u.cache_read_tokens.unwrap_or(0),
                 },
             );
+            if !ok {
+                cancel_usage.cancel();
+            }
+        };
+
+        match backend
+            .cli_runner
+            .run_with_usage(spec, &mut on_log, &mut on_usage)
+        {
+            Ok(res) => break (res, is_resuming),
+            Err(err) => {
+                if cancel.is_cancelled() || tx.is_closed() || err == "cancelled" {
+                    if let Some(ref key) = session_key {
+                        sessions.remove(key);
+                    }
+                    return Ok(CliOutcome::Cancelled);
+                }
+                if provider == "opencode"
+                    && oc_retries < MAX_OC_FREE_RETRIES
+                    && agent::opencode::is_free_model(&model)
+                    && is_opencode_model_error(&err)
+                    && bin.exists()
+                {
+                    agent::fallback::mark_model_exhausted("opencode", &model);
+                    tried_oc_free.insert(model.clone());
+                    if let Some(alt) = agent::opencode::next_free(&bin, "balanced", &tried_oc_free)
+                    {
+                        oc_retries += 1;
+                        model = alt;
+                        continue;
+                    }
+                }
+                if is_resuming && is_stale_session_error(&err) {
+                    if let Some(ref key) = session_key {
+                        sessions.remove(key);
+                    }
+                    if !retried_stale && full_messages.as_ref().is_some_and(|m| !m.is_empty()) {
+                        retried_stale = true;
+                        use_resume = None;
+                        let _ = send_stream_event(
+                            tx,
+                            ChatStreamEvent::Activity {
+                                kind: "session".to_owned(),
+                                text: format!(
+                                    "Previous {provider} session expired; starting fresh"
+                                ),
+                                phase: "info".to_owned(),
+                            },
+                        );
+                        continue;
+                    }
+                    return Ok(CliOutcome::SessionStale {
+                        provider,
+                        message: err,
+                    });
+                }
+                if let Some(ref key) = session_key {
+                    sessions.remove(key);
+                }
+                return Err(err);
+            }
         }
-        None if entry.kind == "thinking" => {
-            let _ = send_stream_event(
-                tx,
-                ChatStreamEvent::Thinking {
-                    text: entry.text,
-                    delta: false,
-                    duration_ms: None,
-                },
-            );
-        }
-        None if !entry.text.trim().is_empty() && entry.kind != "text" => {
-            let _ = send_stream_event(
-                tx,
-                ChatStreamEvent::Activity {
-                    kind: entry.kind,
-                    text: entry.text,
-                    phase: "info".to_owned(),
-                },
-            );
-        }
-        None => {}
     };
-    let mut on_usage = |u: crate::agent::stream::Usage| {
-        let _ = send_stream_event(
-            tx,
-            ChatStreamEvent::Usage {
-                input_tokens: u.input_tokens,
-                output_tokens: u.output_tokens,
-                cache_read_tokens: u.cache_read_tokens.unwrap_or(0),
-            },
-        );
-    };
-    let result = backend
-        .cli_runner
-        .run_with_usage(spec, &mut on_log, &mut on_usage)?;
+
+    let (result, was_resumed) = result;
+    if cancel.is_cancelled() || tx.is_closed() {
+        if let Some(ref key) = session_key {
+            sessions.remove(key);
+        }
+        return Ok(CliOutcome::Cancelled);
+    }
 
     let structured = result.structured.or_else(|| extract_json(&result.text));
     if let Some(obj) = structured.as_ref().and_then(Value::as_object) {
@@ -538,7 +906,8 @@ fn run_cli_fallback(
             && !reply.is_empty()
             && !send_stream_event(tx, ChatStreamEvent::Delta(reply.to_owned()))
         {
-            return Ok(());
+            cancel.cancel();
+            return Ok(CliOutcome::Cancelled);
         }
         if let Some(calls) = obj.get("tool_calls").and_then(Value::as_array) {
             for (idx, tc) in calls.iter().enumerate() {
@@ -563,26 +932,46 @@ fn run_cli_fallback(
                         arguments,
                     },
                 ) {
-                    return Ok(());
+                    cancel.cancel();
+                    return Ok(CliOutcome::Cancelled);
                 }
             }
         }
     } else if !result.text.is_empty() && !send_stream_event(tx, ChatStreamEvent::Delta(result.text))
     {
-        return Ok(());
+        cancel.cancel();
+        return Ok(CliOutcome::Cancelled);
     }
 
-    if let Some(u) = result.usage {
-        let _ = send_stream_event(
+    if let Some(u) = result.usage
+        && !send_stream_event(
             tx,
             ChatStreamEvent::Usage {
                 input_tokens: u.input_tokens,
                 output_tokens: u.output_tokens,
                 cache_read_tokens: u.cache_read_tokens.unwrap_or(0),
             },
-        );
+        )
+    {
+        cancel.cancel();
+        return Ok(CliOutcome::Cancelled);
     }
-    Ok(())
+
+    let resolved_session = if supports_cli_resume(&provider) && is_valid_session_id(&result.session)
+    {
+        if let Some(key) = session_key {
+            sessions.set(key, result.session.clone());
+        }
+        Some(result.session)
+    } else {
+        None
+    };
+
+    Ok(CliOutcome::Done {
+        provider: Some(provider),
+        session: resolved_session,
+        resumed: was_resumed,
+    })
 }
 
 fn sse_response(rx: mpsc::Receiver<Bytes>) -> Response {
@@ -599,8 +988,37 @@ fn sse_response(rx: mpsc::Receiver<Bytes>) -> Response {
     response
 }
 
+pub async fn delete_thread(
+    State(state): State<AppState>,
+    mode: Option<Extension<ListenerMode>>,
+    device: Option<Extension<DeviceInfo>>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<Value>, ApiError> {
+    if !fsutil::valid_name(&id) {
+        return Err(ApiError::BadRequest(format!("invalid thread_id: {id}")));
+    }
+    let scope = client_scope(mode.as_ref().map(|m| &m.0), device.as_ref().map(|d| &d.0));
+    if !state.chat_sessions().remove_thread(&scope.owner_key, &id) {
+        return Err(ApiError::Conflict(
+            "cannot delete chat thread while a turn is running".to_owned(),
+        ));
+    }
+    let runtime_root = state.chat_runtime_dir();
+    if runtime_root.exists() {
+        let rel = format!("{}/{id}", scope.owner_dir);
+        if let Ok(target) = fsutil::safe_join(&runtime_root, &rel)
+            && target.is_dir()
+        {
+            let _ = fs::remove_dir_all(&target);
+        }
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
 pub async fn turn(
     State(state): State<AppState>,
+    mode: Option<Extension<ListenerMode>>,
+    device: Option<Extension<DeviceInfo>>,
     payload: Result<Json<ChatTurnRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(req) = payload.map_err(|err| {
@@ -619,7 +1037,47 @@ pub async fn turn(
             )));
         }
     }
+    if let Some(ref full) = req.full_messages {
+        for msg in full {
+            if !matches!(msg.role.as_str(), "user" | "assistant" | "tool") {
+                return Err(ApiError::BadRequest(format!(
+                    "invalid message role in full_messages: {}",
+                    msg.role
+                )));
+            }
+        }
+    }
 
+    let thread_id = match req
+        .thread_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(tid) => {
+            if !fsutil::valid_name(tid) {
+                return Err(ApiError::BadRequest(format!("invalid thread_id: {tid}")));
+            }
+            Some(tid.to_owned())
+        }
+        None => None,
+    };
+    let req_session_id = match req
+        .session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(sid) => {
+            if !is_valid_session_id(sid) {
+                return Err(ApiError::BadRequest(format!("invalid session_id: {sid}")));
+            }
+            Some(sid.to_owned())
+        }
+        None => None,
+    };
+
+    let scope = client_scope(mode.as_ref().map(|m| &m.0), device.as_ref().map(|d| &d.0));
     let allowed_tools: Vec<ChatToolDef> = req
         .tools
         .into_iter()
@@ -631,9 +1089,12 @@ pub async fn turn(
             ok
         })
         .collect();
-    let system_prompt = build_system_prompt(&req.context);
+    let context = req.context;
+    let system_prompt = build_system_prompt(&context);
     let model = req.model.unwrap_or_default();
     let backend = state.chat_backend();
+    let sessions = state.chat_sessions();
+    let runtime_root = state.chat_runtime_dir();
 
     let (tx, rx) = mpsc::channel::<Bytes>(64);
     let target = match resolve_target(&backend, req.provider.as_deref()) {
@@ -647,9 +1108,90 @@ pub async fn turn(
         }
     };
 
+    // Guard concurrent turns on the same (owner, thread_id, provider) and
+    // verify session ownership before spawning the CLI subprocess.
+    let (active_guard, resume_session) = match &target {
+        ChatTarget::Cli { provider, .. } if supports_cli_resume(provider) => {
+            if let Some(ref tid) = thread_id {
+                let key = ChatSessionKey {
+                    owner: scope.owner_key.clone(),
+                    thread_id: tid.clone(),
+                    provider: provider.clone(),
+                };
+                let guard = sessions.try_acquire(key.clone()).ok_or_else(|| {
+                    ApiError::Conflict(
+                        "a chat turn is already running for this thread and provider".to_owned(),
+                    )
+                })?;
+                let resolved_resume = if req.resume {
+                    let stored = sessions.get(&key);
+                    match req_session_id {
+                        Some(sid) if scope.is_lan => {
+                            // Paired LAN devices may only resume sessions owned by themselves.
+                            if stored.as_deref() == Some(sid.as_str()) {
+                                Some(sid)
+                            } else {
+                                tracing::warn!(
+                                    owner = %scope.owner_key,
+                                    provider = %provider,
+                                    "ignored unowned session_id from paired device"
+                                );
+                                None
+                            }
+                        }
+                        Some(sid) => {
+                            if sessions.is_owned_by_other(&scope.owner_key, &sid) {
+                                tracing::warn!(
+                                    owner = %scope.owner_key,
+                                    provider = %provider,
+                                    "ignored session_id owned by another client scope"
+                                );
+                                None
+                            } else {
+                                Some(sid)
+                            }
+                        }
+                        None => stored,
+                    }
+                } else {
+                    None
+                };
+                (Some(guard), resolved_resume)
+            } else {
+                // Backward-compatible stateless mode when thread_id is omitted.
+                (None, None)
+            }
+        }
+        _ => (None, None),
+    };
+
     let messages = req.messages;
+    let full_messages = req.full_messages;
+    let cancel = CancelToken::default();
+    let cancel_worker = cancel.clone();
+    let tx_watch = tx.clone();
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+
+    // Cancel immediately when the client drops the SSE stream (Stop button or disconnect),
+    // even if the CLI subprocess is silent and emitting no events.
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = tx_watch.closed() => cancel.cancel(),
+            _ = done_rx => {}
+        }
+    });
+
     tokio::task::spawn_blocking(move || {
-        let cancel = CancelToken::default();
+        struct DoneSignal(Option<tokio::sync::oneshot::Sender<()>>);
+        impl Drop for DoneSignal {
+            fn drop(&mut self) {
+                if let Some(s) = self.0.take() {
+                    let _ = s.send(());
+                }
+            }
+        }
+        let _done_signal = DoneSignal(Some(done_tx));
+
         let outcome = match target {
             ChatTarget::Http(cfg) => {
                 let oai_messages = build_openai_messages(&system_prompt, &messages);
@@ -660,15 +1202,20 @@ pub async fn turn(
                     oai_messages,
                     oai_tools,
                     CHAT_TIMEOUT,
-                    Some(&cancel),
+                    Some(&cancel_worker),
                     &mut |event| {
                         let ok = send_stream_event(&tx, event);
                         if !ok {
-                            cancel.cancel();
+                            cancel_worker.cancel();
                         }
                         ok
                     },
                 )
+                .map(|()| CliOutcome::Done {
+                    provider: None,
+                    session: None,
+                    resumed: false,
+                })
             }
             ChatTarget::Cli { provider, bin } => run_cli_fallback(
                 &backend,
@@ -677,17 +1224,58 @@ pub async fn turn(
                     bin,
                     model,
                     system_prompt,
+                    context,
                     tools: allowed_tools,
                     messages,
-                    cancel,
+                    full_messages,
+                    thread_id,
+                    owner_key: scope.owner_key,
+                    owner_dir: scope.owner_dir,
+                    runtime_root,
+                    resume_session,
+                    sessions,
+                    cancel: cancel_worker,
+                    _active_guard: active_guard,
                 },
                 &tx,
             ),
         };
         match outcome {
-            Ok(()) => {
+            Ok(CliOutcome::Done {
+                provider,
+                session,
+                resumed,
+            }) => {
+                if let Some(sid) = session {
+                    let _ = send_event(
+                        &tx,
+                        "session",
+                        &json!({
+                            "provider": provider.unwrap_or_default(),
+                            "session_id": sid,
+                            "resumed": resumed,
+                        }),
+                    );
+                }
                 let _ = send_event(&tx, "done", &json!({}));
             }
+            Ok(CliOutcome::SessionStale { provider, message }) => {
+                let _ = send_event(
+                    &tx,
+                    "session",
+                    &json!({
+                        "provider": provider,
+                        "session_id": Value::Null,
+                        "reset": true,
+                    }),
+                );
+                let _ = send_event(
+                    &tx,
+                    "error",
+                    &json!({ "message": message, "code": "session_stale" }),
+                );
+            }
+            Ok(CliOutcome::Cancelled) => {}
             Err(err) => {
                 tracing::warn!(error = %err, "chat turn failed");
                 let _ = send_event(&tx, "error", &json!({ "message": err }));

@@ -926,6 +926,10 @@ export interface ChatTurnRequest {
   tools: ChatToolDef[]
   provider?: string
   model?: string
+  thread_id?: string
+  session_id?: string
+  resume?: boolean
+  full_messages?: ChatWireMessage[]
 }
 
 export interface ChatUsage {
@@ -940,5 +944,6 @@ export type ChatStreamEvent =
   | { type: 'delta'; text: string }
   | { type: 'tool_call'; id: string; name: string; arguments: Record<string, unknown> }
   | { type: 'usage'; input_tokens: number; output_tokens: number; cache_read_tokens: number }
+  | { type: 'session'; provider: string; session_id: string | null; resumed?: boolean; reset?: boolean }
   | { type: 'done' }
-  | { type: 'error'; message: string }
+  | { type: 'error'; message: string; code?: string }

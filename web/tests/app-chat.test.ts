@@ -369,4 +369,191 @@ describe('Phase 3 proactive app chat & security guards', () => {
     const frKeys = flattenKeys(fr as unknown as Record<string, unknown>)
     expect(frKeys).toEqual(enKeys)
   })
+
+  it('resumes CLI sessions with delta only, handles multi-hop and A->B->A attribution', async () => {
+    const appStore = useAppStore()
+    const libStore = useLibraryStore()
+    const chatStore = useChatStore()
+    appStore.info = mockAppInfo({
+      providers: [
+        { id: 'claude', name: 'Claude', available: true, models: ['sonnet'] },
+        { id: 'codex', name: 'Codex', available: true, models: ['gpt-5'] },
+        { id: 'kiro', name: 'Kiro', available: true, models: ['auto'] },
+      ],
+    })
+    libStore.cards = [mockCourse()]
+    chatStore.setTarget('claude', 'sonnet')
+
+    const seen: Record<string, unknown>[] = []
+    const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+      seen.push(body)
+      if (seen.length === 1) {
+        return mockSseResponse([
+          'event: tool_call\ndata: {"id":"tc1","name":"inspect_app","arguments":{}}\n\n',
+          'event: session\ndata: {"provider":"claude","session_id":"c-1","resumed":false}\n\n',
+          'event: done\ndata: {}\n\n',
+        ])
+      }
+      if (seen.length === 2) {
+        return mockSseResponse([
+          'event: delta\ndata: {"text":"Claude hop 2"}\n\n',
+          'event: session\ndata: {"provider":"claude","session_id":"c-1","resumed":true}\n\n',
+          'event: done\ndata: {}\n\n',
+        ])
+      }
+      if (seen.length === 3) {
+        return mockSseResponse([
+          'event: delta\ndata: {"text":"Codex reply"}\n\n',
+          'event: session\ndata: {"provider":"codex","session_id":"x-1","resumed":false}\n\n',
+          'event: done\ndata: {}\n\n',
+        ])
+      }
+      return mockSseResponse([
+        'event: delta\ndata: {"text":"Back on Claude"}\n\n',
+        'event: session\ndata: {"provider":"claude","session_id":"c-1","resumed":true}\n\n',
+        'event: done\ndata: {}\n\n',
+      ])
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const ctx: ActionContext = { router: mockRouter(), routeName: 'home', scope: 'owner' }
+    await chatStore.sendMessage('First', ctx)
+
+    // Hop 1 started fresh; hop 2 resumed c-1 with only the tool result delta.
+    expect(seen[0]?.resume).toBeUndefined()
+    expect(seen[0]?.thread_id).toBe(chatStore.activeThreadId)
+    expect(seen[1]?.resume).toBe(true)
+    expect(seen[1]?.session_id).toBe('c-1')
+    expect((seen[1]?.messages as Array<{ role: string }>).map((m) => m.role)).toEqual(['tool'])
+
+    // Switch A -> B: codex starts fresh with full history.
+    chatStore.setTarget('codex', 'gpt-5')
+    await chatStore.sendMessage('Ask codex', ctx)
+    expect(seen[2]?.resume).toBeUndefined()
+    expect((seen[2]?.messages as unknown[]).length).toBeGreaterThanOrEqual(4)
+
+    // Switch B -> A: claude resumes c-1 with delta attributed from codex.
+    chatStore.setTarget('claude', 'sonnet')
+    await chatStore.sendMessage('Back to claude', ctx)
+    expect(seen[3]?.resume).toBe(true)
+    expect(seen[3]?.session_id).toBe('c-1')
+    const delta3 = seen[3]?.messages as Array<{ role: string; content: string }>
+    expect(delta3.some((m) => m.role === 'assistant' && m.content.startsWith('[from codex]: '))).toBe(true)
+  })
+
+  it('auto-retries once fresh on session_stale and keeps kiro stateless', async () => {
+    const appStore = useAppStore()
+    const chatStore = useChatStore()
+    appStore.info = mockAppInfo({
+      providers: [
+        { id: 'codex', name: 'Codex', available: true, models: ['gpt-5'] },
+        { id: 'kiro', name: 'Kiro', available: true, models: ['auto'] },
+      ],
+    })
+    chatStore.setTarget('codex', 'gpt-5')
+
+    const seen: Record<string, unknown>[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        seen.push(body)
+        if (seen.length === 1) {
+          return mockSseResponse([
+            'event: delta\ndata: {"text":"hi"}\n\n',
+            'event: session\ndata: {"provider":"codex","session_id":"old-x","resumed":false}\n\n',
+            'event: done\ndata: {}\n\n',
+          ])
+        }
+        if (seen.length === 2) {
+          return mockSseResponse([
+            'event: session\ndata: {"provider":"codex","session_id":null,"reset":true}\n\n',
+            'event: error\ndata: {"message":"session not found","code":"session_stale"}\n\n',
+          ])
+        }
+        if (seen.length === 3) {
+          return mockSseResponse([
+            'event: delta\ndata: {"text":"fresh"}\n\n',
+            'event: session\ndata: {"provider":"codex","session_id":"new-x","resumed":false}\n\n',
+            'event: done\ndata: {}\n\n',
+          ])
+        }
+        return mockSseResponse([
+          'event: delta\ndata: {"text":"kiro ok"}\n\n',
+          'event: done\ndata: {}\n\n',
+        ])
+      }),
+    )
+
+    const ctx: ActionContext = { router: mockRouter(), routeName: 'home', scope: 'owner' }
+    await chatStore.sendMessage('One', ctx)
+    await chatStore.sendMessage('Two', ctx)
+
+    expect(seen[1]?.resume).toBe(true)
+    expect(seen[2]?.resume).toBeUndefined()
+    expect((seen[2]?.messages as Array<{ content: string }>).some((m) => m.content === 'One')).toBe(true)
+    expect(chatStore.activeThread.cliSessions?.codex?.sessionId).toBe('new-x')
+
+    chatStore.setTarget('kiro', 'auto')
+    await chatStore.sendMessage('Kiro msg', ctx)
+    expect(seen[3]?.thread_id).toBeUndefined()
+    expect(seen[3]?.resume).toBeUndefined()
+  })
+
+  it('drops session when done is missing or lastSyncedMessageId is trimmed, and forwards cancelled proposal output', async () => {
+    const appStore = useAppStore()
+    const chatStore = useChatStore()
+    appStore.info = mockAppInfo()
+    chatStore.setTarget('claude', 'sonnet')
+
+    const seen: Record<string, unknown>[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        seen.push(body)
+        if (seen.length === 1) {
+          return mockSseResponse([
+            'event: tool_call\ndata: {"id":"p1","name":"delete_entity","arguments":{"entity":"course","id":"gdge"}}\n\n',
+            'event: session\ndata: {"provider":"claude","session_id":"c-prop","resumed":false}\n\n',
+            'event: done\ndata: {}\n\n',
+          ])
+        }
+        if (seen.length === 2) {
+          return mockSseResponse([
+            'event: delta\ndata: {"text":"noted"}\n\n',
+            'event: session\ndata: {"provider":"claude","session_id":"c-prop","resumed":true}\n\n',
+            'event: done\ndata: {}\n\n',
+          ])
+        }
+        // Premature end without done
+        if (seen.length === 3) {
+          return mockSseResponse([
+            'event: delta\ndata: {"text":"partial"}\n\n',
+          ])
+        }
+        return mockSseResponse([
+          'event: delta\ndata: {"text":"reset ok"}\n\n',
+          'event: done\ndata: {}\n\n',
+        ])
+      }),
+    )
+
+    const ctx: ActionContext = { router: mockRouter(), routeName: 'home', scope: 'owner' }
+    await chatStore.sendMessage('Delete gdge', ctx)
+    const propMsg = chatStore.visibleMessages.find((m) => m.proposal?.status === 'pending')!
+    chatStore.cancelProposal(propMsg.proposal!.id)
+
+    await chatStore.sendMessage('Never mind', ctx)
+    expect(seen[1]?.resume).toBe(true)
+    const delta = seen[1]?.messages as Array<{ role: string; content: string }>
+    expect(delta.some((m) => m.role === 'tool' && m.content.includes('cancelled'))).toBe(true)
+
+    // Turn 3 ends without done -> session dropped -> turn 4 starts fresh.
+    await chatStore.sendMessage('Interrupted', ctx)
+    expect(chatStore.activeThread.cliSessions?.claude).toBeUndefined()
+    await chatStore.sendMessage('After interrupt', ctx)
+    expect(seen[3]?.resume).toBeUndefined()
+  })
 })

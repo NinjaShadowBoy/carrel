@@ -3,7 +3,7 @@
 // Never writes to the learner's library folder.
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { streamChatTurn } from '~/api/client'
+import { deleteChatThread, streamChatTurn } from '~/api/client'
 import type { ChatToolCall, ChatUsage, ChatWireMessage, ProviderId } from '~/api/types'
 import {
   describeToolCall,
@@ -93,11 +93,17 @@ export interface ChatMessage {
   usage?: ChatUsage
 }
 
+export interface ChatCliSession {
+  sessionId: string
+  lastSyncedMessageId: string | null
+}
+
 export interface ChatThread {
   id: string
   title: string
   updatedAt: string
   messages: ChatMessage[]
+  cliSessions?: Record<string, ChatCliSession>
 }
 
 interface ChatPrefs {
@@ -232,9 +238,13 @@ function writePrefs(prefs: ChatPrefs) {
   }
 }
 
-function toWireMessages(list: ChatMessage[]): ChatWireMessage[] {
+function toWireMessages(list: ChatMessage[], targetProvider?: string): ChatWireMessage[] {
   return list.map((m) => {
-    const base: ChatWireMessage = { role: m.role, content: m.content }
+    let content = m.content
+    if (targetProvider && m.role === 'assistant' && m.provider && m.provider !== targetProvider) {
+      content = `[from ${m.provider}]: ${content}`
+    }
+    const base: ChatWireMessage = { role: m.role, content }
     if (m.role === 'tool') {
       if (m.toolCallId) base.tool_call_id = m.toolCallId
       if (m.toolName) base.name = m.toolName
@@ -244,6 +254,23 @@ function toWireMessages(list: ChatMessage[]): ChatWireMessage[] {
     }
     return base
   })
+}
+
+function supportsCliResume(provider: string): boolean {
+  return provider !== 'http' && provider !== 'kiro'
+}
+
+function clearThreadCliSession(thread: ChatThread, provider: string) {
+  if (!thread.cliSessions?.[provider]) return
+  const next = { ...thread.cliSessions }
+  delete next[provider]
+  thread.cliSessions = Object.keys(next).length ? next : undefined
+}
+
+function cleanupThreadServerDir(thread: ChatThread) {
+  if (thread.cliSessions && Object.keys(thread.cliSessions).length > 0) {
+    void deleteChatThread(thread.id)
+  }
 }
 
 export const useChatStore = defineStore('chat', () => {
@@ -369,6 +396,7 @@ export const useChatStore = defineStore('chat', () => {
   function deleteThread(id: string) {
     const idx = threads.value.findIndex((t) => t.id === id)
     if (idx === -1) return
+    const removed = threads.value[idx]!
     if (id === activeThreadId.value) stop()
     threads.value.splice(idx, 1)
     if (threads.value.length === 0) {
@@ -378,13 +406,16 @@ export const useChatStore = defineStore('chat', () => {
     } else if (id === activeThreadId.value) {
       activeThreadId.value = threads.value[0]!.id
     }
+    cleanupThreadServerDir(removed)
     persist()
   }
 
   function clearChat() {
     stop()
+    cleanupThreadServerDir(activeThread.value)
     activeThread.value.messages = []
     activeThread.value.title = ''
+    activeThread.value.cliSessions = undefined
     error.value = null
     lastUsage.value = null
     undoHandlers.clear()
@@ -436,9 +467,14 @@ export const useChatStore = defineStore('chat', () => {
     error.value = null
     abortCtrl = new AbortController()
     const target = effectiveTarget.value
+    const threadId = activeThread.value.id
+    const getThread = (): ChatThread | undefined => threads.value.find((t) => t.id === threadId)
 
     try {
       for (let hop = 0; hop < CHAT_MAX_AUTO_HOPS; hop++) {
+        const currentThread = getThread()
+        if (!currentThread) return
+
         const snapshot = buildContextSnapshot({
           routeName: String(ctx.routeName ?? ''),
           activeCourseId: ctx.activeCourseId ?? null,
@@ -459,7 +495,7 @@ export const useChatStore = defineStore('chat', () => {
         streamStartedAt.value = hopStart
         let thinkingStart: number | null = null
 
-        const assistantMsg = pushMessage({
+        currentThread.messages.push({
           id: uid('a'),
           role: 'assistant',
           content: '',
@@ -471,71 +507,144 @@ export const useChatStore = defineStore('chat', () => {
           toolCalls: [],
           toolLogs: [],
         })
+        persist()
+        const liveAfterPush = getThread()
+        if (!liveAfterPush) return
+        const assistantMsg = liveAfterPush.messages[liveAfterPush.messages.length - 1]!
 
         const receivedCalls: ChatToolCall[] = []
         let streamErr: string | null = null
+        let streamErrCode: string | undefined
+        let sawDone = false
+        let pendingSessionId: string | null = null
+        let sessionReset = false
+        let retriedStale = false
 
-        await streamChatTurn(
-          {
-            messages: toWireMessages(activeThread.value.messages.slice(0, -1)),
-            context: snapshot,
-            tools,
-            provider: target.provider,
-            model: target.model || undefined,
-          },
-          (ev) => {
-            if (ev.type === 'thinking') {
-              if (thinkingStart === null) thinkingStart = Date.now()
-              if (ev.text) {
-                assistantMsg.thinking = ev.delta
-                  ? `${assistantMsg.thinking ?? ''}${ev.text}`
-                  : [assistantMsg.thinking, ev.text].filter(Boolean).join('\n')
+        const priorHistory = liveAfterPush.messages.slice(0, -1)
+        const executeHop = async (forceFresh: boolean) => {
+          streamErr = null
+          streamErrCode = undefined
+          sawDone = false
+          pendingSessionId = null
+          sessionReset = false
+          receivedCalls.length = 0
+
+          const thr = getThread()
+          const canResume = supportsCliResume(target.provider)
+          const saved = canResume && !forceFresh ? thr?.cliSessions?.[target.provider] : undefined
+          let syncIdx = -1
+          if (saved?.sessionId && saved.lastSyncedMessageId) {
+            syncIdx = priorHistory.findIndex((m) => m.id === saved.lastSyncedMessageId)
+          }
+          const resuming = Boolean(saved?.sessionId && syncIdx !== -1 && syncIdx + 1 < priorHistory.length)
+          if (saved && !resuming && !forceFresh && thr) {
+            clearThreadCliSession(thr, target.provider)
+          }
+          const wireSlice = resuming ? priorHistory.slice(syncIdx + 1) : priorHistory
+
+          await streamChatTurn(
+            {
+              messages: toWireMessages(wireSlice, resuming ? target.provider : undefined),
+              context: snapshot,
+              tools,
+              provider: target.provider,
+              model: target.model || undefined,
+              ...(canResume ? { thread_id: threadId } : {}),
+              ...(resuming && saved?.sessionId ? { session_id: saved.sessionId, resume: true } : {}),
+            },
+            (ev) => {
+              if (ev.type === 'thinking') {
+                if (thinkingStart === null) thinkingStart = Date.now()
+                if (ev.text) {
+                  assistantMsg.thinking = ev.delta
+                    ? `${assistantMsg.thinking ?? ''}${ev.text}`
+                    : [assistantMsg.thinking, ev.text].filter(Boolean).join('\n')
+                }
+                if (ev.duration_ms && ev.duration_ms > 0) {
+                  assistantMsg.thinkingMs = ev.duration_ms
+                } else if (thinkingStart !== null) {
+                  assistantMsg.thinkingMs = Date.now() - thinkingStart
+                }
+              } else if (ev.type === 'activity') {
+                if (!ev.text) return
+                assistantMsg.activities = [
+                  ...(assistantMsg.activities ?? []),
+                  { id: uid('act'), kind: ev.kind, text: ev.text, phase: ev.phase },
+                ].slice(-20)
+              } else if (ev.type === 'delta') {
+                if (thinkingStart !== null && !assistantMsg.thinkingMs) {
+                  assistantMsg.thinkingMs = Date.now() - thinkingStart
+                }
+                assistantMsg.content += ev.text
+              } else if (ev.type === 'tool_call') {
+                receivedCalls.push({ id: ev.id || uid('tc'), name: ev.name, arguments: ev.arguments })
+              } else if (ev.type === 'usage') {
+                const u: ChatUsage = {
+                  input_tokens: ev.input_tokens,
+                  output_tokens: ev.output_tokens,
+                  cache_read_tokens: ev.cache_read_tokens,
+                }
+                assistantMsg.usage = u
+                lastUsage.value = u
+              } else if (ev.type === 'session') {
+                if (ev.reset || !ev.session_id) {
+                  sessionReset = true
+                  pendingSessionId = null
+                } else {
+                  pendingSessionId = ev.session_id
+                }
+              } else if (ev.type === 'done') {
+                sawDone = true
+              } else if (ev.type === 'error') {
+                streamErr = ev.message
+                streamErrCode = ev.code
               }
-              if (ev.duration_ms && ev.duration_ms > 0) {
-                assistantMsg.thinkingMs = ev.duration_ms
-              } else if (thinkingStart !== null) {
-                assistantMsg.thinkingMs = Date.now() - thinkingStart
-              }
-            } else if (ev.type === 'activity') {
-              if (!ev.text) return
-              assistantMsg.activities = [
-                ...(assistantMsg.activities ?? []),
-                { id: uid('act'), kind: ev.kind, text: ev.text, phase: ev.phase },
-              ].slice(-20)
-            } else if (ev.type === 'delta') {
-              if (thinkingStart !== null && !assistantMsg.thinkingMs) {
-                assistantMsg.thinkingMs = Date.now() - thinkingStart
-              }
-              assistantMsg.content += ev.text
-            } else if (ev.type === 'tool_call') {
-              receivedCalls.push({ id: ev.id || uid('tc'), name: ev.name, arguments: ev.arguments })
-            } else if (ev.type === 'usage') {
-              const u: ChatUsage = {
-                input_tokens: ev.input_tokens,
-                output_tokens: ev.output_tokens,
-                cache_read_tokens: ev.cache_read_tokens,
-              }
-              assistantMsg.usage = u
-              lastUsage.value = u
-            } else if (ev.type === 'error') {
-              streamErr = ev.message
-            }
-          },
-          abortCtrl.signal,
-        )
+            },
+            abortCtrl?.signal,
+          )
+          return resuming
+        }
+
+        const wasResuming = await executeHop(false)
+        if (wasResuming && streamErrCode === 'session_stale' && !retriedStale) {
+          retriedStale = true
+          const thr = getThread()
+          if (thr) clearThreadCliSession(thr, target.provider)
+          assistantMsg.content = ''
+          assistantMsg.thinking = ''
+          assistantMsg.activities = []
+          await executeHop(true)
+        }
 
         assistantMsg.elapsedMs = Date.now() - hopStart
         if (thinkingStart !== null && !assistantMsg.thinkingMs) {
           assistantMsg.thinkingMs = Date.now() - thinkingStart
         }
 
+        const thrAfter = getThread()
         if (streamErr) {
+          if (thrAfter) clearThreadCliSession(thrAfter, target.provider)
           error.value = streamErr
-          if (!assistantMsg.content && !assistantMsg.thinking && !receivedCalls.length) {
-            activeThread.value.messages = activeThread.value.messages.filter((m) => m.id !== assistantMsg.id)
+          if (thrAfter && !assistantMsg.content && !assistantMsg.thinking && !receivedCalls.length) {
+            thrAfter.messages = thrAfter.messages.filter((m) => m.id !== assistantMsg.id)
           }
           persist()
           return
+        }
+
+        if (thrAfter) {
+          if (!sawDone || sessionReset) {
+            // Stream ended prematurely (abort/disconnect/reset); drop session so next turn stays clean.
+            clearThreadCliSession(thrAfter, target.provider)
+          } else if (pendingSessionId && supportsCliResume(target.provider)) {
+            thrAfter.cliSessions = {
+              ...(thrAfter.cliSessions ?? {}),
+              [target.provider]: {
+                sessionId: pendingSessionId,
+                lastSyncedMessageId: assistantMsg.id,
+              },
+            }
+          }
         }
 
         if (!receivedCalls.length) {
@@ -582,14 +691,18 @@ export const useChatStore = defineStore('chat', () => {
               undone: false,
             },
           ]
-          pushMessage({
-            id: uid('t'),
-            role: 'tool',
-            content: res.output,
-            toolCallId: tc.id,
-            toolName: tc.name,
-            at: new Date().toISOString(),
-          })
+          const thrLoop = getThread()
+          if (thrLoop) {
+            thrLoop.messages.push({
+              id: uid('t'),
+              role: 'tool',
+              content: res.output,
+              toolCallId: tc.id,
+              toolName: tc.name,
+              at: new Date().toISOString(),
+            })
+            persist()
+          }
         }
 
         if (approvalCalls.length) {
@@ -611,6 +724,8 @@ export const useChatStore = defineStore('chat', () => {
         persist()
       }
     } catch (e) {
+      const thrErr = getThread()
+      if (thrErr) clearThreadCliSession(thrErr, target.provider)
       if (e instanceof Error && e.name === 'AbortError') return
       error.value = e instanceof Error ? e.message : String(e)
     } finally {

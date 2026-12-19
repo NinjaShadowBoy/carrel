@@ -676,13 +676,27 @@ can be resumed.
   "materials"`), and returns `{ files: [{ path, size }] }`.
 - `POST /chat/turn` (`Scope::Study`, `64 KiB` body limit) streams an assistant
 turn as SSE (`text/event-stream`) with events: `thinking`, `activity`,
-`delta`, `tool_call`, `usage`, `done`, `error`.
+`delta`, `tool_call`, `usage`, `session`, `done`, `error`.
 
 - `thinking` carries `{text, delta, duration_ms}` from OpenAI-compatible
   `reasoning_content`/`reasoning` deltas and CLI thinking logs.
 - `activity` carries `{kind, text, phase}` from live CLI progress logs
-  (`substep`, `failover`, `tool`, `file`).
-
+  (`substep`, `failover`, `tool`, `file`, `session`).
+- `session` carries `{provider, session_id, resumed}` when a resumable CLI
+  session succeeds, or `{provider, session_id: null, reset: true}` immediately
+  before an `error` with `code: "session_stale"`.
+- Optional request fields `thread_id`, `session_id`, `resume`, and
+  `full_messages` enable per-`(owner, thread_id, provider)` resumable CLI
+  sessions (omitting `thread_id` stays stateless). `thread_id` is validated
+  with `fsutil::valid_name`; `session_id` rejects leading `-`, spaces, or
+  non-`[A-Za-z0-9_.:-]` bytes (`400`). Concurrent turns on the same
+  `(owner, thread_id, provider)` return `409 Conflict`. Paired LAN devices
+  (`Scope::Study`) may only resume session ids bound server-side to their own
+  device id; unowned ids are ignored and a fresh session starts instead.
+  `kiro` stays stateless (its stream parser emits no session id).
+- `DELETE /chat/threads/:id` (`Scope::Study`) clears in-memory session bindings
+  and removes `<config>/runtime/chat/<owner>/<id>/` (`409` while a turn on that
+  thread is running).
 - Client messages may not pass the `system` role (the server owns the system
   prompt from `agent/app.chat.md`).
 - Tool definitions are filtered against the static 17-tool `ALLOWED_TOOLS`
@@ -692,8 +706,14 @@ turn as SSE (`text/event-stream`) with events: `thinking`, `activity`,
   `manage_syllabus`, `manage_study_items`, `start_exam`, `run_ai_job`,
   `delete_entity`, `ui_control`.
 - When `"http"` is configured, streams directly via `src/agent/http.rs`.
-  Otherwise falls back to `claude --tools ""` or `codex`/`opencode` executed
-  inside an isolated empty temporary `cwd` with read-only sandbox.
+  Otherwise falls back to `claude --tools ""` or the configured CLI executed
+  inside an isolated empty directory (`<config>/runtime/chat/<owner>/<thread_id>/`
+  when resumable, ephemeral tempdir otherwise) with a fresh per-turn `work_dir`
+  for `prompt.md`/`schema.json`/`last-message.txt`. Resumed turns always append
+  a fresh `<carrel_context>` block and retry once fresh when the CLI reports a
+  stale session or mid-session model-change rejection (`full_messages` retries
+  in-process; otherwise the server emits `code: "session_stale"` for the client
+  to retry). Dropping the SSE response immediately cancels the CLI subprocess.
 
 ## Events (Server-Sent Events)
 
