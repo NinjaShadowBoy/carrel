@@ -14,7 +14,7 @@ import { provideCourse, useCourseStore } from '~/stores/course'
 import { activeJobs, onChanged, onJob } from '~/stores/jobs'
 import { applyAccent } from '~/lib/color'
 import { onDevice } from '~/stores/app'
-import { daysUntil, fmtDate, fmtNumber } from '~/lib/format'
+import { daysUntil, fmtDate } from '~/lib/format'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -139,14 +139,14 @@ function drop(ev: DragEvent) {
             <h1>{{ course?.title ?? id }}</h1>
             <p v-if="course" class="c-meta">
               <span>{{ $t(`mode.${course.mode}`) }}</span>
-              <template v-if="course.level">
+              <template v-if="course.level && course.level.length <= 40">
                 <span class="meta-sep" aria-hidden="true">·</span>
                 <span>{{ course.level }}</span>
               </template>
               <template v-if="examDays !== null && examDays >= 0">
                 <span class="meta-sep" aria-hidden="true">·</span>
                 <span class="exam-chip" :title="fmtDate(course.exam_date, 'date')">
-                  {{ $t('course.examOn', { date: fmtDate(course.exam_date, 'date') }) }} ({{ $t('home.examIn', examDays) }})
+                  {{ $t('home.examIn', examDays) }}
                 </span>
               </template>
               <template v-if="course.restricted">
@@ -158,7 +158,6 @@ function drop(ev: DragEvent) {
           <div v-if="course" class="c-side">
             <dl class="c-stats">
               <div><dt>{{ $t('home.mastery') }}</dt><dd class="num">{{ Math.round(course.stats.mastery * 100) }}<span class="muted">%</span></dd></div>
-              <div><dt>{{ $t('home.due') }}</dt><dd class="num" :class="{ hot: course.stats.due > 0 }">{{ fmtNumber(course.stats.due) }}</dd></div>
               <div><dt>{{ $t('home.lessons') }}</dt><dd class="num">{{ course.stats.lessons_done }}<span class="muted">/{{ course.stats.lessons_planned }}</span></dd></div>
             </dl>
             <LangToggle />
@@ -207,15 +206,7 @@ function drop(ev: DragEvent) {
 .c-head {
   position: relative;
   border-bottom: 1px solid var(--rule);
-  background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 3.6%, var(--bg)) 0%, var(--bg) 100%);
-}
-.c-head::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 2px;
-  background: var(--course-deco);
-  opacity: 0.6;
+  background: var(--bg);
 }
 .c-head-inner { max-width: 1080px; margin: 0 auto; padding: 24px var(--gutter) 16px; display: flex; gap: 14px 18px; align-items: center; flex-wrap: wrap; }
 .c-title { min-width: 0; flex: 1 1 320px; }

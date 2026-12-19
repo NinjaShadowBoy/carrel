@@ -123,9 +123,6 @@ function formatArgs(args: Record<string, unknown>): string {
       <aside class="assistant-drawer" role="dialog" aria-modal="true" :aria-label="t('assistant.title')">
         <header class="asst-head">
           <div class="asst-title-group">
-            <span class="asst-mark" aria-hidden="true">
-              <UIcon name="i-lucide-sparkles" class="size-4" />
-            </span>
             <div class="min-w-0">
               <h2 class="asst-title">{{ t('assistant.title') }}</h2>
               <p class="asst-sub">{{ t('assistant.ephemeralHint') }}</p>
@@ -172,8 +169,9 @@ function formatArgs(args: Record<string, unknown>): string {
                 class="asst-chip"
                 @click="submit(chip.prompt)"
               >
-                <UIcon :name="chip.icon" class="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                <span class="truncate">{{ chip.label }}</span>
+                <UIcon :name="chip.icon" class="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+                <span class="flex-1 truncate">{{ chip.label }}</span>
+                <UIcon name="i-lucide-arrow-up-right" class="size-3.5 shrink-0 text-dimmed" aria-hidden="true" />
               </button>
             </div>
           </section>
@@ -396,24 +394,24 @@ function formatArgs(args: Record<string, unknown>): string {
   flex-direction: column;
   gap: 12px;
 }
-.asst-empty { margin: auto 0; display: grid; gap: 12px; }
-.asst-empty-lead { margin: 0; font-size: var(--fs-ui); color: var(--ink-2); }
-.asst-chips { display: grid; gap: 8px; }
+.asst-empty { margin-top: 8px; display: grid; gap: 12px; }
+.asst-empty-lead { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
+.asst-chips { display: grid; gap: 6px; }
 .asst-chip {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 12px;
-  border-radius: 9px;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: 8px;
   border: 1px solid var(--rule);
-  background: var(--surface-2);
+  background: var(--bg);
   color: var(--ink);
   font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
   transition: border-color var(--t-fast), background-color var(--t-fast);
 }
-.asst-chip:hover { border-color: var(--primary-line); background: var(--primary-soft); }
+.asst-chip:hover { border-color: var(--rule-strong); background: var(--surface-2); }
 .asst-msg { display: flex; flex-direction: column; gap: 6px; }
 .asst-msg.is-user { align-items: flex-end; }
 .asst-msg.is-assistant { align-items: flex-start; }

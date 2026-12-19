@@ -40,6 +40,13 @@ const uiStore = useUiStore()
 const courseId = computed(() => (typeof route.params.id === 'string' ? route.params.id : null))
 const course = computed(() => library.cards.find((c) => c.id === courseId.value))
 const running = computed(() => activeJobs.value.length)
+const pageCrumb = computed(() => {
+  if (route.name === 'settings') return t('settings.title')
+  if (route.name === 'analytics') return t('analytics.title')
+  if (route.name === 'new') return t('home.newCourse')
+  if (route.name === 'library') return t('home.library')
+  return ''
+})
 
 const themeLabel = computed(() => (app.dark ? t('settings.themes.toLight') : t('settings.themes.toDark')))
 async function toggleTheme() {
@@ -54,14 +61,14 @@ async function toggleTheme() {
 <template>
   <header class="app-header noprint" :class="{ scrolled }">
     <div class="bar-inner">
-      <RouterLink to="/" class="brand" :aria-label="$t('app.home')">
+      <RouterLink to="/" class="brand desk-hide-dup" :aria-label="$t('app.home')">
         <span class="mark" aria-hidden="true"><Icon name="logo" /></span>
         <span class="word">Carrel</span>
       </RouterLink>
 
       <nav class="crumbs" :aria-label="$t('app.breadcrumb')">
         <template v-if="app.info?.library">
-          <span class="sep" aria-hidden="true">/</span>
+          <span class="sep desk-hide-dup" aria-hidden="true">/</span>
           <RouterLink to="/" class="crumb lib">{{ app.info.library.name }}</RouterLink>
         </template>
         <template v-if="courseId">
@@ -70,6 +77,10 @@ async function toggleTheme() {
             <span class="dot" aria-hidden="true"></span>
             <span class="crumb-text">{{ course?.short || course?.title || courseId }}</span>
           </RouterLink>
+        </template>
+        <template v-else-if="pageCrumb">
+          <span class="sep" aria-hidden="true">/</span>
+          <span class="crumb course">{{ pageCrumb }}</span>
         </template>
       </nav>
 
@@ -136,7 +147,7 @@ async function toggleTheme() {
         />
         <template v-else>
           <UButton
-            class="theme-btn"
+            class="theme-btn desk-hide-dup"
             variant="ghost"
             color="neutral"
             square
@@ -159,7 +170,7 @@ async function toggleTheme() {
             variant="ghost"
             color="neutral"
             square
-            class="nav-icon"
+            class="nav-icon desk-hide-dup"
             :class="{ 'is-active': route.name === 'analytics' }"
             icon="i-lucide-bar-chart-2"
             :aria-label="$t('analytics.title')"
@@ -170,7 +181,7 @@ async function toggleTheme() {
             variant="ghost"
             color="neutral"
             square
-            class="nav-icon"
+            class="nav-icon desk-hide-dup"
             :class="{ 'is-active': route.name === 'settings' }"
             icon="i-lucide-settings"
             :aria-label="$t('settings.title')"
@@ -234,6 +245,9 @@ async function toggleTheme() {
 .header-sep { width: 1px; height: 18px; background: var(--rule); flex: none; margin: 0 2px; }
 .util-group { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .nav-icon.is-active { background: var(--surface-2); color: var(--ink); }
+@media (min-width: 960px) {
+  .desk-hide-dup { display: none; }
+}
 .jobs-btn[aria-expanded="true"] { background: var(--surface-2); color: var(--ink); }
 .jobs-btn.is-running { background: var(--primary-soft); color: var(--primary); }
 .jobs-btn .spin { color: var(--primary); }

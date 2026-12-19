@@ -6,10 +6,8 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import Icon from './Icon.vue'
 import { useAppStore } from '~/stores/app'
-import { useJobsStore } from '~/stores/jobs'
 import { useLibraryStore } from '~/stores/library'
 import { useUiStore } from '~/stores/ui'
-import { buildProactiveChips } from '~/lib/proactiveContext'
 import { fmtNumber } from '~/lib/format'
 import { reportError } from '~/stores/toasts'
 
@@ -18,31 +16,12 @@ const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
 const libStore = useLibraryStore()
-const jobsStore = useJobsStore()
 const uiStore = useUiStore()
 
 const collapsed = ref(false)
 
-const activeCourseId = computed(() => (typeof route.params.id === 'string' ? route.params.id : null))
 const courseCount = computed(() => libStore.cards.length)
 const totalDue = computed(() => libStore.cards.reduce((s, c) => s + (c.stats?.due ?? 0), 0))
-
-const topChip = computed(() =>
-  buildProactiveChips(
-    {
-      courses: libStore.cards,
-      jobs: jobsStore.jobList,
-      activeCourseId: activeCourseId.value,
-      lang: appStore.info?.settings.ui_lang ?? 'en',
-    },
-    1,
-  )[0] ?? null,
-)
-
-const nudgeText = computed(() => {
-  if (topChip.value) return topChip.value.label
-  return t('sidebar.assistantIdle')
-})
 
 const isCoursesActive = computed(() => route.name === 'home' && uiStore.dashboardFilter !== 'due')
 const isDueActive = computed(() => route.name === 'home' && uiStore.dashboardFilter === 'due')
@@ -99,7 +78,7 @@ async function toggleTheme() {
       <UIcon name="i-lucide-folder-sync" class="size-4 shrink-0 text-muted" aria-hidden="true" />
       <template v-if="!collapsed">
         <span class="sb-lib-name">{{ appStore.info.library.name }}</span>
-        <span class="sb-lib-hint">{{ t('sidebar.switch') }}</span>
+        <UIcon name="i-lucide-chevrons-up-down" class="size-3.5 shrink-0 text-muted" aria-hidden="true" />
       </template>
     </RouterLink>
 
@@ -154,18 +133,12 @@ async function toggleTheme() {
     <div class="sb-bottom">
       <button
         type="button"
-        class="sb-assistant"
-        :class="{ 'is-compact': collapsed }"
+        class="sb-item sb-assistant-row"
         :title="collapsed ? t('assistant.title') : undefined"
         @click="openAssistant"
       >
-        <span class="sb-asst-icon" aria-hidden="true">
-          <UIcon name="i-lucide-sparkles" class="size-4" />
-        </span>
-        <span v-if="!collapsed" class="sb-asst-text">
-          <span class="sb-asst-title">{{ t('sidebar.assistantTitle') }}</span>
-          <span class="sb-asst-nudge">{{ nudgeText }}</span>
-        </span>
+        <UIcon name="i-lucide-sparkles" class="size-4 shrink-0" aria-hidden="true" />
+        <span v-if="!collapsed" class="sb-item-label">{{ t('sidebar.assistantTitle') }}</span>
       </button>
 
       <div class="sb-foot">
@@ -204,13 +177,13 @@ async function toggleTheme() {
     position: sticky;
     top: 0;
     height: 100vh;
-    width: 244px;
-    flex: 0 0 244px;
+    width: 220px;
+    flex: 0 0 220px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    padding: 12px 12px 14px;
-    background: var(--surface);
+    gap: 10px;
+    padding: 10px 10px 12px;
+    background: var(--bg);
     border-right: 1px solid var(--rule);
     transition: width var(--t) var(--ease), flex-basis var(--t) var(--ease);
     z-index: 25;
@@ -257,18 +230,17 @@ async function toggleTheme() {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
-  border-radius: 9px;
-  border: 1px solid var(--rule);
-  background: var(--surface-2);
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--ink);
   text-decoration: none;
   transition: border-color var(--t-fast), background-color var(--t-fast);
 }
-.sb-lib:hover { border-color: var(--rule-strong); background: var(--surface-3); text-decoration: none; }
+.sb-lib:hover { border-color: var(--rule); background: var(--surface-2); text-decoration: none; }
 .app-sidebar.collapsed .sb-lib { justify-content: center; padding: 8px; }
 .sb-lib-name { flex: 1; min-width: 0; font-size: var(--fs-sm); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sb-lib-hint { font-size: 11px; color: var(--muted); flex: none; }
 
 .sb-nav {
   display: flex;
@@ -294,58 +266,31 @@ async function toggleTheme() {
 }
 .app-sidebar.collapsed .sb-item { justify-content: center; padding: 9px; }
 .sb-item:hover { background: var(--surface-2); color: var(--ink); text-decoration: none; }
-.sb-item.active { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+.sb-item.active { background: var(--surface-2); color: var(--ink); font-weight: 600; }
 .sb-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-badge {
-  padding: 0 7px;
+  padding: 0 6px;
   border-radius: 999px;
-  background: var(--surface-3);
-  color: var(--ink-2);
+  background: transparent;
+  color: var(--muted);
   font-size: 11.5px;
-  line-height: 19px;
-  font-weight: 600;
+  line-height: 18px;
+  font-weight: 500;
 }
 .sb-badge.hot {
-  background: var(--primary);
-  color: var(--primary-ink);
+  background: var(--surface-3);
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .sb-bottom {
   display: grid;
-  gap: 10px;
+  gap: 6px;
   margin-top: auto;
 }
-.sb-assistant {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 10px;
-  border-radius: 10px;
-  border: 1px solid var(--primary-line);
-  background: var(--primary-soft);
-  color: var(--ink);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color var(--t-fast), transform var(--t-fast);
+.sb-assistant-row {
+  color: var(--ink-2);
 }
-.sb-assistant:hover { border-color: var(--primary); transform: translateY(-1px); }
-.sb-assistant.is-compact { justify-content: center; padding: 9px; }
-.sb-asst-icon {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--primary);
-  flex: none;
-  border: 1px solid var(--rule);
-}
-.sb-asst-text { display: flex; flex-direction: column; min-width: 0; }
-.sb-asst-title { font: 600 var(--fs-sm)/1.2 var(--sans); color: var(--ink); }
-.sb-asst-nudge { font-size: 11.5px; line-height: 1.3; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
 .sb-foot {
   display: flex;
   align-items: center;
@@ -357,7 +302,6 @@ async function toggleTheme() {
 .app-sidebar.collapsed .sb-foot { justify-content: center; }
 .sb-scope { margin-right: auto; }
 @media (prefers-reduced-motion: reduce) {
-  .app-sidebar, .sb-assistant { transition: none; }
-  .sb-assistant:hover { transform: none; }
+  .app-sidebar { transition: none; }
 }
 </style>

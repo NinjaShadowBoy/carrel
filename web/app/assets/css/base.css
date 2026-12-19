@@ -3,6 +3,8 @@ html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   scroll-behavior: smooth;
+  background: var(--bg);
+  color: var(--ink);
   caret-color: var(--primary);
   accent-color: var(--primary);
   scrollbar-color: var(--rule-strong) transparent;
@@ -19,7 +21,6 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: hidden;
-  transition: background-color 220ms var(--ease), color 220ms var(--ease);
 }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }

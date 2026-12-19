@@ -110,10 +110,11 @@ const avgProgress = computed(() => {
   const sum = library.cards.reduce((s, c) => s + (c.stats?.mastery ?? 0), 0)
   return sum / library.cards.length
 })
-const lastExamScore = computed(() => {
+const bestExam = computed(() => {
   const scored = library.cards.filter((c) => c.stats?.last_score != null)
   if (!scored.length) return null
-  return scored.sort((a, b) => (b.stats.last_score ?? 0) - (a.stats.last_score ?? 0))[0]!.stats.last_score!
+  const top = [...scored].sort((a, b) => (b.stats.last_score ?? 0) - (a.stats.last_score ?? 0))[0]!
+  return { score: top.stats.last_score!, label: top.short || top.id }
 })
 const topDueCourse = computed(() =>
   [...library.cards].filter((c) => (c.stats?.due ?? 0) > 0).sort((a, b) => (b.stats?.due ?? 0) - (a.stats?.due ?? 0))[0] ?? null,
@@ -198,26 +199,14 @@ const dup = (c: CourseCard) => {
     </Transition>
 
     <header class="lib-head">
-      <div class="lib-identity">
-        <h1>{{ app.info?.library?.name ?? 'Carrel' }}</h1>
-        <p v-if="app.info?.library?.path" class="path-line">
-          <UIcon name="i-lucide-folder" class="size-3.5 shrink-0 text-dimmed" aria-hidden="true" />
-          <span class="mono small muted path">{{ app.info.library.path }}</span>
-        </p>
-      </div>
-      <div class="head-side">
-        <p v-if="library.cards.length" class="due-line" :class="{ active: totalDue > 0 }">
-          <span class="big num">{{ fmtNumber(totalDue) }}</span>
-          <span class="muted">{{ $t('home.dueAcross', totalDue) }}</span>
-        </p>
-        <div v-if="!onDevice()" class="row head-actions">
-          <UButton as="label" variant="ghost" size="xs" icon="i-lucide-upload" :title="$t('pkg.dropHint')">
-            {{ $t('pkg.importButton') }}
-            <input type="file" accept=".carrel" class="sr-only" @change="pick" />
-          </UButton>
-          <UButton to="/library" variant="ghost" size="xs" icon="i-lucide-folder-sync" class="desk-hide-switcher">{{ $t('home.switchLibrary') }}</UButton>
-          <UButton to="/new" color="primary" variant="solid" icon="i-lucide-plus">{{ $t('home.newCourse') }}</UButton>
-        </div>
+      <h1>{{ app.info?.library?.name ?? 'Carrel' }}</h1>
+      <div v-if="!onDevice()" class="row head-actions">
+        <UButton as="label" variant="ghost" color="neutral" size="sm" icon="i-lucide-upload" :title="$t('pkg.dropHint')">
+          {{ $t('pkg.importButton') }}
+          <input type="file" accept=".carrel" class="sr-only" @change="pick" />
+        </UButton>
+        <UButton to="/library" variant="ghost" color="neutral" size="sm" icon="i-lucide-folder-sync" class="desk-hide-switcher">{{ $t('home.switchLibrary') }}</UButton>
+        <UButton to="/new" color="primary" variant="solid" size="sm" icon="i-lucide-plus">{{ $t('home.newCourse') }}</UButton>
       </div>
     </header>
 
@@ -252,35 +241,36 @@ const dup = (c: CourseCard) => {
       </ul>
     </section>
 
-    <section v-if="library.loaded && library.cards.length" class="kpi-strip" :aria-label="$t('dashboard.kpiLabel')">
-      <div class="kpi-card is-due" :class="{ 'has-due': totalDue > 0 }">
-        <div class="kpi-body">
-          <span class="kpi-label">{{ $t('dashboard.dueToday', totalDue) }}</span>
-          <strong class="kpi-value num">{{ fmtNumber(totalDue) }}</strong>
-        </div>
+    <section v-if="library.loaded && library.cards.length" class="summary-bar" :aria-label="$t('dashboard.kpiLabel')">
+      <div class="summary-item" :class="{ 'is-hot': totalDue > 0 }">
+        <strong class="summary-val num">{{ fmtNumber(totalDue) }}</strong>
+        <span class="summary-lbl">{{ $t('dashboard.dueToday', totalDue) }}</span>
         <UButton
           v-if="topDueCourse"
           size="xs"
-          color="primary"
-          variant="solid"
-          icon="i-lucide-arrow-right"
-          trailing
+          color="neutral"
+          variant="soft"
+          trailing-icon="i-lucide-arrow-right"
           :loading="reviewing"
           @click="reviewNow"
         >
           {{ $t('dashboard.reviewNow') }}
         </UButton>
       </div>
-      <div class="kpi-card">
-        <span class="kpi-label">{{ $t('dashboard.avgProgress') }}</span>
-        <strong class="kpi-value num">{{ fmtPct(avgProgress) }}</strong>
+      <span class="summary-sep" aria-hidden="true"></span>
+      <div class="summary-item">
+        <strong class="summary-val num">{{ fmtPct(avgProgress) }}</strong>
+        <span class="summary-lbl">{{ $t('dashboard.avgProgress') }}</span>
       </div>
-      <div class="kpi-card">
-        <span class="kpi-label">{{ $t('dashboard.lastExamScore') }}</span>
-        <strong class="kpi-value num">
-          <template v-if="lastExamScore != null">{{ fmtNumber(lastExamScore, 1) }}<span class="kpi-sub">/20</span></template>
-          <span v-else class="kpi-sub">—</span>
+      <span class="summary-sep" aria-hidden="true"></span>
+      <div class="summary-item">
+        <strong class="summary-val num">
+          <template v-if="bestExam">{{ fmtNumber(bestExam.score, 1) }}<span class="summary-sub">/20</span></template>
+          <span v-else class="summary-sub">—</span>
         </strong>
+        <span class="summary-lbl">
+          {{ $t('dashboard.lastExamScore') }}<template v-if="bestExam"> · {{ bestExam.label }}</template>
+        </span>
       </div>
     </section>
 
@@ -369,13 +359,13 @@ const dup = (c: CourseCard) => {
       >
         <div class="card-main">
           <div class="top">
-            <CourseIcon :course="c" :size="38" />
+            <CourseIcon :course="c" :size="32" />
             <div class="titles">
               <h2 class="title">
                 <RouterLink :to="{ name: 'learn', params: { id: c.id } }" class="stretched">{{ c.title }}</RouterLink>
               </h2>
               <p class="subline">
-                <template v-if="!dup(c)">{{ c.short || c.id }} · </template>{{ c.languages.map((l) => l.toUpperCase()).join(' / ') }}
+                <template v-if="!dup(c)">{{ c.short || c.id }} · </template>{{ c.languages.map((l) => l.toUpperCase()).join('/') }}
               </p>
             </div>
             <div class="mastery-chip" :title="`${$t('home.mastery')} ${fmtPct(c.stats?.mastery ?? 0)}`">
@@ -397,9 +387,12 @@ const dup = (c: CourseCard) => {
                 {{ fmtNumber(c.stats?.lessons_done ?? 0) }}<span class="muted">/{{ fmtNumber(c.stats?.lessons_planned ?? 0) }}</span>
               </dd>
             </div>
-            <div v-if="c.stats?.last_score != null">
+            <div>
               <dt>{{ $t('home.lastScore') }}</dt>
-              <dd class="num">{{ fmtNumber(c.stats.last_score, 1) }}<span class="muted">/20</span></dd>
+              <dd class="num">
+                <template v-if="c.stats?.last_score != null">{{ fmtNumber(c.stats.last_score, 1) }}<span class="muted">/20</span></template>
+                <span v-else class="muted">—</span>
+              </dd>
             </div>
           </dl>
 
@@ -413,11 +406,8 @@ const dup = (c: CourseCard) => {
                   : { name: 'lesson', params: { id: c.id, lid: c.next_lesson.id } }
               "
             >
-              <span class="next-label">{{ $t('home.next') }}</span>
-              <span class="next-row">
-                <span class="nt"><Tx :t="c.next_lesson.title" :lang="app.info?.settings.ui_lang" no-tag /></span>
-                <UIcon name="i-lucide-arrow-right" class="next-arrow size-3.5 shrink-0" aria-hidden="true" />
-              </span>
+              <span class="nt"><Tx :t="c.next_lesson.title" :lang="app.info?.settings.ui_lang" no-tag /></span>
+              <UIcon name="i-lucide-arrow-right" class="next-arrow size-3.5 shrink-0" aria-hidden="true" />
             </RouterLink>
             <span v-else class="small muted">{{ c.stats?.lessons_planned ? $t('home.allDone') : $t('home.notPlanned') }}</span>
             <p
@@ -479,29 +469,20 @@ const dup = (c: CourseCard) => {
 .lib-head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-end;
-  gap: 16px 24px;
+  align-items: center;
+  gap: 12px 24px;
   flex-wrap: wrap;
-  margin: 8px 0 28px;
-  padding-bottom: 20px;
-  border-bottom: 1px solid var(--rule);
+  margin: 0 0 18px;
 }
-.lib-identity { min-width: 0; flex: 1 1 280px; }
-.lib-head h1 { margin-bottom: 5px; }
-.path-line { display: inline-flex; align-items: center; gap: 6px; margin: 0; max-width: 100%; }
-.path { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-.shared { border: 1px solid var(--rule); border-radius: var(--radius-l); background: var(--surface); box-shadow: var(--shadow-xs); padding: 16px; margin: 0 0 24px; }
-.shared h3 { margin: 0 0 4px; font-size: 1rem; }
-.shared ul { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
+.lib-head h1 { margin: 0; font-size: clamp(1.35rem, 1.2rem + 0.6vw, 1.65rem); }
+.head-actions { gap: 6px; }
+.shared { border: 1px solid var(--rule); border-radius: var(--radius-l); background: var(--surface); padding: 14px 16px; margin: 0 0 20px; }
+.shared h3 { margin: 0 0 4px; font-size: 0.95rem; }
+.shared ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
 .shared li { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .shared .pi { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .shared .nm { font-weight: 500; overflow-wrap: anywhere; }
 .shared .err { color: var(--bad); }
-
-.head-side { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
-.due-line { margin: 0; display: inline-flex; align-items: baseline; gap: 6px; font-size: var(--fs-sm); }
-.due-line .big { font: 650 1.25rem/1 var(--sans); color: var(--ink); }
-.due-line.active .big { color: var(--primary); }
 
 .shelf { list-style: none; margin: 0; padding: 0; }
 .course-card {
@@ -510,41 +491,28 @@ const dup = (c: CourseCard) => {
   overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--rule);
-  border-radius: 12px;
-  box-shadow: var(--shadow-xs);
-  transition: border-color var(--t) var(--ease), box-shadow var(--t) var(--ease), transform var(--t) var(--ease);
-}
-.course-card::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 2px;
-  background: var(--course-deco);
-  opacity: 0.42;
-  transition: opacity var(--t) var(--ease);
+  border-radius: 10px;
+  transition: border-color var(--t-fast) var(--ease);
 }
 .course-card:hover {
-  border-color: color-mix(in srgb, var(--primary) 34%, var(--rule-strong));
-  box-shadow: var(--shadow-m);
-  transform: translateY(-2px);
+  border-color: var(--rule-strong);
 }
-.course-card:hover::before { opacity: 0.92; }
 .course-card:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
-.card-main { flex: 1; min-width: 0; padding: 18px 18px 16px; display: flex; flex-direction: column; gap: 15px; }
-.top { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; min-height: 46px; }
+.card-main { flex: 1; min-width: 0; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.top { display: flex; gap: 11px; justify-content: space-between; align-items: flex-start; min-height: 40px; }
 .titles { min-width: 0; flex: 1; }
-.title { margin: 0; font-family: var(--serif); font-size: 1.125rem; font-weight: 600; line-height: 1.26; letter-spacing: -0.015em; }
+.title { margin: 0; font-family: var(--sans); font-size: 0.95rem; font-weight: 600; line-height: 1.3; letter-spacing: -0.015em; }
 .title a { color: var(--ink); text-decoration: none; }
-.subline { margin: 3px 0 0; font: 500 var(--fs-sm)/1.3 var(--sans); color: var(--muted); }
+.subline { margin: 2px 0 0; font: 500 var(--fs-xs)/1.3 var(--sans); color: var(--muted); }
 .stretched::after { content: ""; position: absolute; inset: 0; z-index: 0; border-radius: inherit; }
 .stretched:focus-visible { outline: none; }
 
 .mastery-chip { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; flex: none; padding-top: 2px; }
-.mastery-val { font: 600 var(--fs-sm)/1 var(--sans); color: var(--ink-2); }
+.mastery-val { font: 600 var(--fs-xs)/1 var(--sans); color: var(--muted); }
 .mastery-track {
   display: block;
-  width: 48px;
-  height: 3px;
+  width: 38px;
+  height: 2px;
   border-radius: 999px;
   background: var(--surface-3);
   overflow: hidden;
@@ -554,109 +522,84 @@ const dup = (c: CourseCard) => {
   height: 100%;
   border-radius: 999px;
   background: var(--course-deco);
-  transition: width 300ms var(--ease);
+  transition: width 260ms var(--ease);
 }
 
 .facts {
-  display: flex;
-  gap: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
   margin: auto 0 0;
-  padding: 2px 0;
 }
-.facts > div {
-  padding-right: 18px;
-}
-.facts > div + div {
-  padding-left: 18px;
-  border-left: 1px solid var(--rule);
-}
-.facts dt { font: 500 var(--fs-sm)/1.3 var(--sans); color: var(--muted); }
-.facts dd { margin: 2px 0 0; font: 600 1.0625rem/1.2 var(--sans); color: var(--ink); }
+.facts dt { font: 500 var(--fs-xs)/1.25 var(--sans); color: var(--muted); }
+.facts dd { margin: 2px 0 0; font: 600 0.95rem/1.2 var(--sans); color: var(--ink); }
 .facts dd.hot { color: var(--primary); }
 
-.foot { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.foot { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--rule); }
 .next {
   position: relative;
   z-index: 1;
   text-decoration: none;
-  color: var(--ink);
+  color: var(--ink-2);
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px 8px;
-  margin: -6px -8px;
-  border-radius: 8px;
-  transition: background-color var(--t-fast) var(--ease);
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border-radius: 6px;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast);
 }
-.next:hover { background: var(--primary-soft); text-decoration: none; }
-.next-label { font: 500 var(--fs-sm)/1.3 var(--sans); color: var(--muted); }
-.next-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.nt { font-size: var(--fs-ui); font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color var(--t-fast); }
-.next-arrow { color: var(--muted); transition: transform var(--t-fast) var(--ease), color var(--t-fast); }
-.next:hover .nt { color: var(--primary); }
-.next:hover .next-arrow { color: var(--primary); transform: translateX(3px); }
+.next:hover { background: var(--surface-2); color: var(--ink); text-decoration: none; }
+.nt { font-size: var(--fs-sm); font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.next-arrow { color: var(--faint); transition: transform var(--t-fast) var(--ease), color var(--t-fast); }
+.next:hover .next-arrow { color: var(--ink); transform: translateX(2px); }
 .meta-line {
   margin: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
-  font: 500 var(--fs-sm)/1.35 var(--sans);
+  gap: 4px 10px;
+  font: 500 var(--fs-xs)/1.35 var(--sans);
   color: var(--muted);
   position: relative;
   z-index: 1;
 }
 .meta-line > span:not(:last-child)::after {
   content: "·";
-  margin-left: 12px;
+  margin-left: 10px;
   color: var(--faint);
 }
 .meta-live { display: inline-flex; align-items: center; gap: 6px; color: var(--primary); }
-.meta-accent { color: var(--primary); }
 .meta-warn { color: var(--warn); }
 .new-files-pill {
   display: inline-flex;
   align-items: center;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--primary-soft);
   color: var(--primary);
   font-weight: 600;
-  font-size: 11.5px;
 }
-.new-files-pill::after { content: none !important; margin: 0 !important; }
 
-.kpi-strip {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin: 0 0 18px;
-}
-.kpi-card {
+.summary-bar {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 4px;
-  padding: 14px 16px;
-  border-radius: 12px;
-  border: 1px solid var(--rule);
-  background: var(--surface);
-  box-shadow: var(--shadow-xs);
-}
-.kpi-card.is-due {
-  flex-direction: row;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding: 12px 0;
+  margin: 0 0 18px;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
 }
-.kpi-card.is-due.has-due {
-  background: linear-gradient(135deg, var(--warn-soft) 0%, var(--surface) 75%);
-  border-color: color-mix(in srgb, var(--warn) 32%, var(--rule));
+.summary-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
-.kpi-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.kpi-label { font-size: var(--fs-sm); color: var(--muted); font-weight: 500; }
-.kpi-value { font: 650 1.4rem/1.1 var(--sans); color: var(--ink); }
-.kpi-sub { font-size: 0.9rem; font-weight: 500; color: var(--muted); }
+.summary-item.is-hot .summary-val { color: var(--primary); }
+.summary-val { font: 650 1.05rem/1 var(--sans); color: var(--ink); }
+.summary-sub { font-size: var(--fs-sm); font-weight: 500; color: var(--muted); }
+.summary-lbl { font-size: var(--fs-sm); color: var(--muted); }
+.summary-sep { width: 1px; height: 16px; background: var(--rule); flex: none; }
 
 .dash-toolbar {
   display: flex;
@@ -665,66 +608,61 @@ const dup = (c: CourseCard) => {
   gap: 10px 16px;
   flex-wrap: wrap;
   margin: 0 0 16px;
+  border-bottom: 1px solid var(--rule);
 }
 .dash-tabs {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px;
-  border-radius: 9px;
-  border: 1px solid var(--rule);
-  background: var(--surface-2);
+  gap: 16px;
 }
 .dash-tab {
-  padding: 5px 10px;
+  padding: 0 0 9px;
+  margin-bottom: -1px;
   border: 0;
-  border-radius: 6px;
+  border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--muted);
   font: 500 var(--fs-sm)/1.2 var(--sans);
   cursor: pointer;
-  transition: background-color var(--t-fast), color var(--t-fast);
+  transition: color var(--t-fast), border-color var(--t-fast);
 }
 .dash-tab:hover { color: var(--ink); }
 .dash-tab.active {
-  background: var(--surface);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: var(--shadow-xs);
+  border-bottom-color: var(--ink);
 }
-.dash-controls { display: inline-flex; align-items: center; gap: 8px; }
-.dash-sort { width: 158px; }
+.dash-controls { display: inline-flex; align-items: center; gap: 8px; padding-bottom: 6px; }
+.dash-sort { width: 132px; }
 .view-toggle {
   display: inline-flex;
   align-items: center;
-  padding: 2px;
-  border-radius: 8px;
-  border: 1px solid var(--rule);
-  background: var(--surface-2);
+  gap: 2px;
 }
 .vt-btn {
   display: grid;
   place-items: center;
   width: 26px;
-  height: 24px;
+  height: 26px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
 }
-.vt-btn.active { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-xs); }
+.vt-btn:hover { color: var(--ink); }
+.vt-btn.active { background: var(--surface-2); color: var(--ink); }
 
-.list-cards { display: grid; gap: 10px; }
+.list-cards { display: grid; gap: 6px; }
 .list-cards .card-main {
   flex-direction: row;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px 20px;
-  padding: 14px 16px;
+  gap: 10px 20px;
+  padding: 12px 14px;
 }
 .list-cards .top { flex: 1 1 240px; min-height: 0; align-items: center; }
-.list-cards .facts { margin: 0; }
+.list-cards .facts { margin: 0; width: 220px; flex: none; }
 .list-cards .foot {
   flex: 1 1 220px;
   border-top: 0;
@@ -735,21 +673,16 @@ const dup = (c: CourseCard) => {
   .desk-hide-switcher { display: none; }
 }
 @media (max-width: 720px) {
-  .kpi-strip { grid-template-columns: 1fr; }
+  .summary-sep { display: none; }
+  .summary-bar { gap: 8px 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .course-card, .course-card::before, .next-arrow, .mastery-fill { transition: none; }
-  .course-card:hover, .next:hover .next-arrow { transform: none; }
+  .course-card, .next-arrow, .mastery-fill { transition: none; }
+  .next:hover .next-arrow { transform: none; }
 }
 @media (max-width: 560px) {
-  .head-side { align-items: flex-start; }
-  .lib-head { align-items: stretch; gap: 12px; margin-bottom: 20px; padding-bottom: 16px; }
-  .head-side, .head-side > .row { width: 100%; }
-  .head-side > .row { display: flex; flex-wrap: wrap; gap: 6px; }
-  .head-side > .row > :last-child { margin-left: auto; }
-  .card-main { padding: 15px; gap: 12px; }
+  .lib-head { gap: 10px; margin-bottom: 14px; }
+  .card-main { padding: 14px; gap: 12px; }
   .top { gap: 10px; }
-  .facts > div { padding-right: 12px; }
-  .facts > div + div { padding-left: 12px; }
 }
 </style>

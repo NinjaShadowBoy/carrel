@@ -47,11 +47,11 @@ export function buildProactiveChips(input: ProactiveInput, limit = 4): Proactive
       kind: 'failed',
       priority: 95,
       label: fr
-        ? `${failed.length} tâche(s) en échec`
-        : `${failed.length} failed job${failed.length > 1 ? 's' : ''}`,
+        ? `Inspecter ${failed.length} tâche(s) en échec`
+        : `Inspect ${failed.length} failed task${failed.length > 1 ? 's' : ''}`,
       prompt: fr
         ? `Inspecte les tâches en échec et explique comment reprendre "${first.title}".`
-        : `Inspect my failed jobs and explain how to recover "${first.title}".`,
+        : `Inspect my failed tasks and explain how to recover "${first.title}".`,
       courseId: first.course || undefined,
       icon: 'i-lucide-triangle-alert',
     })
@@ -114,8 +114,8 @@ export function buildProactiveChips(input: ProactiveInput, limit = 4): Proactive
       kind: 'due',
       priority: 76,
       label: fr
-        ? `${totalDue} concept(s) à revoir`
-        : `${totalDue} concept${totalDue > 1 ? 's' : ''} due`,
+        ? `Réviser ${totalDue} à revoir`
+        : `Review ${totalDue} due`,
       prompt: topDue
         ? fr
           ? `Lance un sprint de révision sur les notions à revoir dans ${topDue.id}.`
@@ -137,8 +137,8 @@ export function buildProactiveChips(input: ProactiveInput, limit = 4): Proactive
       kind: 'materials',
       priority: 64 + (c.id === input.activeCourseId ? 6 : 0),
       label: fr
-        ? `${c.new_materials} nouveau(x) fichier(s) · ${c.short || c.title}`
-        : `${c.new_materials} new file${c.new_materials! > 1 ? 's' : ''} · ${c.short || c.title}`,
+        ? `Importer ${c.new_materials} fichier(s) · ${c.short || c.title}`
+        : `Update ${c.short || c.title} (${c.new_materials} new file${c.new_materials! > 1 ? 's' : ''})`,
       prompt: fr
         ? `Prépare les digests et propose la mise à jour du plan pour ${c.id}.`
         : `Prepare digests and propose updating the syllabus for ${c.id}.`,
@@ -157,8 +157,8 @@ export function buildProactiveChips(input: ProactiveInput, limit = 4): Proactive
       kind: 'lesson',
       priority: 52,
       label: fr
-        ? `Prochaine leçon · ${nextCandidate.short || nextCandidate.title}`
-        : `Next lesson · ${nextCandidate.short || nextCandidate.title}`,
+        ? `Ouvrir la leçon · ${nextCandidate.short || nextCandidate.title}`
+        : `Open next · ${nextCandidate.short || nextCandidate.title}`,
       prompt: fr
         ? `Ouvre ou génère la prochaine leçon de ${nextCandidate.id}.`
         : `Open or propose writing the next lesson for ${nextCandidate.id}.`,

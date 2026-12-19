@@ -22,6 +22,7 @@ const pick = computed(() => props.modelValue !== undefined)
 const providers = computed(() => app.info?.providers ?? [])
 const free = (p: ProviderInfo) => p.id as FreeProvider
 const state = (p: ProviderInfo) => (tests[p.id]?.ok ? 'works' : p.available ? 'installed' : 'missing')
+const hasAvailable = computed(() => providers.value.some((p) => p.available))
 const removing = ref('')
 async function uninstallManaged(p: ProviderInfo) {
   removing.value = p.id
@@ -65,7 +66,14 @@ async function uninstallManaged(p: ProviderInfo) {
         </p>
         <p class="small muted">{{ $t(`aiSetup.about.${p.id}`) }}</p>
         <p v-if="p.managed" class="small muted">{{ $t('aiSetup.managed') }}</p>
-        <div v-if="!p.available && p.install_cmd" class="cmd">
+        <details v-if="!p.available && p.install_cmd && hasAvailable" class="cmd-fold">
+          <summary class="small muted">{{ $t('aiSetup.installCmd') }}</summary>
+          <div class="cmd">
+            <code>{{ p.install_cmd }}</code>
+            <CopyButton :text="p.install_cmd" :label="$t('aiSetup.copy')" size="xs" />
+          </div>
+        </details>
+        <div v-else-if="!p.available && p.install_cmd" class="cmd">
           <code>{{ p.install_cmd }}</code>
           <CopyButton :text="p.install_cmd" :label="$t('aiSetup.copy')" size="xs" />
         </div>
@@ -141,6 +149,8 @@ async function uninstallManaged(p: ProviderInfo) {
 .prov-status.st-missing { color: var(--warn); }
 .prov-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .cmds { margin-top: 14px; }
+.cmd-fold { margin-top: 4px; }
+.cmd-fold summary { cursor: pointer; user-select: none; }
 .cmd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 0 0; min-width: 0; }
 .cmd code { min-width: 0; max-width: 100%; font: var(--fs-sm) var(--mono); background: var(--surface-2); border-radius: 6px; padding: 3px 8px; overflow-wrap: anywhere; }
 </style>
