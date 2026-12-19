@@ -26,38 +26,38 @@ Non-goals for now: accounts, sync, multi-user, a hosted version, mobile app.
 Sources in `docs/diagrams/` (PlantUML, rendered by Carrel's own renderer).
 
 **Context.** The learner uses Carrel in their browser. Carrel reads course
-files from disk, calls an AI CLI (Claude Code, Codex, Antigravity, OpenCode,
-Kilo, Cursor, Copilot, Cline, or Kiro) under the learner's subscription or free
-pool, and renders diagrams locally via its visual engine (pure-Rust Tier A
-primitives, managed/system D2, native PDFium with Poppler/mutool fallback, and
-lazy-loaded browser engines; Java + PlantUML remains an optional legacy
-fallback). The AI CLI reaches the model provider and, for `sources` courses,
-the web.
+files from disk, calls one of 3 native AI CLIs (`claude`, `codex`, `opencode`)
+or the direct `ureq` OpenAI-compatible HTTP streaming runner (`"http"`), and
+renders diagrams locally via **D2**, PDF **`crop`**, and pure-Rust
+**`structure`** (with native PDFium and Poppler/mutool fallback; legacy `.svg`
+files continue to display). Optional practical exam code runs inside hardened,
+localhost-owner ephemeral OCI containers (`src/sandbox/`).
 
 **Containers.**
 
 | Container | Tech | Responsibility |
 |---|---|---|
-| Carrel binary | Rust (edition 2024) + Axum 0.8 + Tokio, single executable | HTTP API, SSE, job queue, exam engine, file store, Tier A visual renderers + native PDFium, structured `tracing` + JSONL diagnostics, CLI for agents, serves the embedded SPA |
-| Web UI | Nuxt 4 (`ssr: false`, Pinia, `@nuxt/ui` v4, `@ui-sdk/vue`), embedded from `web/dist/` via `rust-embed` | All screens, semantic SVG hydration, lazy-loaded Tier B visual engines (`chem`, `chart`, `geo`, `wave`); talks only to the API |
+| Carrel binary | Rust (edition 2024) + Axum 0.8 + Tokio, single executable | HTTP API, SSE (`ping`/`resync`/`job.usage`), job queue + `LiveJobBuffer`, exam engine (FSRS-5, matchers, hybrid grading), OCI sandbox runner, D2/`crop`/`structure` + PDFium, `ureq` HTTP runner, `tracing` + JSONL telemetry, CLI for agents, serves embedded SPA |
+| Web UI | Nuxt 4 (`ssr: false`, Pinia, `@nuxt/ui` v4, `@ui-sdk/vue`, lazy CodeMirror 6), embedded from `web/dist/` via `rust-embed` | All screens, `TaskQueueBar.vue`, `AssistantPanel.vue`, `CodeEditor.vue`, `ExecResultsPanel.vue`, semantic SVG hydration; talks only to the API |
 | Library | Folder of plain files (`docs/formats.md`) | Course materials and all study data |
-| Agent process | `claude -p`, `codex exec`, `opencode`, etc., spawned per job | Writes lessons, banks, answers, redraws, grades |
-| External tools *(managed / optional)* | `d2`, `plantuml.jar` on a local JRE, Poppler/mutool fallback | Auto-installed into `<config>/tools/` on first use when needed |
+| Agent process / HTTP | `claude -p`, `codex exec`, `opencode --pure`, or `ureq` OpenAI-compatible HTTP | Writes lessons, banks, answers, redraws, grades, and chat turns |
+| External tools *(managed / optional)* | `d2`, Poppler/mutool fallback, `podman`/`docker` for opt-in practical exams | `d2`/Poppler auto-install into `<config>/tools/`; OCI preset images are pulled explicitly |
 
 **Components of the binary** (Rust modules under `src/`):
 
 | Module | Role |
 |---|---|
-| `config`, `lock`, `schema`, `trash`, `fsutil`, `procutil`, `timeutil` | OS config dir + portable fallback, `.carrel.lock` / `.carrel-cfg.lock` advisory locks, `schema_version` backups, 15 s staged undo, path jail + fsync atomic writes, subprocess stdio + HTTP retries |
-| `telemetry`, `analytics`, `doctor` | `tracing` + 500-entry ring buffer + rotating `logs/carrel.jsonl`, persistent `jobs/analytics.jsonl`, live `carrel-rs doctor` diagnostics |
-| `library` | Course discovery, `course.json`, syllabus merge, lesson status, glossary, records, validation, exam-bank validation |
-| `exam` | Timed/relearn/lesson/sprint exams, visual exams (`label_diagram`, `hotspot`), zero-token diagram drills, auto-grading, `apply_grades`, recompute, guest isolation (`bank_dir` vs `<config>/guests/<learner>/`), export/import |
-| `visual`, `assets`, `icons` | Unified multi-domain diagram dispatcher: pure-Rust `plot`, `structure`, `crop`, `atlas` (embedded plates), `scene`, managed/system D2 + PlantUML, Tier B validators (`chem`, `chart`, `geo`, `wave`), multi-domain SVG assets |
+| `config`, `event_hub`, `lock`, `schema`, `fsutil`, `procutil`, `timeutil` | OS config dir + portable fallback, broadcast SSE hub (cap 1024, `ping`/`resync`), `.carrel.lock` / `.carrel-cfg.lock` advisory locks, `schema_version` & `.carrel-backups/`, path jail + fsync atomic writes, `CancelToken` + `process_group(0)` subprocess stdio + HTTP retry |
+| `telemetry`, `analytics`, `doctor` | `tracing` + 500-entry ring buffer + rotating `logs/carrel.jsonl`, persistent `jobs/analytics.jsonl`, live `carrel-rs doctor` diagnostics (including `Sandbox:`) |
+| `library` | Course discovery, `course.json`, syllabus merge, lesson status, glossary, records, validation, exam-bank validation (incl. `code_write` & compiled preset checks) |
+| `exam` | Timed/relearn/lesson/sprint exams, pure-Rust FSRS-5 (`fsrs.rs`), `AttemptStatus` allowlist secret stripping, objective matchers (`numeric_tol`, `exact_output`, `canonical_set`), `code_write`, two-stage hybrid grading, export/import |
+| `sandbox` | Opt-in localhost-owner OCI preset runner (`mod.rs`, `presets.rs`, `harness.rs`), 6 compiled presets (`python`, `sql`, `c-gcc`, `rust`, `java-jdk`, `elixir`), stdin-tar injection, 128-bit nonce, zero bind mounts, zero host fallback |
+| `visual`, `icons` | D2, PDF `crop`, pure-Rust `structure`, SVG validator, course SVG sanitizer (`icons::sanitize_course_svg`) |
 | `pdf`, `digest`, `materials` | Native PDFium + Poppler/mutool fallback, text extraction, figure analysis, `crop`, material role rules and classification |
-| `search` | Local BM25 retrieval index over digests and lessons (`search` / `pages` + tutor `NEED:` retry) |
-| `agent`, `jobexec`, `tutor` | Embedded `agent/*.md` + `docs/formats.md` prompt assembly, provider CLIs, stream parsing, fallback chains, disk model cache (`models-cache.json`), bounded parallel worker pool, per-lesson tutor sessions |
-| `remote` | Paired devices, invites, guests (`devices.json`), live `OsSnapshot` discovery, Tailscale status/serve/funnel CLI integration |
-| `app`, `api`, `main` | `AppState` snapshot & locking, Axum routes + security/LAN gates + SSE hub + streaming uploads/packages + `rust-embed` static files, `clap` CLI |
+| `search` | Local BM25 retrieval index over digests and lessons (`GET /api/courses/:id/search`, `search` / `pages` + tutor `NEED:` retry) |
+| `agent`, `jobs`, `tutor` | Embedded `agent/*.md` + `docs/formats.md` prompt assembly, 3 CLI runners + `agent/http.rs` (`ureq` streaming), typed `ActivityDetail` streaming, fallback chains, `models-cache.json`, `LiveJobBuffer`, `CancelToken`, per-lesson tutor sessions (`ThreadStatus`) |
+| `remote` | Single-owner paired devices (`devices.json`, `read`/`study` scopes), live `OsSnapshot` discovery, Tailscale-Serve HTTPS status |
+| `app`, `api`, `cli` | `AppState` snapshot & locking, Axum routes (`chat.rs`, `tools_routes.rs`, `exam_extra_routes.rs`, etc.) + security/LAN gates + streaming `.carrel` packages + `rust-embed` static files, `clap` CLI |
 
 ## Key decisions
 
@@ -332,42 +332,51 @@ the digest sections of a page range as written.
 
 ## Exam engine
 
-Port `_exam/exam.py` faithfully: box scheduling (intervals 1, 2, 5, 12, 30,
-60 days), selection order (due with confident errors first, new round-robin
-across topics, then weakest), variant choice cost function, auto-grading per
-format, status and score rules, validation rules. Add:
+Core scheduling uses **pure-Rust FSRS-5** (`src/exam/fsrs.rs`: `stability`,
+`difficulty`, `reps`, `exam_date` cap; legacy `box` progress migrates cleanly
+on read/recompute). Selection order prioritizes due items with confident errors
+first, then new round-robin across topics, then weakest.
 
 - `Text` resolution for every user-visible field; validation accepts both
   forms and checks that every language listed in `course.json` is present for
   banks of bilingual courses (warning, not error, for single-language text).
-- `kind: "lesson"`: exactly the given `concepts`, variant chosen by the same
-  cost function.
-- Attempt `lang`.
-- Go unit tests that mirror the v1 behaviour (scheduler, selection,
-  auto-grade, apply grades, validate).
+- `kind: "lesson"` targets the given `concepts`; `kind: "sprint"` (`closed_only`)
+  selects rubric-free closed items for zero-token review.
+- **Objective matchers** (`numeric_tol`, `exact_output`, `canonical_set`) grade
+  offline with zero AI tokens alongside `code_trace` and `parsons`.
+- **`code_write` + OCI preset sandboxes:** Focused coding questions edited in
+  lazy CodeMirror 6 (`CodeEditor.vue`). When `settings.practical_runner_enabled`
+  is `true` on localhost owner, `POST .../attempts/:aid/run` runs public
+  `sample_tests` inside hardened ephemeral OCI containers (`src/sandbox/`), and
+  submit executes hidden `tests` (0-token pure auto if no rubric, or hybrid
+  passing `exec` output into `exam.grade`). Gracefully degrades to rubric
+  grading when unavailable (`503 SANDBOX_UNAVAILABLE` on `/run`).
+- `AttemptStatus` enum enforces allowlist secret stripping (`key`, `rubric`,
+  `model_answer`, `explanation`, `solution_diagram`, `tests`, `matcher`).
+- Default `lesson.create` prompt emits 2 diverse variants upfront (1 closed +
+  1 applied) before lapse-triggered `bank.extend`.
 
 ## UI
 
-- **Theme**: CSS custom properties. Neutral paper and ink tokens for light and
-  dark; `--primary` comes from the course colour and is adjusted for contrast
-  in dark mode (`color-mix` with white or black, checked against the
-  background). Theme follows the system unless set. The library home uses a
-  neutral accent; inside a course everything takes the course colour.
+- **Theme**: CSS custom properties (`tokens.css`). Neutral paper and ink tokens
+  for light and dark, plus `--diag-*` and `--code-*` tokens.
+- **Shell & Assistant**: Collapsible `AppSidebar.vue` (auto-hidden on focus
+  views) with dashboard KPI/filter/sort controls and a compact static
+  `Carrel Assistant` card opening lazy `AssistantPanel.vue` (backed by
+  `web/app/lib/actions.ts` 17-tool registry, `proactiveContext.ts`, and
+  streaming `POST /api/chat/turn` with `sessionStorage`-only history).
 - **Typography**: serif for reading (lessons, questions), sans for UI chrome.
   Reading column about 68ch.
 - **Language**: UI strings in `fr` and `en` (vue-i18n). Content language
-  toggle per course (`FR`, `EN`, `FR | EN` side by side for bilingual
-  courses), remembered per course. Missing translation shows the other
-  language with a "Translate" button that starts `lesson.translate`.
-- **Lesson reader**: selection toolbar (Ask, Explain differently, Diagram,
-  Example), highlighted anchors with margin threads (inline under the
-  paragraph on narrow screens), quiz blocks with instant feedback, "Test me"
-  and "Mark as done" at the end, a lesson-level question box.
-- **Jobs**: a drawer showing running and recent jobs with live logs; toasts on
-  completion; buttons that start jobs show their running state.
-- **Exam screens**: port of the v1 app (setup, runner with timer and
-  confidence, paper mode with print and scan upload, review with marking
-  scheme, relearn, contest, dashboard with mastery, calibration, history).
+  toggle per course (`FR`, `EN`, `FR | EN`).
+- **Lesson reader**: selection toolbar, highlighted anchors with margin threads,
+  quiz blocks with instant feedback, "Test me" and "Mark as done".
+- **Live agent activity**: Persistent 36 px `TaskQueueBar.vue` while jobs run
+  plus upgraded `JobLog.vue` rendering typed `ActivityDetail` cards, collapsible
+  thinking, inline failover notices, modified file badges, and `job.usage`.
+- **Exam screens**: setup, runner with timer/confidence and lazy CodeMirror 6
+  `CodeEditor.vue` + `ExecResultsPanel.vue`, paper mode with scan upload,
+  review with marking scheme, relearn, contest, mastery dashboard.
 
 ## Packaging
 
@@ -376,14 +385,13 @@ format, status and score rules, validation rules. Add:
   only when changed, compiles `cargo build --release` (GNU target), copies the
   binary to `dist/carrel-windows-amd64.exe`, and sets Windows Medium integrity
   level via `icacls` so browser launch and `%APPDATA%` writes work.
-- `carrel-rs` with no arguments serves the last library (or shows the library
-  picker) on `127.0.0.1`, port 4517 (falling back across `+1..=+20` then an
-  ephemeral port if occupied by another process, or reusing the existing URL if
-  the same Carrel library already answers), and opens the browser.
-- Requirements shown in Settings, each with a fix-it hint: an AI CLI (OpenCode
-  / Kilo Code can be installed in one click; Claude Code, Codex, Antigravity,
-  Cursor, Copilot, Cline, and Kiro use the learner's account). Managed tools
-  (`d2`, `plantuml.jar`, Poppler) auto-install on first use or from Settings.
+- `build.rs` verifies `web/dist/index.html`, `agent/`, and `docs/` and embeds
+  them via `rust-embed`.
+- `carrel-rs` with no arguments serves the last library on `127.0.0.1:4517`.
+- Providers shown in Settings: 3 native CLIs (`claude`, `codex`, `opencode`
+  with one-click install) plus direct `"http"` OpenAI-compatible runner.
+  Managed tools: `d2` and Poppler. Optional OCI sandbox presets are pulled
+  explicitly via Settings or `carrel-rs sandbox pull <preset>`.
 
 ## Migration from v1
 

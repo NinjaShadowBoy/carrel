@@ -46,15 +46,12 @@ from course scans and `.carrel` exports:
 - `<config>/.carrel-cfg.lock`: non-blocking OS advisory lock protecting shared
   `<config>` startup cleanup when multiple Carrel instances open different
   libraries simultaneously.
-- `<library>/.carrel-staged/<token>/` (and `<config>/.carrel-staged/<token>/`):
-  short-lived server-side Undo staging area (`meta.json` + `payload/`). Entries
-  expire after 15 s or on next startup; entries left in `"state": "staging"` by
-  a crash mid-delete are automatically rolled back on startup.
-- `<dir>/.carrel-backups/`: automatic pre-migration and corrupt-file backups.
+- `<dir>/.carrel-backups/`: automatic pre-migration, pre-delete snapshot, and corrupt-file backups (replacing the removed `.carrel-staged/` 15 s staged undo dir).
 - `<config>/jobs/store.json`: persisted background job history (`schema_version: 1`,
-  capped at 500 finished jobs plus active jobs). Any job still `queued` or
-  `running` on restart is marked `failed` with `"app restarted"`.
-- `<config>/models-cache.json`: disk-persisted provider model catalog keyed by
+  capped at 500 finished jobs plus active jobs; live activity deltas stay in memory
+  in `LiveJobBuffer` and terminal logs cap at 250 entries / 2 KiB previews on flush).
+  Any job still `queued` or `running` on restart is marked `failed` with `"app restarted"`.
+- `<config>/models-cache.json`: disk-persisted provider model catalog (`opencode`) keyed by
   provider id and binary fingerprint (size + mtime), refreshed automatically
   when a CLI binary changes.
 
@@ -430,50 +427,48 @@ these changes:
   the same due → new → later ordering as an exam, and defaults to 5 items in 5
   minutes. AutoGrade finishes every item with no AI tokens;
   `Summary.closed_concepts` reports how many concepts qualify.
+- **FSRS-5 spaced repetition (`exam/progress.json`):** `Store::recompute` uses
+  pure-Rust FSRS-5 (`src/exam/fsrs.rs`) storing `stability` (days), `difficulty`
+  (`1.0..=10.0`), and `reps` alongside legacy `box` / `interval` / `lapses` /
+  `due`. Existing progress files without FSRS fields migrate transparently from
+  `box` on read/recompute. When `course.exam_date` is set, intervals are capped
+  to remain due before the exam date.
+- **Objective matchers (`matcher` on question variants):** Optional tagged union
+  `Matcher` (`src/exam/types.rs`) graded offline with zero AI tokens (stripped
+  from `public_attempt()` while `in_progress`):
+  - `{"kind": "numeric_tol", "expected": number, "abs_tol"?: number, "rel_tol"?: number}`
+  - `{"kind": "exact_output", "expected": string, "normalize"?: ...}`
+  - `{"kind": "canonical_set", "expected": string[], "case_sensitive"?: boolean}`
+- **`code_write` format:** Focused single-file practical coding question variant
+  edited in lazy CodeMirror 6 (`CodeEditor.vue`):
+  - `language`: language pack id (e.g. `"python"`, `"c"`, `"cpp"`, `"rust"`, `"java"`, `"sql"`, `"elixir"`, `"javascript"`).
+  - `filename`: target source filename inside the ephemeral container `/work/`.
+  - `starter_code`: initial buffer content (ignored as unanswered if unmodified).
+  - `env` *(optional)*: compiled OCI preset ID only (`"python"`, `"sql"`, `"c-gcc"`, `"rust"`, `"java-jdk"`, `"elixir"`). Unknown presets fail bank validation.
+  - `sample_tests` *(optional)*: public test cases runnable during `in_progress` via `POST /api/courses/:id/exam/attempts/:aid/run` when `settings.practical_runner_enabled` is `true` on localhost owner.
+  - `tests` *(optional, stripped while `in_progress`)*: hidden test cases executed post-submit into `item.auto` + `item.exec` (0-token pure auto if `rubric` is empty, or hybrid passing real `exec` output into `exam.grade` if `rubric` is present).
+  - `rubric`, `model_answer`, `choice_points`: standard grading fields. `public_attempt()` sets `has_text: has_rubric || format == "code_write"`.
 
 ## Diagrams
 
-Carrel supports Tier A (backend-rendered) and Tier B (browser-rendered) visual primitives
-(see [visual-engine.md](visual-engine.md) for full schemas and tokens):
+Carrel keeps its visual pipeline focused on three active primitives
+(see [visual-engine.md](visual-engine.md) for schemas and semantic SVG tokens):
 
 - **`d2`** (`<name>.d2`, optional `<name>.labels.json`): managed or system D2
   engine for nodes, flows, C4, UML, ER, sequences, states, pathways and
   legal/process maps.
-- **`plot`** (`<name>.fig.json`): pure-Rust analytical curves, equilibria and
-  shaded regions.
-- **`structure`** (`<name>.fig.json`): `timeline`, `pyramid`, `stack` and
-  `strata` (with USGS rock patterns).
+- **`structure`** (`<name>.fig.json`): pure-Rust `timeline`, `pyramid`, `stack`
+  and `strata`.
 - **`crop`** (`<name>.fig.json` + `<name>.crop.png`): cropped PDF figures
   (`carrel crop`) with vector callout pins.
-- **`atlas`** (`<name>.fig.json`): pure-Rust curated biology, medicine and
-  anatomy SVG plates with semantic region highlights and callouts.
-- **`scene`** (`<name>.fig.json`): pure-Rust 2D physics (free-body forces,
-  incline, springs, optics) and IEC electrical/logic circuit schematics.
-- **`chem`** (`<name>.fig.json`, Tier B): SMILES molecules and reaction schemes
-  rendered lazily via SmilesDrawer in the browser.
-- **`chart`** (`<name>.fig.json`, Tier B): Vega-Lite empirical and statistical
-  charts with inline `data.values`, rendered lazily in the browser.
-- **`geo`** (`<name>.fig.json`, Tier B): `d3-geo` + Natural Earth TopoJSON
-  choropleth and geopolitical maps with ISO region codes, markers and routes.
-- **`wave`** (`<name>.fig.json`, Tier B): WaveDrom digital timing waveforms and
-  register/packet header bitfields.
 
-For Tier B engines (`chem`, `chart`, `geo`, `wave`), `carrel render <file>`
-validates the JSON schema and domain syntax (such as SMILES grammar, inline
-data, ISO codes and WaveDrom structure) and prints `VALID` without needing a
-browser. When the UI renders a Tier B `.fig.json`, it serializes the resulting
-`<svg>` and caches it on disk as `<name>.svg` via
-`PUT /api/courses/:id/diagrams/cache` (for owner/study sessions) so print views,
-paper exams and `.carrel` exports always have self-contained static SVGs.
-
-Fetched multi-domain SVG icons (`carrel asset fetch`) live in
-`diagrams/assets/<pack>-<slug>.svg` and are embedded into the rendered
-`<name>.svg` by `carrel render <file>`. Student-requested redraws are stored
-non-destructively as `<name>--v<N>.{d2|fig.json}` + `.svg` and tracked in
-`<name>.variants.json` (`{active, updated?, variants: [{id, src, preset?, label, note?, created?}]}`).
-Legacy `.puml` sources (with `carrel-c4.iuml` / `carrel.iuml` and
-`diagrams/icons/`) remain supported. Lessons and exams only need the rendered
-`.svg` to display offline.
+Student-requested redraws are stored non-destructively as
+`<name>--v<N>.{d2|fig.json}` + `.svg` and tracked in `<name>.variants.json`
+(`{active, updated?, variants: [{id, src, preset?, label, note?, created?}]}`).
+Phase 0 (`ed1eb4c`) removed non-CS visual engines (`plot`, `atlas`, `scene`,
+`labelplace`, `layout`), remote icon/asset scrapers, PlantUML runner/probe, and
+Tier-B browser JS packages (`chem`, `chart`, `geo`, `wave`). Pre-existing
+rendered `.svg` files continue to display offline.
 
 ## `.carrel` packages
 

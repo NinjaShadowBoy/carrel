@@ -6,9 +6,9 @@ Read this file, [docs/README.md](docs/README.md), and [docs/engineering-guide.md
 
 Carrel is a local-first, single-binary study app built with Rust (edition 2024), Axum 0.8, Tokio, and an embedded Nuxt 4 SPA. Plain files in the learner's library folder are the source of truth ([docs/formats.md](docs/formats.md)): `course` and `exercise` files feed lessons, `notes` are hints, and learner `work` (answers, code, reports) is never a source. Explain in English while keeping French technical terms alongside them because Ensimag exams target the French slides and TPs.
 
-- **Standalone crate:** `_carrel-rs` compiles and runs on its own without `../_carrel`. `build.rs` verifies local `web/dist`, `agent/`, `docs/`, `assets/`, and `atlases/`, and `rust-embed` bundles them into the single binary (`--web-dir` is an optional disk override).
-- **Backend (`src/`):** HTTP API and SSE event hub, full CRUD lifecycle with `ETag`/`If-Match` optimistic concurrency, server-side 15 s staged undo (`.carrel-staged/`), single-instance library and config advisory locks (`.carrel.lock`, `.carrel-cfg.lock`), schema versioning (`.carrel-backups/`), exam engine with secret stripping and guest isolation (`<config>/guests/<learner>/<course>/exam/`), streaming `.carrel` zip packages and multipart uploads, BM25 course search (`search`/`pages`), native PDFium with Poppler/mutool fallback, pure-Rust Tier A diagram engines (`plot`, `structure`, `crop`, `atlas`, `scene`) plus D2/PlantUML and Tier B validators, real headless provider CLI execution with fallback chains and persistent model caching (`models-cache.json`), structured `tracing` + JSONL telemetry, `carrel-rs doctor` live probes, and an optional paired-device LAN/Tailscale listener.
-- **Frontend (`web/`):** Standalone Nuxt 4 static SPA (`ssr: false`, hash mode, Pinia, `@nuxt/ui` v4, `@ui-sdk/vue`, `vccs`) under `web/app/`, built into `web/dist/` with Bun.
+- **Standalone crate:** `_carrel-rs` compiles and runs on its own without `../_carrel`. `build.rs` verifies local `web/dist`, `agent/`, and `docs/`, and `rust-embed` bundles them into the single binary (`--web-dir` is an optional disk override).
+- **Backend (`src/`):** HTTP API and SSE event hub (`event: ping`, `resync`, `job.usage`), full CRUD lifecycle with `409 HAS_DEPENDENTS` checks and `.carrel-backups/` snapshots, single-instance library and config advisory locks (`.carrel.lock`, `.carrel-cfg.lock`), schema versioning, exam engine with `AttemptStatus` allowlist secret stripping, pure-Rust FSRS-5 (`src/exam/fsrs.rs`), objective matchers (`numeric_tol`, `exact_output`, `canonical_set`), `code_write` format, opt-in localhost-owner OCI practical exam sandboxes (`src/sandbox/`), streaming `.carrel` zip packages and multipart uploads, BM25 course search (`GET /api/courses/{id}/search`, `search`, `pages`), native PDFium with Poppler/mutool fallback, D2 + PDF `crop` + `structure` diagram engines, 3 native headless CLIs (`claude`, `codex`, `opencode`) + direct `ureq` OpenAI-compatible HTTP runner (`src/agent/http.rs`), `LiveJobBuffer` + `CancelToken` process-group cancellation, streaming `POST /api/chat/turn` (HTTP + isolated empty-tempdir CLI fallback), structured `tracing` + JSONL telemetry, `carrel-rs doctor` live probes (including `Sandbox:`), and an optional single-owner paired-device LAN/Tailscale-Serve listener.
+- **Frontend (`web/`):** Standalone Nuxt 4 static SPA (`ssr: false`, hash mode, Pinia, `@nuxt/ui` v4, `@ui-sdk/vue`, `vccs`, lazy CodeMirror 6 + Lezer packs) under `web/app/`, built into `web/dist/` with Bun.
 - **Historical reference:** Sibling `../_carrel` (the original Go app) is optional behavioral reference only. Never edit `../_carrel/`.
 
 ## Restricted Folders
@@ -29,6 +29,7 @@ Requires Rust 1.95+ (`edition = "2024"`) and Bun. `.cargo/config.toml` sets `lin
 # Run locally
 cargo run -- serve --library <DIR> [--port 4517] [--web-dir DIR]
 cargo run -- doctor
+cargo run -- sandbox status
 ```
 
 Run `cargo fmt --all` before `./scripts/check.ps1`. If you edit `web/`, rebuild `web/dist` with `bun --cwd=web run build` (or `./scripts/build.ps1`) so the embedded SPA matches the source.
@@ -46,13 +47,13 @@ Whenever a change alters behavior, contracts, file layouts, error codes, securit
 
 | What changed | Update this doc |
 |---|---|
-| HTTP routes, query/body/response shapes, status/error codes, headers, SSE events, LAN/guest scopes | [docs/api.md](docs/api.md) |
-| On-disk library or `<config>` files, JSON schemas, `schema_version`, hidden lock/staging/cache files | [docs/formats.md](docs/formats.md) *(preserve `## ` headings: `src/agent/prompt.rs` slices by heading)* |
+| HTTP routes, query/body/response shapes, status/error codes, headers, SSE events, LAN scopes | [docs/api.md](docs/api.md) |
+| On-disk library or `<config>` files, JSON schemas, `schema_version`, hidden lock/backup/cache files | [docs/formats.md](docs/formats.md) *(preserve `## ` headings: `src/agent/prompt.rs` slices by heading)* |
 | Module layers, concurrency/locking rules, observability, upload/streaming patterns, antipatterns, check gates | [docs/engineering-guide.md](docs/engineering-guide.md) |
 | Architectural choices, non-obvious defaults, tradeoffs ("why X and not Y") | [docs/DECISIONS.md](docs/DECISIONS.md) |
 | Error/crash/drift/concurrency/security failure scenarios and their covering test names | [docs/FAILURE_BEHAVIOR.md](docs/FAILURE_BEHAVIOR.md) |
 | Visual engines, diagram schemas, SVG semantic/theme contract | [docs/visual-engine.md](docs/visual-engine.md) |
-| AI provider CLIs, fallback chains, free pools | [docs/provider-fallbacks.md](docs/provider-fallbacks.md) |
+| AI provider CLIs, HTTP runner, fallback chains, free pools | [docs/provider-fallbacks.md](docs/provider-fallbacks.md) |
 | Top-level architecture, learning loop, prompt placeholders, component map | [docs/design.md](docs/design.md) |
 | CLI commands, build/run commands, high-level capabilities, doc index, contributor rules | [README.md](README.md), [docs/README.md](docs/README.md), [AGENTS.md](AGENTS.md) |
 
@@ -65,19 +66,20 @@ Whenever a change alters behavior, contracts, file layouts, error codes, securit
 
 1. **Keep project memory in sync with code.** Apply the Change -> Doc table above in every non-trivial change; if no doc needed an update, verify the owning doc still matches the code.
 2. **Never write app-owned files by hand.** `progress.json`, `threads.json`, `materials.json`, `digest/index.json`, and `study/exam/attempts/` belong to the app. Persistent writes must use `fsutil::write_atomic` / `write_json_atomic` / `write_atomic_from_reader` (temp file + `sync_all` + rename) with `fsutil::with_path_lock`.
-3. **Respect module layering.** `main` (entry) -> `api` (transport) -> `app` / `jobexec` (orchestration) -> domain modules (`library`, `exam`, `remote`, `visual`, `agent`, `pdf`, `search`, `tutor`, `materials`, `digest`, `assets`, `icons`, `analytics`, `telemetry`, `doctor`) -> foundation (`model`, `config`, `fsutil`, `lock`, `schema`, `trash`, `procutil`, `timeutil`). Lower modules never import upper ones. See [docs/engineering-guide.md](docs/engineering-guide.md#1-cratemodule-architecture--dependency-rules).
+3. **Respect module layering.** `cli` (entry) -> `api` (transport) -> `app` / `jobs` (orchestration) -> domain modules (`library`, `exam`, `remote`, `agent`, `sandbox`, `visual`, `pdf`, `search`, `tutor`, `materials`, `digest`, `icons`, `analytics`, `telemetry`, `doctor`) -> foundation (`model`, `config`, `event_hub`, `fsutil`, `lock`, `schema`, `procutil`, `timeutil`). Lower modules never import upper ones (`grep -rn "crate::api" src/ --exclude-dir=api` must return 0 hits). See [docs/engineering-guide.md](docs/engineering-guide.md#1-cratemodule-architecture--dependency-rules).
 4. **Path-jail every untrusted id.** Only `fsutil::valid_name`, `check_rel`, and `safe_join` (canonicalize + prefix check) may turn URL, JSON, or Markdown input into a path. Normalize separators at the boundary; never join raw params.
 5. **Typed errors, mapped centrally.** Use crate-local error enums (`thiserror`) per layer and propagate with `?`; `ApiError` (`src/api/mod.rs`) alone maps errors to HTTP statuses and `{"error", "code", "message", "hint"}` bodies. Never use `.unwrap()`/`.expect()` in non-test runtime code, and never discard write or parse errors.
 6. **Structured observability.** Use `tracing` events with structured fields and a request ID on every `/api` request; never use `println!`/`eprintln!` for runtime diagnostics. Never log tokens, cookies, pairing codes, raw student answers, or PDF dumps.
 7. **Security and privacy invariants.**
    - Restricted courses never allow autonomous reads, searches, or crops of their PDFs.
-   - Exam secret fields (`key`, `rubric`, `model_answer`, `explanation`, `solution_diagram`) stay hidden while an attempt is `in_progress`, and `/exam/export` excludes `in_progress` attempts.
+   - Exam secret fields (`key`, `rubric`, `model_answer`, `explanation`, `solution_diagram`, `code_write` `tests`/`matcher`) stay hidden via `AttemptStatus` allowlist stripping while an attempt is not finished, and `/exam/export` excludes `in_progress` attempts.
    - `GET /api/courses/{id}/file` blocks top-level `study/` (preserving course source-material links outside `study/`); `GET /api/courses/{id}/lessons/{lid}/asset` blocks `progress.json` and `threads.json`.
    - Localhost `api_headers` rejects non-loopback `Origin`, `Origin: null`, and `Sec-Fetch-Site: cross-site`. Inline `.svg` and `.xml` file responses carry restrictive CSP headers (`default-src 'none'; sandbox` on `.xml`).
-   - Guest lesson, thread, exam, scan, and drill data live exclusively under `<config>/guests/<learner>/<course>/`, never in the library.
-   - Every `v-html` SVG/HTML in `web/` passes through DOMPurify.
-8. **Lock ordering and crash safety.** Startup temp/trash cleanup (`run_startup_recovery`) runs only after library/config locks and the HTTP listener bind succeed. Periodic `trash::reconcile(..., false)` locks per-entry `meta.json` and only reaps expired `"staged"` entries. Never hold `RemoteState::inner` or any `std::sync::Mutex` across subprocess spawns, network calls, or `.await`.
-9. **Theme and i18n parity.** Use `web/app/assets/css/tokens.css` (`--surface`, `--ink`, `--diag-*`), never light-only colors; add every new UI string to both locales (`en` and `fr`) in `web/app/i18n/` in the same change.
+   - Practical exam execution (`POST /api/courses/{id}/exam/attempts/{aid}/run`) is strictly localhost-owner (`Scope::Owner`), opt-in (`settings.practical_runner_enabled: true`), zero host fallback, zero bind mounts (stdin-tar), hardened OCI flags, and 128-bit anti-spoof nonces.
+   - Chat (`POST /api/chat/turn`) enforces the static 17-tool allowlist, 64 KiB body limit, `<untrusted_course_data>` fencing, active-exam lockout, and empty-tempdir read-only CLI fallback.
+   - Every `v-html` SVG/HTML in `web/` passes through DOMPurify (post-KaTeX hydration in `DiagramFigure.vue`).
+8. **Lock ordering and crash safety.** Startup temp cleanup (`run_startup_recovery`) runs only after library/config locks and the HTTP listener bind succeed. Never hold `RemoteState::inner` or any `std::sync::Mutex` across subprocess spawns, network calls, or `.await`. Unix `LibraryLock::drop` / `ConfigLock::drop` release advisory locks without unlinking lock files.
+9. **Theme and i18n parity.** Use `web/app/assets/css/tokens.css` (`--surface`, `--ink`, `--diag-*`, `--code-*`), never light-only colors; add every new UI string to both locales (`en` and `fr`) in `web/app/i18n/` in the same change.
 10. **Offline, deterministic tests.** `cargo test` uses temp dirs, injected seams, and `tower::ServiceExt::oneshot`: no live network, no writes to the user's real library or config dir.
 11. **Prompt placeholder safety.** Only use placeholders registered in `src/agent/prompt.rs` (listed in [docs/design.md](docs/design.md#prompt-assembly)); an unknown `{{...}}` must fail, never expand silently to an empty string.
 12. **Compose existing UI first.** Inspect `web/package.json` and `web/app/components/` before writing UI. Compose `@nuxt/ui`, `@ui-sdk/vue`, and `vccs` charts instead of hand-rolling controls or SVG charts; write custom markup only when nothing installed fits, matching `tokens.css` and `docs/archive/web-DESIGN.md`.

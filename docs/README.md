@@ -8,15 +8,15 @@ Before changing code, read the document that owns the area you are touching. Bef
 
 | Document | Owns | Update when changing... |
 |---|---|---|
-| [api.md](api.md) | HTTP API, security headers, SSE events, LAN/guest scopes, CLI output contracts | Routes, status/error codes, query/body/response types, CORS/Origin/CSP rules, guest isolation |
-| [formats.md](formats.md) | On-disk library and `<config>` files, JSON schemas, `schema_version`, hidden safety/cache files | File formats, lock/staging/cache files, schema migrations *(preserve `## ` headings: `src/agent/prompt.rs` slices them)* |
-| [engineering-guide.md](engineering-guide.md) | Crate module layering, Rust/Axum + Nuxt 4 patterns, locking/streaming rules, antipatterns, check gates | Module boundaries, concurrency/IO patterns, observability, build/check scripts, frontend conventions |
+| [api.md](api.md) | HTTP API, security headers, SSE events (`ping`/`resync`/`job.usage`), LAN `read`/`study` scopes, chat/search/sandbox routes, CLI contracts | Routes, status/error codes, query/body/response types, CORS/Origin/CSP rules, LAN scopes |
+| [formats.md](formats.md) | On-disk library and `<config>` files, JSON schemas, FSRS-5, `code_write` & `matcher`, `schema_version`, hidden safety/cache files | File formats, lock/backup/cache files, schema migrations *(preserve `## ` headings: `src/agent/prompt.rs` slices them)* |
+| [engineering-guide.md](engineering-guide.md) | Crate module layering (`cli/`, `jobs/`, `sandbox/`, `event_hub.rs`), Rust/Axum + Nuxt 4 patterns, locking/streaming rules, CM6 guard, antipatterns, check gates | Module boundaries, concurrency/IO patterns, observability, build/check scripts, frontend conventions |
 | [DECISIONS.md](DECISIONS.md) | Architecture and implementation decisions ("why X and not Y") | Any non-obvious default, dependency choice, storage layout, or security/concurrency tradeoff |
-| [FAILURE_BEHAVIOR.md](FAILURE_BEHAVIOR.md) | Failure, drift, crash, concurrency, and security matrix with covering test names | Error handling, crash recovery, locking, timeouts, offline/retry behavior, or covering contract tests |
-| [design.md](design.md) | High-level architecture, learning loop, prompt registry, provider invocation, exam engine | Core architecture, `src/` component map, prompt placeholders, job budgets, packaging |
-| [visual-engine.md](visual-engine.md) | Two-tier visual engine, diagram schemas, semantic SVG tokens, visual exam formats | Diagram engines, validators, SVG attributes, redraw/drill contracts |
-| [provider-fallbacks.md](provider-fallbacks.md) | Supported AI CLIs, free pools, tier fallback routing | Provider list, CLI flags, fallback order, rate-limit detection |
-| [roadmap.md](roadmap.md) | Active `_carrel-rs` roadmap, critique of archived roadmap, phased priorities | Roadmap status, pedagogy/programming priorities, superseded archive items |
+| [FAILURE_BEHAVIOR.md](FAILURE_BEHAVIOR.md) | Failure, drift, crash, concurrency, and security matrix with covering test names | Error handling, crash recovery, locking, timeouts, sandbox/chat lockdown, or covering contract tests |
+| [design.md](design.md) | High-level architecture, learning loop, prompt registry, live streaming, exam engine, app chat | Core architecture, `src/` component map, prompt placeholders, job budgets, packaging |
+| [visual-engine.md](visual-engine.md) | D2, PDF `crop`, and `structure` diagram engines, semantic SVG tokens, visual exam formats | Diagram engines, validators, SVG attributes, redraw/drill contracts |
+| [provider-fallbacks.md](provider-fallbacks.md) | 3 native AI CLIs (`claude`, `codex`, `opencode`), direct `"http"` `ureq` runner, free pools, tier fallback routing | Provider list, CLI flags, HTTP runner, fallback order, rate-limit detection |
+| [roadmap.md](roadmap.md) | Shipped Phase 0–4 status, measured metrics, architectural guardrails, deferred items | Roadmap status, pedagogy/programming priorities, superseded archive items |
 
 ## Frozen historical snapshots (do not edit)
 

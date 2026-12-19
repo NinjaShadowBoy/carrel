@@ -1,12 +1,14 @@
 # Carrel Visual Engine Specification
 
-This document specifies Carrel's multi-domain diagram and illustration system:
-rendering engines, on-disk formats, semantic interactivity, multi-domain
-assets, student-driven redraws, and visual exam questions.
+> **Current Status (`2026-12-19`, post-Phase 0 `ed1eb4c`):** Carrel's active visual engine supports **D2**, PDF **`crop`**, and pure-Rust **`structure`** diagrams only (plus `icons::sanitize_course_svg` for course SVG sanitization). Non-CS visual engines (`plot`, `atlas`, `scene`, `labelplace`, `layout`), embedded `atlases/` & `assets/`, remote icon/asset scrapers, the PlantUML runner/probe, and Tier-B browser JS packages (`chem`, `chart`, `geo`, `wave`) were removed in Phase 0 (`ed1eb4c`). Pre-existing rendered `.svg` files continue to display offline.
+>
+> The detailed sections below remain as design reference for the semantic SVG contract, D2 rendering, `structure`, `crop`, redraw variants, and visual exam formats (`label_diagram`, `hotspot`).
 
-It extends [design.md](design.md) and [formats.md](formats.md) while keeping
-full backward compatibility with existing `.puml` diagrams and `.carrel`
-packages.
+This document specifies Carrel's diagram and illustration system: active
+rendering engines (`d2`, `crop`, `structure`), semantic SVG contract,
+student-driven redraws, and visual exam questions.
+
+It extends [design.md](design.md) and [formats.md](formats.md).
 
 ---
 

@@ -1,8 +1,23 @@
 # Carrel Roadmap (`_carrel-rs`)
 
-Living roadmap for `_carrel-rs` (updated `2026-12-18`), superseding the frozen Go-era snapshot in [archive/roadmap-learning-and-programming.md](archive/roadmap-learning-and-programming.md).
+> **Shipped Status (`2026-12-19`):** All five phases (**Phase 0 → Phase 4**) are **shipped on `main`** across commits `ed1eb4c`..`8fcb7bb`.
+>
+> **Measured final metrics vs pre-Phase-0 baseline:** `src/` **53,879 LOC** (`-12.1%`), `web/app/` **29,548 LOC** (`-4.8%`), `web/dist/` **5.6M** (`-53.3%`), **581 Rust tests**, **51 Vitest tests**, **0 warnings**, **0 upward `crate::api` imports**, **0 unsanitized `v-html`**, **0 `console.log`**.
+>
+> | Phase | Commit | Summary |
+> |---|---|---|
+> | Phase 0 Wave 1 | `ed1eb4c` | Cut mascot, mock server, 7 Tier-B npm deps, non-CS visual engines, `atlases/`, `assets/`, PlantUML, remote icon scrapers; fixed web P0s (`now.ts`, post-hydration KaTeX sanitize, `<NuxtPage :key="id">`, SW `502`, `net.offline`, `jobs.ts`, `ExamRunner` draft hydration) |
+> | Phase 0 Wave 2 | `be83111` | Cut guests/Funnel/invites/`src/remote/setup.rs`, 15 s staged undo (`src/trash.rs`), `ETag`/`If-Match` theater (`useLifecycle.ts`); fixed `.carrel` ZIP streaming, `missing_pdfs`, Unix lock Drop, `--web-dir` traversal, Poppler scanned detection, `restricted \|=`, `Config` RMW lock, BOM-safe `exam/store.rs` |
+> | Phase 0 Wave 3a | `15e2d19` | Collapsed 9 CLIs → 3 (`claude`, `codex`, `opencode` `--pure`), fixed Codex `exit_code != 0`, `collect_job_docs`, `materials.digest` continuation, `GET /api/jobs` log strip, `LiveJobBuffer`, `CancelToken` + `process_group(0)` + timeouts, SSE `event: ping` + `resync`, `DetectCache` drop guard |
+> | Phase 0 Wave 3b | `11cbf15` | Typed Rust enums (`AttemptStatus`, `GradingStatus`, `JobStatus`, `ThreadStatus`, `JobKind`), inverted upward `crate::api` imports (`event_hub.rs`, `telemetry.rs`, `analytics.rs`, `tutor.rs`, `jobs/store.rs`), split `src/jobexec.rs` → `src/jobs/` and `src/main.rs` → `src/cli/` |
+> | Phase 1 | `dce3f9c` | Direct `ureq` streaming OpenAI-compatible HTTP runner (`src/agent/http.rs`, `"http"` provider, `http_has_key`), typed `ActivityDetail` + `job.usage` live streaming, `TaskQueueBar.vue`, upgraded `JobLog.vue` |
+> | Phase 2 | `ad5d480` | Pure-Rust FSRS-5 (`src/exam/fsrs.rs`) with `exam_date` scheduling, 3 objective matchers (`numeric_tol`, `exact_output`, `canonical_set`), `code_write` format + lazy CodeMirror 6 `CodeEditor.vue` (`check-bundle.ts` `codemirror` guard), 2-variant default prompt |
+> | Phase 3 | `248f177` | `GET /api/courses/{id}/search`, `PUT /api/courses/{id}/syllabus/order`, streaming `POST /api/chat/turn` (HTTP + empty-tempdir CLI fallback + 17-tool allowlist + 64 KiB cap), `web/app/lib/actions.ts`, `proactiveContext.ts`, lazy `AssistantPanel.vue`, `AppSidebar.vue` + static `Carrel Assistant` card + dashboard KPI/filter/sort polish |
+> | Phase 4 | `8fcb7bb` | Hardened localhost-owner OCI preset practical exams (`src/sandbox/{mod,presets,harness}.rs`, 6 compiled presets `python`/`sql`/`c-gcc`/`rust`/`java-jdk`/`elixir`, stdin-tar, 128-bit nonce, `POST .../exam/attempts/{aid}/run`, `POST /api/tools/sandbox/pull`, `carrel-rs sandbox`, `doctor` `Sandbox:`, two-stage hybrid grading, `ExecResultsPanel.vue`, Settings opt-in card) |
 
-Following the `2026-12-18` architectural audit (`85,883` prod LOC = `54,720` Rust + `31,163` Web; Core Learning Loop = `24.0%` of prod code and `19.5%` of Rust prod; `20+` verified backend/frontend bugs), Carrel adopts **Option 1 (Surgical De-Gulag & Core Hardening)** as a mandatory **Phase 0 gate** before landing new capabilities. Every new feature below is funded multiple times over by Phase 0 deletions and must stay within strict LOC, dependency, bundle, and security budgets.
+Living roadmap for `_carrel-rs` (updated `2026-12-19`), superseding the frozen Go-era snapshot in [archive/roadmap-learning-and-programming.md](archive/roadmap-learning-and-programming.md).
+
+Following the `2026-12-18` architectural audit (`85,883` prod LOC = `54,720` Rust + `31,163` Web; Core Learning Loop = `24.0%` of prod code and `19.5%` of Rust prod; `20+` verified backend/frontend bugs), Carrel adopted **Option 1 (Surgical De-Gulag & Core Hardening)** as a mandatory **Phase 0 gate** before landing new capabilities. All five phases are now shipped and verified.
 
 ---
 

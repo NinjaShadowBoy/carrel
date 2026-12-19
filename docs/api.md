@@ -3,29 +3,18 @@
 Base: `http://127.0.0.1:<port>/api`. JSON in and out, UTF-8. Errors return
 `{"error": "message", "code": "MACHINE_CODE", "message": "message", "hint": "actionable hint"}`
 with a 4xx/5xx status (`error` is kept as a backward-compatible alias of
-`message`; `409 STALE_VERSION` also includes `current_etag`, and
-`409 HAS_DEPENDENTS` includes `dependents: DependentRef[]` and `count`). `:id`
-is the course id (folder name, URL-encoded). Types use the shared types from
-`formats.md`.
+`message`; `409 HAS_DEPENDENTS` includes `dependents: DependentRef[]` and
+`count`). `:id` is the course id (folder name, URL-encoded). Types use the
+shared types from `formats.md`.
 
-Optimistic concurrency & staged undo:
+Deletes & snapshots:
 
-- Mutable reads (`GET /app`, `GET /courses/:id`, `GET /courses/:id/lessons/:lid`,
-  `GET /courses/:id/glossary`, `GET /courses/:id/resources`,
-  `GET /courses/:id/records`, `GET /courses/:id/reference/:slug`,
-  `GET /courses/:id/exam/attempts/:aid`) emit a strong quoted `ETag` header.
-- Clients send `If-Match: <etag>` on `PUT`/`DELETE` mutations; when the file
-  changed elsewhere, the server responds `409 STALE_VERSION` with `current_etag`
-  without overwriting data. Omitting `If-Match` remains accepted for backward
-  compatibility.
-- Reversible deletes stage affected files/snapshots in `<root>/.carrel-staged/<token>/`
-  and return `{ok: true, undo_token, expires_at}`. Calling `POST /undo/:token`
-  restores the exact prior state and emits `changed` events; `DELETE /undo/:token`
-  finalizes early. Unrestored entries are finalized automatically after the undo
-  window (15 s) or on the next startup.
+- `ETag` / `If-Match` / `STALE_VERSION` and 15 s staged undo (`POST/DELETE /undo/:token`,
+  `.carrel-staged/`) were removed in Phase 0 (`be83111`). Destructive deletes use
+  confirm modals plus `.carrel-backups/` pre-delete snapshots.
 - Deleting an entity that other items reference returns `409 HAS_DEPENDENTS` with
   `dependents: [{kind, id, label}]` and `count` unless `?force=true` is passed.
-- New `DELETE` routes are idempotent and return `200 {ok: true, already_deleted: true}`
+- `DELETE` routes are idempotent and return `200 {ok: true, already_deleted: true}`
   when the target is already absent.
 
 The frontend keeps all types in `web/app/api/types.ts`; the backend mirrors
@@ -49,15 +38,16 @@ Request rules (enforced by the backend):
   `X-Content-Type-Options: nosniff`.
 - Status codes: `400` bad input, `403` forbidden host/origin/permission, `404`
   unknown course, lesson, thread, attempt or job, `409` when no library is
-  open, an edit is stale (`STALE_VERSION`), dependents exist (`HAS_DEPENDENTS`),
-  or a package/name/lock/schema conflicts, `413` upload over the route limit,
-  `415` wrong content type, `503` open library unavailable on disk.
+  open, dependents exist (`HAS_DEPENDENTS`), or a package/name/lock/schema
+  conflicts, `413` upload over the route limit, `415` wrong content type,
+  `503` open library unavailable on disk (`LIBRARY_UNAVAILABLE`) or OCI sandbox
+  runtime/image missing (`SANDBOX_UNAVAILABLE`).
 
 `serve` boots without a library when no explicit `--library` is given and no
 recent library opens. Then `GET /app` returns `library: null` and every
 library-dependent `/api` route answers `409 {"error":"no library open"}`.
 Routes served without a library stay available: `/app`, `/app/settings`,
-`/app/library`, `/fs/dirs`, `/remote*`, `/tools*`, `/providers*`, `/undo/*`,
+`/app/library`, `/fs/dirs`, `/remote*`, `/tools*`, `/providers*`, `/chat/turn`,
 `/debug/logs`, `/debug/client-error`, job/events/report/usage/analytics/
 changelog reads, job cancel, and job delete. `POST /app/library` validates and
 opens the root, acquires `.carrel.lock`, persists it as a recent library, and
@@ -72,10 +62,10 @@ interface AppInfo {
   recent_libraries: string[];
   settings: Settings;
   providers: ProviderInfo[];
-  plantuml: { java: boolean; java_version?: string; jar: boolean; jar_version?: string };
+  tools?: { sandbox?: SandboxStatus; [k: string]: unknown }; // binary paths stripped on paired phones
   routing: RoutingInfo;          // built-in tier defaults and default_fallbacks
 }
-type ProviderId = "claude" | "codex" | "antigravity" | "copilot" | "cursor" | "kiro" | "cline" | "opencode" | "kilo";
+type ProviderId = "claude" | "codex" | "opencode" | "http";
 interface FallbackStep {
   provider: ProviderId;
   model: string;                 // "" = that provider's default for the tier
@@ -87,20 +77,23 @@ interface Settings {
   model: string;                 // "" = provider default; when set, no routing / no fallbacks
   tiers?: Partial<Record<string, "fast" | "balanced" | "deep">>;
   tier_models?: Partial<Record<string, Partial<Record<"fast" | "balanced" | "deep", string>>>>;
-  // Ordered provider/model chain per tier, tried after the job's own
-  // provider when it runs out of usage or is signed out. Omit, or send []
-  // for a tier, for the automatic chain (docs/provider-fallbacks.md).
   fallbacks?: Partial<Record<"fast" | "balanced" | "deep", FallbackStep[]>>;
   no_fallbacks?: boolean;        // true: a job out of usage fails instead of switching AI
-  tier_providers?: Partial<Record<"fast" | "balanced" | "deep", string>>;  // provider that runs a tier first; missing = provider
-  guest_daily_ai?: number;       // AI tasks per guest and day; missing = 20, 0 = none
-  seen_version?: string;         // changelog last seen; "What's new" shows once after an update
-  auto_grade: boolean;           // start a grade job when an exam is submitted
+  tier_providers?: Partial<Record<"fast" | "balanced" | "deep", string>>;
+  http_endpoint?: string;        // OpenAI-compatible base URL for "http" provider
+  http_model?: string;
+  http_has_key?: boolean;        // read-only flag; API key is redacted from GET /app
+  practical_runner_enabled?: boolean; // default false; opt-in localhost-owner OCI practical exams
+  seen_version?: string;
+  auto_grade: boolean;
   max_parallel_jobs: number;     // default 2
-  agent_commands?: "" | "all" | "carrel"; // shell commands AI tasks may run, asked once:
-                                 // "all" = any (Claude Code gets Bash), "carrel" or "" =
-                                 // Carrel's tools and read-only commands; restricted
-                                 // courses always keep the narrow list
+  agent_commands?: "" | "all" | "carrel";
+}
+interface SandboxStatus {
+  available: boolean;
+  runtime?: "podman" | "docker";
+  cached_presets: string[];      // subset of ["python","sql","c-gcc","rust","java-jdk","elixir"]
+  // path / binary fields are omitted on paired-device responses
 }
 interface RoutingInfo {
   tiers: ("fast" | "balanced" | "deep")[];
@@ -113,37 +106,33 @@ interface ProviderInfo {
   id: ProviderId;
   name: string; available: boolean; path?: string; version?: string; models: string[];
   install_cmd?: string; login_cmd?: string; doc_url?: string;
-  can_install?: boolean;         // Carrel downloads it itself (OpenCode, Kilo)
+  can_install?: boolean;         // Carrel downloads it itself (opencode)
   managed?: boolean;             // this copy was installed by Carrel
 }
 ```
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| GET | `/app` | | `AppInfo` (includes `library_status: "ok" \| "none" \| "unavailable"`, emits `ETag`) |
-| PUT | `/app/settings` | `Partial<Settings>` (`If-Match` supported) | `AppInfo` |
-| DELETE | `/app/settings` | | `DeleteResponse & {settings: Settings}` (resets settings to defaults; staged undo) |
+| GET | `/app` | | `AppInfo` (includes `library_status: "ok" \| "none" \| "unavailable"`, `tools.sandbox`, and `http_has_key`; API keys redacted) |
+| PUT | `/app/settings` | `Partial<Settings>` | `AppInfo` |
+| DELETE | `/app/settings` | | `{ok: true, settings: Settings}` (resets settings to defaults) |
 | POST | `/app/library` | `{path: string, create?: boolean, force?: boolean}` | `AppInfo` (`409 HAS_DEPENDENTS` if jobs are running unless `force: true`; acquires single-instance lock atomically) |
 | DELETE | `/app/library?force=` | | `{ok: true}` (closes open library and releases lock; `409 HAS_DEPENDENTS` if jobs active unless `force=true`) |
 | DELETE | `/app/library/recent?path=` | | `{ok: true, removed: boolean, recent_libraries: string[]}` |
-| POST | `/undo/:token` | | `{ok: true, restored: {kind, course, id, label}}` |
-| DELETE | `/undo/:token` | | `{ok: true}` (finalizes a staged delete immediately) |
 | GET | `/fs/dirs?path=` | | `{path, parent, dirs: string[], files: number}` (folder picker; empty path = home and drives; `files` counts the files directly inside) |
-| POST | `/tools/plantuml/install` | | `Job` (downloads the pinned plantuml.jar; `type: "tools.plantuml"`, `course: ""`) |
+| POST | `/tools/d2/install` | | `Job` (`type: "tools.d2"`, `course: ""`) |
+| POST | `/tools/pdf/install` | | `Job` (`type: "tools.pdf"`, `course: ""`) |
 | POST | `/tools/opencode/install` | | `Job` (downloads OpenCode, checks a free model; `type: "tools.opencode"`) |
-| POST | `/tools/kilo/install` | | `Job` (downloads Kilo from the npm registry, checks a free model; `type: "tools.kilo"`) |
-| DELETE | `/tools/:name` | | `{ok: true, tool: string, removed: boolean}` (uninstalls Carrel-managed tool `plantuml`, `d2`, `pdf`, `opencode`, or `kilo`) |
+| POST | `/tools/sandbox/pull` | `{preset: string}` | `PullResult` (owner only; validates compiled preset allowlist, returns `503 SANDBOX_UNAVAILABLE` if runtime missing) |
+| DELETE | `/tools/:name` | | `{ok: true, tool: string, removed: boolean}` (uninstalls Carrel-managed tool `d2`, `pdf`, or `opencode`) |
 | POST | `/providers/:id/test` | | `{ok, message, model?, seconds}` (one short prompt on the fast model) |
 | POST | `/providers/:id/signin` | | `null` (opens a terminal with the CLI's sign-in command) |
 | GET | `/debug/logs?limit=` | | `{records: LogRecord[]}` (owner scope; recent structured server/client log records from the in-memory ring buffer, scrubbed of PII) |
 | POST | `/debug/client-error` | `{kind, message, stack?, route?/url?, request_id?}` | `{ok: true}` (forwards frontend errors into structured server logs and `carrel.jsonl`) |
 
-`GET /app?refresh=1` re-detects providers, Java and PlantUML (otherwise cached
-for a minute). Production `serve` installs real detectors: provider discovery
-probes the installed CLIs, and PlantUML detection checks Java and
-`plantuml.jar`. Embedded/test routers keep deterministic offline detectors.
-`PUT /app/settings` and authenticated device requests call the detectors
-without forcing a refresh.
+`GET /app?refresh=1` re-detects providers and sandbox status (otherwise cached
+for a minute). Production `serve` installs real detectors. `PUT /app/settings`
+and authenticated device requests call the detectors without forcing a refresh.
 
 The reused Vue client installs its error bridge (`app.config.errorHandler`,
 `window.error` and `unhandledrejection`), so Vue, window, API and diagram
@@ -175,158 +164,73 @@ includes it); `--lan-port N` and `--lan-bind ADDR` override that. With
 `remote.local_only` it listens on `127.0.0.1` only, for use behind
 `tailscale serve`.
 
-Production `serve` installs `CliTailscaleProbe`, `CliTailscaleSetup`,
-`LiveListenerController`, and live `OsSnapshot::collect()` discovery (30 s TTL):
-Tailscale JSON status is read from the CLI (30 s cache, bypassed by
-`GET /remote?refresh=1`, executed outside the `RemoteState` lock with
-`spawn_blocking` on cache miss), setup/funnel run real `tailscale up`, `serve`,
-and `funnel` commands (with Windows Authenticode installer verification and
-browser consent hooks), and `PUT /remote` starts or stops the live phone
-listener. The LAN host gate accepts loopback, all discovered non-loopback
-interface addresses, hostname / `<hostname>.local`, Tailscale MagicDNS name,
-and `remote.hosts`.
-
-Away from home: `tailscale serve --bg http://127.0.0.1:<port>` exposes the
-phone listener as `https://<pc>.<tailnet>.ts.net/` inside the tailnet.
-`POST /remote/tailscale/setup` does the whole setup as a job (type
-`tools.tailscale`): it turns phone access on, installs Tailscale if missing
-(Windows: downloads the official installer, refuses it unless its
-Authenticode signature is valid and from Tailscale Inc., then runs it so
-Windows shows its prompt; macOS: opens the download page), runs `tailscale
-up` and opens the sign-in page, then runs `tailscale serve` and opens the
-HTTPS consent page if the tailnet needs it. Carrel opens only
-`https://*.tailscale.com` pages (`$CARREL_OPEN_URL_LOG` records them to a
-file instead, for tests). Carrel finds
-the `tailscale` CLI (`$CARREL_TAILSCALE`, `PATH`, or the default install
-folder), reads `tailscale status --json` and `tailscale serve status --json`
-(cached 30 s), and then accepts the MagicDNS name as a `Host`. `tailscale
-serve` keeps the `Host` and adds `X-Forwarded-For` and `X-Forwarded-Proto`;
-Carrel trusts those two headers only from a loopback peer, to record the
-phone's address and to mark the cookie `Secure` over HTTPS.
-
-Guests without Tailscale: `POST /remote/tailscale/funnel {on: true}` runs a
-job (type `tools.funnel`) that does the setup above when needed, then runs
-`tailscale funnel --bg --yes --https=8443 http://127.0.0.1:<port>` and
-opens the Funnel consent page if the tailnet needs it. That publishes
-`https://<pc>.<tailnet>.ts.net:8443/` to the internet, the guest address;
-port 443 stays a private `serve` for the owner's devices. `{on: false}`
-runs `tailscale funnel --https=8443 off`. Detection reads `AllowFunnel` in
-`tailscale serve status --json`: `tailscale.funnel` is true when port 8443
-proxies to the phone listener with Funnel allowed, and `serving` counts
-port 443 only while it is not public. tailscaled adds
-`Tailscale-Funnel-Request: ?1` to Funnel traffic and deletes a value a
-client sent; Carrel reads it only from a loopback peer.
+Production `serve` installs `CliTailscaleProbe`, `LiveListenerController`, and
+live `OsSnapshot::collect()` discovery (30 s TTL): Tailscale JSON status is
+read from the CLI (30 s cache, bypassed by `GET /remote?refresh=1`, executed
+outside `RemoteState::inner` with `spawn_blocking` on cache miss), and
+`PUT /remote` starts or stops the live phone listener. Multi-user guests,
+invite links, Tailscale Funnel, and the Tailscale auto-installer
+(`src/remote/setup.rs`) were removed in Phase 0 (`be83111`); Carrel supports
+single-owner paired phones (`"read"` | `"study"` scopes) over LAN or
+user-configured Tailscale Serve HTTPS.
 
 Rules on the phone listener:
 
 - `Host` must be one of the PC's own addresses, its host name (or
-  `<name>.local`), `localhost`, or a name listed in `remote.hosts`. Else `403`.
+  `<name>.local`), `localhost`, MagicDNS name, or a name listed in
+  `remote.hosts`. Else `403`.
 - An `Origin` header, when present, must equal the `Host`. Else `403`.
 - Every `/api` request other than `GET`/`HEAD` must send `X-Carrel: 1`
   (the multipart scans upload too). Else `403`.
 - Every `/api` request needs the `carrel_device` cookie of a paired device,
   except `POST /remote/pair`. Else `401`. The SPA files need no cookie.
-- Through the guest address (`Tailscale-Funnel-Request: ?1`), a device that
-  is not a guest gets `403`, and `POST /remote/pair` redeems only `guest`
-  codes (another code answers `403` and stays valid at home).
-- Each route has a scope. A device may call `read` routes; a device paired
-  with the `study` scope may also call `study` routes. `owner` routes (app
-  settings, library, `/fs/dirs`, tools, providers, course creation and
-  settings, file roles, digests, exam export/import, `/remote` management)
-  answer `403` to every device.
-- Guests. A device paired with the `guest` scope is another person
-  following the courses with their own progress. It may call only
-  `learn-read` routes (app info, courses, lessons and their assets, course
-  files, glossary, resources, reference sheets, offline manifest, exam
-  summary and attempts, its own jobs, events, changelog) and `learn` routes
-  (lesson progress, threads, tutor reset, exam attempts and grading). `read`
-  routes show the host's own data (records, materials, file list, digests,
-  usage, analytics, report) and answer `403` to a guest, like `study` and `owner`
-  routes. `study` and owner devices may call `learn-read` and `learn` routes
-  too, for the owner's own progress.
-- A guest's lesson progress, threads, exam progress, attempts and scans are
-  stored under `<config dir>/guests/<learner>/<course id>/` (same layout as
-  `study/lessons/<id>/` and `study/exam/`), never in the library. The lesson
-  statuses, course cards, lesson detail and exam summary a guest gets are
-  computed from those files. `GET /jobs` and `/events` show a guest only
-  their own tasks (`params.learner`).
-- A guest's tutor questions and gradings are AI tasks counted per day:
-  `settings.guest_daily_ai` (default 20, `0` = none). Past the cap the thread
-  ends in `error` with "today's AI questions for guests are used up".
-  `GET /app` from a guest adds `guest_ai_left`.
-- `POST /jobs` from a device accepts only `lesson.create`,
-  `lesson.translate`, `bank.extend` and `exam.grade`; thread answers start
-  through the thread endpoints. Restricted courses keep their rules: jobs
-  from a device go through the same code as jobs from the PC.
+- Each route has a scope: `read` (`GET /courses/:id/search` is `learn-read`),
+  `study` (`POST /chat/turn` is `study`), or `owner` (`/app/settings`, library,
+  `/fs/dirs`, `/tools/*` incl. `/tools/sandbox/pull`, `/providers/*`,
+  `.../exam/attempts/:aid/run`, course creation/settings, file roles, digests,
+  exam export/import, `/remote` management). Owner routes return `403` to
+  every paired device.
 - `GET /app` from a device adds `device: DeviceInfo` and leaves out PC paths
-  (`library.path` is `""`, `recent_libraries` is `[]`, provider paths empty).
+  (`library.path` is `""`, `recent_libraries` is `[]`, provider paths empty,
+  and `tools.sandbox` binary paths stripped).
 
 ```ts
 interface DeviceInfo {
-  id: string; name: string; scope: "read" | "study" | "guest";
+  id: string; name: string; scope: "read" | "study";
   created: ISO; last_seen: ISO; last_ip?: string; user_agent?: string;
-  learner?: string;               // guest profile (guest devices only)
-}
-interface GuestInfo {
-  learner: string; devices: DeviceInfo[];
-  ai_used_today: number; has_data: boolean;  // progress kept on this PC
 }
 interface RemoteStatus {
-  enabled: boolean;               // saved setting
-  running: boolean;               // listener open (also true with --lan)
+  enabled: boolean;
+  running: boolean;
   port: number; error?: string; hosts: string[];
-  local_only: boolean;            // saved: listen on 127.0.0.1 only
-  lan: boolean;                   // the listener accepts home-network connections
+  local_only: boolean;
+  lan: boolean;
   addresses: { url: string; ip: string; interface: string;
-               kind: "tailscale-https" | "lan" | "tailscale" | "virtual" | "name" }[];  // best first
+               kind: "tailscale-https" | "lan" | "tailscale" | "virtual" | "name" }[];
   tailscale: { installed: boolean; running: boolean; state?: string; account?: string;
                dns_name?: string; serving: boolean; url?: string; command?: string;
-               funnel: boolean; funnel_url?: string;  // the public guest address
-               phones: { name: string; os: string; online: boolean }[] };  // Android/iOS peers
-  devices: DeviceInfo[];          // most recently seen first
-  invites: InviteInfo[];          // invite links not opened yet, newest first
+               phones: { name: string; os: string; online: boolean }[] };
+  devices: DeviceInfo[];
 }
-interface Pairing { code: string; scope: "read" | "study" | "guest"; expires: ISO; learner?: string }
-interface InviteInfo { id: string; scope: "read" | "study" | "guest"; learner?: string; created: ISO; expires: ISO }
+interface Pairing { code: string; scope: "read" | "study"; expires: ISO }
 ```
 
 | Method | Path | Scope | Body | Returns |
 |---|---|---|---|---|
 | GET | `/remote?refresh=` | owner | | `RemoteStatus` (`refresh=1` re-detects Tailscale now) |
 | PUT | `/remote` | owner | `{enabled?, port?, hosts?, local_only?}` | `RemoteStatus` (`enabled` starts or stops the listener; other fields restart a running one) |
-| POST | `/remote/pairing` | owner | `{scope, learner?}` | `Pairing` (`409` while the listener is off; `learner`, for `guest`, reuses an existing guest profile so the guest finds their progress again) |
-| GET | `/remote/guests` | owner | | `{guests: GuestInfo[], daily_ai: number}` |
-| DELETE | `/remote/guests/:learner` | owner | | `{ok: true}` (revokes the guest's devices and deletes their progress) |
+| POST | `/remote/pairing` | owner | `{scope}` | `Pairing` (`409` while the listener is off) |
 | DELETE | `/remote/pairing` | owner | | `204` (cancels the active code) |
-| POST | `/remote/invites` | owner | `{scope, learner?}` | `InviteInfo & {code}` (the only time the code shows; `409` while the listener is off or with 20 links waiting) |
-| DELETE | `/remote/invites/:iid` | owner | | `RemoteStatus` |
 | PUT | `/remote/devices/:did` | owner | `{name}` | `RemoteStatus` (renames a paired device) |
 | DELETE | `/remote/devices/:did` | owner | | `RemoteStatus` |
-| POST | `/remote/tailscale/setup` | owner | | `Job` (`tools.tailscale`; the running one if any) |
-| POST | `/remote/tailscale/funnel` | owner | `{on}` | `on: true`: `Job` (`tools.funnel`; the running Tailscale job if any). `on: false`: `RemoteStatus` |
 | POST | `/remote/pair` | public | `{code, name}` | `DeviceInfo`, sets the cookie (`403` wrong or expired code, `429` locked) |
 | DELETE | `/remote/session` | learn-read | | `204` (the calling device unpairs itself) |
 
-Pairing: the PC asks for a code (16 random bytes, base32, valid 5 minutes,
-single use; a new code replaces the old one) and shows it as a QR code of
-`http://<pc address>:<port>/#/pair?code=<code>`. The code sits in the URL
-fragment, so it never reaches a server log. Redeeming it sets
-`carrel_device=<id>.<secret>` (`HttpOnly`, `SameSite=Strict`, 30 days,
-renewed on each `GET /app`). The PC stores only a SHA-256 of the secret, in
-`<config dir>/devices.json`, never in the library. A device unused for 30
-days is removed.
-
-Invite links: `POST /remote/invites` makes a second kind of code for a
-device without a camera, sent as the link
-`<address>/#/pair?code=<code>` by message. It is single use, valid 7 days,
-kept across restarts (only its SHA-256, in `devices.json` `invites`), and
-does not replace the QR code. At most 20 wait at a time. Removing a guest
-cancels the invite links that continue their profile. `POST /remote/pair`
-accepts either kind of code.
-
-After 10 wrong codes in 10 minutes pairing locks and the active code is
-burned. Wrong codes through the guest address count apart: they lock only
-the guest address and leave the active code alone. Revoking a device ends its event stream within 20 s.
+Pairing uses a single-use 16-byte base32 code valid 5 minutes, shown as a QR
+code with the code in the URL fragment (`/#/pair?code=<code>`). Redeeming it
+sets `carrel_device=<id>.<secret>` (`HttpOnly`, `SameSite=Strict`, 30 days).
+Only the SHA-256 hash is stored in `<config dir>/devices.json`. After 10 wrong
+codes in 10 minutes pairing locks and the active code is burned.
 A paired device's `changed` event uses `what: "devices"`.
 
 Installable app: the SPA links `manifest.webmanifest`. On a paired device in
@@ -393,33 +297,35 @@ interface NewCourse {
 | GET | `/courses` | | `CourseCard[]` |
 | GET | `/courses/candidates` | | `{folder: string, has_files: boolean, restricted: boolean}[]` (library subfolders without a course) |
 | POST | `/courses` | `NewCourse` | `CourseDetail` (+ starts `course.plan` if `plan_now`) |
-| GET | `/courses/:id` | | `CourseDetail` (emits `ETag`) |
-| PUT | `/courses/:id` | `Partial<Course>` and/or `{mission?: string, folder?: string}` (`If-Match` supported) | `CourseDetail` (`folder` renames the course folder, updates caches, rejects case-insensitive collisions with `409`) |
-| DELETE | `/courses/:id?force=&delete_folder=` | | `DeleteResponse` (removes `study/`, guest data, and search cache; deletes the folder too if empty or `delete_folder=true`; `409 HAS_DEPENDENTS` unless `force=true`; idempotent) |
+| GET | `/courses/:id` | | `CourseDetail` |
+| PUT | `/courses/:id` | `Partial<Course>` and/or `{mission?: string, folder?: string}` | `CourseDetail` (`folder` renames the course folder, updates caches, rejects case-insensitive collisions with `409`) |
+| DELETE | `/courses/:id?force=&delete_folder=` | | `{ok: true, already_deleted?: boolean}` (removes `study/` and search cache; deletes the folder too if empty or `delete_folder=true`; `409 HAS_DEPENDENTS` unless `force=true`; idempotent) |
+| PUT | `/courses/:id/syllabus/order` | `{module_ids: string[], lesson_ids?: Record<string, string[]>}` | Atomic ID-permutation reorder of syllabus modules/lessons; emits `changed(what: "syllabus")` |
+| GET | `/courses/:id/search?q=&k=&lessons=` | | `{hits: SearchHit[]}` (`learn-read` scope; wraps BM25 `src/search.rs`; `k` default 10, max 50; returns `403` on restricted courses) |
 | POST | `/courses/:id/repair` | | `{ok: true, removed_digests: string[], removed_materials: string[]}` (cleans up tracked files/digests missing on disk) |
 | GET | `/courses/:id/materials?path=` | | `{path, entries: {name, dir: boolean, size, ext}[]}` (skips `study/`, `.git`, `node_modules`, `target`, `_build`, `deps`, `.venv`) |
 | GET | `/courses/:id/digests` | | `{path, pages, size, state, digest}[]` (state: `ready`, `stale` or `missing`; one-time PDF transcriptions; `[]` for restricted courses) |
 | POST | `/courses/:id/digests` | | `{jobs: string[]}` (queues `materials.digest` for each PDF not ready, or returns the id of an active per-file job) |
-| DELETE | `/courses/:id/digests?path=` | | `DeleteResponse` (removes one PDF's digest markdown and index entry; staged undo; idempotent) |
+| DELETE | `/courses/:id/digests?path=` | | `{ok: true, already_deleted?: boolean}` (removes one PDF's digest markdown and index entry; idempotent) |
 | GET | `/courses/:id/files` | | `{files: {path, size, role, by, why?, rule?, first_seen, planned, digest?, pages?}[], unplanned: string[], missing_files: string[], pending, restricted, scanned}` (rescans first; `missing_files` reports tracked files absent on disk) |
 | PUT | `/courses/:id/files/role` | `{path, role}` | same as GET (learner rule on a file or a `folder/`; role "" removes it) |
 | GET | `/courses/:id/file?path=` | | course source file outside top-level `study/` (`study/...` rejected with `400` so exam secrets and app-owned files cannot leak; PDF opens inline; `.html`/`.htm` served as `text/plain`; `.svg` and `.xml` carry restrictive CSP headers, with `default-src 'none'; sandbox` on `.xml`) |
-| GET | `/courses/:id/glossary` | | `Glossary` (emits `ETag`) |
+| GET | `/courses/:id/glossary` | | `Glossary` |
 | POST | `/courses/:id/glossary/terms` | `{id?, term, definition, lessons?, source?}` | `GlossaryTerm` |
-| PUT | `/courses/:id/glossary/terms/:tid` | `Partial<GlossaryTermInput>` (`If-Match` supported) | `GlossaryTerm` |
-| DELETE | `/courses/:id/glossary/terms/:tid` | | `DeleteResponse` (staged undo; idempotent) |
-| GET | `/courses/:id/resources` | | `{markdown: string}` (emits `ETag`) |
-| PUT | `/courses/:id/resources` | `{markdown}` (`If-Match` supported) | `{markdown: string}` |
-| DELETE | `/courses/:id/resources` | | `DeleteResponse` (staged undo; idempotent) |
-| GET | `/courses/:id/records` | | `{id, title, date, markdown}[]` (emits `ETag`) |
+| PUT | `/courses/:id/glossary/terms/:tid` | `Partial<GlossaryTermInput>` | `GlossaryTerm` |
+| DELETE | `/courses/:id/glossary/terms/:tid` | | `{ok: true, already_deleted?: boolean}` |
+| GET | `/courses/:id/resources` | | `{markdown: string}` |
+| PUT | `/courses/:id/resources` | `{markdown}` | `{markdown: string}` |
+| DELETE | `/courses/:id/resources` | | `{ok: true, already_deleted?: boolean}` |
+| GET | `/courses/:id/records` | | `{id, title, date, markdown}[]` |
 | POST | `/courses/:id/records` | `{id?, title?, date?, markdown}` | `LearningRecord` |
-| PUT | `/courses/:id/records/:rid` | `{title?, date?, markdown}` (`If-Match` supported) | `LearningRecord` |
-| DELETE | `/courses/:id/records/:rid` | | `DeleteResponse` (staged undo; idempotent) |
+| PUT | `/courses/:id/records/:rid` | `{title?, date?, markdown}` | `LearningRecord` |
+| DELETE | `/courses/:id/records/:rid` | | `{ok: true, already_deleted?: boolean}` |
 | GET | `/courses/:id/reference` | | `{slug, title, langs: Lang[]}[]` |
 | POST | `/courses/:id/reference` | `{slug?, title?, lang?, markdown}` | `{slug, lang, markdown}` |
-| GET | `/courses/:id/reference/:slug?lang=` | | `{slug, lang, markdown}` (emits `ETag`) |
-| PUT | `/courses/:id/reference/:slug` | `{new_slug?, title?, lang?, markdown}` (`If-Match` supported) | `{slug, lang, markdown}` |
-| DELETE | `/courses/:id/reference/:slug?lang=` | | `DeleteResponse` (staged undo; idempotent) |
+| GET | `/courses/:id/reference/:slug?lang=` | | `{slug, lang, markdown}` |
+| PUT | `/courses/:id/reference/:slug` | `{new_slug?, title?, lang?, markdown}` | `{slug, lang, markdown}` |
+| DELETE | `/courses/:id/reference/:slug?lang=` | | `{ok: true, already_deleted?: boolean}` |
 | GET | `/courses/:id/offline` | | `{langs, lessons: {id, assets: string[]}[], references}` (what a phone saves to read the course offline: written lessons and their image files, reference sheets) |
 
 Field notes:
@@ -483,11 +389,11 @@ interface LessonProgress { status: "new" | "reading" | "done"; opened?: ISO; com
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | POST | `/courses/:id/lessons` | `{id?, title, module?, module_title?, summary?, markdown?, lang?, concepts?, minutes?}` | `LessonDetail` (creates a lesson directly and registers it in `syllabus.json`) |
-| GET | `/courses/:id/lessons/:lid` | | `LessonDetail` (marks `opened`; progress `new` becomes `reading`; emits `ETag`) |
-| PUT | `/courses/:id/lessons/:lid` | `{new_id?, title?, module?, summary?, markdown?, lang?, content?, concepts?, minutes?}` (`If-Match` supported) | `LessonDetail` (`new_id` renames the folder and rewrites references in `syllabus.json`, `skipped.json`, `glossary.json`, `bank.json`) |
-| DELETE | `/courses/:id/lessons/:lid?force=` | | `DeleteResponse` (staged undo; `409 HAS_DEPENDENTS` if referenced by glossary/bank/threads unless `force=true`; idempotent) |
+| GET | `/courses/:id/lessons/:lid` | | `LessonDetail` (marks `opened`; progress `new` becomes `reading`) |
+| PUT | `/courses/:id/lessons/:lid` | `{new_id?, title?, module?, summary?, markdown?, lang?, content?, concepts?, minutes?}` | `LessonDetail` (`new_id` renames the folder and rewrites references in `syllabus.json`, `skipped.json`, `glossary.json`, `bank.json`) |
+| DELETE | `/courses/:id/lessons/:lid?force=` | | `{ok: true, already_deleted?: boolean}` (`409 HAS_DEPENDENTS` if referenced by glossary/bank/threads unless `force=true`; idempotent) |
 | PUT | `/courses/:id/syllabus/modules/:mid` | `{title}` | `CourseDetail` |
-| DELETE | `/courses/:id/syllabus/modules/:mid?force=` | | `DeleteResponse` (staged undo; `409 HAS_DEPENDENTS` if module contains lessons unless `force=true`; idempotent) |
+| DELETE | `/courses/:id/syllabus/modules/:mid?force=` | | `{ok: true, already_deleted?: boolean}` (`409 HAS_DEPENDENTS` if module contains lessons unless `force=true`; idempotent) |
 | GET | `/courses/:id/lessons/:lid/asset?path=` | | file under the lesson folder (`diagrams/x.svg`; `progress.json` and `threads.json` rejected with `400`) |
 | GET | `/courses/:id/lessons/:lid/diagrams/:name/variants` | | `{active: string, variants: DiagramVariant[]}` (from `<name>.variants.json`, or a single `original` entry when absent) |
 | POST | `/courses/:id/lessons/:lid/diagrams/:name/redraw` | `{preset: "simplify"\|"redraw_clean"\|"step_by_step"\|"custom", note?: string, lang?: Lang}` | `Job` (`diagram.redraw`; `learn` scope) |
@@ -500,7 +406,7 @@ interface LessonProgress { status: "new" | "reading" | "done"; opened?: ISO; com
 | POST | `/courses/:id/lessons/:lid/threads` | `{kind, lang, anchor, text}` | `Thread` (status `pending`; starts `thread.answer`) |
 | PUT | `/courses/:id/lessons/:lid/threads/:tid` | `{text, message_index?}` | `Thread` (edits a learner message in place) |
 | POST | `/courses/:id/lessons/:lid/threads/:tid/messages` | `{text}` | `Thread` (starts `thread.answer`) |
-| DELETE | `/courses/:id/lessons/:lid/threads/:tid` | | `DeleteResponse` (`{ok: true, undo_token, expires_at}`; staged undo) |
+| DELETE | `/courses/:id/lessons/:lid/threads/:tid` | | `{ok: true, already_deleted?: boolean}` |
 | DELETE | `/courses/:id/lessons/:lid/tutor` | | `{ok: true}` (forgets the tutor session; threads stay) |
 
 Rust port status: sessions persist in `<config>/tutor-sessions.json`, are shown
@@ -564,16 +470,17 @@ Same behaviour as the v1 exam app (`_exam/exam.py`), under
 | GET | `/courses/:id/exam/summary` | | `ExamSummary` (v1 `summary` + concept `lessons`) |
 | GET | `/courses/:id/exam/asset?path=` | | file under `study/exam/diagrams/` (`learn-read` scope; e.g. `path=diagrams/x.svg`) |
 | POST | `/courses/:id/exam/attempts` | `{count?, minutes?, topics?, concepts?, mode?: "screen"\|"paper", kind?: "exam"\|"relearn"\|"lesson", from?, lang?: "fr"\|"en"\|"both"}` | `Attempt` (public view) |
-| GET | `/courses/:id/exam/attempts/:aid` | | `Attempt` (keys hidden while `in_progress`; emits `ETag`) |
-| PUT | `/courses/:id/exam/attempts/:aid` | `{items: {n, answer}[]}` (`If-Match` supported) | `Attempt` (saves in-progress draft answers server-side) |
-| DELETE | `/courses/:id/exam/attempts/:aid?force=` | | `DeleteResponse` (removes attempt + scans + recomputes progress; staged undo; `409 HAS_DEPENDENTS` if grading active unless `force=true`; idempotent) |
+| GET | `/courses/:id/exam/attempts/:aid` | | `Attempt` (keys, rubric, `tests`, `matcher` stripped via `AttemptStatus` allowlist while not finished) |
+| PUT | `/courses/:id/exam/attempts/:aid` | `{items: {n, answer}[]}` | `Attempt` (saves in-progress draft answers server-side) |
+| DELETE | `/courses/:id/exam/attempts/:aid?force=` | | `{ok: true, already_deleted?: boolean}` (removes attempt + scans + recomputes progress; `409 HAS_DEPENDENTS` if grading active unless `force=true`; idempotent) |
 | POST | `.../attempts/:aid/start` | | `Attempt` |
-| POST | `.../attempts/:aid/submit` | `{items: {n, answer}[]}` | `Attempt` (+ `exam.grade` job if pending and `auto_grade`) |
+| POST | `.../attempts/:aid/run` | `{n: number, code: string}` | `ExecResult` (owner localhost-only; requires `settings.practical_runner_enabled: true`; executes ONLY public `q.sample_tests` in hardened ephemeral OCI container; `503 SANDBOX_UNAVAILABLE` if runtime/image absent) |
+| POST | `.../attempts/:aid/submit` | `{items: {n, answer}[]}` | `Attempt` (runs hidden `q.tests` post-submit into `item.auto` + `item.exec` when enabled; queues `exam.grade` if rubric pending and `auto_grade`) |
 | POST | `.../attempts/:aid/abandon` | | `{ok}` |
 | POST | `.../attempts/:aid/contest` | `{n, note}` | `Attempt` (+ `exam.grade` job) |
 | GET | `.../attempts/:aid/scans` | | `{files: string[]}` |
 | POST | `.../attempts/:aid/scans` | multipart `files[]` | `{files: string[]}` |
-| DELETE | `.../attempts/:aid/scans/:file` | | `DeleteResponse` (staged undo; idempotent) |
+| DELETE | `.../attempts/:aid/scans/:file` | | `{ok: true, already_deleted?: boolean}` |
 | POST | `.../attempts/:aid/grade` | | `Job` |
 | GET | `/courses/:id/exam/export` | | export bundle (excludes `in_progress` attempts) |
 | POST | `/courses/:id/exam/import` | export bundle | `{added}` |
@@ -665,8 +572,9 @@ Notes:
 ```ts
 type JobType = "course.plan" | "lesson.create" | "lesson.translate" | "thread.answer"
              | "diagram.redraw" | "bank.build" | "bank.extend" | "exam.grade"
-             | "reference.create" | "resources.find"
-             | "tools.plantuml";   // PlantUML download, course "" (not accepted by POST /jobs)
+             | "reference.create" | "resources.find" | "materials.classify"
+             | "materials.digest" | "text.polish" | "icon.generate"
+             | "tools.d2" | "tools.pdf" | "tools.opencode"; // tools.* not accepted by POST /jobs
 interface Job {
   id: string; type: JobType; course: string; params: Record<string, unknown>;
   title: string;                 // human label, e.g. "Writing lesson: Two-phase commit"
@@ -678,9 +586,18 @@ interface Job {
   usage?: JobUsage;              // tokens and cost of all its AI runs, failed runs included
   usage_by_provider?: Record<string, JobUsage>; // the same, split by the AI that made each run
   usage_by_model?: Record<string, JobUsage>;     // the same, split by model id the CLI actually ran
-  log?: JobLogEntry[];           // only in GET /jobs/:jid
+  log?: JobLogEntry[];           // omitted in GET /jobs; merged live buffer in GET /jobs/:jid
 }
-interface JobLogEntry { t: ISO; kind: "text" | "tool" | "error" | "info"; text: string }
+type ActivityDetail =
+  | { activity: "thinking"; delta: boolean; duration_ms?: number }
+  | { activity: "text"; delta: boolean }
+  | { activity: "tool"; call_id: string; name: string; phase: string; target?: string;
+      exit_code?: number; duration_ms?: number; preview?: string; parent_call_id?: string }
+  | { activity: "file_changed"; path: string; action: string; target_ref?: string }
+  | { activity: "substep"; label: string; checklist?: { text: string; status: string }[] }
+  | { activity: "failover"; from_provider: string; to_provider: string; to_model: string; reason: string };
+interface JobLogEntry { t: ISO; kind: "text" | "tool" | "error" | "info"; text: string } & Partial<ActivityDetail>
+interface LiveUsage { input_tokens: number; output_tokens: number; cache_read_tokens: number; elapsed_ms: number }
 interface JobUsage {
   input_tokens: number; output_tokens: number;
   cache_read_tokens?: number; cache_write_tokens?: number; cached_output?: number;
@@ -692,15 +609,11 @@ interface JobUsage {
 ```
 
 `usage` is recorded for every AI that reports token counts or a cost: Claude,
-Codex, Antigravity, OpenCode and Kilo. Copilot and other AIs whose stream has
-no counts get a run count only. Cached thinking/reasoning tokens are in
-`cached_output`; `llm_trips` is the number of model round-trips and `tool_calls`
-counts distinct tool uses. `cost_usd` is the CLI's reported cost when present,
-otherwise a local estimate (`cost_estimated: true`) from the model id.
-Claude's count is the run total from `modelUsage`, summed over models.
-Codex's `input_tokens` is as the CLI reports it, and `cache_read_tokens` is
-its `cached_input_tokens`. OpenCode's `cost_usd` is its step cost. Diagram
-counters are filled from the renderer, including renders done by an AI.
+Codex, OpenCode, and direct `"http"` endpoints (`stream_options.include_usage`).
+Cached thinking/reasoning tokens are in `cached_output`; `llm_trips` is the
+number of model round-trips and `tool_calls` counts distinct tool uses.
+`cost_usd` is the reported cost when present, otherwise a local estimate
+(`cost_estimated: true`).
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
@@ -708,7 +621,7 @@ counters are filled from the renderer, including renders done by an AI.
 | GET | `/jobs?course=` | | `Job[]` (newest first, last 100) |
 | DELETE | `/jobs` | | `{ok: true, removed: number}` (clears all finished jobs; active jobs stay) |
 | GET | `/jobs/:jid` | | `Job` with `log` |
-| DELETE | `/jobs/:jid?force=` | | `DeleteResponse` (staged undo; `409 HAS_DEPENDENTS` if active unless `force=true`; idempotent) |
+| DELETE | `/jobs/:jid?force=` | | `{ok: true, already_deleted?: boolean}` (`409 HAS_DEPENDENTS` if active unless `force=true`; idempotent) |
 | POST | `/jobs/:jid/cancel` | | `Job` |
 | POST | `/jobs/:jid/resume` | `{provider?, model?}` | `Job` (a new job; see below) |
 | GET | `/usage?course=` | | `{total, by_course, by_provider, by_type}`: `JobUsage` sums over every job in the app's job list that has `usage` (the jobs kept on disk and those run since start); `course` limits it to one course. `by_course`, `by_provider` and `by_type` map a course id, an AI id and a job type to a `JobUsage`. A job that ran on two AIs counts once in each. `jobs` on each entry is the number of jobs counted |
@@ -753,20 +666,41 @@ a resumed `exam.grade` returns the active grade job for the same attempt
 instead of starting another. From a device, only the job types it may start
 can be resumed.
 
+## Chat
+
+`POST /chat/turn` (`Scope::Study`, `64 KiB` body limit) streams an assistant
+turn as SSE (`text/event-stream`) with events: `delta`, `tool_call`, `usage`,
+`done`, `error`.
+
+- Client messages may not pass the `system` role (the server owns the system
+  prompt from `agent/app.chat.md`).
+- Tool definitions are filtered against the static 17-tool `ALLOWED_TOOLS`
+  allowlist in `src/api/chat.rs`: `navigate`, `inspect_app`, `inspect_course`,
+  `search_course`, `inspect_usage`, `inspect_jobs`, `update_settings`,
+  `set_lesson_state`, `set_file_role`, `create_course`, `update_course`,
+  `manage_syllabus`, `manage_study_items`, `start_exam`, `run_ai_job`,
+  `delete_entity`, `ui_control`.
+- When `"http"` is configured, streams directly via `src/agent/http.rs`.
+  Otherwise falls back to `claude --tools ""` or `codex`/`opencode` executed
+  inside an isolated empty temporary `cwd` with read-only sandbox.
+
 ## Events (Server-Sent Events)
 
-`GET /events` streams:
+`GET /events` (`EventHub` capacity `1024`) streams:
 
 ```ts
 type Event =
-  | { type: "job"; job: Job }                                   // created or status changed
-  | { type: "job.log"; id: string; entry: JobLogEntry }
+  | { type: "job"; job: Job }                                      // created or status changed
+  | { type: "job.log"; id: string; entry: JobLogEntry }            // includes optional ActivityDetail fields
+  | { type: "job.usage"; id: string; usage: LiveUsage }            // live token & elapsed counter
+  | { type: "resync" }                                             // emitted when a slow subscriber lags
   | { type: "changed"; course?: string; what: "course" | "syllabus" | "lesson" | "threads" | "exam" | "glossary" | "devices" | "materials" | "library" | "settings" | "jobs"; id?: string };
 ```
 
-The frontend refetches the affected view on `changed`. A heartbeat comment is
-sent every 20 s. For `what: "lesson"` and `what: "threads"`, `id` is the
-lesson id.
+The frontend refetches affected state on `changed` and `resync`. Every 20 s,
+the server emits a named heartbeat frame (`event: ping\ndata: {}\n\n`) so
+`EventSource` resets its watchdog without reconnect storms. For
+`what: "lesson"` and `what: "threads"`, `id` is the lesson id.
 
 ## Packages (`.carrel`)
 
@@ -785,7 +719,7 @@ only. Other content types get `415`.
 | POST | `/import?target=&name=&overwrite=` | the file as the raw body, or as multipart field `file`. With multipart, the form fields `target`, `name` and `overwrite` also work | `ImportResult` |
 | GET | `/imports/pending` | | `PendingPackage[]` |
 | POST | `/imports/pending/import` | `{path, target?, name?, overwrite?}` | `ImportResult` with `marked` |
-| DELETE | `/imports/pending?path=` | | `DeleteResponse` (removes a pending `.carrel` file; staged undo; idempotent) |
+| DELETE | `/imports/pending?path=` | | `{ok: true, already_deleted?: boolean}` (removes a pending `.carrel` file; idempotent) |
 
 `target` is `new` (a new course folder) or the folder name of a course.
 `overwrite` is `1` or `true`. An upload is limited to 300 MB. Both raw bodies

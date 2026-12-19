@@ -38,11 +38,13 @@ Running `carrel` with no arguments starts the local server on `http://127.0.0.1:
 
 ## Capabilities
 
-- **Library & lifecycle CRUD:** Full create/read/update/delete for courses, lessons, syllabus modules, glossary terms, resources, learning records, reference sheets, digests, exam attempts/scans, pending packages, and jobs, with `ETag`/`If-Match` optimistic concurrency, `409 HAS_DEPENDENTS` cascade checks, 15 s server-side staged undo (`.carrel-staged/`), schema versioning (`.carrel-backups/`), atomic fsync'd writes, single-instance locking (`.carrel.lock`, `.carrel-cfg.lock`), and resilient SSE sync.
-- **AI jobs & providers:** Headless CLI execution (`claude`, `codex`, `antigravity`, `cursor`, `copilot`, `kiro`, `cline`, `opencode`, `kilo`) with tier routing, automatic fallback chains, structured grading output, per-lesson tutor sessions, and a disk-persisted provider model cache (`models-cache.json`) invalidated by binary fingerprint.
-- **Visual & PDF engines:** Pure-Rust Tier A renderers (`plot`, `structure`, `crop`, `atlas`, `scene`), managed D2/PlantUML rendering, Tier B browser engine validators (`chem`, `chart`, `geo`, `wave`), multi-domain SVG asset/icon resolution, and native PDFium with Poppler/mutool fallback.
-- **Remote & guest access:** Optional paired-device LAN/Tailscale listener (`--lan`) with scoped permissions, persistent hashed device/invite storage (`devices.json`), and isolated guest progress/exams under `<config>/guests/<learner>/`.
-- **Diagnostics & retrieval:** Live `carrel doctor` health checks, rotating JSONL telemetry (`logs/carrel.jsonl`), usage analytics (`jobs/analytics.jsonl`), and local BM25 retrieval (`search` and `pages`, refusing restricted courses).
+- **Library & lifecycle CRUD:** Full create/read/update/delete for courses, lessons, syllabus modules (including atomic reordering via `PUT /api/courses/:id/syllabus/order`), glossary terms, resources, learning records, reference sheets, digests, exam attempts/scans, pending packages, and jobs, with `409 HAS_DEPENDENTS` cascade checks, `.carrel-backups/` pre-delete snapshots, schema versioning, atomic fsync'd writes, single-instance locking (`.carrel.lock`, `.carrel-cfg.lock`), and resilient SSE sync (`event: ping`, `resync`, `job.usage`).
+- **AI jobs, HTTP runner & live streaming:** 3 native headless CLIs (`claude`, `codex`, `opencode`) plus a direct `ureq` OpenAI-compatible HTTP streaming runner (`"http"` provider, `http_has_key` key redaction), tier routing with automatic fallback chains, risk-split routing, `CancelToken` process-group cancellation, in-memory `LiveJobBuffer` with typed `ActivityDetail` streaming (`TaskQueueBar.vue` + upgraded `JobLog.vue`), per-lesson tutor sessions, and a disk-persisted provider model cache (`models-cache.json`).
+- **Exams, FSRS-5 & practical OCI sandboxes:** Pure-Rust FSRS-5 spaced repetition with `exam_date` caps, objective deterministic matchers (`numeric_tol`, `exact_output`, `canonical_set`), `code_write` format with lazy CodeMirror 6 editing (`CodeEditor.vue`), 2-variant default bank generation, and opt-in localhost-owner hardened OCI container presets (`python`, `sql`, `c-gcc`, `rust`, `java-jdk`, `elixir`) using stdin-tar injection and 128-bit anti-spoof nonces (`src/sandbox/`).
+- **Proactive in-app chat & dashboard:** Streaming `POST /api/chat/turn` (HTTP streaming with isolated empty-tempdir CLI fallback and static 17-tool allowlist), unified frontend action registry (`web/app/lib/actions.ts`), zero-token proactive context chips (`proactiveContext.ts`), lazy `AssistantPanel.vue`, collapsible `AppSidebar.vue` with static `Carrel Assistant` card, and dashboard KPI/filter/sort controls.
+- **Visual & PDF engines:** Managed D2 rendering, PDF `crop`, and pure-Rust `structure` diagrams (legacy rendered `.svg` files still display), SVG sanitization (`icons::sanitize_course_svg`), and native PDFium with Poppler/mutool fallback.
+- **Single-owner phone access:** Optional paired-device LAN/Tailscale-Serve listener (`--lan`) with `read`/`study` scopes and persistent hashed device storage (`devices.json`).
+- **Diagnostics & retrieval:** Live `carrel doctor` health checks (including `Sandbox:` status), rotating JSONL telemetry (`logs/carrel.jsonl`), usage analytics (`jobs/analytics.jsonl`), and local BM25 retrieval (`GET /api/courses/:id/search`, `search`, and `pages`, refusing restricted courses).
 
 ## CLI Commands
 
@@ -58,14 +60,15 @@ carrel recompute <COURSE_DIR>
 carrel pending <COURSE_DIR>
 carrel grade <COURSE_DIR> <ATTEMPT_ID> <GRADES_JSON>
 carrel tools status | install <TARGETS...>
+carrel sandbox status | pull <PRESET>
 carrel version
 ```
 
-Running the binary with no subcommand defaults to `serve`. Additional helper subcommands exist for agents: `asset`, `icon`, `guide`, `visual guide`, `glossary add`, and `bank add`.
+Running the binary with no subcommand defaults to `serve`. Additional helper subcommands exist for agents: `guide`, `visual guide`, `glossary add`, and `bank add`.
 
 ## Build from Source
 
-Requires **Rust 1.95+** (edition 2024) and **[Bun](https://bun.sh)**. `build.rs` verifies `web/dist/index.html`, `agent/`, `docs/`, `assets/`, and `atlases/` before compiling and embeds them into the single binary via `rust-embed` (`--web-dir` remains an optional disk override).
+Requires **Rust 1.95+** (edition 2024) and **[Bun](https://bun.sh)**. `build.rs` verifies `web/dist/index.html`, `agent/`, and `docs/` before compiling and embeds them into the single binary via `rust-embed` (`--web-dir` remains an optional disk override).
 
 ```bash
 # 1. Build the embedded Nuxt 4 SPA
@@ -102,12 +105,13 @@ Start with [docs/README.md](docs/README.md) for the full ownership map. Quick re
 | [AGENTS.md](AGENTS.md) | Contributor rules, toolchain constraints, Change -> Doc auto-maintenance contract |
 | [docs/README.md](docs/README.md) | Master index of living docs vs frozen Go-era snapshots |
 | [docs/api.md](docs/api.md) | HTTP API routes, request/security rules, response shapes, SSE events, CLI contracts |
-| [docs/formats.md](docs/formats.md) | On-disk library formats, schema versioning, runtime safety/cache files |
-| [docs/design.md](docs/design.md) | System architecture, learning loop, agent prompt assembly, exam engine |
-| [docs/engineering-guide.md](docs/engineering-guide.md) | Rust/Axum and Nuxt 4 conventions, module layering, concurrency, antipatterns, check gates |
+| [docs/formats.md](docs/formats.md) | On-disk library formats, FSRS-5, `code_write`/`matcher`, schema versioning, runtime safety/cache files |
+| [docs/design.md](docs/design.md) | System architecture, learning loop, agent prompt assembly, exam engine, app chat |
+| [docs/engineering-guide.md](docs/engineering-guide.md) | Rust/Axum and Nuxt 4 conventions, module layering, concurrency, sandbox boundary, check gates |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Architectural choices, tradeoffs, and non-obvious defaults |
 | [docs/FAILURE_BEHAVIOR.md](docs/FAILURE_BEHAVIOR.md) | Failure/recovery matrix mapped to automated tests |
-| [docs/visual-engine.md](docs/visual-engine.md) | Tier A/B diagram engines, semantic SVG contract, visual exams |
-| [docs/provider-fallbacks.md](docs/provider-fallbacks.md) | AI provider CLIs, free pools, tier fallback chains |
+| [docs/visual-engine.md](docs/visual-engine.md) | D2, PDF `crop`, and `structure` diagram pipeline, semantic SVG contract, visual exams |
+| [docs/provider-fallbacks.md](docs/provider-fallbacks.md) | 3 native AI CLIs + direct `"http"` `ureq` runner, free pools, tier fallback chains |
+| [docs/roadmap.md](docs/roadmap.md) | Shipped Phase 0–4 status, guardrails, metrics, and deferred items |
 | `docs/archive/` | Frozen Go-era historical snapshots (read-only context, not current behavior) |
 | `docs/diagrams/` | C4 PlantUML/SVG diagrams (historical Go-era views until redrawn for Rust) |
