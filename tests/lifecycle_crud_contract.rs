@@ -202,7 +202,7 @@ async fn lesson_module_move_rename_and_cascade_delete() {
         serde_json::Map::from_iter([("lesson".into(), Value::String(new_lid.clone()))]),
     );
     active_job.id = "j-mod-del".into();
-    active_job.status = "running".into();
+    active_job.status = carrel_rs::jobs::JobStatus::Running;
     store.insert(active_job);
     let tkey = tutor::key(&root.canonicalize().unwrap().join("C"), &new_lid);
     tutor::put(
@@ -240,7 +240,10 @@ async fn lesson_module_move_rename_and_cascade_delete() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(store.get("j-mod-del").unwrap().status, "cancelled");
+    assert_eq!(
+        store.get("j-mod-del").unwrap().status,
+        carrel_rs::jobs::JobStatus::Cancelled
+    );
     assert_eq!(tutor::get(&tkey).unwrap(), None);
     assert!(!root.join(format!("C/study/lessons/{new_lid}")).exists());
 
@@ -423,7 +426,7 @@ async fn library_switch_validates_target_before_cancelling_jobs() {
     let mut job =
         carrel_rs::api::jobs::Job::new("course.plan", "C", "Planning", serde_json::Map::new());
     job.id = "j-keep-alive".into();
-    job.status = "running".into();
+    job.status = carrel_rs::jobs::JobStatus::Running;
     store.insert(job);
 
     // Without force -> 409 HAS_DEPENDENTS
@@ -438,7 +441,10 @@ async fn library_switch_validates_target_before_cancelling_jobs() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(parse_json(&body)["code"], "HAS_DEPENDENTS");
-    assert_eq!(store.get("j-keep-alive").unwrap().status, "running");
+    assert_eq!(
+        store.get("j-keep-alive").unwrap().status,
+        carrel_rs::jobs::JobStatus::Running
+    );
 
     // With force=true against an invalid target -> fails WITHOUT killing active job!
     let (status, _, _) = request(
@@ -452,7 +458,7 @@ async fn library_switch_validates_target_before_cancelling_jobs() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
         store.get("j-keep-alive").unwrap().status,
-        "running",
+        carrel_rs::jobs::JobStatus::Running,
         "invalid target library must not cancel active jobs"
     );
 
@@ -467,5 +473,8 @@ async fn library_switch_validates_target_before_cancelling_jobs() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(store.get("j-keep-alive").unwrap().status, "cancelled");
+    assert_eq!(
+        store.get("j-keep-alive").unwrap().status,
+        carrel_rs::jobs::JobStatus::Cancelled
+    );
 }

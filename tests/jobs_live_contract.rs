@@ -84,7 +84,7 @@ fn job(kind: &str) -> Job {
             params
         },
         title: kind.to_owned(),
-        status: String::new(),
+        status: carrel_rs::jobs::JobStatus::Queued,
         created: String::new(),
         started: None,
         finished: None,
@@ -267,7 +267,7 @@ async fn scripted_reply_finishes_job_with_result_usage_and_events() {
     assert_eq!(log[1]["text"], "drafted 3 questions");
 
     let stored = store.get(id).unwrap();
-    assert_eq!(stored.status, "done");
+    assert_eq!(stored.status, carrel_rs::jobs::JobStatus::Done);
     assert!(stored.started.is_some());
     assert!(stored.finished.is_some());
     assert_eq!(stored.result.unwrap().summary, "built the bank");
@@ -359,7 +359,7 @@ async fn unknown_kind_fails_without_calling_provider() {
     let finished =
         runtime(app_state(dir.path()), &store, &hub, provider.clone()).enqueue(job("unknown.job"));
 
-    assert_eq!(finished.status, "failed");
+    assert_eq!(finished.status, carrel_rs::jobs::JobStatus::Failed);
     assert!(finished.error.unwrap().contains("unsupported"));
     assert!(provider.calls().is_empty());
 }
@@ -378,7 +378,7 @@ async fn restricted_course_is_rejected_before_provider_runs() {
     let finished =
         runtime(app_state(dir.path()), &store, &hub, provider.clone()).enqueue(job("bank.build"));
 
-    assert_eq!(finished.status, "failed");
+    assert_eq!(finished.status, carrel_rs::jobs::JobStatus::Failed);
     assert!(finished.error.unwrap().contains("restricted"));
     assert!(provider.calls().is_empty());
 }
@@ -420,7 +420,12 @@ async fn supported_kinds_use_placeholder_free_inline_prompts() {
     let executor = runtime(app_state(dir.path()), &store, &hub, provider.clone());
     for kind in KINDS {
         let done = executor.enqueue(job(kind));
-        assert_eq!(done.status, "done", "kind {kind}: {:?}", done.error);
+        assert_eq!(
+            done.status,
+            carrel_rs::jobs::JobStatus::Done,
+            "kind {kind}: {:?}",
+            done.error
+        );
     }
     let calls = provider.calls();
     assert_eq!(calls.len(), KINDS.len());
@@ -454,7 +459,7 @@ async fn provider_logs_are_capped_at_2000_entries() {
     let finished =
         runtime(app_state(dir.path()), &store, &hub, provider).enqueue(job("bank.build"));
 
-    assert_eq!(finished.status, "done");
+    assert_eq!(finished.status, carrel_rs::jobs::JobStatus::Done);
     let saved = store.get(&finished.id).unwrap();
     let log = saved.log.unwrap();
     assert_eq!(log.len(), 2000);
@@ -1085,7 +1090,7 @@ async fn resumed_job_prompt_carries_the_handoff() {
     let store = JobStore::default();
     let mut previous = job("lesson.create");
     previous.id = "j-previous".to_owned();
-    previous.status = "failed".to_owned();
+    previous.status = carrel_rs::jobs::JobStatus::Failed;
     previous.provider = "claude".to_owned();
     previous.model = "sonnet".to_owned();
     previous.error = Some("the context filled up".to_owned());
@@ -1112,7 +1117,7 @@ async fn resumed_job_prompt_carries_the_handoff() {
     .unwrap();
     let finished = executor.enqueue(next);
 
-    assert_eq!(finished.status, "done");
+    assert_eq!(finished.status, carrel_rs::jobs::JobStatus::Done);
     assert_eq!(finished.params["repair"], true);
     assert_eq!(finished.params["resume_of"], "j-previous");
     let calls = provider.calls();
@@ -1139,10 +1144,10 @@ impl ProviderCli for CancellingProvider {
             .store
             .list()
             .into_iter()
-            .find(|job| job.status == "running")
+            .find(|job| job.status == carrel_rs::jobs::JobStatus::Running)
         {
             self.store.update(&running.id, |stored| {
-                stored.status = "cancelled".to_owned();
+                stored.status = carrel_rs::jobs::JobStatus::Cancelled;
                 stored.error = Some("cancelled".to_owned());
             });
         }
@@ -1162,10 +1167,10 @@ async fn cancellation_during_the_provider_run_is_not_overwritten() {
     let executor = runtime(app_state(dir.path()), &store, &hub, provider);
 
     let job = executor.enqueue(job("bank.build"));
-    assert_eq!(job.status, "cancelled");
+    assert_eq!(job.status, carrel_rs::jobs::JobStatus::Cancelled);
     assert_eq!(job.error.as_deref(), Some("cancelled"));
     let stored = store.get(&job.id).unwrap();
-    assert_eq!(stored.status, "cancelled");
+    assert_eq!(stored.status, carrel_rs::jobs::JobStatus::Cancelled);
     assert_eq!(stored.error.as_deref(), Some("cancelled"));
     assert_eq!(
         job_statuses(&events(&mut rx)),
@@ -1259,7 +1264,7 @@ async fn failed_tutor_continuation_drops_the_stale_session_and_retries_fresh() {
     let executor = runtime(app_state(dir.path()), &store, &hub, provider.clone());
 
     let finished = executor.enqueue(job("thread.answer"));
-    assert_eq!(finished.status, "done");
+    assert_eq!(finished.status, carrel_rs::jobs::JobStatus::Done);
     assert_eq!(finished.result.unwrap().summary, "fresh answer");
     let calls = provider.calls();
     assert_eq!(calls.len(), 2);
@@ -1301,7 +1306,7 @@ async fn empty_tutor_continuation_retries_fresh_and_keeps_spent_usage() {
     let executor = runtime(app_state(dir.path()), &store, &hub, provider.clone());
 
     let finished = executor.enqueue(job("thread.answer"));
-    assert_eq!(finished.status, "done");
+    assert_eq!(finished.status, carrel_rs::jobs::JobStatus::Done);
     assert_eq!(finished.result.unwrap().summary, "fresh answer");
     assert_eq!(
         finished.usage.unwrap().input_tokens,
@@ -1346,7 +1351,7 @@ async fn thread_write_error_fails_the_job() {
     let executor = runtime(app_state(dir.path()), &store, &hub, provider);
 
     let finished = executor.enqueue(job("thread.answer"));
-    assert_eq!(finished.status, "failed");
+    assert_eq!(finished.status, carrel_rs::jobs::JobStatus::Failed);
     assert!(
         finished
             .error
@@ -1546,11 +1551,11 @@ async fn async_enqueue_returns_queued_then_finishes_on_a_blocking_worker() {
     ));
 
     let queued = runtime.clone().enqueue_async(job("text.polish"));
-    assert_eq!(queued.status, "queued");
+    assert_eq!(queued.status, carrel_rs::jobs::JobStatus::Queued);
     let mut finished = None;
     for _ in 0..200 {
         if let Some(job) = store.get(&queued.id)
-            && job.status == "done"
+            && job.status == carrel_rs::jobs::JobStatus::Done
         {
             finished = Some(job);
             break;
@@ -1596,7 +1601,12 @@ async fn wave7_classify_plan_icon_polish_grade_and_failover() {
     let p1 = ScriptedProviderCli::with_reply(Ok(classify_reply));
     let done =
         runtime(app_state(dir.path()), &store, &hub, p1.clone()).enqueue(job("materials.classify"));
-    assert_eq!(done.status, "done", "{:?}", done.error);
+    assert_eq!(
+        done.status,
+        carrel_rs::jobs::JobStatus::Done,
+        "{:?}",
+        done.error
+    );
     assert_eq!(done.result.unwrap().summary, "classified 1 file");
     let mat = materials::load(&course_dir).unwrap();
     assert_eq!(materials::resolve(&mat.rules, "notes_week1.md").0, "course");
@@ -1606,7 +1616,12 @@ async fn wave7_classify_plan_icon_polish_grade_and_failover() {
     // 2. course.plan marks truth files planned
     let p2 = ScriptedProviderCli::with_reply(Ok(reply("planned syllabus")));
     let done = runtime(app_state(dir.path()), &store, &hub, p2).enqueue(job("course.plan"));
-    assert_eq!(done.status, "done", "{:?}", done.error);
+    assert_eq!(
+        done.status,
+        carrel_rs::jobs::JobStatus::Done,
+        "{:?}",
+        done.error
+    );
     assert!(materials::load(&course_dir).unwrap().files["notes_week1.md"].planned);
 
     // 3. icon.generate sanitizes SVG and text.polish cleans quotes/fences
@@ -1621,7 +1636,12 @@ async fn wave7_classify_plan_icon_polish_grade_and_failover() {
         .params
         .insert("title".to_owned(), json!("Algorithms"));
     let icon_done = rt3.enqueue(icon_j);
-    assert_eq!(icon_done.status, "done", "{:?}", icon_done.error);
+    assert_eq!(
+        icon_done.status,
+        carrel_rs::jobs::JobStatus::Done,
+        "{:?}",
+        icon_done.error
+    );
     assert!(icon_done.result.unwrap().summary.starts_with("<svg "));
 
     let mut polish_j = job("text.polish");
@@ -1629,7 +1649,12 @@ async fn wave7_classify_plan_icon_polish_grade_and_failover() {
         .params
         .insert("text".to_owned(), json!("draft line"));
     let polish_done = rt3.enqueue(polish_j);
-    assert_eq!(polish_done.status, "done", "{:?}", polish_done.error);
+    assert_eq!(
+        polish_done.status,
+        carrel_rs::jobs::JobStatus::Done,
+        "{:?}",
+        polish_done.error
+    );
     assert_eq!(polish_done.result.unwrap().summary, "Refined draft.");
     assert!(!p3.calls()[0].system_prompt.is_empty());
 
@@ -1640,7 +1665,7 @@ async fn wave7_classify_plan_icon_polish_grade_and_failover() {
     let attempt = exam::Attempt {
         id: attempt_id.to_owned(),
         course: "C".to_owned(),
-        status: "submitted".to_owned(),
+        status: carrel_rs::exam::AttemptStatus::Submitted,
         items: vec![exam::Item {
             n: 1,
             concept: "c1".to_owned(),
@@ -1670,14 +1695,19 @@ async fn wave7_classify_plan_icon_polish_grade_and_failover() {
         .params
         .insert("attempt".to_owned(), json!(attempt_id));
     let grade_done = runtime(app_state(dir.path()), &store, &hub, p4.clone()).enqueue(grade_j);
-    assert_eq!(grade_done.status, "done", "{:?}", grade_done.error);
+    assert_eq!(
+        grade_done.status,
+        carrel_rs::jobs::JobStatus::Done,
+        "{:?}",
+        grade_done.error
+    );
     assert_eq!(grade_done.result.unwrap().summary, "Graded cleanly.");
     assert_eq!(p4.calls().len(), 2);
     assert_eq!(p4.calls()[0].provider, "claude");
     assert_eq!(p4.calls()[1].provider, "codex");
     assert_eq!(
         exam_store.load_attempt(attempt_id).unwrap().status,
-        "graded"
+        carrel_rs::exam::AttemptStatus::Graded
     );
     carrel_rs::agent::fallback::clear_pause("claude");
 }
@@ -1733,7 +1763,12 @@ async fn wave7_materials_digest_vision_batch_updates_digest_and_pending() {
     let mut j = job("materials.digest");
     j.params.insert("file".to_owned(), json!("slides.pdf"));
     let done = rt.enqueue(j);
-    assert_eq!(done.status, "done", "{:?}", done.error);
+    assert_eq!(
+        done.status,
+        carrel_rs::jobs::JobStatus::Done,
+        "{:?}",
+        done.error
+    );
     let md = std::fs::read_to_string(course_dir.join("study/digest/slides.pdf.md")).unwrap();
     assert!(md.contains("No-text slide OCR"), "{md}");
     assert!(
@@ -1776,7 +1811,12 @@ async fn wave7_tutor_diagrams_render_repair_and_drop_broken_blocks() {
     j.params.insert("lesson".to_owned(), json!("0001-a"));
     j.params.insert("thread".to_owned(), json!("t-test"));
     let done = rt.enqueue(j);
-    assert_eq!(done.status, "done", "{:?}", done.error);
+    assert_eq!(
+        done.status,
+        carrel_rs::jobs::JobStatus::Done,
+        "{:?}",
+        done.error
+    );
     assert_eq!(provider.calls().len(), 2);
 
     let ddir = dir.path().join("C/study/lessons/0001-a/diagrams");
@@ -1828,7 +1868,12 @@ async fn p0_collect_job_docs_includes_mission_and_syllabus() {
     let rt = runtime(app_state(dir.path()), &store, &hub, provider.clone());
 
     let done = rt.enqueue(job("course.plan"));
-    assert_eq!(done.status, "done", "{:?}", done.error);
+    assert_eq!(
+        done.status,
+        carrel_rs::jobs::JobStatus::Done,
+        "{:?}",
+        done.error
+    );
     let sent = &provider.calls()[0].prompt;
     assert!(
         sent.contains("Master distributed systems."),
@@ -1856,7 +1901,12 @@ async fn p0_real_cli_empty_session_does_not_save_fake_offline_id() {
     let rt = runtime(app_state(dir.path()), &store, &hub, provider);
 
     let done = rt.enqueue(job("thread.answer"));
-    assert_eq!(done.status, "done", "{:?}", done.error);
+    assert_eq!(
+        done.status,
+        carrel_rs::jobs::JobStatus::Done,
+        "{:?}",
+        done.error
+    );
     assert!(
         !cfg.path().join("tutor-sessions.json").exists(),
         "must not persist fake offline-{{jid}} session id"
@@ -1899,7 +1949,12 @@ async fn p0_live_log_streaming_emits_sse_and_merges_into_get() {
     );
 
     let done = rt.enqueue(job("bank.build"));
-    assert_eq!(done.status, "done", "{:?}", done.error);
+    assert_eq!(
+        done.status,
+        carrel_rs::jobs::JobStatus::Done,
+        "{:?}",
+        done.error
+    );
     let emitted = events(&mut rx);
     assert!(
         emitted.iter().any(|e| {
@@ -1983,7 +2038,10 @@ async fn p0_materials_digest_continues_multi_batch_via_enqueue_async() {
         {
             break;
         }
-        if store.get(&first.id).is_some_and(|j| j.status == "failed") {
+        if store
+            .get(&first.id)
+            .is_some_and(|j| j.status == carrel_rs::jobs::JobStatus::Failed)
+        {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
@@ -2002,7 +2060,10 @@ async fn p0_materials_digest_continues_multi_batch_via_enqueue_async() {
     assert!(ix.files["slides.pdf"].figures_pending.is_empty());
     let status = digest::status_for(&course_dir, &["slides.pdf".to_owned()]).unwrap();
     assert_eq!(status[0].state, "ready");
-    assert_eq!(store.get(&first.id).unwrap().status, "done");
+    assert_eq!(
+        store.get(&first.id).unwrap().status,
+        carrel_rs::jobs::JobStatus::Done
+    );
 }
 
 #[tokio::test]
@@ -2028,7 +2089,12 @@ async fn p0_failover_clears_previous_provider_model_and_skips_when_cancelled() {
     j.provider = "claude".to_owned();
     j.model = "sonnet".to_owned();
     let done = rt.enqueue(j);
-    assert_eq!(done.status, "done", "{:?}", done.error);
+    assert_eq!(
+        done.status,
+        carrel_rs::jobs::JobStatus::Done,
+        "{:?}",
+        done.error
+    );
     let calls = provider.calls();
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[0].provider, "claude");

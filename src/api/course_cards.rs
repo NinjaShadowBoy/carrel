@@ -164,7 +164,7 @@ pub(crate) fn running_jobs(store: &JobStore, course: &str) -> i64 {
     store
         .list()
         .iter()
-        .filter(|job| job.course == course && matches!(job.status.as_str(), "queued" | "running"))
+        .filter(|job| job.course == course && job.status.is_active())
         .count() as i64
 }
 

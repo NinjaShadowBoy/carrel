@@ -3,7 +3,9 @@
 
 use super::grading;
 use super::store::Store;
-use super::types::{Attempt, GradePoint as StoredGradePoint, Grading};
+use super::types::{
+    Attempt, AttemptStatus, GradePoint as StoredGradePoint, Grading, GradingStatus,
+};
 use crate::fsutil::FsError;
 use crate::timeutil;
 use serde::{Deserialize, Serialize};
@@ -147,6 +149,9 @@ pub fn validate_grades(attempt: &Attempt, output: &GradeOutput) -> Result<(), Fs
 pub fn apply_grades(store: &Store, id: &str, output: &GradeOutput) -> Result<ApplyResult, FsError> {
     store.with_attempts_lock(|| {
         let mut attempt = store.load_attempt(id)?;
+        if attempt.status == AttemptStatus::InProgress {
+            return Err(FsError::Invalid("attempt not submitted yet".into()));
+        }
         validate_grades(&attempt, output)?;
 
         let by_number: BTreeMap<String, usize> = attempt
@@ -187,7 +192,10 @@ pub fn apply_grades(store: &Store, id: &str, output: &GradeOutput) -> Result<App
                     grading::auto_grade_item(item);
                     if item.auto.is_some()
                         && !grading::needs_rubric(item)
-                        && item.grading.as_ref().is_some_and(|g| g.status == "error")
+                        && item
+                            .grading
+                            .as_ref()
+                            .is_some_and(|g| g.status == GradingStatus::Error)
                     {
                         item.grading = None;
                     }
@@ -211,7 +219,7 @@ pub fn apply_grades(store: &Store, id: &str, output: &GradeOutput) -> Result<App
                 pts += point.award * rubric.get(&point.id).copied().unwrap_or(0.0);
             }
             item.grading = Some(Grading {
-                status: "graded".to_owned(),
+                status: GradingStatus::Graded,
                 pts: Some(round2(pts)),
                 max: Some(max),
                 points: if grade.points.is_empty() {
@@ -249,7 +257,7 @@ pub fn apply_grades(store: &Store, id: &str, output: &GradeOutput) -> Result<App
                 missing.push(item.n);
                 if grading::needs_rubric(item) || !grading::item_done(item) {
                     item.grading = Some(Grading {
-                        status: "error".to_owned(),
+                        status: GradingStatus::Error,
                         error: Some("the grader returned no grade for this item".to_owned()),
                         ..Grading::default()
                     });

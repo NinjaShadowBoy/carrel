@@ -1,7 +1,7 @@
 //! Deterministic offline grading for submitted attempts. Closed formats are
 //! scored locally; rubric/open parts stay pending for a provider.
 
-use super::types::{Attempt, Auto, Item, Score};
+use super::types::{Attempt, AttemptStatus, Auto, GradingStatus, Item, Score};
 use crate::fsutil::FsError;
 use serde_json::Value;
 
@@ -269,7 +269,11 @@ pub(crate) fn item_done(item: &Item) -> bool {
     if CLOSED.contains(&format) && choice_points != 0.0 && item.auto.is_none() {
         return false;
     }
-    !has_rubric(item) || item.grading.as_ref().is_some_and(|g| g.status == "graded")
+    !has_rubric(item)
+        || item
+            .grading
+            .as_ref()
+            .is_some_and(|g| g.status == GradingStatus::Graded)
 }
 
 pub(crate) fn needs_grade(item: &Item) -> bool {
@@ -281,12 +285,12 @@ pub(crate) fn needs_grade(item: &Item) -> bool {
 }
 
 pub fn has_pending(attempt: &Attempt) -> bool {
-    attempt.status == "submitted" && attempt.items.iter().any(needs_grade)
+    attempt.status == AttemptStatus::Submitted && attempt.items.iter().any(needs_grade)
 }
 
 /// Recompute status and score the way the Go exam engine's Finalize does.
 pub fn finalize(attempt: &mut Attempt) {
-    if attempt.status == "in_progress" {
+    if attempt.status == AttemptStatus::InProgress {
         return;
     }
     let mut pts = 0.0;
@@ -305,11 +309,10 @@ pub fn finalize(attempt: &mut Attempt) {
         .iter()
         .any(|it| it.contest.as_ref().is_some_and(|c| c.resolution.is_empty()));
     attempt.status = if pending > 0 || contested {
-        "submitted"
+        AttemptStatus::Submitted
     } else {
-        "graded"
-    }
-    .to_owned();
+        AttemptStatus::Graded
+    };
     attempt.score = Some(Score {
         pts: round(pts),
         max,
@@ -339,7 +342,10 @@ pub fn grade_locally(attempt: &mut Attempt, _now: &str) -> Result<i64, FsError> 
         if !needs_grade(item) {
             if !has_rubric(item)
                 && item.auto.is_some()
-                && item.grading.as_ref().is_some_and(|g| g.status == "error")
+                && item
+                    .grading
+                    .as_ref()
+                    .is_some_and(|g| g.status == GradingStatus::Error)
             {
                 item.grading = None;
             }
@@ -352,8 +358,11 @@ pub fn grade_locally(attempt: &mut Attempt, _now: &str) -> Result<i64, FsError> 
             .get("choice_points")
             .and_then(Value::as_f64)
             .unwrap_or(0.0);
-        let rubric_graded =
-            has_rubric(item) && item.grading.as_ref().is_some_and(|g| g.status == "graded");
+        let rubric_graded = has_rubric(item)
+            && item
+                .grading
+                .as_ref()
+                .is_some_and(|g| g.status == GradingStatus::Graded);
         let rubric_pending = has_rubric(item) && !rubric_graded;
         let contest_pending = item
             .contest
@@ -367,7 +376,12 @@ pub fn grade_locally(attempt: &mut Attempt, _now: &str) -> Result<i64, FsError> 
                 pts: auto_points(item, format, key.unwrap_or(&Value::Null), choice_points),
                 max: choice_points,
             });
-            if !has_rubric(item) && item.grading.as_ref().is_some_and(|g| g.status == "error") {
+            if !has_rubric(item)
+                && item
+                    .grading
+                    .as_ref()
+                    .is_some_and(|g| g.status == GradingStatus::Error)
+            {
                 item.grading = None;
             }
             if newly_scored {
@@ -433,7 +447,7 @@ mod tests {
             ("parsons", json!([0, 2, 1]), json!({"choice": [0, 2, 1]})),
         ] {
             let mut attempt = Attempt {
-                status: "submitted".to_owned(),
+                status: AttemptStatus::Submitted,
                 items: vec![Item {
                     n: 1,
                     points: 2.0,
@@ -453,7 +467,7 @@ mod tests {
     #[test]
     fn mcq_key_grades_without_a_provider() {
         let mut attempt = Attempt {
-            status: "submitted".to_owned(),
+            status: AttemptStatus::Submitted,
             items: vec![Item {
                 n: 1,
                 points: 2.0,
@@ -465,6 +479,6 @@ mod tests {
         };
         assert_eq!(grade_locally(&mut attempt, "now").unwrap(), 1);
         assert_eq!(attempt.score.as_ref().map(|s| s.pts), Some(2.0));
-        assert_eq!(attempt.status, "graded");
+        assert_eq!(attempt.status, AttemptStatus::Graded);
     }
 }

@@ -8,10 +8,8 @@ use crate::{
         jobs::{Job, JobExecutor},
     },
     app::AppState,
-    config::config_dir,
     fsutil::{self, FsError},
-    model::TutorSession,
-    tutor,
+    tutor::{self, Anchor, Message, Thread, ThreadStatus, ThreadsFile},
 };
 use axum::{
     Json,
@@ -79,44 +77,6 @@ pub struct SkippedDoc {
     lessons: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     updated: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-#[serde(default)]
-pub struct Anchor {
-    quote: String,
-    prefix: String,
-    suffix: String,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-#[serde(default)]
-pub struct Message {
-    role: String,
-    text: String,
-    at: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    job: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-#[serde(default)]
-pub struct Thread {
-    id: String,
-    kind: String,
-    lang: String,
-    anchor: Option<Anchor>,
-    status: String,
-    messages: Vec<Message>,
-    created: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-}
-
-#[derive(Debug, Default, Deserialize, Serialize)]
-#[serde(default)]
-pub struct ThreadsFile {
-    threads: Vec<Thread>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -296,50 +256,6 @@ fn load_threads(path: &std::path::Path) -> Result<ThreadsFile, ApiError> {
     Ok(support::read_json(path)?.unwrap_or_default())
 }
 
-/// Session a resumed `thread.answer` should continue, if the stored session is
-/// still fresh for this provider and lesson revision.
-pub(crate) fn tutor_session(
-    state: &AppState,
-    course: &str,
-    lid: &str,
-    provider: &str,
-) -> Result<(String, bool), ApiError> {
-    let lesson_dir = support::lesson_dir(state, course, lid)?;
-    let course_dir = fsutil::safe_join(StdPath::new(&state.library_root_display()), course)?;
-    let key = tutor::key(&course_dir, lid);
-    let Some(existing) = tutor::get(&key)? else {
-        return Ok((String::new(), false));
-    };
-    let stamp = tutor::lesson_stamp(&lesson_dir);
-    if tutor::fresh(&existing, provider, &stamp) {
-        Ok((existing.id, true))
-    } else {
-        Ok((String::new(), false))
-    }
-}
-
-/// The current thread as prompt context: its anchor and all its messages.
-pub(crate) fn thread_context(
-    state: &AppState,
-    course: &str,
-    lid: &str,
-    tid: &str,
-) -> Result<Option<Value>, ApiError> {
-    if !fsutil::valid_name(tid) {
-        return Err(ApiError::BadRequest("invalid thread id".into()));
-    }
-    let path = threads_path(state, course, lid)?;
-    let thread = load_threads(&path)?
-        .threads
-        .into_iter()
-        .find(|thread| thread.id == tid);
-    thread
-        .map(|thread| {
-            serde_json::to_value(thread).map_err(|error| ApiError::BadRequest(error.to_string()))
-        })
-        .transpose()
-}
-
 /// Serialize tutor questions per lesson.
 pub fn with_tutor_lock<T>(
     state: &AppState,
@@ -347,22 +263,8 @@ pub fn with_tutor_lock<T>(
     lid: &str,
     f: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    let course_dir = fsutil::safe_join(StdPath::new(&state.library_root_display()), course)
-        .map_err(|error| error.to_string())?;
-    let key = format!("tutor|{}", tutor::key(&course_dir, lid));
-    fsutil::with_path_lock(&config_dir().join(key), f)
-}
-
-/// Drop a lesson's stale provider session after a failed continuation.
-pub(crate) fn drop_tutor_session(
-    state: &AppState,
-    course: &str,
-    lid: &str,
-) -> Result<(), ApiError> {
-    let course_dir = fsutil::safe_join(StdPath::new(&state.library_root_display()), course)?;
-    let key = tutor::key(&course_dir, lid);
-    tutor::delete(&key)?;
-    Ok(())
+    let root = state.library_root_display();
+    tutor::with_tutor_lock(StdPath::new(&root), course, lid, f)
 }
 
 /// Put a failed thread back into `pending` when its job is resumed.
@@ -383,114 +285,11 @@ pub(crate) fn reset_thread(
             .iter_mut()
             .find(|thread| thread.id == tid)
             .ok_or(ApiError::NotFound("unknown thread"))?;
-        thread.status = "pending".into();
+        thread.status = ThreadStatus::Pending;
         thread.error = None;
         fsutil::write_json_atomic(&path, &file)?;
         Ok(())
     })
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn finish_thread_with_session(
-    state: &AppState,
-    course: &str,
-    lid: &str,
-    tid: &str,
-    job_id: &str,
-    result: Result<&str, &str>,
-    provider: &str,
-    session: &str,
-    resume: bool,
-    allow_offline_session: bool,
-) -> Result<(), ApiError> {
-    if !fsutil::valid_name(tid) {
-        return Err(ApiError::BadRequest("invalid thread id".into()));
-    }
-    let path = threads_path(state, course, lid)?;
-    let now = support::now_utc();
-    let answer = fsutil::with_path_lock(&path, || -> Result<Option<String>, ApiError> {
-        let mut file = load_threads(&path)?;
-        let Some(thread) = file.threads.iter_mut().find(|thread| thread.id == tid) else {
-            tracing::warn!(job_id = %job_id, thread = %tid, "thread vanished before the answer");
-            return Ok(None);
-        };
-        match result {
-            Err(error) => {
-                thread.status = "error".into();
-                thread.error = Some(error.to_owned());
-                fsutil::write_json_atomic(&path, &file)?;
-                Ok(None)
-            }
-            Ok(text) if text.trim().is_empty() => {
-                thread.status = "error".into();
-                thread.error = Some("the tutor returned an empty answer".into());
-                fsutil::write_json_atomic(&path, &file)?;
-                Ok(None)
-            }
-            Ok(text) => {
-                thread.messages.push(Message {
-                    role: "tutor".into(),
-                    text: text.to_owned(),
-                    at: now.clone(),
-                    job: Some(job_id.to_owned()),
-                });
-                thread.status = "answered".into();
-                thread.error = None;
-                fsutil::write_json_atomic(&path, &file)?;
-                Ok(Some(text.to_owned()))
-            }
-        }
-    })?;
-    if answer.is_none() {
-        return Ok(());
-    }
-
-    let course_dir = fsutil::safe_join(StdPath::new(&state.library_root_display()), course)?;
-    let lesson_dir = support::lesson_dir(state, course, lid)?;
-    let stamp = tutor::lesson_stamp(&lesson_dir);
-    let key = tutor::key(&course_dir, lid);
-    let existing = tutor::get(&key)?;
-    let session_record = match existing {
-        Some(previous) if resume && tutor::fresh(&previous, provider, &stamp) => {
-            let id = if session.is_empty() {
-                previous.id.clone()
-            } else {
-                session.to_owned()
-            };
-            if id.is_empty() {
-                return Ok(());
-            }
-            TutorSession {
-                id,
-                provider: provider.to_owned(),
-                stamp: stamp.clone(),
-                turns: previous.turns + 1,
-                updated: now.clone(),
-                ..previous
-            }
-        }
-        _ => {
-            let id = if !session.is_empty() {
-                session.to_owned()
-            } else if allow_offline_session {
-                format!("offline-{job_id}")
-            } else {
-                return Ok(());
-            };
-            TutorSession {
-                provider: provider.to_owned(),
-                id,
-                stamp,
-                turns: 1,
-                started: now.clone(),
-                updated: now,
-            }
-        }
-    };
-    if let Err(error) = tutor::put(&key, &session_record) {
-        tracing::warn!(job_id = %job_id, error = %error, "could not save tutor session");
-    }
-    Ok(())
 }
 
 pub async fn post_thread(
@@ -531,7 +330,7 @@ pub async fn post_thread(
         kind: kind.to_owned(),
         lang,
         anchor: body.anchor,
-        status: "pending".into(),
+        status: ThreadStatus::Pending,
         messages: vec![Message {
             role: "learner".into(),
             text: body.text,
@@ -582,7 +381,7 @@ pub async fn post_message(
             at: support::now_utc(),
             job: None,
         });
-        thread.status = "pending".into();
+        thread.status = ThreadStatus::Pending;
         thread.error = None;
         let updated = thread.clone();
         fsutil::write_json_atomic(&path, &file)?;

@@ -1,6 +1,59 @@
 #![allow(unused_imports, dead_code, non_snake_case)]
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::fmt;
+
+/// Lifecycle state of an exam attempt, preserving exact `snake_case` wire strings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttemptStatus {
+    #[default]
+    InProgress,
+    Submitted,
+    Graded,
+}
+
+impl AttemptStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InProgress => "in_progress",
+            Self::Submitted => "submitted",
+            Self::Graded => "graded",
+        }
+    }
+}
+
+impl fmt::Display for AttemptStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Lifecycle state of one item's rubric grading, preserving exact `snake_case` wire strings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GradingStatus {
+    #[default]
+    Pending,
+    Graded,
+    Error,
+}
+
+impl GradingStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Graded => "graded",
+            Self::Error => "error",
+        }
+    }
+}
+
+impl fmt::Display for GradingStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 /// Go's `sanitizeName`: keep one safe basename, at most 100 bytes long.
 pub fn sanitize_scan_name(raw: &str) -> String {
@@ -87,7 +140,7 @@ pub struct GradePoint {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Grading {
-    pub status: String,
+    pub status: GradingStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pts: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -148,7 +201,7 @@ pub struct Attempt {
     pub course: String,
     pub mode: String,
     pub kind: String,
-    pub status: String,
+    pub status: AttemptStatus,
     pub created: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started: Option<String>,
@@ -229,7 +282,8 @@ pub struct ExamExport {
 
 pub fn public_attempt<T: AsRef<Attempt>>(a: T) -> Value {
     let a = a.as_ref();
-    if a.status != "in_progress" {
+    // Allowlist: only Submitted and Graded attempts may expose exam secrets.
+    if matches!(a.status, AttemptStatus::Submitted | AttemptStatus::Graded) {
         return serde_json::to_value(a).unwrap_or(Value::Null);
     }
     let mut m = serde_json::to_value(a).unwrap_or(Value::Object(serde_json::Map::new()));

@@ -110,9 +110,7 @@ pub(crate) fn ensure_classify(
     executor: &dyn job_api::JobExecutor,
 ) -> String {
     let active = queue.find(|job| {
-        job.kind == "materials.classify"
-            && job.course == course
-            && matches!(job.status.as_str(), "queued" | "running")
+        job.kind == "materials.classify" && job.course == course && job.status.is_active()
     });
     if let Some(active) = active {
         return active.id;
@@ -138,7 +136,7 @@ fn last_digest_failed(dir: &StdPath, queue: &JobStore, course: &str, rel: &str) 
     }) else {
         return false;
     };
-    if job.status != "failed" {
+    if job.status != crate::jobs::JobStatus::Failed {
         return false;
     }
     let Some(at) = timeutil::parse_rfc3339_secs(&job.created) else {

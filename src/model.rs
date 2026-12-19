@@ -65,6 +65,97 @@ pub const JOB_TYPES: &[&str] = &[
 
 pub const AGENT_JOB_TYPES: &[&str] = JOB_TYPES;
 
+/// Borrowed course primary language tag, distinct from [`JobKind`] so callers
+/// cannot accidentally swap language and job kind arguments at compile time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PrimaryLang<'a>(pub &'a str);
+
+impl<'a> PrimaryLang<'a> {
+    pub const fn as_str(self) -> &'a str {
+        self.0
+    }
+}
+
+/// Typed agent job kind preserving exact wire strings (`"lesson.create"`, etc.).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum JobKind {
+    #[serde(rename = "course.plan")]
+    CoursePlan,
+    #[serde(rename = "lesson.create")]
+    LessonCreate,
+    #[serde(rename = "lesson.translate")]
+    LessonTranslate,
+    #[serde(rename = "thread.answer")]
+    ThreadAnswer,
+    #[serde(rename = "diagram.redraw")]
+    DiagramRedraw,
+    #[serde(rename = "bank.build")]
+    BankBuild,
+    #[serde(rename = "bank.extend")]
+    BankExtend,
+    #[serde(rename = "exam.grade")]
+    ExamGrade,
+    #[serde(rename = "reference.create")]
+    ReferenceCreate,
+    #[serde(rename = "resources.find")]
+    ResourcesFind,
+    #[serde(rename = "materials.digest")]
+    MaterialsDigest,
+    #[serde(rename = "materials.classify")]
+    MaterialsClassify,
+}
+
+impl JobKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CoursePlan => "course.plan",
+            Self::LessonCreate => "lesson.create",
+            Self::LessonTranslate => "lesson.translate",
+            Self::ThreadAnswer => "thread.answer",
+            Self::DiagramRedraw => "diagram.redraw",
+            Self::BankBuild => "bank.build",
+            Self::BankExtend => "bank.extend",
+            Self::ExamGrade => "exam.grade",
+            Self::ReferenceCreate => "reference.create",
+            Self::ResourcesFind => "resources.find",
+            Self::MaterialsDigest => "materials.digest",
+            Self::MaterialsClassify => "materials.classify",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "course.plan" => Some(Self::CoursePlan),
+            "lesson.create" => Some(Self::LessonCreate),
+            "lesson.translate" => Some(Self::LessonTranslate),
+            "thread.answer" => Some(Self::ThreadAnswer),
+            "diagram.redraw" => Some(Self::DiagramRedraw),
+            "bank.build" => Some(Self::BankBuild),
+            "bank.extend" => Some(Self::BankExtend),
+            "exam.grade" => Some(Self::ExamGrade),
+            "reference.create" => Some(Self::ReferenceCreate),
+            "resources.find" => Some(Self::ResourcesFind),
+            "materials.digest" => Some(Self::MaterialsDigest),
+            "materials.classify" => Some(Self::MaterialsClassify),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for JobKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for JobKind {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s).ok_or_else(|| format!("unknown job kind: {s}"))
+    }
+}
+
 /// Codex reasoning effort per tier (Go `CodexEffort`).
 pub const CODEX_EFFORT: [&str; 3] = ["low", "medium", "high"];
 

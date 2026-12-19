@@ -1,7 +1,7 @@
 use super::summary::{ConceptState, HistoryEntry, Progress};
 use super::types::{
-    Attempt, Contest, ExamExport, Item, NewOpts, PendingAttempt, PendingAuto, PendingItem,
-    SubmitBody, SubmitItem,
+    Attempt, AttemptStatus, Contest, ExamExport, GradingStatus, Item, NewOpts, PendingAttempt,
+    PendingAuto, PendingItem, SubmitBody, SubmitItem,
 };
 use crate::fsutil::{self, FsError};
 use crate::timeutil;
@@ -75,7 +75,7 @@ impl Store {
             .unwrap_or(&self.bank_dir);
         let mut out = Vec::new();
         for attempt in self.load_attempts()? {
-            if attempt.status != "submitted" {
+            if attempt.status != AttemptStatus::Submitted {
                 continue;
             }
             let mut items = Vec::new();
@@ -285,7 +285,7 @@ impl Store {
     pub fn update_draft(&self, id: &str, body: SubmitBody) -> Result<Attempt, FsError> {
         self.with_attempts_lock(|| {
             let mut a = self.load_attempt(id)?;
-            if a.status != "in_progress" {
+            if a.status != AttemptStatus::InProgress {
                 return Err(FsError::Invalid("attempt already submitted".into()));
             }
             let mut answers = std::collections::BTreeMap::new();
@@ -538,7 +538,7 @@ impl Store {
                 course: self.course.clone(),
                 mode,
                 kind,
-                status: "in_progress".to_owned(),
+                status: AttemptStatus::InProgress,
                 created,
                 started: None,
                 finished: None,
@@ -557,12 +557,11 @@ impl Store {
     pub fn start(&self, id: &str) -> Result<Attempt, FsError> {
         self.with_attempts_lock(|| {
             let mut a = self.load_attempt(id)?;
+            if a.status != AttemptStatus::InProgress {
+                return Err(FsError::Invalid("attempt already submitted".into()));
+            }
             if a.started.is_none() {
                 a.started = Some(now_iso());
-            }
-            // idempotent status
-            if a.status.is_empty() {
-                a.status = "in_progress".to_owned();
             }
             self.save_attempt_locked(&a)?;
             Ok(a)
@@ -572,7 +571,7 @@ impl Store {
     pub fn submit(&self, id: &str, body: SubmitBody) -> Result<Attempt, FsError> {
         self.with_attempts_lock(|| {
             let mut a = self.load_attempt(id)?;
-            if a.status != "in_progress" {
+            if a.status != AttemptStatus::InProgress {
                 return Err(FsError::Invalid("attempt already submitted".into()));
             }
             let mut answers = std::collections::BTreeMap::new();
@@ -591,7 +590,7 @@ impl Store {
                 }
                 if super::grading::needs_rubric(it) {
                     it.grading = Some(super::types::Grading {
-                        status: "pending".to_owned(),
+                        status: GradingStatus::Pending,
                         ..super::types::Grading::default()
                     });
                 }
@@ -604,7 +603,7 @@ impl Store {
             if is_paper {
                 a.needs_transcription = true;
             }
-            a.status = "submitted".to_owned();
+            a.status = AttemptStatus::Submitted;
             super::grading::finalize(&mut a);
             self.save_attempt_locked(&a)?;
             self.recompute()?;
@@ -615,7 +614,7 @@ impl Store {
     pub fn abandon(&self, id: &str) -> Result<(), FsError> {
         self.with_attempts_lock(|| {
             let a = self.load_attempt(id)?;
-            if a.status == "in_progress" {
+            if a.status == AttemptStatus::InProgress {
                 let path = self.attempt_path(id)?;
                 let _ = fsutil::remove_if_exists(&path);
                 let scans_dir = self.dir.join("scans").join(id);
@@ -630,7 +629,7 @@ impl Store {
     pub fn contest(&self, id: &str, n: i64, note: &str) -> Result<Attempt, FsError> {
         self.with_attempts_lock(|| {
             let mut a = self.load_attempt(id)?;
-            if a.status == "in_progress" {
+            if a.status == AttemptStatus::InProgress {
                 return Err(FsError::Invalid("attempt not submitted yet".into()));
             }
             let Some(item) = a.items.iter_mut().find(|it| it.n == n) else {
@@ -641,7 +640,7 @@ impl Store {
                 at: now_iso(),
                 resolution: String::new(),
             });
-            a.status = "submitted".to_owned();
+            a.status = AttemptStatus::Submitted;
             self.save_attempt_locked(&a)?;
             Ok(a)
         })
@@ -650,7 +649,7 @@ impl Store {
     pub fn grade_locally(&self, id: &str) -> Result<(Attempt, i64), FsError> {
         self.with_attempts_lock(|| {
             let mut a = self.load_attempt(id)?;
-            if a.status == "in_progress" {
+            if a.status == AttemptStatus::InProgress {
                 return Err(FsError::Invalid("attempt not submitted yet".into()));
             }
             let graded = super::grading::grade_locally(&mut a, &now_iso());
@@ -668,10 +667,13 @@ impl Store {
     pub fn mark_grading_error(&self, id: &str, msg: &str) -> Result<Attempt, FsError> {
         self.with_attempts_lock(|| {
             let mut a = self.load_attempt(id)?;
+            if a.status == AttemptStatus::InProgress {
+                return Err(FsError::Invalid("attempt not submitted yet".into()));
+            }
             for it in &mut a.items {
                 if super::grading::needs_grade(it) && super::grading::needs_rubric(it) {
                     it.grading = Some(super::types::Grading {
-                        status: "error".to_owned(),
+                        status: GradingStatus::Error,
                         error: Some(msg.to_owned()),
                         ..super::types::Grading::default()
                     });
@@ -694,7 +696,7 @@ impl Store {
         let attempts = self
             .load_attempts()?
             .into_iter()
-            .filter(|a| a.status != "in_progress")
+            .filter(|a| a.status != AttemptStatus::InProgress)
             .collect();
         Ok(ExamExport {
             course: self.course.clone(),
@@ -725,7 +727,7 @@ impl Store {
         const INTERVALS: [i64; 6] = [1, 2, 5, 12, 30, 60];
         let mut concepts: HashMap<String, ConceptState> = HashMap::new();
         for attempt in self.load_attempts()? {
-            if attempt.status == "in_progress" {
+            if attempt.status == AttemptStatus::InProgress {
                 continue;
             }
             let when = attempt
@@ -1045,5 +1047,91 @@ mod tests {
 
         store.abandon(&attempt.id).unwrap();
         assert!(!scan_dir.exists());
+    }
+
+    #[test]
+    fn attempt_status_allowlist_strips_secrets_and_guards_transitions() {
+        use super::super::grade::{GradeOutput, apply_grades};
+        use super::super::types::public_attempt;
+
+        // Serde round-trips & invalid status rejection.
+        for (variant, wire) in [
+            (AttemptStatus::InProgress, "\"in_progress\""),
+            (AttemptStatus::Submitted, "\"submitted\""),
+            (AttemptStatus::Graded, "\"graded\""),
+        ] {
+            assert_eq!(serde_json::to_string(&variant).unwrap(), wire);
+            assert_eq!(
+                serde_json::from_str::<AttemptStatus>(wire).unwrap(),
+                variant
+            );
+        }
+        assert!(serde_json::from_str::<AttemptStatus>("\"unknown\"").is_err());
+        assert!(serde_json::from_str::<AttemptStatus>("\"\"").is_err());
+
+        for (variant, wire) in [
+            (GradingStatus::Pending, "\"pending\""),
+            (GradingStatus::Graded, "\"graded\""),
+            (GradingStatus::Error, "\"error\""),
+        ] {
+            assert_eq!(serde_json::to_string(&variant).unwrap(), wire);
+            assert_eq!(
+                serde_json::from_str::<GradingStatus>(wire).unwrap(),
+                variant
+            );
+        }
+        assert!(serde_json::from_str::<GradingStatus>("\"bogus\"").is_err());
+
+        // Import rejects unknown attempt statuses cleanly at deserialization.
+        let bad_export = r#"{"course":"C","attempts":[{"id":"att-bad","status":"mystery"}]}"#;
+        assert!(serde_json::from_str::<ExamExport>(bad_export).is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let exam = dir.path().join("exam");
+        std::fs::create_dir_all(exam.join("attempts")).unwrap();
+        std::fs::write(
+            exam.join("bank.json"),
+            r#"{"course":"C","version":1,"topics":[{"id":"t1"}],"concepts":[{"id":"c1","topic":"t1","title":"C1","sources":["s1"],"variants":[{"id":"c1.a","format":"open","key":"secret","rubric":[{"id":"r1","pts":2}],"model_answer":"ans","explanation":"exp","solution_diagram":"diag"}]}]}"#,
+        )
+        .unwrap();
+        let store = Store::new(exam, "C".to_owned(), "en".to_owned());
+        let attempt = store.new_attempt(NewOpts::default()).unwrap();
+
+        // Allowlist: InProgress strips all secret fields and sources.
+        let redacted = public_attempt(&attempt);
+        let q = &redacted["items"][0]["q"];
+        for field in super::super::types::SECRET_FIELDS {
+            assert!(q.get(*field).is_none(), "secret {field} leaked");
+        }
+        assert_eq!(redacted["items"][0]["sources"], json!([]));
+
+        // Reject InProgress in apply_grades and mark_grading_error.
+        assert!(apply_grades(&store, &attempt.id, &GradeOutput::default()).is_err());
+        assert!(store.mark_grading_error(&attempt.id, "boom").is_err());
+
+        // start() succeeds on InProgress, then rejects Submitted and Graded.
+        store.start(&attempt.id).unwrap();
+        let submitted = store
+            .submit(
+                &attempt.id,
+                SubmitBody {
+                    items: vec![],
+                    started: String::new(),
+                },
+            )
+            .unwrap();
+        assert_eq!(submitted.status, AttemptStatus::Submitted);
+        assert!(store.start(&attempt.id).is_err());
+
+        // Submitted exposes secrets via allowlist.
+        let shown = public_attempt(&submitted);
+        assert_eq!(shown["items"][0]["q"]["key"], "secret");
+
+        // Mark graded and confirm start() rejects Graded too.
+        let mut graded = submitted;
+        graded.status = AttemptStatus::Graded;
+        store.save_attempt(&graded).unwrap();
+        assert!(store.start(&graded.id).is_err());
+        assert_eq!(public_attempt(&graded)["items"][0]["q"]["key"], "secret");
     }
 }

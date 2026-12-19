@@ -50,7 +50,8 @@ fn job(
         course: course.to_owned(),
         params: Map::new(),
         title: id.to_owned(),
-        status: status.to_owned(),
+        status: serde_json::from_value(serde_json::Value::String(status.to_owned()))
+            .expect("valid job status"),
         created: String::new(),
         started: None,
         finished: None,

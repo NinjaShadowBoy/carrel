@@ -203,7 +203,7 @@ async fn production_bank_build_completes_offline_without_library_writes() {
 
     let id = job["id"].as_str().unwrap();
     let stored = store.get(id).unwrap();
-    assert_eq!(stored.status, "done");
+    assert_eq!(stored.status, carrel_rs::jobs::JobStatus::Done);
     assert_eq!(stored.usage.as_ref().unwrap().input_tokens, 0);
 
     let emitted = events(&mut rx);
@@ -239,7 +239,10 @@ async fn production_tool_install_fails_with_error_log_and_no_writes() {
     assert_eq!(log[0]["text"], expected);
 
     let id = job["id"].as_str().unwrap();
-    assert_eq!(store.get(id).unwrap().status, "failed");
+    assert_eq!(
+        store.get(id).unwrap().status,
+        carrel_rs::jobs::JobStatus::Failed
+    );
 
     let emitted = events(&mut rx);
     assert_job_frames(&emitted, "failed");
@@ -283,7 +286,7 @@ async fn panicking_provider_fails_job_instead_of_leaving_it_running() {
 
     let id = job["id"].as_str().unwrap();
     let stored = store.get(id).unwrap();
-    assert_eq!(stored.status, "failed");
+    assert_eq!(stored.status, carrel_rs::jobs::JobStatus::Failed);
     assert_eq!(stored.error.as_deref(), Some("job panicked"));
 
     let emitted = events(&mut rx);
@@ -318,7 +321,10 @@ async fn production_thread_answer_writes_thread_and_local_session_offline() {
     assert_eq!(job["status"], "done");
     assert_eq!(job["result"]["summary"], OFFLINE_SUMMARY);
     let id = job["id"].as_str().unwrap();
-    assert_eq!(store.get(id).unwrap().status, "done");
+    assert_eq!(
+        store.get(id).unwrap().status,
+        carrel_rs::jobs::JobStatus::Done
+    );
 
     let threads =
         value(&std::fs::read(dir.path().join("C/study/lessons/0001-a/threads.json")).unwrap());

@@ -375,7 +375,7 @@ async fn post_digests_reuses_running_job_but_not_a_failed_one() {
     let (_, body, _) = request(&router, "POST", "/api/courses/C/digests", JSON, "{}").await;
     let id = value(&body)["jobs"][0].as_str().unwrap().to_owned();
     store
-        .update(&id, |job| job.status = "running".into())
+        .update(&id, |job| job.status = carrel_rs::jobs::JobStatus::Running)
         .unwrap();
 
     let (_, body, _) = request(&router, "POST", "/api/courses/C/digests", JSON, "{}").await;
@@ -383,7 +383,7 @@ async fn post_digests_reuses_running_job_but_not_a_failed_one() {
 
     // A failed job is not active, so a manual retry must enqueue a new one.
     store
-        .update(&id, |job| job.status = "failed".into())
+        .update(&id, |job| job.status = carrel_rs::jobs::JobStatus::Failed)
         .unwrap();
     let (_, body, _) = request(&router, "POST", "/api/courses/C/digests", JSON, "{}").await;
     let retry = value(&body)["jobs"][0].as_str().unwrap().to_owned();
@@ -417,7 +417,7 @@ async fn post_digests_reuses_and_retries_past_the_list_cap() {
     assert_eq!(value(&body)["jobs"], json!([id]));
 
     store
-        .update(&id, |job| job.status = "failed".into())
+        .update(&id, |job| job.status = carrel_rs::jobs::JobStatus::Failed)
         .unwrap();
     let (_, body, _) = request(&router, "POST", "/api/courses/C/digests", JSON, "{}").await;
     let retry = value(&body)["jobs"][0].as_str().unwrap().to_owned();
@@ -458,7 +458,7 @@ async fn post_digests_manual_retry_ignores_recent_automatic_failure() {
     let id = value(&body)["jobs"][0].as_str().unwrap().to_owned();
     store
         .update(&id, |job| {
-            job.status = "failed".into();
+            job.status = carrel_rs::jobs::JobStatus::Failed;
             job.created = "2099-01-01T00:00:00Z".into();
         })
         .unwrap();

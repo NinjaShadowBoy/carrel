@@ -2,7 +2,7 @@
 //! returned: no question variant (`q`), answer or exam secret is ever included.
 
 use super::grading;
-use super::types::{Attempt, Score};
+use super::types::{Attempt, AttemptStatus, Score};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -102,7 +102,7 @@ struct AttemptSummary {
     mode: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     lang: String,
-    status: String,
+    status: AttemptStatus,
     items: i64,
     limit_min: i64,
     duration_min: Option<f64>,
@@ -333,7 +333,7 @@ pub fn build_summary(
             kind: attempt.kind.clone(),
             mode: attempt.mode.clone(),
             lang: attempt.lang.clone(),
-            status: attempt.status.clone(),
+            status: attempt.status,
             items: attempt.items.len() as i64,
             limit_min: attempt.limit_min,
             duration_min: duration_min(attempt),

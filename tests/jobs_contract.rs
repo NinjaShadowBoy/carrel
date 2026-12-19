@@ -56,7 +56,7 @@ fn seeded_job(id: &str, course: &str, created: &str) -> Job {
         course: course.to_owned(),
         params: serde_json::Map::new(),
         title: id.to_owned(),
-        status: "queued".to_owned(),
+        status: carrel_rs::jobs::JobStatus::Queued,
         created: created.to_owned(),
         started: None,
         finished: None,
@@ -161,7 +161,7 @@ async fn reading_job_attaches_implicit_classify_and_digest_after_deps() {
         serde_json::Map::new(),
     );
     classify.id = "j-classify".to_owned();
-    classify.status = "queued".to_owned();
+    classify.status = carrel_rs::jobs::JobStatus::Queued;
     store.insert(classify);
     let router = router_with_store(app_state(dir.path()), store)
         .layer(axum::Extension(carrel_rs::api::jobs::ImplicitDigestDeps));
@@ -413,7 +413,7 @@ async fn resume_publishes_job_event() {
 #[test]
 fn resume_helpers_validate_and_build_successor() {
     let mut previous = seeded_job("j-previous", "C", "2026-11-23T10:00:00Z");
-    previous.status = "failed".to_owned();
+    previous.status = carrel_rs::jobs::JobStatus::Failed;
     previous.provider = "claude".to_owned();
     previous.error = Some("the context filled up".to_owned());
     previous.log = Some(vec![api::jobs::JobLogEntry {
@@ -456,7 +456,7 @@ fn resume_helpers_validate_and_build_successor() {
     assert!(format!("{error:?}").contains("only AI tasks"));
 
     let mut running = previous.clone();
-    running.status = "done".to_owned();
+    running.status = carrel_rs::jobs::JobStatus::Done;
     let error = api::jobs::resume_job(&running, &api::jobs::ResumeRequest::default())
         .err()
         .unwrap();
@@ -480,7 +480,7 @@ async fn resume_exam_grade_returns_the_existing_active_job() {
     let store = JobStore::default();
     let mut previous = seeded_job("j-failed", "C", "2026-11-23T10:00:00Z");
     previous.kind = "exam.grade".to_owned();
-    previous.status = "failed".to_owned();
+    previous.status = carrel_rs::jobs::JobStatus::Failed;
     previous
         .params
         .insert("attempt".to_owned(), serde_json::json!("a1"));
@@ -489,7 +489,7 @@ async fn resume_exam_grade_returns_the_existing_active_job() {
         .insert("learner".to_owned(), serde_json::json!("alice"));
     let mut active = seeded_job("j-active", "C", "2026-11-23T10:01:00Z");
     active.kind = "exam.grade".to_owned();
-    active.status = "queued".to_owned();
+    active.status = carrel_rs::jobs::JobStatus::Queued;
     active
         .params
         .insert("attempt".to_owned(), serde_json::json!("a1"));
@@ -521,7 +521,7 @@ async fn resume_thread_answer_resets_thread_and_publishes_changed() {
     let store = JobStore::default();
     let mut previous = seeded_job("j-failed", "C", "2026-11-23T10:00:00Z");
     previous.kind = "thread.answer".to_owned();
-    previous.status = "failed".to_owned();
+    previous.status = carrel_rs::jobs::JobStatus::Failed;
     previous.error = Some("provider exploded".to_owned());
     previous
         .params

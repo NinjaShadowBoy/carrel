@@ -21,7 +21,7 @@ fn attempt_for(n: i64, q: Value, answer: Value) -> Attempt {
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
     Attempt {
-        status: "submitted".to_owned(),
+        status: carrel_rs::exam::AttemptStatus::Submitted,
         items: vec![Item {
             n,
             points,
@@ -212,7 +212,7 @@ fn hotspot_and_label_partial_credit() {
 #[test]
 fn rubric_items_stay_pending_without_answer_leak() {
     let mut attempt = Attempt {
-        status: "submitted".to_owned(),
+        status: carrel_rs::exam::AttemptStatus::Submitted,
         items: vec![
             Item {
                 n: 1,
@@ -264,7 +264,7 @@ fn rubric_items_stay_pending_without_answer_leak() {
     assert_eq!(score.pts, 1.0);
     assert_eq!(score.max, 6.0);
     assert_eq!(score.pending_items, 2);
-    assert_eq!(attempt.status, "submitted");
+    assert_eq!(attempt.status, carrel_rs::exam::AttemptStatus::Submitted);
 }
 
 #[test]
@@ -295,7 +295,7 @@ fn store_persists_closed_credit_before_provider_error() {
     let store = Store::new(exam, "C".to_owned(), "en".to_owned());
     let attempt = Attempt {
         id: "att-1".to_owned(),
-        status: "submitted".to_owned(),
+        status: carrel_rs::exam::AttemptStatus::Submitted,
         items: vec![
             Item {
                 n: 1,
@@ -553,7 +553,7 @@ fn apply_grades_autogrades_legacy_screen_mcq_when_answers_map_is_empty() {
         id: "att-screen-mcq".to_owned(),
         course: "C".to_owned(),
         mode: "screen".to_owned(),
-        status: "submitted".to_owned(),
+        status: carrel_rs::exam::AttemptStatus::Submitted,
         created: "2026-11-28T01:36:34Z".to_owned(),
         finished: Some("2026-11-28T01:43:58Z".to_owned()),
         items: vec![Item {
@@ -577,7 +577,7 @@ fn apply_grades_autogrades_legacy_screen_mcq_when_answers_map_is_empty() {
     .unwrap();
     let res = apply_grades(&store, "att-screen-mcq", &output).unwrap();
     assert!(res.missing.is_empty());
-    assert_eq!(res.attempt.status, "graded");
+    assert_eq!(res.attempt.status, carrel_rs::exam::AttemptStatus::Graded);
     assert_eq!(res.attempt.items[0].auto.as_ref().map(|a| a.pts), Some(1.0));
     assert_eq!(res.attempt.score.as_ref().map(|s| s.pts), Some(1.0));
 }
@@ -785,7 +785,7 @@ fn grade_output_validation_rejects_bad_output_before_any_write() {
     let attempt = Attempt {
         id: "att-validate".to_owned(),
         course: "C".to_owned(),
-        status: "submitted".to_owned(),
+        status: carrel_rs::exam::AttemptStatus::Submitted,
         created: "2026-01-01T00:00:00Z".to_owned(),
         items: vec![Item {
             n: 1,
@@ -905,7 +905,7 @@ fn grade_apply_merges_answers_regrades_finalizes_and_records_misconceptions() {
         id: "att-manual".to_owned(),
         course: "C".to_owned(),
         mode: "paper".to_owned(),
-        status: "submitted".to_owned(),
+        status: carrel_rs::exam::AttemptStatus::Submitted,
         created: "2026-01-01T00:00:00Z".to_owned(),
         finished: Some("2026-01-01T00:10:00Z".to_owned()),
         needs_transcription: true,
@@ -970,7 +970,7 @@ fn grade_apply_merges_answers_regrades_finalizes_and_records_misconceptions() {
     assert_eq!(saved.items[0].auto.as_ref().map(|auto| auto.pts), Some(2.0));
     assert!(saved.items[0].grading.is_none());
     let grading = saved.items[1].grading.as_ref().expect("rubric grade");
-    assert_eq!(grading.status, "graded");
+    assert_eq!(grading.status, carrel_rs::exam::GradingStatus::Graded);
     assert_eq!(grading.pts, Some(1.63));
     assert_eq!(grading.max, Some(3.25));
     assert_eq!(grading.points.as_ref().map(Vec::len), Some(2));
@@ -1013,7 +1013,7 @@ fn grade_apply_marks_items_without_a_grade_as_errors_and_lists_them() {
     let store = grade_store(&temp);
     let attempt = Attempt {
         id: "att-partial".to_owned(),
-        status: "submitted".to_owned(),
+        status: carrel_rs::exam::AttemptStatus::Submitted,
         created: "2026-01-01T00:00:00Z".to_owned(),
         items: (1..=2)
             .map(|n| Item {
@@ -1044,13 +1044,13 @@ fn grade_apply_marks_items_without_a_grade_as_errors_and_lists_them() {
 
     let saved = store.load_attempt("att-partial").unwrap();
     let error = saved.items[1].grading.as_ref().expect("error grading");
-    assert_eq!(error.status, "error");
+    assert_eq!(error.status, carrel_rs::exam::GradingStatus::Error);
     assert_eq!(
         error.error.as_deref(),
         Some("the grader returned no grade for this item")
     );
     assert!(error.pts.is_none());
-    assert_eq!(saved.status, "submitted");
+    assert_eq!(saved.status, carrel_rs::exam::AttemptStatus::Submitted);
     assert_eq!(saved.score.as_ref().map(|score| score.pts), Some(1.0));
     assert_eq!(
         saved.score.as_ref().map(|score| score.pending_items),

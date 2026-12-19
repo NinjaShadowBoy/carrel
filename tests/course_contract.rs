@@ -40,7 +40,8 @@ fn seeded_job(id: &str, course: &str, status: &str) -> Job {
         course: course.to_owned(),
         params: serde_json::Map::new(),
         title: id.to_owned(),
-        status: status.to_owned(),
+        status: serde_json::from_value(serde_json::Value::String(status.to_owned()))
+            .expect("valid job status"),
         created: "2026-11-20T10:00:00Z".to_owned(),
         started: None,
         finished: None,
@@ -299,7 +300,7 @@ fn course_card_daily_target_matches_go_cases() {
         assert_eq!(got.reviews_today, *reviews, "{name}");
         assert_eq!(got.minutes_today, *minutes, "{name}");
         assert_eq!(got.exam_date, *date, "{name}");
-        assert_eq!(got.status, *status, "{name}");
+        assert_eq!(got.status.as_str(), *status, "{name}");
     }
     assert!(daily_target("2024-02-29", "2024-02-28", 1, 0, 0).is_some());
     assert!(daily_target("2026-02-29", today, 1, 0, 0).is_none());

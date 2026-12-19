@@ -542,15 +542,17 @@ fn fence(s: &str) -> String {
 /// or unreadable files.
 pub fn collect_job_docs(
     course_dir: &Path,
-    primary_lang: &str,
-    kind: &str,
+    primary_lang: crate::model::PrimaryLang<'_>,
+    kind: crate::model::JobKind,
     params: &Map<String, Value>,
 ) -> Vec<Doc> {
+    let primary_lang = primary_lang.as_str();
     let mut docs = Vec::new();
     let study = course_dir.join("study");
 
+    use crate::model::JobKind;
     match kind {
-        "lesson.create" => {
+        JobKind::LessonCreate => {
             push_file_doc(
                 &mut docs,
                 &study.join("mission.md"),
@@ -605,7 +607,7 @@ pub fn collect_job_docs(
                 );
             }
         }
-        "diagram.redraw" => {
+        JobKind::DiagramRedraw => {
             if let Some(dir) = lesson_dir(course_dir, param_str(params, "lesson")) {
                 let raw_lang = param_str(params, "lang");
                 let lang = if raw_lang.is_empty() {
@@ -629,7 +631,7 @@ pub fn collect_job_docs(
                 docs.push(doc);
             }
         }
-        "lesson.translate" => {
+        JobKind::LessonTranslate => {
             if let Some(dir) = lesson_dir(course_dir, param_str(params, "lesson")) {
                 push_file_doc(
                     &mut docs,
@@ -667,7 +669,7 @@ pub fn collect_job_docs(
                 docs.push(doc);
             }
         }
-        "course.plan" => {
+        JobKind::CoursePlan => {
             push_file_doc(
                 &mut docs,
                 &study.join("mission.md"),
@@ -693,7 +695,7 @@ pub fn collect_job_docs(
                 JOB_DOC_MAX_BYTES,
             );
         }
-        "bank.build" | "bank.extend" => {
+        JobKind::BankBuild | JobKind::BankExtend => {
             push_file_doc(
                 &mut docs,
                 &study.join("mission.md"),
@@ -713,7 +715,7 @@ pub fn collect_job_docs(
                 docs.push(doc);
             }
         }
-        "reference.create" => {
+        JobKind::ReferenceCreate => {
             push_file_doc(
                 &mut docs,
                 &study.join("mission.md"),
@@ -730,7 +732,7 @@ pub fn collect_job_docs(
                 docs.push(doc);
             }
         }
-        "resources.find" => {
+        JobKind::ResourcesFind => {
             push_file_doc(
                 &mut docs,
                 &study.join("mission.md"),

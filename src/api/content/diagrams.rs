@@ -614,7 +614,7 @@ pub async fn post_drill(
         course: id.clone(),
         mode: "online".into(),
         kind: "lesson".into(),
-        status: "in_progress".into(),
+        status: crate::exam::AttemptStatus::InProgress,
         created: now.clone(),
         started: Some(now),
         finished: None,

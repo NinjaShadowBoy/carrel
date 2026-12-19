@@ -138,7 +138,7 @@ pub async fn grade(
 ) -> Result<Json<Job>, ApiError> {
     let exam_store = store_for(&state, &id)?;
     let attempt = exam_store.load_attempt(&aid).map_err(domain_error)?;
-    if attempt.status == "in_progress" {
+    if attempt.status == crate::exam::AttemptStatus::InProgress {
         return Err(ApiError::BadRequest("attempt not submitted yet".to_owned()));
     }
     if attempt.mode != "paper" {
@@ -148,7 +148,7 @@ pub async fn grade(
                     hub.publish(json!({ "type": "changed", "course": id, "what": "exam" }));
                 }
                 let mut job = grade_job(&id, &aid);
-                job.status = "done".to_owned();
+                job.status = crate::jobs::JobStatus::Done;
                 job.result = Some(JobResult {
                     summary: if graded > 0 {
                         format!("graded {graded} item(s) locally")
@@ -213,7 +213,7 @@ fn ensure_scans_editable(attempt: &crate::exam::Attempt) -> Result<(), ApiError>
             "scans are only allowed on paper attempts".to_owned(),
         ));
     }
-    if attempt.status == "graded" {
+    if attempt.status == crate::exam::AttemptStatus::Graded {
         return Err(ApiError::Conflict(
             "cannot modify scans on a graded attempt".to_owned(),
         ));

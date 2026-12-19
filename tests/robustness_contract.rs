@@ -326,9 +326,12 @@ async fn fault_injection_job_recovery() {
 
     let recovered = JobStore::open(jobs_dir.join("store.json"));
     let running = recovered.get("j-running").expect("recovered job present");
-    assert_eq!(running.status, "failed");
+    assert_eq!(running.status, carrel_rs::jobs::JobStatus::Failed);
     assert_eq!(running.error.as_deref(), Some("app restarted"));
-    assert_eq!(recovered.get("j-done").unwrap().status, "done");
+    assert_eq!(
+        recovered.get("j-done").unwrap().status,
+        carrel_rs::jobs::JobStatus::Done
+    );
 }
 
 #[tokio::test]

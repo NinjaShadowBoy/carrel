@@ -1342,7 +1342,7 @@ async fn files_auto_prepare_enqueues_classify_when_roles_pending() {
     assert_eq!(jobs.len(), 1, "jobs: {jobs:?}");
     assert_eq!(jobs[0].kind, "materials.classify");
     assert_eq!(jobs[0].course, "C");
-    assert_eq!(jobs[0].status, "queued");
+    assert_eq!(jobs[0].status, carrel_rs::jobs::JobStatus::Queued);
     let calls = calls.lock().unwrap_or_else(|error| error.into_inner());
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].course, "C");
@@ -1509,7 +1509,7 @@ async fn files_auto_prepare_suppresses_repeated_failure_until_file_changes() {
     let id = store.list()[0].id.clone();
     store
         .update(&id, |job| {
-            job.status = "failed".into();
+            job.status = carrel_rs::jobs::JobStatus::Failed;
             job.created = "2099-01-01T00:00:00Z".into();
         })
         .unwrap();
