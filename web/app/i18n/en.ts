@@ -1484,6 +1484,7 @@ export default {
     attachContext: 'Add course context',
     attachFiles: 'Attach files or photos',
     dropFiles: 'Drop files to attach',
+    dropCourse: 'Drop to mention this course',
     saveToCourse: 'Add to course',
     savedTo: 'Saved to {course}',
     roleLabel: 'File type',

@@ -1486,6 +1486,7 @@ const fr: typeof en = {
     attachContext: 'Ajouter un cours',
     attachFiles: 'Joindre des fichiers ou photos',
     dropFiles: 'Déposez des fichiers ici',
+    dropCourse: 'Déposez pour mentionner ce cours',
     saveToCourse: 'Ajouter au cours',
     savedTo: 'Ajouté à {course}',
     roleLabel: 'Type de fichier',

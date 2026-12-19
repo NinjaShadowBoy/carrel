@@ -73,6 +73,11 @@ export interface ChatAttachmentMeta {
   savedPaths?: string[]
 }
 
+export type ChatInlineSegment =
+  | { kind: 'text'; text: string }
+  | { kind: 'course'; id: string; label: string }
+  | { kind: 'file'; id: string; label: string }
+
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant' | 'tool'
@@ -85,6 +90,7 @@ export interface ChatMessage {
   activities?: ChatActivityItem[]
   elapsedMs?: number
   attachments?: ChatAttachmentMeta[]
+  inlineSegments?: ChatInlineSegment[]
   toolCalls?: ChatToolCall[]
   toolCallId?: string
   toolName?: string
@@ -742,17 +748,20 @@ export const useChatStore = defineStore('chat', () => {
     extraCourseIds: string[] = [],
     attachments: ChatAttachmentMeta[] = [],
     wireAppend = '',
+    inlineSegments?: ChatInlineSegment[],
   ) {
     const clean = text.trim()
     if ((!clean && !attachments.length) || streaming.value) return
     const displayText = clean
     const wireText = wireAppend ? `${clean}${clean ? '\n\n' : ''}${wireAppend}` : clean
+    const hasInlineChips = inlineSegments?.some((s) => s.kind !== 'text')
     const pushed = pushMessage({
       id: uid('u'),
       role: 'user',
       content: displayText,
       at: new Date().toISOString(),
       attachments: attachments.length ? attachments : undefined,
+      inlineSegments: hasInlineChips ? inlineSegments : undefined,
     })
     if (wireText !== displayText) {
       // Send enriched attachment context on wire while keeping the bubble clean.

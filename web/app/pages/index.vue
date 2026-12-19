@@ -14,6 +14,7 @@ import { app, onDevice } from '~/stores/app'
 import { library, loadCourses } from '~/stores/library'
 import { activeJobs, onChanged, onJob } from '~/stores/jobs'
 import { accentStyle, applyAccent } from '~/lib/color'
+import { writeCourseDrag } from '~/lib/drag'
 import { daysUntil, fmtDate, fmtNumber, fmtPct } from '~/lib/format'
 import { confirmDialog } from '~/stores/confirm'
 import { reportError } from '~/stores/toasts'
@@ -209,6 +210,17 @@ const dup = (c: CourseCard) => {
   const fold = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '')
   return fold(c.short || c.id) === fold(c.title)
 }
+function onCourseDragStart(ev: DragEvent, c: CourseCard) {
+  if (c.restricted) {
+    ev.preventDefault()
+    return
+  }
+  writeCourseDrag(ev.dataTransfer, {
+    id: c.id,
+    label: c.short || c.title,
+    color: c.color,
+  })
+}
 </script>
 
 <template>
@@ -384,7 +396,10 @@ const dup = (c: CourseCard) => {
         v-for="c in cards"
         :key="c.id"
         class="course-card accent-scope"
+        :class="{ 'is-draggable': !c.restricted }"
+        :draggable="!c.restricted"
         :style="accentStyle(c.color)"
+        @dragstart="onCourseDragStart($event, c)"
         @mouseenter="api.prefetchCourse(c.id)"
         @focusin="api.prefetchCourse(c.id)"
       >
@@ -529,6 +544,8 @@ const dup = (c: CourseCard) => {
 .course-card:hover {
   border-color: var(--rule-strong);
 }
+.course-card.is-draggable { cursor: grab; }
+.course-card.is-draggable:active { cursor: grabbing; }
 .course-card:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
 .card-main { flex: 1; min-width: 0; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
 .top { display: flex; gap: 11px; justify-content: space-between; align-items: flex-start; min-height: 40px; }

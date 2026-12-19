@@ -7,7 +7,7 @@ import { useRoute, useRouter } from 'vue-router'
 import type { MaterialRole, ProviderId } from '~/api/types'
 import { api } from '~/api/client'
 import { useAppStore } from '~/stores/app'
-import { useChatStore, type ChatAttachmentMeta, type ChatMessage } from '~/stores/chat'
+import { useChatStore, type ChatAttachmentMeta, type ChatInlineSegment, type ChatMessage } from '~/stores/chat'
 import { openDrawer, useJobsStore } from '~/stores/jobs'
 import { useLibraryStore } from '~/stores/library'
 import { useUiStore } from '~/stores/ui'
@@ -17,10 +17,12 @@ import { buildProactiveChips } from '~/lib/proactiveContext'
 import { fmtClock, fmtCompact } from '~/lib/format'
 import { useNow } from '~/lib/now'
 import { reportError, toast } from '~/stores/toasts'
+import { hasCourseDrag, readCourseDrag } from '~/lib/drag'
 import CarrelMarkdown from './CarrelMarkdown.vue'
 import ProviderIcon from './ProviderIcon.vue'
 import ModelPicker from './assistant/ModelPicker.vue'
 import ComposerMenu, { type ComposerMenuItem } from './assistant/ComposerMenu.vue'
+import InlineComposer, { type InlineTrigger } from './assistant/InlineComposer.vue'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -42,8 +44,10 @@ const panelResize = useResizable({
 })
 
 const draft = ref('')
+const draftEmpty = ref(true)
+const inlineTrigger = ref<InlineTrigger | null>(null)
 const listEl = ref<HTMLElement | null>(null)
-const inputEl = ref<HTMLTextAreaElement | null>(null)
+const composerRef = ref<InstanceType<typeof InlineComposer> | null>(null)
 const fileInputEl = ref<HTMLInputElement | null>(null)
 const modelPickerRef = ref<{ openPicker: () => void } | null>(null)
 
@@ -58,6 +62,8 @@ interface PendingAttachment {
 
 const pendingFiles = ref<PendingAttachment[]>([])
 const draggingFiles = ref(false)
+const draggingCourse = ref(false)
+let dragDepth = 0
 const savingMsgId = ref<string | null>(null)
 const saveRole = ref<MaterialRole>('course')
 const runtimeFiles = new Map<string, File>()
@@ -78,7 +84,7 @@ function fmtMsgTime(iso: string): string {
   }
 }
 
-function addFiles(list: FileList | File[]) {
+function addFiles(list: FileList | File[], insertInline = true) {
   const arr = Array.from(list)
   for (const file of arr) {
     const id = `att_${Date.now()}_${++attachSeq}`
@@ -86,18 +92,22 @@ function addFiles(list: FileList | File[]) {
     const previewUrl = isImg ? URL.createObjectURL(file) : undefined
     if (previewUrl) previewUrls.set(id, previewUrl)
     runtimeFiles.set(id, file)
+    const name = file.name || `image-${attachSeq}.png`
     pendingFiles.value.push({
       id,
       file,
-      name: file.name || `image-${attachSeq}.png`,
+      name,
       size: file.size,
       type: file.type || 'application/octet-stream',
       previewUrl,
     })
+    if (insertInline) {
+      composerRef.value?.insertFile(id, name)
+    }
   }
 }
 
-function removePending(id: string) {
+function removePending(id: string, removeChip = true) {
   const url = previewUrls.get(id)
   if (url) {
     URL.revokeObjectURL(url)
@@ -105,26 +115,73 @@ function removePending(id: string) {
   }
   runtimeFiles.delete(id)
   pendingFiles.value = pendingFiles.value.filter((a) => a.id !== id)
+  if (removeChip) composerRef.value?.removeFileChip(id)
 }
 
 function onFilePick(ev: Event) {
   const input = ev.target as HTMLInputElement
-  if (input.files?.length) addFiles(input.files)
+  if (input.files?.length) addFiles(input.files, true)
   input.value = ''
 }
 
-function onPaste(ev: ClipboardEvent) {
-  const files = ev.clipboardData?.files
-  if (files?.length) {
-    addFiles(files)
+function onPasteFiles(files: File[]) {
+  if (files.length) addFiles(files, true)
+}
+
+function onPaneDragEnter(ev: DragEvent) {
+  dragDepth++
+  if (hasCourseDrag(ev.dataTransfer)) {
+    draggingCourse.value = true
+    draggingFiles.value = false
+  } else if (ev.dataTransfer?.types?.includes('Files')) {
+    draggingFiles.value = true
+    draggingCourse.value = false
   }
 }
 
-function onDropFiles(ev: DragEvent) {
-  draggingFiles.value = false
-  if (ev.dataTransfer?.files?.length) {
-    addFiles(ev.dataTransfer.files)
+function onPaneDragOver(ev: DragEvent) {
+  if (hasCourseDrag(ev.dataTransfer)) {
+    draggingCourse.value = true
+    draggingFiles.value = false
+  } else if (ev.dataTransfer?.types?.includes('Files')) {
+    draggingFiles.value = true
+    draggingCourse.value = false
   }
+}
+
+function onPaneDragLeave() {
+  dragDepth = Math.max(0, dragDepth - 1)
+  if (dragDepth === 0) {
+    draggingFiles.value = false
+    draggingCourse.value = false
+  }
+}
+
+function onDropPane(ev: DragEvent) {
+  dragDepth = 0
+  draggingFiles.value = false
+  draggingCourse.value = false
+  const course = readCourseDrag(ev.dataTransfer)
+  if (course) {
+    composerRef.value?.insertCourseAtPoint(ev.clientX, ev.clientY, course.id, course.label, course.color)
+    return
+  }
+  if (ev.dataTransfer?.files?.length) {
+    addFiles(ev.dataTransfer.files, true)
+  }
+}
+
+function onComposerChange(snap: { text: string; isEmpty: boolean }) {
+  draft.value = snap.text
+  draftEmpty.value = snap.isEmpty
+}
+
+function onComposerTrigger(state: InlineTrigger | null) {
+  inlineTrigger.value = state
+}
+
+function courseColor(id: string): string | undefined {
+  return libStore.cards.find((x) => x.id === id)?.color
 }
 
 function isTextLike(file: File): boolean {
@@ -161,7 +218,7 @@ async function saveFilesToCourse(files: File[], courseId: string, msgId?: string
     if (msgId) {
       chatStore.markAttachmentsSaved(msgId, courseId, paths)
     } else {
-      pendingFiles.value = []
+      for (const att of [...pendingFiles.value]) removePending(att.id, true)
     }
     await libStore.loadCourses()
     toast({
@@ -247,14 +304,6 @@ const liveElapsed = computed(() => {
   return fmtClock(Math.max(0, Date.now() - chatStore.streamStartedAt))
 })
 
-function autoGrow() {
-  const el = inputEl.value
-  if (!el) return
-  el.style.height = 'auto'
-  el.style.height = `${Math.min(el.scrollHeight, 180)}px`
-}
-watch(draft, () => void nextTick(autoGrow))
-
 const slashCommands = computed<ComposerMenuItem[]>(() => [
   { id: 'review', label: '/review', hint: t('assistant.cmdReview'), icon: 'i-lucide-zap' },
   { id: 'exam', label: '/exam', hint: t('assistant.cmdExam'), icon: 'i-lucide-file-check-2' },
@@ -267,7 +316,7 @@ const slashCommands = computed<ComposerMenuItem[]>(() => [
   { id: 'clear', label: '/clear', hint: t('assistant.cmdClear'), icon: 'i-lucide-plus' },
 ])
 
-const menuState = computed<{ mode: 'slash' | 'mention'; items: ComposerMenuItem[]; tokenStart: number } | null>(() => {
+const menuState = computed<{ mode: 'slash' | 'mention'; items: ComposerMenuItem[]; fromTrigger: boolean } | null>(() => {
   const courseItems = (q: string) =>
     libStore.cards
       .filter((c) => !c.restricted)
@@ -289,24 +338,22 @@ const menuState = computed<{ mode: 'slash' | 'mention'; items: ComposerMenuItem[
 
   if (menuForce.value === 'mention') {
     const items = courseItems('')
-    return items.length ? { mode: 'mention', items, tokenStart: -1 } : null
+    return items.length ? { mode: 'mention', items, fromTrigger: false } : null
   }
   if (menuForce.value === 'slash') {
-    return { mode: 'slash', items: slashCommands.value, tokenStart: -1 }
+    return { mode: 'slash', items: slashCommands.value, fromTrigger: false }
   }
-  const val = draft.value
-  const slashMatch = /^\/([^\s]*)$/.exec(val)
-  if (slashMatch) {
-    const q = (slashMatch[1] ?? '').toLowerCase()
+  const trig = inlineTrigger.value
+  if (trig?.mode === 'slash') {
+    const q = trig.query.toLowerCase()
     const items = slashCommands.value.filter(
       (it) => it.id.includes(q) || (it.hint ?? '').toLowerCase().includes(q),
     )
-    return items.length ? { mode: 'slash', items, tokenStart: 0 } : null
+    return items.length ? { mode: 'slash', items, fromTrigger: true } : null
   }
-  const atMatch = /(?:^|\s)@([^\s@]*)$/.exec(val)
-  if (atMatch) {
-    const items = courseItems((atMatch[1] ?? '').toLowerCase())
-    return items.length ? { mode: 'mention', items, tokenStart: val.lastIndexOf('@') } : null
+  if (trig?.mode === 'mention') {
+    const items = courseItems(trig.query.toLowerCase())
+    return items.length ? { mode: 'mention', items, fromTrigger: true } : null
   }
   return null
 })
@@ -323,21 +370,13 @@ async function pickMenuItem(item: ComposerMenuItem) {
   if (!state) return
   menuForce.value = null
   if (state.mode === 'mention') {
-    if (!extraCourses.value.includes(item.id) && item.id !== activeCourseId.value) {
-      extraCourses.value.push(item.id)
-    } else if (item.id === activeCourseId.value) {
-      dismissedCtxKey.value = ''
-    }
-    if (state.tokenStart >= 0) {
-      draft.value = `${draft.value.slice(0, state.tokenStart)}`.trimEnd()
-      if (draft.value) draft.value += ' '
-    }
-    await nextTick()
-    inputEl.value?.focus()
+    composerRef.value?.insertCourse(item.id, item.label, courseColor(item.id), state.fromTrigger)
+    inlineTrigger.value = null
     return
   }
 
-  draft.value = ''
+  composerRef.value?.clear()
+  inlineTrigger.value = null
   if (item.id === 'clear') {
     chatStore.newThread()
   } else if (item.id === 'settings') {
@@ -372,9 +411,9 @@ async function pickMenuItem(item: ComposerMenuItem) {
       await submit('Help me start an exam on my most due course.')
     }
   } else if (item.id === 'search') {
-    draft.value = 'Search the active course for '
+    composerRef.value?.setText('Search the active course for ')
     await nextTick()
-    inputEl.value?.focus()
+    composerRef.value?.focus()
   } else if (item.id === 'plan') {
     await submit('Inspect my active course syllabus and propose next lessons or planning tasks.')
   } else if (item.id === 'usage') {
@@ -387,16 +426,16 @@ watch(
   async ([isOpen, prefill]) => {
     if (!isOpen) {
       menuForce.value = null
+      inlineTrigger.value = null
       threadsOpen.value = false
       return
     }
+    await nextTick()
     if (prefill) {
-      draft.value = prefill
+      composerRef.value?.setText(prefill)
       uiStore.assistantPrefill = ''
     }
-    await nextTick()
-    inputEl.value?.focus()
-    autoGrow()
+    composerRef.value?.focus()
     scrollToBottom()
   },
   { immediate: true },
@@ -417,10 +456,12 @@ function scrollToBottom() {
 }
 
 async function submit(text?: string) {
-  const prompt = (text ?? draft.value).trim()
+  const snap = text ? null : composerRef.value?.getSnapshot()
+  const prompt = (text ?? snap?.text ?? draft.value).trim()
   const atts = text ? [] : [...pendingFiles.value]
   if ((!prompt && !atts.length) || chatStore.streaming) return
   menuForce.value = null
+  inlineTrigger.value = null
   const wireAppend = await buildAttachmentWireText(atts)
   const meta: ChatAttachmentMeta[] = atts.map((a) => ({
     id: a.id,
@@ -428,11 +469,16 @@ async function submit(text?: string) {
     size: a.size,
     type: a.type,
   }))
+  const mentionedCourses = snap?.courseIds ?? []
+  const mergedExtras = [...new Set([...attachedExtra.value, ...mentionedCourses])]
+  const segs: ChatInlineSegment[] | undefined = snap?.segments
   if (!text) {
+    composerRef.value?.clear()
     draft.value = ''
+    draftEmpty.value = true
     pendingFiles.value = []
   }
-  await chatStore.sendMessage(prompt, actionCtx.value, [...attachedExtra.value], meta, wireAppend)
+  await chatStore.sendMessage(prompt, actionCtx.value, mergedExtras, meta, wireAppend, segs)
 }
 
 function onKeydown(ev: KeyboardEvent) {
@@ -538,15 +584,20 @@ const canDeleteCurrentThread = computed(
   <aside
     v-if="open"
     class="asst-pane noprint"
-    :class="{ 'is-dragover': draggingFiles }"
+    :class="{ 'is-dragover': draggingFiles || draggingCourse }"
     :style="{ '--asst-w': `${panelResize.size.value}px` }"
     role="complementary"
     :aria-label="t('assistant.title')"
-    @dragover.prevent="draggingFiles = true"
-    @dragleave.self="draggingFiles = false"
-    @drop.prevent="onDropFiles"
+    @dragenter="onPaneDragEnter"
+    @dragover.prevent="onPaneDragOver"
+    @dragleave="onPaneDragLeave"
+    @drop.prevent="onDropPane"
   >
-    <div v-if="draggingFiles" class="asst-drop-veil" aria-hidden="true">
+    <div v-if="draggingCourse" class="asst-drop-veil" aria-hidden="true">
+      <UIcon name="i-lucide-at-sign" class="size-6" />
+      <span>{{ t('assistant.dropCourse') }}</span>
+    </div>
+    <div v-else-if="draggingFiles" class="asst-drop-veil" aria-hidden="true">
       <UIcon name="i-lucide-upload" class="size-6" />
       <span>{{ t('assistant.dropFiles') }}</span>
     </div>
@@ -660,7 +711,18 @@ const canDeleteCurrentThread = computed(
                   </div>
                 </template>
               </div>
-              <div v-if="msg.content" class="asst-wa-text">{{ msg.content }}</div>
+              <div v-if="msg.inlineSegments?.length" class="asst-wa-text">
+                <template v-for="(seg, si) in msg.inlineSegments" :key="si">
+                  <span v-if="seg.kind === 'text'">{{ seg.text }}</span>
+                  <span
+                    v-else-if="seg.kind === 'course'"
+                    class="asst-inline-chip is-course"
+                    :style="courseColor(seg.id) ? { '--chip-accent': courseColor(seg.id) } : undefined"
+                  >@{{ seg.label }}</span>
+                  <span v-else class="asst-inline-chip is-file">📎 {{ seg.label }}</span>
+                </template>
+              </div>
+              <div v-else-if="msg.content" class="asst-wa-text">{{ msg.content }}</div>
               <div class="asst-wa-foot">
                 <span class="asst-wa-time tabular-nums">{{ fmtMsgTime(msg.at) }}</span>
               </div>
@@ -838,17 +900,16 @@ const canDeleteCurrentThread = computed(
             </span>
           </div>
 
-          <div v-if="pendingFiles.length" class="asst-pending-atts">
-            <div v-for="att in pendingFiles" :key="att.id" class="asst-pend-item">
-              <img v-if="att.previewUrl" :src="att.previewUrl" :alt="att.name" class="asst-pend-thumb" />
-              <UIcon v-else name="i-lucide-file-text" class="size-3.5 shrink-0 text-muted" aria-hidden="true" />
-              <span class="asst-pend-name truncate">{{ att.name }}</span>
-              <span class="asst-att-size">{{ fmtBytes(att.size) }}</span>
-              <button type="button" class="asst-ctx-x" :aria-label="t('common.close')" @click="removePending(att.id)">
-                <UIcon name="i-lucide-x" class="size-3" aria-hidden="true" />
-              </button>
+          <div v-if="pendingFiles.some((f) => f.previewUrl) || (pendingFiles.length && actionCtx.activeCourseId)" class="asst-pending-atts">
+            <div v-if="pendingFiles.some((f) => f.previewUrl)" class="asst-pend-thumbs">
+              <div v-for="att in pendingFiles.filter((f) => f.previewUrl)" :key="att.id" class="asst-pend-thumb-wrap">
+                <img :src="att.previewUrl" :alt="att.name" class="asst-pend-thumb" />
+                <button type="button" class="asst-ctx-x asst-thumb-x" :aria-label="t('common.close')" @click="removePending(att.id)">
+                  <UIcon name="i-lucide-x" class="size-3" aria-hidden="true" />
+                </button>
+              </div>
             </div>
-            <div v-if="actionCtx.activeCourseId" class="asst-pend-actions">
+            <div v-if="pendingFiles.length && actionCtx.activeCourseId" class="asst-pend-actions">
               <select v-model="saveRole" class="asst-role-sel" :aria-label="t('assistant.roleLabel')">
                 <option value="course">{{ t('assistant.roleCourse') }}</option>
                 <option value="exercise">{{ t('assistant.roleExercise') }}</option>
@@ -868,15 +929,16 @@ const canDeleteCurrentThread = computed(
 
           <input ref="fileInputEl" type="file" multiple class="sr-only" @change="onFilePick" />
 
-          <textarea
-            ref="inputEl"
-            v-model="draft"
-            class="asst-input"
-            rows="1"
+          <InlineComposer
+            ref="composerRef"
             :placeholder="t('assistant.placeholder')"
-            :aria-label="t('assistant.placeholder')"
+            @change="onComposerChange"
+            @trigger="onComposerTrigger"
             @keydown="onKeydown"
-            @paste="onPaste"
+            @paste-files="onPasteFiles"
+            @drop-files="(files) => { dragDepth = 0; draggingFiles = false; addFiles(files, true) }"
+            @drop-course="() => { dragDepth = 0; draggingCourse = false }"
+            @remove-file="(id) => removePending(id, false)"
           />
 
           <div class="asst-bar">
@@ -894,7 +956,7 @@ const canDeleteCurrentThread = computed(
               <button v-if="chatStore.streaming" type="button" class="asst-send is-stop" :aria-label="t('assistant.stop')" @click="chatStore.stop()">
                 <UIcon name="i-lucide-square" class="size-3" aria-hidden="true" />
               </button>
-              <button v-else type="submit" class="asst-send" :disabled="!draft.trim() && !pendingFiles.length" :aria-label="t('assistant.send')">
+              <button v-else type="submit" class="asst-send" :disabled="draftEmpty && !pendingFiles.length" :aria-label="t('assistant.send')">
                 <UIcon name="i-lucide-arrow-up" class="size-3.5" aria-hidden="true" />
               </button>
             </div>
@@ -1251,20 +1313,52 @@ const canDeleteCurrentThread = computed(
   padding: 10px 12px 6px; border: 0; background: transparent;
   color: var(--ink); font: 400 13.5px/1.45 var(--sans); outline: none;
 }
-.asst-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 8px 7px; }
-.asst-bar-right { display: flex; align-items: center; gap: 3px; flex: none; }
-.asst-ico-btn {
-  display: inline-grid; place-items: center; width: 26px; height: 26px;
-  border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer;
+.asst-inline-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 5px;
+  margin: 0 1px;
+  border-radius: 5px;
+  font: 500 12px/1.45 var(--sans);
+  vertical-align: baseline;
+  white-space: nowrap;
 }
-.asst-ico-btn:hover { background: var(--surface-2); color: var(--ink); }
+.asst-inline-chip.is-course {
+  background: color-mix(in srgb, var(--chip-accent, var(--primary)) 18%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--chip-accent, var(--primary)) 40%, var(--rule));
+  color: var(--ink);
+}
+.asst-inline-chip.is-file {
+  background: var(--surface);
+  border: 1px solid var(--rule-strong);
+  color: var(--ink);
+}
+.asst-pend-thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
+.asst-pend-thumb-wrap { position: relative; }
+.asst-thumb-x {
+  position: absolute; top: -4px; right: -4px;
+  width: 16px; height: 16px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--rule-strong); color: var(--ink);
+}
+.asst-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 8px 7px; }
+.asst-bar-right { display: flex; align-items: center; gap: 4px; flex: none; }
+.asst-ico-btn {
+  display: inline-grid; place-items: center; width: 28px; height: 28px;
+  border: 1px solid var(--rule); border-radius: 7px;
+  background: var(--surface-2); color: var(--ink-2); cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.asst-ico-btn :deep(svg),
+.asst-ico-btn :deep(.iconify) { color: currentColor; }
+.asst-ico-btn:hover { background: var(--surface-3); border-color: var(--rule-strong); color: var(--ink); }
 .asst-send {
-  display: inline-grid; place-items: center; width: 26px; height: 26px;
-  border: 0; border-radius: 7px; background: var(--primary); color: #fff; cursor: pointer;
+  display: inline-grid; place-items: center; width: 28px; height: 28px;
+  border: 0; border-radius: 7px; background: var(--primary); color: var(--primary-ink); cursor: pointer;
   margin-left: 2px; transition: opacity 120ms ease;
 }
 .asst-send:disabled { opacity: 0.35; cursor: not-allowed; }
-.asst-send.is-stop { background: var(--bad); }
+.asst-send.is-stop { background: var(--bad); color: #fff; }
 @media (prefers-reduced-motion: reduce) {
   .asst-resize::after, .asst-chip, .asst-chip-arr { transition: none; }
 }
