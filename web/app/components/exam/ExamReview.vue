@@ -5,6 +5,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import ItemReview from '~/components/exam/ItemReview.vue'
+import ScanCamera from '~/components/exam/ScanCamera.vue'
 import Icon from '~/components/Icon.vue'
 import JobButton from '~/components/JobButton.vue'
 import JobLog from '~/components/JobLog.vue'
@@ -71,9 +72,9 @@ async function contest(n: number, note: string) {
   }
 }
 
-// scans: pages in answer order. On a phone, "Take a photo" adds one page
-// per shot (the camera input returns a single photo); "Add files" picks
-// several from the gallery. Photos are shrunk before upload (lib/image.ts).
+// scans: pages in answer order. The live camera adds one page per shot
+// (desktop and mobile); "Add files" picks several from the gallery. Photos
+// are shrunk before upload (lib/image.ts).
 interface Page {
   key: number
   file: File
@@ -82,6 +83,7 @@ interface Page {
 }
 const pages = ref<Page[]>([])
 const files = computed(() => pages.value.map((p) => p.file))
+const cameraOpen = ref(false)
 const preparing = ref(0)
 const uploaded = ref<string[]>([])
 const uploading = ref(false)
@@ -106,6 +108,9 @@ function pick(ev: Event) {
   const input = ev.target as HTMLInputElement
   void addFiles(Array.from(input.files ?? []))
   input.value = ''
+}
+function onShot(file: File) {
+  void addFiles([file])
 }
 function drop(ev: DragEvent) {
   dragging.value = false
@@ -226,19 +231,20 @@ const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'pract
     <section v-if="a.mode === 'paper' && a.needs_transcription" class="scans sheet noprint" aria-labelledby="scans-h">
       <h2 id="scans-h">{{ $t('exam.scansTitle') }}</h2>
       <p class="small muted">{{ $t('exam.scansHint') }}</p>
-      <!-- touch: camera (one page per shot) and gallery; mouse: drop zone -->
+      <!-- camera on every pointer type: live capture when the browser allows
+           it, native camera app as fallback; gallery and drop zone alongside -->
       <div class="pick-row">
-        <label class="pick primary">
+        <button type="button" class="pick primary" @click="cameraOpen = !cameraOpen">
           <UIcon name="i-lucide-camera" />
           <span>{{ pages.length ? $t('exam.takeAnotherPhoto') : $t('exam.takePhoto') }}</span>
-          <input type="file" accept="image/*" capture="environment" class="sr-only" @change="pick" />
-        </label>
+        </button>
         <label class="pick">
           <UIcon name="i-lucide-images" />
           <span>{{ $t('exam.addFiles') }}</span>
           <input type="file" accept="image/*,application/pdf" multiple class="sr-only" @change="pick" />
         </label>
       </div>
+      <ScanCamera v-if="cameraOpen" @shot="onShot" @close="cameraOpen = false" />
       <label
         class="drop"
         :class="{ over: dragging }"
@@ -390,15 +396,15 @@ const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'pract
 .drop.over, .drop:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
 .drop:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
 .drop .ico { width: 26px; height: 26px; }
-.pick-row { display: none; gap: 10px; margin: 12px 0; flex-wrap: wrap; }
+.pick-row { display: flex; gap: 10px; margin: 12px 0; flex-wrap: wrap; }
 .pick {
   flex: 1; min-width: 140px; min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 8px;
   border: 1px solid var(--rule-strong); border-radius: var(--radius); background: var(--surface); font-weight: 500; cursor: pointer;
 }
 .pick.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); }
-.pick:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
-/* Touch screens get the camera and gallery buttons instead of a drop zone. */
-@media (pointer: coarse) { .pick-row { display: flex; } .drop { display: none; } }
+.pick:has(input:focus-visible), .pick:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* Touch screens keep the native camera input as the only camera fallback. */
+@media (pointer: coarse) { .drop { display: none; } }
 .pages { list-style: none; padding: 0; margin: 4px 0 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
 .pages li { position: relative; border: 1px solid var(--rule); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
 .pages img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; }

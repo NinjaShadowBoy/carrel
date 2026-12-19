@@ -37,6 +37,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         StartOutcome::AlreadyRunning { url } => (url, None),
     };
 
+    let mut stopped = handle.as_ref().map(|handle| handle.shutdown_signal());
     let context = tauri::generate_context!();
     let app = tauri::Builder::default()
         .setup(move |app| {
@@ -46,6 +47,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .inner_size(1280.0, 860.0)
                 .min_inner_size(900.0, 600.0)
                 .build()?;
+            if let Some(mut stopped) = stopped.take() {
+                let app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = stopped.wait_for(|requested| *requested).await;
+                    app.exit(0);
+                });
+            }
             Ok(())
         })
         .build(context)?;

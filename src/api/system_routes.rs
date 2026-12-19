@@ -38,7 +38,23 @@ pub fn router() -> Router<AppState> {
         .route("/debug/client-error", post(client_error))
         .route("/app/library", post(set_library).delete(close_library))
         .route("/app/library/recent", delete(remove_recent_library))
+        .route("/app/shutdown", post(shutdown))
         .layer(Extension(ring))
+}
+
+/// Handle that lets the HTTP layer ask the server to drain and stop.
+/// Installed by `server::start`; owner-only because it is a `POST`.
+#[derive(Clone)]
+pub struct ShutdownSignal(pub tokio::sync::watch::Sender<bool>);
+
+/// Answer first, then flip the signal: graceful shutdown waits for in-flight
+/// requests, so the JSON reply is flushed before the server drains.
+async fn shutdown(Extension(signal): Extension<ShutdownSignal>) -> Json<Value> {
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        let _ = signal.0.send(true);
+    });
+    Json(json!({"ok": true}))
 }
 
 #[derive(Deserialize)]
@@ -209,4 +225,31 @@ async fn client_error(
     let entry = system::record_client_error(&ring, body, &root_display);
     crate::telemetry::log(entry);
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn shutdown_route_flips_the_signal() {
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let router = Router::new()
+            .route("/app/shutdown", post(shutdown))
+            .layer(Extension(ShutdownSignal(tx)));
+        let response = router
+            .oneshot(Request::post("/app/shutdown").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            let mut rx = rx;
+            rx.wait_for(|requested| *requested).await.unwrap();
+        })
+        .await
+        .expect("shutdown signal");
+    }
 }

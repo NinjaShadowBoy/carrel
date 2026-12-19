@@ -48,7 +48,7 @@ Request rules (enforced by the backend):
 recent library opens. Then `GET /app` returns `library: null` and every
 library-dependent `/api` route answers `409 {"error":"no library open"}`.
 Routes served without a library stay available: `/app`, `/app/settings`,
-`/app/library`, `/fs/dirs`, `/remote*`, `/tools*`, `/providers*`, `/chat/turn`,
+`/app/library`, `/app/shutdown`, `/fs/dirs`, `/remote*`, `/tools*`, `/providers*`, `/chat/turn`,
 `/debug/logs`, `/debug/client-error`, job/events/report/usage/analytics/
 changelog reads, job cancel, and job delete. `POST /app/library` validates and
 opens the root, acquires `.carrel.lock`, persists it as a recent library, and
@@ -120,6 +120,7 @@ interface ProviderInfo {
 | POST | `/app/library` | `{path: string, create?: boolean, force?: boolean}` | `AppInfo` (`409 HAS_DEPENDENTS` if jobs are running unless `force: true`; acquires single-instance lock atomically) |
 | DELETE | `/app/library?force=` | | `{ok: true}` (closes open library and releases lock; `409 HAS_DEPENDENTS` if jobs active unless `force=true`) |
 | DELETE | `/app/library/recent?path=` | | `{ok: true, removed: boolean, recent_libraries: string[]}` |
+| POST | `/app/shutdown` | | `{ok: true}` (owner only; answers first, then drains the server and exits the desktop shell) |
 | GET | `/fs/dirs?path=` | | `{path, parent, dirs: string[], files: number}` (folder picker; empty path = home and drives; `files` counts the files directly inside) |
 | POST | `/tools/d2/install` | | `Job` (`type: "tools.d2"`, `course: ""`) |
 | POST | `/tools/pdf/install` | | `Job` (`type: "tools.pdf"`, `course: ""`) |

@@ -500,6 +500,7 @@ fn library_free(method: &Method, path: &str) -> bool {
                 | (&Method::DELETE, "/app/settings")
                 | (&Method::POST, "/app/library")
                 | (&Method::DELETE, "/app/library")
+                | (&Method::POST, "/app/shutdown")
                 | (&Method::DELETE, "/app/library/recent")
                 | (&Method::DELETE, "/jobs")
                 | (&Method::POST, "/debug/client-error")

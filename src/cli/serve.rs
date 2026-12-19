@@ -82,7 +82,11 @@ pub(super) async fn serve_command(args: ServeArgs) -> Result<(), Box<dyn std::er
             return Ok(());
         }
     };
-    shutdown_signal().await;
+    let mut stopped = handle.shutdown_signal();
+    tokio::select! {
+        _ = shutdown_signal() => {}
+        _ = stopped.wait_for(|requested| *requested) => {}
+    }
     handle.shutdown().await?;
     Ok(())
 }

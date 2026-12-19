@@ -20,6 +20,17 @@ const props = defineProps<{ modelValue?: ProviderId }>()
 const emit = defineEmits<{ 'update:modelValue': [ProviderId] }>()
 const pick = computed(() => props.modelValue !== undefined)
 const providers = computed(() => app.info?.providers ?? [])
+// The settings list stays short by default: the most common agents plus
+// OpenCode (managed by Carrel). A selected provider is always shown, and
+// "show all" reveals the rest.
+const POPULAR = new Set(['claude', 'codex', 'cursor', 'copilot'])
+const expanded = ref(false)
+const visible = computed(() =>
+  expanded.value
+    ? providers.value
+    : providers.value.filter((p) => POPULAR.has(p.id) || p.id === 'opencode' || p.id === props.modelValue),
+)
+const hiddenCount = computed(() => providers.value.length - visible.value.length)
 const free = (p: ProviderInfo) => p.id as FreeProvider
 const state = (p: ProviderInfo) => (tests[p.id]?.ok ? 'works' : p.available ? 'installed' : 'missing')
 const hasAvailable = computed(() => providers.value.some((p) => p.available))
@@ -40,7 +51,7 @@ async function uninstallManaged(p: ProviderInfo) {
 
 <template>
   <ul class="prov-list" :role="pick ? 'radiogroup' : undefined" :aria-label="pick ? $t('settings.ai') : undefined">
-    <li v-for="p in providers" :key="p.id" class="prov" :class="{ pick, on: pick && modelValue === p.id }">
+    <li v-for="p in visible" :key="p.id" class="prov" :class="{ pick, on: pick && modelValue === p.id }">
       <input
         v-if="pick"
         :id="`prov-${p.id}`"
@@ -117,6 +128,17 @@ async function uninstallManaged(p: ProviderInfo) {
       </div>
     </li>
   </ul>
+  <UButton
+    v-if="hiddenCount > 0 || expanded"
+    class="more-prov"
+    variant="ghost"
+    color="neutral"
+    size="sm"
+    :trailing-icon="expanded ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
+    @click="expanded = !expanded"
+  >
+    {{ expanded ? $t('settings.showFewerProviders') : $t('settings.showAllProviders', { n: hiddenCount }) }}
+  </UButton>
   <!-- Claude Code checks each command: the learner's one answer about it. -->
   <div v-if="pick && modelValue === 'claude'" class="cmds">
     <AgentCommandsChoice variant="inline" />
@@ -125,6 +147,7 @@ async function uninstallManaged(p: ProviderInfo) {
 
 <style scoped>
 .prov-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.more-prov { margin-top: 10px; }
 .prov { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-start; justify-content: space-between; padding: 12px 0; border-top: 1px solid var(--rule); }
 .prov:last-child { border-bottom: 1px solid var(--rule); }
 /* picker rows: radio, then the text; the chosen one is tinted */

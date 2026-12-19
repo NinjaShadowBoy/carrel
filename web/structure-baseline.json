@@ -1,13 +1,13 @@
 {
   "longFiles": {
     "app/api/types.ts": 962,
-    "app/api/client.ts": 686,
-    "app/i18n/en.ts": 1554,
-    "app/i18n/fr.ts": 1558,
+    "app/api/client.ts": 687,
+    "app/i18n/en.ts": 1569,
+    "app/i18n/fr.ts": 1573,
     "app/pages/c/[id]/lessons/[lid].vue": 881,
     "app/pages/c/[id]/index.vue": 841,
     "app/pages/index.vue": 752,
-    "app/pages/settings.vue": 762,
+    "app/pages/settings.vue": 787,
     "app/lib/actions.ts": 1434,
     "app/components/JobLog.vue": 642,
     "app/components/lesson/DiagramFigure.vue": 790,

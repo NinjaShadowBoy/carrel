@@ -62,6 +62,12 @@ impl ServerHandle {
         self.port
     }
 
+    /// A receiver that resolves to `true` once shutdown was requested,
+    /// whether from the CLI, the desktop shell, or `POST /api/app/shutdown`.
+    pub fn shutdown_signal(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.shutdown_tx.subscribe()
+    }
+
     /// Ask the server to stop accepting work and wait for it to drain.
     pub async fn shutdown(self) -> Result<(), ServerError> {
         let _ = self.shutdown_tx.send(true);
@@ -398,6 +404,7 @@ pub async fn start(options: StartOptions) -> Result<StartOutcome, ServerError> {
             .with_pdf_factory(Arc::new(|dir| pdf::production_engine(dir))),
     );
     let executor: Arc<dyn api::jobs::JobExecutor> = Arc::new(AsyncJobExecutor(runtime));
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let router: Router = api::app_with_shared_parts(
         state.clone(),
         web,
@@ -412,7 +419,10 @@ pub async fn start(options: StartOptions) -> Result<StartOutcome, ServerError> {
     .layer(axum::Extension(
         Arc::new(agent::detect::RealSignInLauncher) as Arc<dyn agent::detect::SignInLauncher>
     ))
-    .layer(axum::Extension(api::jobs::ImplicitDigestDeps));
+    .layer(axum::Extension(api::jobs::ImplicitDigestDeps))
+    .layer(axum::Extension(api::system_routes::ShutdownSignal(
+        shutdown_tx.clone(),
+    )));
     let hosts = api::listener::LanHosts::new();
     let owner_hosts = hosts.clone();
     let owner_remote = remote.clone();
@@ -449,7 +459,6 @@ pub async fn start(options: StartOptions) -> Result<StartOutcome, ServerError> {
         remote.sync_controller(Some(true));
     }
 
-    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let watch_state = state.clone();
     let watch_store = store;
     let watch_exec = executor;

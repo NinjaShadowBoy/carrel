@@ -372,8 +372,11 @@ first, then new round-robin across topics, then weakest.
   plus upgraded `JobLog.vue` rendering typed `ActivityDetail` cards, collapsible
   thinking, inline failover notices, modified file badges, and `job.usage`.
 - **Exam screens**: setup, runner with timer/confidence and lazy CodeMirror 6
-  `CodeEditor.vue` + `ExecResultsPanel.vue`, paper mode with scan upload,
-  review with marking scheme, relearn, contest, mastery dashboard.
+  `CodeEditor.vue` + `ExecResultsPanel.vue`, paper mode with a printable
+  question sheet (long course title plus short code, per-question answer
+  areas) and camera/file scan upload on desktop and mobile
+  (`ScanCamera.vue` falls back to the native camera input), review with
+  marking scheme, relearn, contest, mastery dashboard.
 
 ## Packaging
 

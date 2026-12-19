@@ -306,6 +306,7 @@ export const api = {
     post<AppInfo>('app/library', { path, create, force }),
   closeLibrary: (force = false) =>
     del<{ ok: boolean }>(`app/library${force ? '?force=true' : ''}`),
+  shutdownApp: () => post<{ ok: boolean }>('app/shutdown'),
   removeRecentLibrary: (path: string) =>
     del<{ ok: boolean; removed: boolean; recent_libraries: string[] }>(
       `app/library/recent?path=${enc(path)}`,

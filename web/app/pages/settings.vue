@@ -21,6 +21,20 @@ import { whatsNewOpen } from '~/stores/whatsnew'
 
 const { t } = useI18n()
 const appStore = useAppStore()
+const quitting = ref(false)
+const quitRequested = ref(false)
+async function quitApp() {
+  if (!(await confirmDialog({ title: t('settings.confirmQuit'), confirmLabel: t('settings.quit') }))) return
+  quitting.value = true
+  try {
+    await api.shutdownApp()
+    quitRequested.value = true
+  } catch (e) {
+    reportError(e)
+  } finally {
+    quitting.value = false
+  }
+}
 applyAccent(null)
 onMounted(() => {
   void refreshProviders()
@@ -668,6 +682,17 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
             {{ $t('lifecycle.resetSettings') }}
           </UButton>
         </div>
+      </section>
+
+      <section class="grp">
+        <h2 class="h">{{ $t('settings.application') }}</h2>
+        <p class="small muted">{{ $t('settings.quitHint') }}</p>
+        <div class="row">
+          <UButton color="error" variant="outline" icon="i-lucide-power" :loading="quitting" @click="quitApp">
+            {{ $t('settings.quit') }}
+          </UButton>
+        </div>
+        <p v-if="quitRequested" class="small" role="status">{{ $t('settings.quitting') }}</p>
       </section>
     </template>
     <UAlert v-else-if="app.error" color="error" icon="i-lucide-circle-alert" class="my-3.5" :description="app.error" />
