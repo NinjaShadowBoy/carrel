@@ -31,6 +31,9 @@ pub(super) enum Commands {
     Serve {
         #[arg(long)]
         library: Option<PathBuf>,
+        /// Boot without opening a library (skips recent_libraries fallback)
+        #[arg(long, conflicts_with = "library")]
+        no_library: bool,
         #[arg(long, default_value_t = 4517)]
         port: u16,
         #[arg(long)]
@@ -178,6 +181,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     match cli.command {
         Commands::Serve {
             library,
+            no_library,
             port,
             web_dir,
             no_browser,
@@ -187,6 +191,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         } => {
             serve_command(ServeArgs {
                 library,
+                no_library,
                 port,
                 web_dir,
                 no_browser,

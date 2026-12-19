@@ -36,7 +36,7 @@ Running `carrel` with no arguments starts the server on `http://127.0.0.1:4517` 
 ## CLI commands
 
 ```bash
-carrel serve [--library <DIR>] [--port 4517] [--web-dir <DIR>] [--no-browser] [--lan]
+carrel serve [--library <DIR> | --no-library] [--port 4517] [--web-dir <DIR>] [--no-browser] [--lan]
 carrel doctor
 carrel validate <COURSE_DIR>
 carrel search <COURSE_DIR> <QUERY> [--k 5] [--lessons]
@@ -63,7 +63,7 @@ bun --cwd=web run build
 cargo build --release     # target/release/carrel-rs (.exe on Windows)
 ```
 
-On Windows, `./scripts/check.ps1` runs the full gate (fmt, check, test, clippy, frontend typecheck + tests) and `./scripts/build.ps1 [-SkipWeb] [-ForceWeb]` builds `dist/carrel-windows-amd64.exe`. Tagged `v*` releases trigger [`.github/workflows/release.yml`](.github/workflows/release.yml) to build and publish all five archives.
+On Windows, `./scripts/check.ps1` runs the full gate (fmt, check, test, clippy, frontend typecheck + tests) and `./scripts/build.ps1 [-SkipWeb] [-ForceWeb]` builds `dist/carrel-windows-amd64.exe`. On Linux, use `./scripts/check.sh`, `./scripts/build.sh [--skip-web] [--force-web]`, and `./scripts/dev.sh` for combined Rust (compile-then-swap) + Nuxt HMR dev reload. Tagged `v*` releases trigger [`.github/workflows/release.yml`](.github/workflows/release.yml) to build and publish all five archives.
 
 ## Documentation
 

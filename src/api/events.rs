@@ -13,7 +13,7 @@ use axum::{
 use std::{convert::Infallible, sync::Arc};
 use tokio_stream::{
     StreamExt,
-    wrappers::{BroadcastStream, errors::BroadcastStreamRecvError},
+    wrappers::{BroadcastStream, WatchStream, errors::BroadcastStreamRecvError},
 };
 
 pub async fn stream(
@@ -60,9 +60,12 @@ pub async fn stream(
         },
     );
 
+    let shutdown = WatchStream::new(hub.subscribe_shutdown())
+        .filter_map(|closed| if closed { Some(None) } else { None });
+
     let connected = tokio_stream::once(Some(Bytes::from_static(b": connected\n\n")));
     let frames = connected
-        .chain(pings.merge(events))
+        .chain(pings.merge(events).merge(shutdown))
         .take_while(|frame| frame.is_some())
         .filter_map(|frame| frame)
         .map(Ok::<Bytes, Infallible>);

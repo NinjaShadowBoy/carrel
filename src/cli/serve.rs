@@ -214,6 +214,7 @@ pub(super) fn run_startup_recovery(
 
 pub(super) struct ServeArgs {
     pub library: Option<PathBuf>,
+    pub no_library: bool,
     pub port: u16,
     pub web_dir: Option<PathBuf>,
     pub no_browser: bool,
@@ -225,6 +226,7 @@ pub(super) struct ServeArgs {
 pub(super) async fn serve_command(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     let ServeArgs {
         library,
+        no_library,
         port,
         web_dir: explicit_web_dir,
         no_browser,
@@ -239,7 +241,11 @@ pub(super) async fn serve_command(args: ServeArgs) -> Result<(), Box<dyn std::er
     }
     let cfg_dir = config::config_dir();
     let explicit_library = library.is_some();
-    let library_root = choose_library_root_opt(library, &config::Config::load().recent_libraries);
+    let library_root = if no_library {
+        None
+    } else {
+        choose_library_root_opt(library, &config::Config::load().recent_libraries)
+    };
     let state = match &library_root {
         Some(root) => app::AppState::new(root, env!("CARGO_PKG_VERSION"))?,
         None => app::AppState::new_without_library(env!("CARGO_PKG_VERSION")),
@@ -403,7 +409,8 @@ pub(super) async fn serve_command(args: ServeArgs) -> Result<(), Box<dyn std::er
     let watch_state = state.clone();
     let watch_store = store;
     let watch_exec = executor;
-    let watch_events = events;
+    let watch_events = events.clone();
+    let shutdown_events = events;
     let mut watch_shutdown = shutdown_rx.clone();
     tokio::spawn(async move {
         tokio::select! {
@@ -441,7 +448,11 @@ pub(super) async fn serve_command(args: ServeArgs) -> Result<(), Box<dyn std::er
         listener,
         owner.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown_signal())
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        // Close open SSE streams immediately so graceful shutdown does not hang.
+        shutdown_events.close();
+    })
     .await?;
 
     let _ = shutdown_tx.send(true);
