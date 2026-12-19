@@ -19,12 +19,13 @@ pub use handlers::prompt_for;
 pub use installer::{LiveToolInstaller, ToolInstaller};
 pub use provider::{
     CliProvider, LogSink, OFFLINE_SUMMARY, OfflineProvider, ProviderCli, ProviderLog,
-    ProviderReply, ProviderRequest,
+    ProviderReply, ProviderRequest, UsageSink,
 };
 pub use queue::{JobRuntime, PdfFactory};
 pub use store::{
-    InProcessExecutor, Job, JobExecutor, JobLogEntry, JobRequest, JobResult, JobStatus, JobStore,
-    JobUsage, apply_route, changed_parts, new_job_id, now_iso, param_str,
+    ActivityDetail, ChecklistItem, InProcessExecutor, Job, JobExecutor, JobLogEntry, JobRequest,
+    JobResult, JobStatus, JobStore, JobUsage, LiveJobBuffer, LiveUsage, MAX_PERSISTED_LOG_ENTRIES,
+    apply_route, changed_parts, new_job_id, now_iso, param_str,
 };
 
 #[cfg(test)]

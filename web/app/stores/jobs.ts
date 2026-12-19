@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, getCurrentInstance, onBeforeUnmount, reactive, ref } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import { api, clearPrefetchCache, EVENTS_URL } from '~/api/client'
-import type { ChangedWhat, Job, JobLogEntry, JobType, ServerEvent } from '~/api/types'
+import type { ChangedWhat, Job, JobLogEntry, JobType, LiveJobUsage, ServerEvent } from '~/api/types'
 import { i18n } from '~/i18n'
 import { useAppStore } from './app'
 import { useLibraryStore } from './library'
@@ -55,9 +55,51 @@ export function jobTarget(j: Job): RouteLocationRaw | null {
   return null
 }
 
+const firstLine = (s: string) => s.trim().split('\n')[0] ?? ''
+
+function mergeToolEntry(existing: JobLogEntry, next: JobLogEntry): JobLogEntry {
+  const defined = Object.fromEntries(
+    Object.entries(next).filter(([k, v]) => {
+      if (v === undefined) return false
+      if (k === 't' && existing.t) return false
+      if (k === 'text' && !v && existing.text) return false
+      return true
+    }),
+  ) as Partial<JobLogEntry>
+  return { ...existing, ...defined }
+}
+
+function appendLogEntry(list: JobLogEntry[], entry: JobLogEntry) {
+  if (entry.activity === 'tool' && entry.call_id) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const cur = list[i]!
+      if (cur.activity === 'tool' && cur.call_id === entry.call_id) {
+        list[i] = mergeToolEntry(cur, entry)
+        return
+      }
+    }
+  }
+  if ((entry.activity === 'thinking' || entry.activity === 'text') && entry.delta) {
+    const prev = list[list.length - 1]
+    if (prev && prev.activity === entry.activity) {
+      list[list.length - 1] = {
+        ...prev,
+        text: prev.text + entry.text,
+        delta: true,
+        duration_ms: entry.duration_ms ?? prev.duration_ms,
+        label: entry.label ?? prev.label,
+      }
+      return
+    }
+  }
+  list.push(entry)
+  if (list.length > 500) list.splice(0, list.length - 500)
+}
+
 export const useJobsStore = defineStore('jobs', () => {
   const jobs = reactive<Record<string, Job>>({})
   const logs = reactive<Record<string, JobLogEntry[]>>({})
+  const liveUsage = reactive<Record<string, LiveJobUsage>>({})
   const sse = reactive({ connected: false, everConnected: false, reconnecting: false })
   const drawerOpen = ref(false)
   const focusedJob = ref<string | null>(null)
@@ -100,7 +142,11 @@ export const useJobsStore = defineStore('jobs', () => {
     const prev = jobs[job.id]
     const { log, ...rest } = job
     jobs[job.id] = { ...(prev ?? {}), ...rest } as Job
-    if (log) logs[job.id] = log
+    if (log) {
+      const normalized: JobLogEntry[] = []
+      for (const entry of log) appendLogEntry(normalized, entry)
+      logs[job.id] = normalized
+    }
     for (const l of jobListeners) l(jobs[job.id]!, prev)
     if (prev && isActive(prev) && !isActive(job)) announce(jobs[job.id]!)
   }
@@ -111,8 +157,9 @@ export const useJobsStore = defineStore('jobs', () => {
       upsert(ev.job)
     } else if (ev.type === 'job.log') {
       const list = (logs[ev.id] ??= [])
-      list.push(ev.entry)
-      if (list.length > 500) list.splice(0, list.length - 500)
+      appendLogEntry(list, ev.entry)
+    } else if (ev.type === 'job.usage') {
+      liveUsage[ev.id] = { ...(liveUsage[ev.id] ?? {}), ...ev.usage }
     } else if (ev.type === 'changed') {
       clearPrefetchCache()
       if (ev.what === 'library') {
@@ -149,6 +196,10 @@ export const useJobsStore = defineStore('jobs', () => {
       await Promise.allSettled([useLibraryStore().loadCourses(), loadJobs()])
     } else {
       await loadJobs()
+    }
+    const active = activeJobs.value
+    if (active.length > 0) {
+      await Promise.allSettled(active.map((j) => loadLog(j.id)))
     }
     if (openCourseIds.length > 0) {
       for (const cid of openCourseIds) {
@@ -201,7 +252,7 @@ export const useJobsStore = defineStore('jobs', () => {
       }
     }
     es.onmessage = onMsg
-    for (const name of ['job', 'job.log', 'changed']) es.addEventListener(name, onMsg as EventListener)
+    for (const name of ['job', 'job.log', 'job.usage', 'changed']) es.addEventListener(name, onMsg as EventListener)
     es.addEventListener('ping', () => {
       lastEventAt = Date.now()
     })
@@ -293,6 +344,7 @@ export const useJobsStore = defineStore('jobs', () => {
         if (!seen.has(id)) {
           delete jobs[id]
           delete logs[id]
+          delete liveUsage[id]
         }
       }
     } catch {
@@ -336,19 +388,70 @@ export const useJobsStore = defineStore('jobs', () => {
     }
   }
 
-  function removeLocalJob(jid: string): { job: Job; log?: JobLogEntry[] } | null {
+  function removeLocalJob(jid: string): { job: Job; log?: JobLogEntry[]; usage?: LiveJobUsage } | null {
     const prev = jobs[jid]
     if (!prev) return null
     const prevLog = logs[jid]
+    const prevUsage = liveUsage[jid]
     delete jobs[jid]
     delete logs[jid]
-    return { job: prev, log: prevLog }
+    delete liveUsage[jid]
+    return { job: prev, log: prevLog, usage: prevUsage }
   }
 
-  function restoreLocalJob(snapshot: { job: Job; log?: JobLogEntry[] } | null) {
+  function restoreLocalJob(snapshot: { job: Job; log?: JobLogEntry[]; usage?: LiveJobUsage } | null) {
     if (!snapshot) return
     jobs[snapshot.job.id] = snapshot.job
     if (snapshot.log) logs[snapshot.job.id] = snapshot.log
+    if (snapshot.usage) liveUsage[snapshot.job.id] = snapshot.usage
+  }
+
+  function lastStep(jid: string): string {
+    const ls = logs[jid] ?? []
+    for (let i = ls.length - 1; i >= 0; i--) {
+      const e = ls[i]!
+      if (e.kind === 'error') continue
+      if (e.activity === 'thinking') {
+        return e.label?.trim() || i18n.global.t('jobs.thinkingStep')
+      }
+      if (e.activity === 'tool') {
+        if (e.name && e.target) return `${e.name} ${e.target}`
+        if (e.text.trim()) return firstLine(e.text)
+        if (e.name || e.target) return e.name || e.target || ''
+        continue
+      }
+      if (e.activity === 'file_changed') {
+        if (e.action && e.path) return `${e.action} ${e.path}`
+        if (e.path) return e.path
+        if (e.text.trim()) return firstLine(e.text)
+        continue
+      }
+      if (e.activity === 'failover') {
+        if (e.to_provider) {
+          const from = e.from_provider ? `${e.from_provider} → ` : ''
+          const mod = e.to_model ? ` · ${e.to_model}` : ''
+          return `${from}${e.to_provider}${mod}`
+        }
+        if (e.text.trim()) return firstLine(e.text)
+        continue
+      }
+      if (e.activity === 'substep') {
+        if (e.label?.trim()) return firstLine(e.label)
+        if (e.text.trim()) return firstLine(e.text)
+        continue
+      }
+      if (e.text.trim()) return firstLine(e.text)
+    }
+    return ''
+  }
+
+  function latestFailover(jid: string): JobLogEntry | null {
+    const ls = logs[jid] ?? []
+    for (let i = ls.length - 1; i >= 0; i--) {
+      const e = ls[i]!
+      if (e.activity === 'failover') return e
+    }
+    return null
   }
 
   async function clearFinished() {
@@ -384,12 +487,14 @@ export const useJobsStore = defineStore('jobs', () => {
   function reset() {
     for (const k of Object.keys(jobs)) delete jobs[k]
     for (const k of Object.keys(logs)) delete logs[k]
+    for (const k of Object.keys(liveUsage)) delete liveUsage[k]
     focusedJob.value = null
   }
 
   return {
     jobs,
     logs,
+    liveUsage,
     sse,
     drawerOpen,
     focusedJob,
@@ -408,6 +513,8 @@ export const useJobsStore = defineStore('jobs', () => {
     clearFinished,
     trackJob,
     findActiveJob,
+    lastStep,
+    latestFailover,
     reset,
   }
 })
@@ -424,6 +531,13 @@ export const logs = new Proxy({} as Record<string, JobLogEntry[]>, {
   set(_, p, v) { return Reflect.set(useJobsStore().logs, p, v) },
   ownKeys() { return Reflect.ownKeys(useJobsStore().logs) },
   getOwnPropertyDescriptor(_, p) { return Reflect.getOwnPropertyDescriptor(useJobsStore().logs, p) },
+})
+
+export const liveUsage = new Proxy({} as Record<string, LiveJobUsage>, {
+  get(_, p) { return Reflect.get(useJobsStore().liveUsage, p) },
+  set(_, p, v) { return Reflect.set(useJobsStore().liveUsage, p, v) },
+  ownKeys() { return Reflect.ownKeys(useJobsStore().liveUsage) },
+  getOwnPropertyDescriptor(_, p) { return Reflect.getOwnPropertyDescriptor(useJobsStore().liveUsage, p) },
 })
 
 export const sse = {
@@ -460,6 +574,8 @@ export const findActiveJob = (
   courseId?: string,
   predicate: (j: Job) => boolean = () => true,
 ) => useJobsStore().findActiveJob(type, courseId, predicate)
+export const lastStep = (jid: string) => useJobsStore().lastStep(jid)
+export const latestFailover = (jid: string) => useJobsStore().latestFailover(jid)
 
 export function findJob(type: JobType, course: string, params: Record<string, unknown> = {}, activeOnly = true) {
   return computed(() =>

@@ -8,6 +8,7 @@
 
 pub mod detect;
 pub mod fallback;
+pub mod http;
 pub mod opencode;
 pub mod prompt;
 pub mod run;
@@ -24,4 +25,7 @@ pub use fallback::{FailKind, classify, clear_pause, pause_provider, provider_pau
 #[allow(unused_imports)]
 pub use run::{RealRunner, Result, Runner, Spec};
 #[allow(unused_imports)]
-pub use stream::{Log, Parser, StreamResult, Usage};
+pub use stream::{
+    ActivityDetail, ChecklistItem, LiveUsage, Log, MAX_PREVIEW_BYTES, Parser, StreamResult, Usage,
+    clip_bytes,
+};

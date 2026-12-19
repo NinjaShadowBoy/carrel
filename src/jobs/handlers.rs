@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-pub(super) const MAX_LOG_ENTRIES: usize = 2000;
 pub(super) const MAX_LOG_TEXT_CHARS: usize = 4000;
 pub(super) const MAX_OUTPUT_CHARS: usize = 64 * 1024;
 pub(super) const FIGURE_BATCH: usize = 12;
@@ -217,7 +216,7 @@ impl JobRuntime {
                 };
                 if let Ok(fixed) = self.provider.run_streaming(
                     self.provider_request(job, ctx.provider, prompt_to_send, sid, continuing),
-                    &mut |entry| self.push_log(job, &entry.kind, &entry.text),
+                    &mut |entry| self.push_log_entry(job, &entry.kind, &entry.text, entry.detail),
                 ) {
                     add_usage(&mut reply.usage, fixed.usage);
                     add_usage_maps(&mut reply.usage_by_provider, fixed.usage_by_provider);
@@ -303,6 +302,7 @@ impl JobRuntime {
                     t: now_iso(),
                     kind: "info".to_owned(),
                     text: clip(msg, MAX_LOG_TEXT_CHARS),
+                    detail: None,
                 };
                 self.store.append_live_log(&job.id, entry.clone());
                 self.events
@@ -516,7 +516,7 @@ impl JobRuntime {
                     req.effort = Some(step.effort.clone());
                 }
                 req.schema = schema;
-                req.no_tools = single_no_tools;
+                req.no_tools = single_no_tools || step.provider == "http";
                 Ok(req)
             });
 
@@ -613,7 +613,7 @@ impl JobRuntime {
                 }
                 let retry = match self.provider.run_streaming(
                     self.provider_request(job, active_provider, retry_prompt, &session, continuing),
-                    &mut |entry| self.push_log(job, &entry.kind, &entry.text),
+                    &mut |entry| self.push_log_entry(job, &entry.kind, &entry.text, entry.detail),
                 ) {
                     Ok(retry) => retry,
                     Err(error) => {

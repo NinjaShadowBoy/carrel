@@ -31,6 +31,16 @@ const { job: pdfJob, track: trackPdfJob } = useTrackedJob({ onComplete: () => vo
 const s = computed(() => app.info?.settings)
 const provider = computed(() => app.info?.providers.find((p) => p.id === s.value?.provider))
 const model = ref(app.info?.settings.model ?? '')
+const httpEndpoint = ref(app.info?.settings.http_endpoint ?? '')
+const httpApiKey = ref('')
+const httpModel = ref(app.info?.settings.http_model ?? '')
+const httpHasKey = computed(() =>
+  !!(s.value?.http_has_key || app.info?.providers.find((p) => p.id === 'http')?.has_key),
+)
+const HTTP_PRESETS = [
+  { key: 'ollama', url: 'http://127.0.0.1:11434/v1' },
+  { key: 'lmstudio', url: 'http://127.0.0.1:1234/v1' },
+] as const
 
 // All models a provider CLI offers, grouped by provider prefix (the
 // back end lists free OpenCode models first, so that group leads).
@@ -138,6 +148,39 @@ watch(
     if (m) oneModel.value = true
   },
 )
+watch(
+  () => [s.value?.http_endpoint, s.value?.http_model] as const,
+  ([ep, mod]) => {
+    httpEndpoint.value = ep ?? ''
+    httpModel.value = mod ?? ''
+  },
+)
+function applyHttpPreset(url: string) {
+  httpEndpoint.value = url
+  void set('http_endpoint', url)
+}
+function commitHttpEndpoint() {
+  const v = httpEndpoint.value.trim()
+  if (v !== (s.value?.http_endpoint ?? '')) void set('http_endpoint', v)
+}
+async function commitHttpApiKey() {
+  const v = httpApiKey.value.trim()
+  if (!v) return
+  try {
+    await saveSettings({ http_api_key: v })
+    httpApiKey.value = ''
+  } catch (e) {
+    reportError(e, t('settings.saveFailed'))
+  }
+}
+function clearHttpApiKey() {
+  httpApiKey.value = ''
+  void set('http_api_key', '')
+}
+function commitHttpModel() {
+  const v = httpModel.value.trim()
+  if (v !== (s.value?.http_model ?? '')) void set('http_model', v)
+}
 function setRouting(one: boolean) {
   oneModel.value = one
   if (!one && s.value?.model) {
@@ -268,6 +311,80 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
         </div>
         <p class="small muted">{{ $t('settings.aiHint') }}</p>
         <ProviderSetup :model-value="s.provider" @update:model-value="set('provider', $event)" />
+
+        <Collapsible :default-open="s.provider === 'http' || !!s.http_endpoint" class="adv-collapse mt-4">
+          <CollapsibleTrigger class="adv-trigger">
+            <span class="http-trig-label">
+              <ProviderIcon provider="http" :size="15" />
+              <span>{{ $t('settings.http.title') }}</span>
+            </span>
+            <UIcon name="i-lucide-chevron-down" class="adv-chev size-4" aria-hidden="true" />
+          </CollapsibleTrigger>
+          <CollapsiblePanel class="adv-panel">
+            <p class="small muted mt-3 mb-2">{{ $t('settings.http.hint') }}</p>
+            <div class="http-presets" role="group" :aria-label="$t('settings.http.presets')">
+              <UButton
+                v-for="preset in HTTP_PRESETS"
+                :key="preset.key"
+                size="xs"
+                :variant="httpEndpoint.trim() === preset.url ? 'solid' : 'outline'"
+                :color="httpEndpoint.trim() === preset.url ? 'primary' : 'neutral'"
+                @click="applyHttpPreset(preset.url)"
+              >
+                {{ $t(`settings.http.preset.${preset.key}`) }}
+              </UButton>
+            </div>
+            <div class="http-grid">
+              <label class="field">
+                <span class="label">{{ $t('settings.http.endpoint') }}</span>
+                <UInput
+                  v-model="httpEndpoint"
+                  class="w-full"
+                  :placeholder="$t('settings.http.endpointPh')"
+                  @blur="commitHttpEndpoint"
+                  @keydown.enter="commitHttpEndpoint"
+                />
+              </label>
+              <label class="field">
+                <span class="label">{{ $t('settings.http.model') }}</span>
+                <UInput
+                  v-model="httpModel"
+                  class="w-full"
+                  :placeholder="$t('settings.http.modelPh')"
+                  @blur="commitHttpModel"
+                  @keydown.enter="commitHttpModel"
+                />
+              </label>
+              <label class="field http-key">
+                <span class="label http-key-label">
+                  <span>{{ $t('settings.http.apiKey') }}</span>
+                  <UBadge v-if="httpHasKey" color="success" variant="soft" size="xs">{{ $t('settings.http.apiKeySaved') }}</UBadge>
+                </span>
+                <div class="http-key-row">
+                  <UInput
+                    v-model="httpApiKey"
+                    type="password"
+                    autocomplete="off"
+                    class="w-full"
+                    :placeholder="httpHasKey ? $t('settings.http.apiKeySavedPh') : $t('settings.http.apiKeyPh')"
+                    @blur="commitHttpApiKey"
+                    @keydown.enter="commitHttpApiKey"
+                  />
+                  <UButton
+                    v-if="httpHasKey"
+                    size="sm"
+                    variant="ghost"
+                    color="neutral"
+                    icon="i-lucide-trash-2"
+                    @click="clearHttpApiKey"
+                  >
+                    {{ $t('settings.http.apiKeyClear') }}
+                  </UButton>
+                </div>
+              </label>
+            </div>
+          </CollapsiblePanel>
+        </Collapsible>
       </section>
 
       <section v-if="routing" class="grp">
@@ -520,6 +637,17 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
 }
 .tier-card-grid .field { margin-bottom: 0; }
 .h-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.http-trig-label { display: inline-flex; align-items: center; gap: 8px; }
+.http-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.http-grid {
+  display: grid;
+  gap: 10px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+.http-grid .field { margin-bottom: 0; }
+.http-key { grid-column: 1 / -1; }
+.http-key-label { display: inline-flex; align-items: center; gap: 8px; }
+.http-key-row { display: flex; align-items: center; gap: 8px; }
 .adv-collapse { border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-xs); overflow: hidden; }
 .adv-trigger {
   width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;

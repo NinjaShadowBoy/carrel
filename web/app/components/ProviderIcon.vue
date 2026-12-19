@@ -17,11 +17,12 @@ const safeSvg = computed(() => {
     .replace(/url\(#([^)]+)\)/g, `url(#$1-${uid})`)
   return DOMPurify.sanitize(scoped, { USE_PROFILES: { svg: true, svgFilters: true } })
 })
+const fallbackIcon = computed(() => (props.provider === 'http' ? 'i-lucide-globe' : 'i-lucide-bot'))
 </script>
 
 <template>
   <span v-if="safeSvg" class="prov-ico" :style="{ width: `${size}px`, height: `${size}px` }" aria-hidden="true" v-html="safeSvg" />
-  <UIcon v-else name="i-lucide-bot" class="prov-ico" :style="{ width: `${size}px`, height: `${size}px` }" aria-hidden="true" />
+  <UIcon v-else :name="fallbackIcon" class="prov-ico" :style="{ width: `${size}px`, height: `${size}px` }" aria-hidden="true" />
 </template>
 
 <style scoped>

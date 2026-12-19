@@ -220,14 +220,8 @@ async fn scripted_reply_finishes_job_with_result_usage_and_events() {
     let store = JobStore::default();
     let mut scripted = reply("built the bank");
     scripted.logs = vec![
-        ProviderLog {
-            kind: "info".into(),
-            text: "reading course files".into(),
-        },
-        ProviderLog {
-            kind: "text".into(),
-            text: "drafted 3 questions".into(),
-        },
+        ProviderLog::new("info", "reading course files"),
+        ProviderLog::new("text", "drafted 3 questions"),
     ];
     let provider = ScriptedProviderCli::with_reply(Ok(scripted));
     let state = app_state(dir.path());
@@ -444,16 +438,13 @@ async fn supported_kinds_use_placeholder_free_inline_prompts() {
 }
 
 #[tokio::test]
-async fn provider_logs_are_capped_at_2000_entries() {
+async fn provider_logs_are_capped_at_250_entries() {
     let (dir, _) = build_library();
     let hub = Arc::new(EventHub::default());
     let store = JobStore::default();
     let mut scripted = reply("capped");
-    scripted.logs = (0..2500)
-        .map(|i| ProviderLog {
-            kind: "info".into(),
-            text: format!("log-{i}"),
-        })
+    scripted.logs = (0..500)
+        .map(|i| ProviderLog::new("info", format!("log-{i}")))
         .collect();
     let provider = ScriptedProviderCli::with_reply(Ok(scripted));
     let finished =
@@ -462,9 +453,9 @@ async fn provider_logs_are_capped_at_2000_entries() {
     assert_eq!(finished.status, carrel_rs::jobs::JobStatus::Done);
     let saved = store.get(&finished.id).unwrap();
     let log = saved.log.unwrap();
-    assert_eq!(log.len(), 2000);
-    assert_eq!(log[0].text, "log-500");
-    assert_eq!(log[1999].text, "log-2499");
+    assert_eq!(log.len(), 250);
+    assert_eq!(log[0].text, "log-250");
+    assert_eq!(log[249].text, "log-499");
 }
 
 #[test]
@@ -673,10 +664,7 @@ async fn need_asks_once_with_no_pages_prompt_and_merges_usage_and_logs() {
     let mut rx = hub.subscribe();
     let store = JobStore::default();
     let mut second = reply("Here is the answer.");
-    second.logs = vec![ProviderLog {
-        kind: "info".into(),
-        text: "second call".into(),
-    }];
+    second.logs = vec![ProviderLog::new("info", "second call")];
     let provider = ScriptedProviderCli::with_replies(vec![
         Ok(reply("NEED: two phase commit pages")),
         Ok(second),
@@ -1098,6 +1086,7 @@ async fn resumed_job_prompt_carries_the_handoff() {
         t: "2026-11-24T10:00:00Z".to_owned(),
         kind: "text".to_owned(),
         text: "drafted half the lesson".to_owned(),
+        detail: None,
     }]);
     previous.result = Some(JobResult {
         summary: String::new(),
@@ -1925,10 +1914,7 @@ async fn p0_live_log_streaming_emits_sse_and_merges_into_get() {
             _req: ProviderRequest,
             on_log: &mut carrel_rs::jobexec::LogSink<'_>,
         ) -> Result<ProviderReply, String> {
-            on_log(ProviderLog {
-                kind: "tool".into(),
-                text: "Read slides.pdf".into(),
-            });
+            on_log(ProviderLog::new("tool", "Read slides.pdf"));
             Ok(reply("streamed"))
         }
     }
@@ -2105,4 +2091,145 @@ async fn p0_failover_clears_previous_provider_model_and_skips_when_cancelled() {
         "must not leak claude model 'sonnet' into codex on failover"
     );
     carrel_rs::agent::fallback::clear_pause("claude");
+}
+
+#[tokio::test]
+async fn live_usage_sse_and_failover_activity_are_emitted() {
+    struct UsageProvider;
+    impl ProviderCli for UsageProvider {
+        fn run(&self, _req: ProviderRequest) -> Result<ProviderReply, String> {
+            Err("use streaming".to_owned())
+        }
+
+        fn run_streaming_with_usage(
+            &self,
+            req: ProviderRequest,
+            on_log: &mut carrel_rs::jobexec::LogSink<'_>,
+            on_usage: &mut carrel_rs::jobexec::UsageSink<'_>,
+        ) -> Result<ProviderReply, String> {
+            if req.provider == "claude" {
+                return Err("rate limit exceeded (429)".to_owned());
+            }
+            on_log(ProviderLog {
+                kind: "thinking".into(),
+                text: "part 1 ".into(),
+                detail: Some(carrel_rs::agent::ActivityDetail::Thinking {
+                    delta: true,
+                    duration_ms: None,
+                }),
+            });
+            on_log(ProviderLog {
+                kind: "thinking".into(),
+                text: "part 2".into(),
+                detail: Some(carrel_rs::agent::ActivityDetail::Thinking {
+                    delta: true,
+                    duration_ms: None,
+                }),
+            });
+            on_usage(carrel_rs::jobs::JobUsage {
+                input_tokens: 42,
+                output_tokens: 11,
+                cache_read_tokens: Some(7),
+                duration_ms: Some(123),
+                ..Default::default()
+            });
+            Ok(reply("recovered on codex"))
+        }
+    }
+
+    carrel_rs::agent::fallback::clear_pause("claude");
+    carrel_rs::agent::fallback::clear_pause("codex");
+    let (dir, _) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(cfg.path());
+
+    let hub = Arc::new(EventHub::default());
+    let mut rx = hub.subscribe();
+    let store = JobStore::default();
+    let rt = runtime(app_state(dir.path()), &store, &hub, Arc::new(UsageProvider));
+
+    let mut j = job("bank.build");
+    j.provider = "claude".to_owned();
+    j.model = "sonnet".to_owned();
+    let done = rt.enqueue(j);
+    assert_eq!(
+        done.status,
+        carrel_rs::jobs::JobStatus::Done,
+        "{:?}",
+        done.error
+    );
+
+    let emitted = events(&mut rx);
+    assert!(
+        emitted.iter().any(|e| {
+            e["type"] == "job.log"
+                && e["id"] == done.id
+                && e["entry"]["activity"] == "failover"
+                && e["entry"]["from_provider"] == "claude"
+                && e["entry"]["to_provider"] == "codex"
+        }),
+        "expected structured failover activity SSE frame, got {emitted:?}"
+    );
+    assert!(
+        emitted.iter().any(|e| {
+            e["type"] == "job" && e["job"]["id"] == done.id && e["job"]["provider"] == "codex"
+        }),
+        "expected updated job snapshot SSE on failover, got {emitted:?}"
+    );
+    assert!(
+        emitted.iter().any(|e| {
+            e["type"] == "job.usage"
+                && e["id"] == done.id
+                && e["usage"]["input_tokens"] == 42
+                && e["usage"]["output_tokens"] == 11
+                && e["usage"]["cache_read_tokens"] == 7
+                && e["usage"]["elapsed_ms"] == 123
+        }),
+        "expected live job.usage SSE frame, got {emitted:?}"
+    );
+    assert!(
+        emitted.iter().any(|e| {
+            e["type"] == "job.log"
+                && e["id"] == done.id
+                && e["entry"]["activity"] == "thinking"
+                && e["entry"]["delta"] == true
+                && e["entry"]["text"] == "part 1 part 2"
+        }),
+        "expected coalesced thinking delta SSE frame, got {emitted:?}"
+    );
+    carrel_rs::agent::fallback::clear_pause("claude");
+}
+
+#[tokio::test]
+async fn get_app_redacts_http_api_key_and_exposes_has_key() {
+    let (dir, _) = build_library();
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    let secret = "sk-live-secret-99999";
+    std::fs::write(
+        cfg.path().join("config.json"),
+        serde_json::json!({
+            "settings": {
+                "provider": "claude",
+                "http_endpoint": "http://127.0.0.1:11434/v1",
+                "http_api_key": secret,
+                "http_model": "llama-test"
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let state = app_state(dir.path());
+    let router = api::app(state, web_dir());
+    let (status, body, _) = request(&router, "GET", "/api/app", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let raw = String::from_utf8_lossy(&body);
+    assert!(
+        !raw.contains(secret),
+        "http_api_key must never appear in GET /api/app"
+    );
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert!(v["settings"].get("http_api_key").is_none());
+    assert_eq!(v["settings"]["http_has_key"], true);
 }

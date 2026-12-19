@@ -29,11 +29,12 @@ const steps = computed<FallbackStep[]>(() =>
 )
 
 const info = (id: ProviderId) => providers.value.find((p) => p.id === id)
-const nameOf = (id: ProviderId) => info(id)?.name ?? id
+const nameOf = (id: ProviderId) => info(id)?.name ?? (id === 'http' ? t('aiSetup.httpName') : id)
 /** The model a step runs: its own, else the provider's model for the size. */
 function modelOf(st: FallbackStep) {
   if (st.model) return st.model
-  const m = s.value?.tier_models?.[st.provider]?.[tier.value] || routing.value?.tier_models[st.provider]?.[tier.value]
+  if (st.provider === 'http' && s.value?.http_model) return s.value.http_model
+  const m = s.value?.tier_models?.[st.provider]?.[tier.value] || routing.value?.tier_models?.[st.provider]?.[tier.value]
   if (m) return m
   if (st.provider === 'codex') return t('settings.codexTier', { effort: routing.value?.codex_effort[tier.value] ?? '' })
   return t('settings.fallback.cliDefault')

@@ -2,14 +2,14 @@
 
 use super::provider::{ProviderReply, ProviderRequest};
 use super::queue::JobRuntime;
-use super::store::{Job, JobUsage, param_str};
+use super::store::{ActivityDetail, Job, JobUsage, param_str};
 use crate::agent;
 use crate::config::Config;
 use crate::{model, tutor};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 impl JobRuntime {
     pub(super) fn selected_provider(&self, job: &Job) -> String {
@@ -84,13 +84,17 @@ impl JobRuntime {
         }
         if self.provider.is_offline() {
             let req = prepare(job, &initial_step, 0)?;
-            let reply = self.provider.run_streaming(req, &mut |entry| {
-                self.push_log(job, &entry.kind, &entry.text)
-            })?;
+            let job_id = job.id.clone();
+            let reply = self.provider.run_streaming_with_usage(
+                req,
+                &mut |entry| self.push_log_entry(job, &entry.kind, &entry.text, entry.detail),
+                &mut |u| self.push_usage_id(&job_id, &u, u.duration_ms.unwrap_or(0).max(0) as u64),
+            )?;
+            self.flush_live_logs_sse(job);
             return Ok((reply, initial_step));
         }
         let settings = Config::load().settings;
-        let steps = model::fallback_chain(&settings, initial_step.clone(), tier);
+        let steps = model::fallback_chain_for_job(&settings, initial_step.clone(), tier, &job.kind);
         let mut total_usage = JobUsage::default();
         let mut by_provider: Option<BTreeMap<String, JobUsage>> = None;
         let mut by_model: Option<BTreeMap<String, JobUsage>> = None;
@@ -139,9 +143,21 @@ impl JobRuntime {
                 }
                 let mut req = prepare(job, &active_step, idx)?;
                 req.cancel = Some(self.store.register_cancel(&job.id));
-                match self.provider.run_streaming(req, &mut |entry| {
-                    self.push_log(job, &entry.kind, &entry.text)
-                }) {
+                let job_id = job.id.clone();
+                let started_at = Instant::now();
+                let run_res = self.provider.run_streaming_with_usage(
+                    req,
+                    &mut |entry| self.push_log_entry(job, &entry.kind, &entry.text, entry.detail),
+                    &mut |u| {
+                        let elapsed = u
+                            .duration_ms
+                            .filter(|&d| d >= 0)
+                            .map_or_else(|| started_at.elapsed().as_millis() as u64, |d| d as u64);
+                        self.push_usage_id(&job_id, &u, elapsed);
+                    },
+                );
+                self.flush_live_logs_sse(job);
+                match run_res {
                     Ok(mut reply) => {
                         if reply.provider.is_empty() {
                             reply.provider = active_step.provider.clone();
@@ -173,17 +189,25 @@ impl JobRuntime {
                                     agent::opencode::next_free(&bin, tier, &tried_oc_free)
                             {
                                 free_retries += 1;
-                                self.push_log(
+                                let from_provider = active_step.provider.clone();
+                                self.push_log_entry(
                                     job,
                                     "info",
                                     &format!(
                                         "OpenCode free model {} hit a limit; switching to {next_model}",
                                         active_step.model
                                     ),
+                                    Some(ActivityDetail::Failover {
+                                        from_provider: from_provider.clone(),
+                                        to_provider: from_provider,
+                                        to_model: next_model.clone(),
+                                        reason: "usage limit".to_owned(),
+                                    }),
                                 );
                                 active_step.model = next_model.clone();
                                 job.model = next_model;
                                 self.save(job);
+                                self.publish_job(job);
                                 continue;
                             }
                         }
@@ -201,20 +225,29 @@ impl JobRuntime {
                             };
                             agent::fallback::pause_provider(&active_step.provider, dur);
                             let next = &steps[idx + 1];
-                            self.push_log(
+                            let reason = match kind {
+                                agent::fallback::FailKind::Limit => "a usage limit",
+                                _ => "an auth error",
+                            };
+                            self.push_log_entry(
                                 job,
                                 "info",
                                 &format!(
-                                    "Provider {} hit {}; handing over to {} ({})",
-                                    active_step.provider,
-                                    match kind {
-                                        agent::fallback::FailKind::Limit => "a usage limit",
-                                        _ => "an auth error",
-                                    },
-                                    next.provider,
-                                    next.model
+                                    "Provider {} hit {reason}; handing over to {} ({})",
+                                    active_step.provider, next.provider, next.model
                                 ),
+                                Some(ActivityDetail::Failover {
+                                    from_provider: active_step.provider.clone(),
+                                    to_provider: next.provider.clone(),
+                                    to_model: next.model.clone(),
+                                    reason: reason.to_owned(),
+                                }),
                             );
+                            job.provider = next.provider.clone();
+                            job.model = next.model.clone();
+                            job.effort = (!next.effort.is_empty()).then(|| next.effort.clone());
+                            self.save(job);
+                            self.publish_job(job);
                             last_error = err;
                             break;
                         }

@@ -240,4 +240,177 @@ describe('Jobs store SSE & lifecycle reliability', () => {
 
     expect(loadAppSpy).toHaveBeenCalledWith(true)
   })
+
+  it('tracks live job.usage SSE events and merges partial telemetry updates', () => {
+    const jobsStore = useJobsStore()
+    jobsStore.connectEvents()
+    const es = FakeEventSource.instances[0]!
+    es.emitOpen()
+
+    jobsStore.trackJob(makeJob({ id: 'j-usage', status: 'running' }))
+    es.emitNamed('job.usage', {
+      type: 'job.usage',
+      id: 'j-usage',
+      usage: { input_tokens: 1200, output_tokens: 340, elapsed_ms: 4200 },
+    })
+    expect(jobsStore.liveUsage['j-usage']).toEqual({
+      input_tokens: 1200,
+      output_tokens: 340,
+      elapsed_ms: 4200,
+    })
+
+    // Subsequent partial update preserves previously received token counts
+    es.emitNamed('job.usage', {
+      type: 'job.usage',
+      id: 'j-usage',
+      usage: { output_tokens: 512, cache_read_tokens: 400 },
+    })
+    expect(jobsStore.liveUsage['j-usage']).toEqual({
+      input_tokens: 1200,
+      output_tokens: 512,
+      cache_read_tokens: 400,
+      elapsed_ms: 4200,
+    })
+
+    jobsStore.reset()
+    expect(jobsStore.liveUsage['j-usage']).toBeUndefined()
+  })
+
+  it('merges tool entries in-place by call_id from start to end', () => {
+    const jobsStore = useJobsStore()
+    jobsStore.connectEvents()
+    const es = FakeEventSource.instances[0]!
+    es.emitOpen()
+
+    es.emitNamed('job.log', {
+      type: 'job.log',
+      id: 'j-tool',
+      entry: {
+        t: '2026-01-01T10:00:01Z',
+        kind: 'tool',
+        text: 'Running validator',
+        activity: 'tool',
+        call_id: 'call-1',
+        name: 'Run',
+        target: 'carrel validate',
+        phase: 'start',
+      },
+    })
+    es.emitNamed('job.log', {
+      type: 'job.log',
+      id: 'j-tool',
+      entry: {
+        t: '2026-01-01T10:00:03Z',
+        kind: 'tool',
+        text: '',
+        activity: 'tool',
+        call_id: 'call-1',
+        phase: 'end',
+        exit_code: 0,
+        duration_ms: 1850,
+        preview: 'OK: 0 errors',
+      },
+    })
+
+    const list = jobsStore.logs['j-tool'] ?? []
+    expect(list).toHaveLength(1)
+    expect(list[0]).toMatchObject({
+      t: '2026-01-01T10:00:01Z',
+      text: 'Running validator',
+      activity: 'tool',
+      call_id: 'call-1',
+      name: 'Run',
+      target: 'carrel validate',
+      phase: 'end',
+      exit_code: 0,
+      duration_ms: 1850,
+      preview: 'OK: 0 errors',
+    })
+    expect(jobsStore.lastStep('j-tool')).toBe('Run carrel validate')
+  })
+
+  it('coalesces contiguous thinking and text delta chunks without merging across activities', () => {
+    const jobsStore = useJobsStore()
+    jobsStore.connectEvents()
+    const es = FakeEventSource.instances[0]!
+    es.emitOpen()
+
+    const push = (entry: Record<string, unknown>) =>
+      es.emitNamed('job.log', { type: 'job.log', id: 'j-delta', entry })
+
+    push({ t: '2026-01-01T10:00:01Z', kind: 'text', text: 'First ', activity: 'thinking', delta: true })
+    push({ t: '2026-01-01T10:00:02Z', kind: 'text', text: 'thought', activity: 'thinking', delta: true, duration_ms: 2100 })
+    push({ t: '2026-01-01T10:00:03Z', kind: 'text', text: 'Answer ', activity: 'text', delta: true })
+    push({ t: '2026-01-01T10:00:04Z', kind: 'text', text: 'body', activity: 'text', delta: true })
+    push({ t: '2026-01-01T10:00:05Z', kind: 'tool', text: 'read', activity: 'tool', call_id: 'c-1', name: 'Read', target: 'a.md', phase: 'end' })
+    push({ t: '2026-01-01T10:00:06Z', kind: 'text', text: 'After tool', activity: 'text', delta: true })
+
+    const list = jobsStore.logs['j-delta'] ?? []
+    expect(list).toHaveLength(4)
+    expect(list[0]?.text).toBe('First thought')
+    expect(list[0]?.duration_ms).toBe(2100)
+    expect(list[1]?.text).toBe('Answer body')
+    expect(list[2]?.activity).toBe('tool')
+    expect(list[3]?.text).toBe('After tool')
+  })
+
+  it('detects latest failover activity and surfaces it in lastStep', () => {
+    const jobsStore = useJobsStore()
+    jobsStore.connectEvents()
+    const es = FakeEventSource.instances[0]!
+    es.emitOpen()
+
+    expect(jobsStore.latestFailover('j-fo')).toBeNull()
+
+    es.emitNamed('job.log', {
+      type: 'job.log',
+      id: 'j-fo',
+      entry: {
+        t: '2026-01-01T10:00:02Z',
+        kind: 'info',
+        text: 'Quota hit',
+        activity: 'failover',
+        from_provider: 'claude',
+        to_provider: 'http',
+        to_model: 'qwen2.5:14b',
+        reason: 'rate_limit',
+      },
+    })
+
+    const fo = jobsStore.latestFailover('j-fo')
+    expect(fo?.from_provider).toBe('claude')
+    expect(fo?.to_provider).toBe('http')
+    expect(fo?.to_model).toBe('qwen2.5:14b')
+    expect(jobsStore.lastStep('j-fo')).toBe('claude → http · qwen2.5:14b')
+  })
+
+  it('reloads active job logs during resyncAfterReconnect', async () => {
+    const jobsStore = useJobsStore()
+    const appStore = useAppStore()
+    const libStore = useLibraryStore()
+
+    const running = makeJob({ id: 'j-live', status: 'running' })
+    jobsStore.trackJob(running)
+
+    vi.spyOn(appStore, 'loadApp').mockImplementation(async () => {
+      appStore.info = makeAppInfo()
+      return appStore.info
+    })
+    vi.spyOn(libStore, 'loadCourses').mockResolvedValue([])
+    vi.spyOn(api, 'jobs').mockResolvedValue([running])
+    const jobSpy = vi.spyOn(api, 'job').mockResolvedValue({
+      ...running,
+      log: [{ t: '2026-01-01T10:00:05Z', kind: 'info', text: 'Caught up' }],
+    })
+
+    jobsStore.connectEvents()
+    const es = FakeEventSource.instances[0]!
+    es.emitOpen()
+    es.emitNamed('resync', '{}')
+
+    await vi.waitFor(() => {
+      expect(jobSpy).toHaveBeenCalledWith('j-live')
+      expect(jobsStore.logs['j-live']?.[0]?.text).toBe('Caught up')
+    })
+  })
 })

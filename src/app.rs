@@ -363,12 +363,24 @@ impl AppState {
                 "unavailable".to_owned()
             }
         });
+        let mut settings = cfg.settings.clone();
+        if let Some(map) = settings.as_object_mut() {
+            let has_key = map
+                .get("http_api_key")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
+                || std::env::var("CARREL_HTTP_API_KEY")
+                    .ok()
+                    .is_some_and(|s| !s.trim().is_empty());
+            map.remove("http_api_key");
+            map.insert("http_has_key".to_owned(), Value::Bool(has_key));
+        }
         AppInfo {
             version: self.version.clone(),
             library,
             library_status,
             recent_libraries: cfg.recent_libraries.clone(),
-            settings: cfg.settings.clone(),
+            settings,
             providers,
             // Kept for GET /api/app wire compatibility with settings UI.
             plantuml: json!({"java": false, "jar": false}),

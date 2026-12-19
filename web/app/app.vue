@@ -2,6 +2,7 @@
 import { computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppHeader from '~/components/AppHeader.vue'
+import TaskQueueBar from '~/components/TaskQueueBar.vue'
 import CommandPalette from '~/components/CommandPalette.vue'
 import ConfirmHost from '~/components/ConfirmHost.vue'
 import JobsDrawer from '~/components/JobsDrawer.vue'
@@ -55,6 +56,7 @@ onMounted(() => {
   <UApp :toaster="{ position: 'bottom-right', duration: 0 }">
     <a href="#main" class="skip-link">{{ t('app.skip') }}</a>
     <AppHeader />
+    <TaskQueueBar />
     <div v-if="net.offline || net.browserOffline" class="offline-bar noprint" role="status">
       <UIcon name="i-lucide-wifi-off" class="size-4 flex-none" />
       <span>{{ t('offline.bar') }}</span>

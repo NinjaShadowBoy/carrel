@@ -1,12 +1,12 @@
 //! Job runtime struct, queue scheduling, concurrency limits, and lifecycle transitions.
 
 use super::failover::clip;
-use super::handlers::{MAX_LOG_ENTRIES, MAX_LOG_TEXT_CHARS};
+use super::handlers::MAX_LOG_TEXT_CHARS;
 use super::installer::ToolInstaller;
 use super::provider::ProviderCli;
 use super::store::{
-    Job, JobExecutor, JobLogEntry, JobStatus, JobStore, apply_route, changed_parts, new_job_id,
-    now_iso, param_str,
+    ActivityDetail, Job, JobExecutor, JobLogEntry, JobStatus, JobStore, JobUsage, apply_route,
+    cap_persisted_logs, changed_parts, new_job_id, now_iso, param_str,
 };
 use crate::app::AppState;
 use crate::config::Config;
@@ -265,9 +265,14 @@ impl JobRuntime {
         if !extra.is_empty() {
             let log = job.log.get_or_insert_with(Vec::new);
             log.extend(extra);
-            if log.len() > MAX_LOG_ENTRIES {
-                log.drain(..log.len() - MAX_LOG_ENTRIES);
-            }
+            cap_persisted_logs(log);
+        }
+    }
+
+    pub(super) fn flush_live_logs_sse(&self, job: &Job) {
+        for entry in self.store.flush_all_live_logs(&job.id) {
+            self.events
+                .publish(json!({ "type": "job.log", "id": job.id, "entry": entry }));
         }
     }
 
@@ -312,14 +317,51 @@ impl JobRuntime {
     }
 
     pub(super) fn push_log(&self, job: &mut Job, kind: &str, text: &str) {
-        let entry = JobLogEntry {
+        self.push_log_entry(job, kind, text, None);
+    }
+
+    pub(super) fn push_log_entry(
+        &self,
+        job: &mut Job,
+        kind: &str,
+        text: &str,
+        detail: Option<ActivityDetail>,
+    ) {
+        let is_delta = matches!(
+            detail,
+            Some(
+                ActivityDetail::Thinking { delta: true, .. } | ActivityDetail::Text { delta: true }
+            )
+        );
+        let text = if is_delta {
+            crate::agent::stream::clip_bytes(text, MAX_LOG_TEXT_CHARS)
+        } else {
+            clip(text, MAX_LOG_TEXT_CHARS)
+        };
+        let mut entry = JobLogEntry {
             t: now_iso(),
             kind: kind.to_owned(),
-            text: clip(text, MAX_LOG_TEXT_CHARS),
+            text,
+            detail,
         };
-        self.store.append_live_log(&job.id, entry.clone());
-        self.events
-            .publish(json!({ "type": "job.log", "id": job.id, "entry": entry }));
+        entry.clamp_preview();
+        for ready in self.store.append_live_log_coalesced(&job.id, entry) {
+            self.events
+                .publish(json!({ "type": "job.log", "id": job.id, "entry": ready }));
+        }
+    }
+
+    pub(super) fn push_usage_id(&self, job_id: &str, usage: &JobUsage, elapsed_ms: u64) {
+        self.events.publish(json!({
+            "type": "job.usage",
+            "id": job_id,
+            "usage": {
+                "input_tokens": usage.input_tokens.max(0) as u64,
+                "output_tokens": usage.output_tokens.max(0) as u64,
+                "cache_read_tokens": usage.cache_read_tokens.unwrap_or(0).max(0) as u64,
+                "elapsed_ms": elapsed_ms,
+            }
+        }));
     }
 }
 

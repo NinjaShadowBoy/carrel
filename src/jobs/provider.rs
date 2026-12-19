@@ -1,6 +1,7 @@
 //! Provider CLI seam, offline test stub, and real subprocess adapter.
 
 use crate::agent;
+use crate::agent::stream::ActivityDetail;
 use crate::jobs::store::JobUsage;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -26,10 +27,21 @@ pub struct ProviderRequest {
     pub cancel: Option<crate::procutil::CancelToken>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ProviderLog {
     pub kind: String,
     pub text: String,
+    pub detail: Option<ActivityDetail>,
+}
+
+impl ProviderLog {
+    pub fn new(kind: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            kind: kind.into(),
+            text: text.into(),
+            detail: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -52,6 +64,9 @@ pub struct ProviderReply {
 /// Live log sink called as each provider CLI event arrives.
 pub type LogSink<'a> = dyn FnMut(ProviderLog) + 'a;
 
+/// Live usage sink called when a provider emits incremental token counts.
+pub type UsageSink<'a> = dyn FnMut(JobUsage) + 'a;
+
 /// Seam for a provider CLI adapter. No process is spawned here.
 pub trait ProviderCli: Send + Sync {
     fn run(&self, request: ProviderRequest) -> Result<ProviderReply, String>;
@@ -66,6 +81,15 @@ pub trait ProviderCli: Send + Sync {
             on_log(entry);
         }
         Ok(reply)
+    }
+
+    fn run_streaming_with_usage(
+        &self,
+        request: ProviderRequest,
+        on_log: &mut LogSink<'_>,
+        _on_usage: &mut UsageSink<'_>,
+    ) -> Result<ProviderReply, String> {
+        self.run_streaming(request, on_log)
     }
 
     fn is_offline(&self) -> bool {
@@ -83,10 +107,7 @@ impl ProviderCli for OfflineProvider {
     fn run(&self, _request: ProviderRequest) -> Result<ProviderReply, String> {
         Ok(ProviderReply {
             text: OFFLINE_SUMMARY.to_owned(),
-            logs: vec![ProviderLog {
-                kind: "info".to_owned(),
-                text: OFFLINE_SUMMARY.to_owned(),
-            }],
+            logs: vec![ProviderLog::new("info", OFFLINE_SUMMARY)],
             ..ProviderReply::default()
         })
     }
@@ -134,6 +155,15 @@ impl ProviderCli for CliProvider {
         request: ProviderRequest,
         on_log: &mut LogSink<'_>,
     ) -> Result<ProviderReply, String> {
+        self.run_streaming_with_usage(request, on_log, &mut |_| {})
+    }
+
+    fn run_streaming_with_usage(
+        &self,
+        request: ProviderRequest,
+        on_log: &mut LogSink<'_>,
+        on_usage: &mut UsageSink<'_>,
+    ) -> Result<ProviderReply, String> {
         use agent::fallback::{
             FailKind, classify, clear_pause, is_free_model_limit, mark_model_exhausted,
             pause_provider,
@@ -143,11 +173,19 @@ impl ProviderCli for CliProvider {
         if !agent::detect::valid_provider(provider) {
             return Err(format!("unknown provider {provider}"));
         }
-        let Some(bin) = self.probe.find(provider) else {
-            return Err(format!(
-                "{} CLI not found",
-                agent::detect::provider_name(provider)
-            ));
+        let bin = if provider == "http" {
+            if !request.no_tools {
+                return Err("HTTP provider only supports single-shot no_tools jobs".to_owned());
+            }
+            PathBuf::new()
+        } else {
+            let Some(bin) = self.probe.find(provider) else {
+                return Err(format!(
+                    "{} CLI not found",
+                    agent::detect::provider_name(provider)
+                ));
+            };
+            bin
         };
         let timeout = Duration::from_secs(if request.no_tools { 5 * 60 } else { 30 * 60 });
         let spec = agent::run::Spec {
@@ -167,12 +205,17 @@ impl ProviderCli for CliProvider {
             cancel: request.cancel.clone(),
             ..agent::run::Spec::default()
         };
-        let outcome = self.runner.run(spec, &mut |log| {
-            on_log(ProviderLog {
-                kind: log.kind,
-                text: log.text,
-            });
-        });
+        let outcome = self.runner.run_with_usage(
+            spec,
+            &mut |log| {
+                on_log(ProviderLog {
+                    kind: log.kind,
+                    text: log.text,
+                    detail: log.detail,
+                });
+            },
+            &mut |usage| on_usage(job_usage(Some(usage))),
+        );
         match outcome {
             Ok(result) => {
                 clear_pause(provider);

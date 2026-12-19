@@ -52,6 +52,15 @@ pub struct Result {
 
 pub trait Runner: Send + Sync {
     fn run(&self, spec: Spec, emit: &mut dyn FnMut(Log)) -> std::result::Result<Result, String>;
+
+    fn run_with_usage(
+        &self,
+        spec: Spec,
+        emit: &mut dyn FnMut(Log),
+        _emit_usage: &mut dyn FnMut(Usage),
+    ) -> std::result::Result<Result, String> {
+        self.run(spec, emit)
+    }
 }
 
 struct CommandPlan {
@@ -121,6 +130,7 @@ fn command_line(spec: &Spec, work_dir: &Path) -> std::result::Result<CommandPlan
                 "--output-format".into(),
                 "stream-json".into(),
                 "--verbose".into(),
+                "--include-partial-messages".into(),
                 "--permission-mode".into(),
                 "acceptEdits".into(),
             ];
@@ -221,6 +231,7 @@ fn command_line(spec: &Spec, work_dir: &Path) -> std::result::Result<CommandPlan
                 "--pure".into(),
                 "--format".into(),
                 "json".into(),
+                "--thinking".into(),
                 "--auto".into(),
             ];
             if !model.is_empty() {
@@ -335,6 +346,18 @@ pub struct RealRunner;
 
 impl Runner for RealRunner {
     fn run(&self, spec: Spec, emit: &mut dyn FnMut(Log)) -> std::result::Result<Result, String> {
+        self.run_with_usage(spec, emit, &mut |_| {})
+    }
+
+    fn run_with_usage(
+        &self,
+        spec: Spec,
+        emit: &mut dyn FnMut(Log),
+        emit_usage: &mut dyn FnMut(Usage),
+    ) -> std::result::Result<Result, String> {
+        if spec.provider == "http" {
+            return super::http::run_http(spec, emit, emit_usage);
+        }
         if spec.bin.as_os_str().is_empty() {
             return Err(format!("{} CLI not found", spec.provider));
         }
@@ -441,6 +464,7 @@ impl Runner for RealRunner {
                 ),
             ));
             let strip = vec![path_text(&spec.study_dir), path_text(&spec.course_dir)];
+            let started_at = Instant::now();
             let mut parser = super::stream::parser_with_strip(&spec.provider, strip);
             for line in BufReader::new(stdout).lines() {
                 let line = match line {
@@ -456,6 +480,12 @@ impl Runner for RealRunner {
                 parser.line(&line);
                 for log in parser.take_logs() {
                     emit(log);
+                }
+                if let Some(mut usage) = parser.take_usage() {
+                    if usage.duration_ms.is_none() {
+                        usage.duration_ms = Some(started_at.elapsed().as_millis() as i64);
+                    }
+                    emit_usage(usage);
                 }
             }
             let status = child
@@ -604,6 +634,7 @@ mod tests {
         let mut claude_spec = spec("claude");
         claude_spec.schema = r#"{ "type": "object" }"#.into();
         let claude = command_line(&claude_spec, tmp.path()).unwrap().args;
+        assert!(claude.contains(&"--include-partial-messages".to_owned()));
         assert!(claude.contains(&"--json-schema".to_owned()));
         assert!(claude.contains(&r#"{"type":"object"}"#.to_owned()));
 
@@ -611,6 +642,7 @@ mod tests {
             .unwrap()
             .args;
         assert!(opencode.contains(&"--pure".to_owned()));
+        assert!(opencode.contains(&"--thinking".to_owned()));
         assert!(!opencode.contains(&"--standalone".to_owned()));
         assert!(opencode.contains(&"-s".to_owned()));
 

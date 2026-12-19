@@ -92,7 +92,7 @@ export interface Pairing {
   scope: DeviceScope
   expires: string
 }
-export type ProviderId = 'claude' | 'codex' | 'opencode'
+export type ProviderId = 'claude' | 'codex' | 'opencode' | 'http'
 export type Tier = 'fast' | 'balanced' | 'deep'
 /** One step in a tier's ordered provider/model fallback chain (docs/provider-fallbacks.md). */
 export interface FallbackStep {
@@ -130,6 +130,14 @@ export interface Settings {
   /** version whose changelog the learner last saw ("What's new" shows once after an update) */
   seen_version?: string
   max_parallel_jobs: number // default 2
+  /** OpenAI-compatible HTTP endpoint (used when provider is 'http') */
+  http_endpoint?: string
+  /** Optional bearer token for the HTTP endpoint (write-only; stripped on GET /api/app) */
+  http_api_key?: string
+  /** True when an HTTP API key is stored on the backend */
+  http_has_key?: boolean
+  /** Model ID sent to the OpenAI-compatible HTTP endpoint */
+  http_model?: string
 }
 export interface ProviderInfo {
   id: ProviderId
@@ -143,6 +151,7 @@ export interface ProviderInfo {
   doc_url?: string
   can_install?: boolean // Carrel downloads it itself (OpenCode)
   managed?: boolean // the copy found is the one Carrel installed
+  has_key?: boolean // backend has a stored API key (e.g. HTTP provider)
 }
 /** POST /providers/:id/test: a one-word prompt with the provider's fast model. */
 export interface ProviderTest {
@@ -446,10 +455,41 @@ export interface UsageReport {
   by_provider: Record<string, Usage>
   by_type: Record<string, Usage>
 }
+/** Live token & elapsed telemetry pushed via job.usage SSE events. */
+export interface LiveJobUsage {
+  input_tokens?: number
+  output_tokens?: number
+  cache_read_tokens?: number
+  elapsed_ms?: number
+}
+export type JobLogActivity = 'thinking' | 'text' | 'tool' | 'file_changed' | 'substep' | 'failover'
+export interface JobLogChecklistItem {
+  text: string
+  status: string
+}
 export interface JobLogEntry {
   t: ISO
   kind: 'text' | 'tool' | 'error' | 'info'
   text: string
+  activity?: JobLogActivity
+  delta?: boolean
+  call_id?: string
+  name?: string
+  phase?: 'start' | 'update' | 'end'
+  target?: string
+  exit_code?: number
+  duration_ms?: number
+  preview?: string
+  parent_call_id?: string
+  path?: string
+  action?: string
+  target_ref?: string
+  label?: string
+  checklist?: JobLogChecklistItem[]
+  from_provider?: string
+  to_provider?: string
+  to_model?: string
+  reason?: string
 }
 export interface NewJob {
   type: JobType
@@ -472,6 +512,7 @@ export type ChangedWhat =
 export type ServerEvent =
   | { type: 'job'; job: Job } // created or status changed
   | { type: 'job.log'; id: string; entry: JobLogEntry }
+  | { type: 'job.usage'; id: string; usage: LiveJobUsage }
   | { type: 'changed'; course?: string; what: ChangedWhat; id?: string }
   | { type: 'resync' }
 

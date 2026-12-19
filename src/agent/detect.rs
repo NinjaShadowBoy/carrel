@@ -39,6 +39,12 @@ pub struct ProviderInfo {
     pub can_install: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub managed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed_in: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_key: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -95,6 +101,7 @@ pub fn provider_name(id: &str) -> &str {
         "claude" => "Claude Code",
         "codex" => "Codex",
         "opencode" => "OpenCode",
+        "http" => "HTTP (OpenAI-compatible)",
         _ => id,
     }
 }
@@ -479,6 +486,33 @@ impl DetectProbe for RealProbe {
     }
 
     fn test(&self, id: &str) -> TestOutcome {
+        if id == "http" {
+            let cfg = super::http::active_config();
+            if !cfg.is_configured() {
+                return TestOutcome::not_installed(id);
+            }
+            let started = Instant::now();
+            let spec = super::run::Spec {
+                provider: id.to_owned(),
+                model: cfg.model.clone(),
+                prompt: "This is a connection check. Reply with the single word: ready".to_owned(),
+                no_tools: true,
+                timeout: Some(Duration::from_secs(30)),
+                ..super::run::Spec::default()
+            };
+            return match super::http::run_http_with_config(spec, &cfg, &mut |_| {}, &mut |_| {}) {
+                Ok(result) => {
+                    let answer = result.text.trim().to_owned();
+                    let seconds = started.elapsed().as_secs_f64();
+                    if answer.is_empty() {
+                        TestOutcome::failed("the model sent an empty answer".to_owned(), seconds)
+                    } else {
+                        TestOutcome::answered(answer, result.model, seconds)
+                    }
+                }
+                Err(error) => TestOutcome::failed(error, started.elapsed().as_secs_f64()),
+            };
+        }
         let Some(bin) = self.find(id) else {
             return TestOutcome::not_installed(id);
         };
@@ -521,6 +555,31 @@ fn build_provider_info(
     with_version: bool,
     force_models: bool,
 ) -> ProviderInfo {
+    if id == "http" {
+        let cfg = super::http::active_config();
+        let configured = cfg.is_configured();
+        let models = if !cfg.model.is_empty() {
+            vec![cfg.model]
+        } else {
+            Vec::new()
+        };
+        return ProviderInfo {
+            id: id.to_owned(),
+            name: provider_name(id).to_owned(),
+            available: configured,
+            path: None,
+            version: None,
+            models,
+            install_cmd: None,
+            login_cmd: None,
+            doc_url: None,
+            can_install: None,
+            managed: None,
+            installed: Some(configured),
+            signed_in: Some(true),
+            has_key: Some(!cfg.api_key.is_empty()),
+        };
+    }
     let info = setup(id);
     let bin = probe.find(id);
     let is_managed = bin.as_deref().is_some_and(super::run::is_managed);
@@ -552,6 +611,9 @@ fn build_provider_info(
         doc_url: info.and_then(|setup| nonempty(setup.doc_url)),
         can_install: can_install(id).then_some(true),
         managed: is_managed.then_some(true),
+        installed: None,
+        signed_in: None,
+        has_key: None,
     }
 }
 
@@ -1044,7 +1106,9 @@ mod tests {
         // Canonical PROVIDER_IDS order is preserved in the output.
         for (item, expected_id) in list.iter().zip(super::PROVIDER_IDS.iter()) {
             assert_eq!(item.id, *expected_id);
-            assert_eq!(item.models, vec![format!("{expected_id}-live")]);
+            if *expected_id != "http" {
+                assert_eq!(item.models, vec![format!("{expected_id}-live")]);
+            }
         }
         // Concurrency never exceeds PROBE_WORKERS (never 2x fork-storm per provider).
         assert!(probe.peak.load(Ordering::SeqCst) <= super::PROBE_WORKERS);

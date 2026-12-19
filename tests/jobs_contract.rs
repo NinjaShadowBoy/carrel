@@ -420,6 +420,7 @@ fn resume_helpers_validate_and_build_successor() {
         t: "2026-11-23T10:00:00Z".to_owned(),
         kind: "tool".to_owned(),
         text: "read three files".to_owned(),
+        detail: None,
     }]);
 
     let next = api::jobs::resume_job(

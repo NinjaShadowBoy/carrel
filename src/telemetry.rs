@@ -76,6 +76,8 @@ fn is_sensitive_key(key: &str) -> bool {
         "authorization",
         "pairing",
         "answer",
+        "api_key",
+        "apikey",
     ]
     .iter()
     .any(|part| key.contains(part))
@@ -234,6 +236,8 @@ pub(crate) fn clean(text: &str, home: &str) -> String {
     for label in [
         "bearer ",
         "authorization:",
+        "x-api-key:",
+        "api_key=",
         "cookie:",
         "set-cookie:",
         "token=",

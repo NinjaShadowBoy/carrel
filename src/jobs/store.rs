@@ -1,5 +1,6 @@
 //! Job queue state, types, persistence, and in-process executor.
 
+pub use crate::agent::stream::{ActivityDetail, ChecklistItem, LiveUsage, MAX_PREVIEW_BYTES};
 use crate::config::Config;
 use crate::event_hub::EventHub;
 use crate::fsutil;
@@ -16,6 +17,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
 };
+use std::time::{Duration, Instant};
 
 /// Lifecycle state of a job, preserving exact `snake_case` wire strings.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -75,20 +77,42 @@ pub fn apply_route(job: &mut Job) {
     };
     let provider = if single_model.is_empty() {
         settings
-            .get("tier_providers")
+            .get("job_providers")
             .and_then(Value::as_object)
-            .and_then(|providers| providers.get(tier))
+            .and_then(|providers| providers.get(&job.kind))
             .and_then(Value::as_str)
             .filter(|provider| valid_provider(provider))
+            .or_else(|| {
+                settings
+                    .get("tier_providers")
+                    .and_then(Value::as_object)
+                    .and_then(|providers| providers.get(tier))
+                    .and_then(Value::as_str)
+                    .filter(|provider| valid_provider(provider))
+            })
             .unwrap_or_else(|| setting("provider"))
     } else {
         setting("provider")
+    };
+    let effective_tier = if tier.is_empty() {
+        default_tier_for(&job.kind)
+    } else {
+        tier
+    };
+    let provider = if provider == "http"
+        && !crate::model::http_allowed_for_job(&settings, &job.kind, effective_tier)
+    {
+        "claude"
+    } else {
+        provider
     };
     if job.provider.is_empty() {
         job.provider = provider.to_owned();
     }
     if job.model.is_empty() {
-        job.model = if single_model.is_empty() {
+        job.model = if job.provider == "http" {
+            crate::agent::http::resolve_config(&settings).model
+        } else if single_model.is_empty() {
             settings
                 .get("tier_models")
                 .and_then(Value::as_object)
@@ -128,12 +152,155 @@ pub struct JobResult {
     pub changed: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct JobLogEntry {
     pub t: String,
     pub kind: String,
     pub text: String,
+    #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<ActivityDetail>,
+}
+
+impl JobLogEntry {
+    pub fn clamp_preview(&mut self) {
+        if let Some(detail) = self.detail.as_mut() {
+            detail.clamp_preview();
+        }
+    }
+}
+
+/// Coalesces consecutive streaming `Thinking`/`Text` `delta: true` entries
+/// over a 60 ms / 256 B window so SSE stays smooth without flooding.
+#[derive(Clone, Debug, Default)]
+pub struct LiveJobBuffer {
+    entries: Vec<JobLogEntry>,
+    pending: Option<(JobLogEntry, Instant)>,
+}
+
+pub const MAX_PERSISTED_LOG_ENTRIES: usize = 250;
+pub const COALESCE_WINDOW: Duration = Duration::from_millis(60);
+pub const COALESCE_MAX_BYTES: usize = 256;
+
+fn delta_tag(entry: &JobLogEntry) -> Option<u8> {
+    match &entry.detail {
+        Some(ActivityDetail::Thinking { delta: true, .. }) => Some(1),
+        Some(ActivityDetail::Text { delta: true }) => Some(2),
+        _ => None,
+    }
+}
+
+impl LiveJobBuffer {
+    fn push_committed(&mut self, mut entry: JobLogEntry) -> JobLogEntry {
+        entry.clamp_preview();
+        self.entries.push(entry.clone());
+        if self.entries.len() > MAX_LIVE_LOG_ENTRIES {
+            self.entries
+                .drain(..self.entries.len() - MAX_LIVE_LOG_ENTRIES);
+        }
+        entry
+    }
+
+    fn flush_pending(&mut self, out: &mut Vec<JobLogEntry>) {
+        if let Some((entry, _)) = self.pending.take() {
+            out.push(self.push_committed(entry));
+        }
+    }
+
+    /// Push one entry; returns any entries ready for immediate SSE broadcast.
+    pub fn push(&mut self, mut entry: JobLogEntry, now: Instant) -> Vec<JobLogEntry> {
+        entry.clamp_preview();
+        let mut out = Vec::new();
+        let Some(tag) = delta_tag(&entry) else {
+            self.flush_pending(&mut out);
+            out.push(self.push_committed(entry));
+            return out;
+        };
+
+        let same_tag = self
+            .pending
+            .as_ref()
+            .and_then(|(p, _)| delta_tag(p))
+            .is_some_and(|t| t == tag);
+        if same_tag {
+            let exceeds_cap = self
+                .pending
+                .as_ref()
+                .is_some_and(|(p, _)| p.text.len() + entry.text.len() > MAX_PREVIEW_BYTES);
+            if exceeds_cap {
+                self.flush_pending(&mut out);
+                self.pending = Some((entry, now));
+            } else if let Some((pending, started)) = self.pending.as_mut() {
+                pending.text.push_str(&entry.text);
+                pending.t = entry.t;
+                if pending.text.len() >= COALESCE_MAX_BYTES
+                    || now.duration_since(*started) >= COALESCE_WINDOW
+                {
+                    self.flush_pending(&mut out);
+                }
+            }
+        } else {
+            self.flush_pending(&mut out);
+            if entry.text.len() >= COALESCE_MAX_BYTES {
+                out.push(self.push_committed(entry));
+            } else {
+                self.pending = Some((entry, now));
+            }
+        }
+        out
+    }
+
+    /// Flush any pending delta whose coalescing window has elapsed.
+    pub fn flush_expired(&mut self, now: Instant) -> Vec<JobLogEntry> {
+        let expired = self
+            .pending
+            .as_ref()
+            .is_some_and(|(_, started)| now.duration_since(*started) >= COALESCE_WINDOW);
+        let mut out = Vec::new();
+        if expired {
+            self.flush_pending(&mut out);
+        }
+        out
+    }
+
+    /// Flush any pending delta unconditionally (used on attempt/job end).
+    pub fn flush_all(&mut self) -> Vec<JobLogEntry> {
+        let mut out = Vec::new();
+        self.flush_pending(&mut out);
+        out
+    }
+
+    /// Non-destructive view of all entries including the active coalesced delta.
+    pub fn snapshot(&self) -> Vec<JobLogEntry> {
+        let mut out = self.entries.clone();
+        if let Some((pending, _)) = &self.pending {
+            out.push(pending.clone());
+        }
+        out
+    }
+
+    /// Drain all buffered entries, capped to `MAX_PERSISTED_LOG_ENTRIES` (250)
+    /// with every tool preview truncated to <= 2048 bytes.
+    pub fn drain_for_persist(mut self) -> Vec<JobLogEntry> {
+        let _ = self.flush_all();
+        for entry in &mut self.entries {
+            entry.clamp_preview();
+        }
+        if self.entries.len() > MAX_PERSISTED_LOG_ENTRIES {
+            self.entries
+                .drain(..self.entries.len() - MAX_PERSISTED_LOG_ENTRIES);
+        }
+        self.entries
+    }
+}
+
+pub(crate) fn cap_persisted_logs(log: &mut Vec<JobLogEntry>) {
+    for entry in log.iter_mut() {
+        entry.clamp_preview();
+    }
+    if log.len() > MAX_PERSISTED_LOG_ENTRIES {
+        log.drain(..log.len() - MAX_PERSISTED_LOG_ENTRIES);
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -282,7 +449,7 @@ pub struct JobStore {
     persist_lock: Arc<Mutex<()>>,
     /// In-memory live log lines streamed while a job is running (leaf lock).
     /// Flushed into `jobs` / `store.json` only on lifecycle transitions.
-    live_logs: Arc<Mutex<HashMap<String, Vec<JobLogEntry>>>>,
+    live_logs: Arc<Mutex<HashMap<String, LiveJobBuffer>>>,
     /// Cooperative cancel tokens for active jobs (leaf lock).
     cancel_tokens: Arc<Mutex<HashMap<String, CancelToken>>>,
 }
@@ -424,14 +591,36 @@ impl JobStore {
             .collect()
     }
 
-    /// Append one log entry to the in-memory live buffer without touching `store.json`.
+    /// Append one log entry directly to the in-memory live buffer without touching `store.json`.
     pub fn append_live_log(&self, id: &str, entry: JobLogEntry) {
         let mut logs = self.live_logs.lock().unwrap_or_else(|e| e.into_inner());
         let buf = logs.entry(id.to_owned()).or_default();
-        buf.push(entry);
-        if buf.len() > MAX_LIVE_LOG_ENTRIES {
-            buf.drain(..buf.len() - MAX_LIVE_LOG_ENTRIES);
-        }
+        let _ = buf.flush_all();
+        let _ = buf.push_committed(entry);
+    }
+
+    /// Push one entry through the coalescing buffer, returning entries ready for SSE.
+    pub fn append_live_log_coalesced(&self, id: &str, entry: JobLogEntry) -> Vec<JobLogEntry> {
+        let mut logs = self.live_logs.lock().unwrap_or_else(|e| e.into_inner());
+        logs.entry(id.to_owned())
+            .or_default()
+            .push(entry, Instant::now())
+    }
+
+    /// Flush any coalesced pending delta for `id` whose window has elapsed.
+    pub fn flush_expired_live_logs(&self, id: &str) -> Vec<JobLogEntry> {
+        let mut logs = self.live_logs.lock().unwrap_or_else(|e| e.into_inner());
+        logs.get_mut(id)
+            .map(|buf| buf.flush_expired(Instant::now()))
+            .unwrap_or_default()
+    }
+
+    /// Flush any coalesced pending delta for `id` unconditionally.
+    pub fn flush_all_live_logs(&self, id: &str) -> Vec<JobLogEntry> {
+        let mut logs = self.live_logs.lock().unwrap_or_else(|e| e.into_inner());
+        logs.get_mut(id)
+            .map(LiveJobBuffer::flush_all)
+            .unwrap_or_default()
     }
 
     /// Drain buffered live logs for `id` so callers can flush them on a lifecycle transition.
@@ -440,6 +629,7 @@ impl JobStore {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(id)
+            .map(LiveJobBuffer::drain_for_persist)
             .unwrap_or_default()
     }
 
@@ -449,7 +639,7 @@ impl JobStore {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(id)
-            .cloned()
+            .map(LiveJobBuffer::snapshot)
             .unwrap_or_default()
     }
 
@@ -543,9 +733,7 @@ impl JobStore {
             if !pending_logs.is_empty() {
                 let log = job.log.get_or_insert_with(Vec::new);
                 log.extend(pending_logs);
-                if log.len() > MAX_LIVE_LOG_ENTRIES {
-                    log.drain(..log.len() - MAX_LIVE_LOG_ENTRIES);
-                }
+                cap_persisted_logs(log);
             }
             if job.status.is_active() {
                 job.status = JobStatus::Cancelled;
@@ -939,6 +1127,7 @@ mod tests {
             t: "t0".into(),
             kind: "info".into(),
             text: "persisted".into(),
+            detail: None,
         }]);
         store.insert(job);
         let after_insert = std::fs::metadata(&path).unwrap().modified().unwrap();
@@ -949,6 +1138,7 @@ mod tests {
                 t: "t1".into(),
                 kind: "tool".into(),
                 text: "live line".into(),
+                detail: None,
             },
         );
         // Live log buffering must not rewrite store.json.
@@ -966,5 +1156,125 @@ mod tests {
         assert_eq!(logs.len(), 2);
         assert_eq!(logs[0].text, "persisted");
         assert_eq!(logs[1].text, "live line");
+    }
+
+    #[test]
+    fn live_job_buffer_coalesces_deltas_and_caps_persisted_logs() {
+        let mut buf = LiveJobBuffer::default();
+        let t0 = Instant::now();
+        let d1 = JobLogEntry {
+            t: "t1".into(),
+            kind: "thinking".into(),
+            text: "Hel".into(),
+            detail: Some(ActivityDetail::Thinking {
+                delta: true,
+                duration_ms: None,
+            }),
+        };
+        let d2 = JobLogEntry {
+            t: "t2".into(),
+            kind: "thinking".into(),
+            text: "lo!".into(),
+            detail: Some(ActivityDetail::Thinking {
+                delta: true,
+                duration_ms: None,
+            }),
+        };
+        // Within 60ms / 256B, deltas coalesce instead of flooding SSE.
+        assert!(buf.push(d1, t0).is_empty());
+        assert!(buf.push(d2, t0 + Duration::from_millis(10)).is_empty());
+        let snap = buf.snapshot();
+        assert_eq!(snap.len(), 1);
+        assert_eq!(snap[0].text, "Hello!");
+
+        // After 60ms window expires, flush_expired emits the coalesced chunk.
+        let flushed = buf.flush_expired(t0 + Duration::from_millis(65));
+        assert_eq!(flushed.len(), 1);
+        assert_eq!(flushed[0].text, "Hello!");
+
+        // >= 256 bytes flushes immediately on push.
+        let big_delta = JobLogEntry {
+            t: "t3".into(),
+            kind: "text".into(),
+            text: "a".repeat(COALESCE_MAX_BYTES + 4),
+            detail: Some(ActivityDetail::Text { delta: true }),
+        };
+        let emitted = buf.push(big_delta, t0 + Duration::from_millis(70));
+        assert_eq!(emitted.len(), 1);
+
+        // Exceeding MAX_PERSISTED_LOG_ENTRIES (250) and MAX_PREVIEW_BYTES (2048) truncates on drain.
+        for i in 0..300 {
+            let entry = JobLogEntry {
+                t: format!("t-{i}"),
+                kind: "tool".into(),
+                text: format!("step-{i}"),
+                detail: Some(ActivityDetail::Tool {
+                    call_id: format!("c-{i}"),
+                    name: "Bash".into(),
+                    phase: "end".into(),
+                    target: None,
+                    exit_code: Some(0),
+                    duration_ms: Some(12),
+                    preview: Some("z".repeat(4000)),
+                    parent_call_id: None,
+                }),
+            };
+            buf.push(entry, t0 + Duration::from_millis(80));
+        }
+        let persisted = buf.drain_for_persist();
+        assert_eq!(persisted.len(), MAX_PERSISTED_LOG_ENTRIES);
+        assert_eq!(persisted[0].text, "step-50");
+        assert_eq!(persisted[249].text, "step-299");
+        if let Some(ActivityDetail::Tool {
+            preview: Some(p), ..
+        }) = &persisted[0].detail
+        {
+            assert!(p.len() <= MAX_PREVIEW_BYTES);
+        } else {
+            panic!("expected tool detail");
+        }
+    }
+
+    #[test]
+    fn http_risk_split_policy_protects_agentic_and_grade_jobs() {
+        let auto_settings = json!({
+            "provider": "claude",
+            "http_endpoint": "http://127.0.0.1:11434/v1"
+        });
+        assert!(crate::model::http_allowed_for_job(
+            &auto_settings,
+            "materials.classify",
+            "fast"
+        ));
+        assert!(crate::model::http_allowed_for_job(
+            &auto_settings,
+            "thread.answer",
+            "fast"
+        ));
+        assert!(!crate::model::http_allowed_for_job(
+            &auto_settings,
+            "exam.grade",
+            "fast"
+        ));
+        assert!(!crate::model::http_allowed_for_job(
+            &auto_settings,
+            "lesson.create",
+            "deep"
+        ));
+
+        let explicit_grade = json!({
+            "provider": "claude",
+            "job_providers": { "exam.grade": "http" }
+        });
+        assert!(crate::model::http_allowed_for_job(
+            &explicit_grade,
+            "exam.grade",
+            "fast"
+        ));
+        assert!(!crate::model::http_allowed_for_job(
+            &explicit_grade,
+            "lesson.create",
+            "deep"
+        ));
     }
 }

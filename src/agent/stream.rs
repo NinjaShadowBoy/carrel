@@ -3,15 +3,92 @@
 
 use super::detect::provider_name;
 use super::fallback::strip_ansi;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::Instant;
 
 pub const MAX_LOG_CHARS: usize = 2000;
+pub const MAX_PREVIEW_BYTES: usize = 2048;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChecklistItem {
+    pub text: String,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "activity", rename_all = "snake_case")]
+pub enum ActivityDetail {
+    Thinking {
+        delta: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
+    },
+    Text {
+        delta: bool,
+    },
+    Tool {
+        call_id: String,
+        name: String,
+        phase: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_call_id: Option<String>,
+    },
+    FileChanged {
+        path: String,
+        action: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_ref: Option<String>,
+    },
+    Substep {
+        label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        checklist: Option<Vec<ChecklistItem>>,
+    },
+    Failover {
+        from_provider: String,
+        to_provider: String,
+        to_model: String,
+        reason: String,
+    },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub elapsed_ms: u64,
+}
+
+impl ActivityDetail {
+    /// Enforce the <= 2048 byte preview cap on tool entries.
+    pub fn clamp_preview(&mut self) {
+        if let Self::Tool {
+            preview: Some(text),
+            ..
+        } = self
+            && text.len() > MAX_PREVIEW_BYTES
+        {
+            *text = clip_bytes(text, MAX_PREVIEW_BYTES);
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Log {
     pub kind: String,
     pub text: String,
+    pub detail: Option<ActivityDetail>,
 }
 
 impl Log {
@@ -19,6 +96,25 @@ impl Log {
         Self {
             kind: kind.to_owned(),
             text: clip(text, MAX_LOG_CHARS),
+            detail: None,
+        }
+    }
+
+    pub fn with_detail(kind: &str, text: &str, mut detail: ActivityDetail) -> Self {
+        detail.clamp_preview();
+        Self {
+            kind: kind.to_owned(),
+            text: clip(text, MAX_LOG_CHARS),
+            detail: Some(detail),
+        }
+    }
+
+    /// Preserve exact whitespace for streaming deltas (`delta: true`).
+    pub fn delta(kind: &str, text: &str, detail: ActivityDetail) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            text: clip_bytes(text, MAX_PREVIEW_BYTES),
+            detail: Some(detail),
         }
     }
 }
@@ -67,11 +163,141 @@ pub struct StreamResult {
 pub trait Parser {
     fn line(&mut self, line: &str);
     fn take_logs(&mut self) -> Vec<Log>;
+    fn take_usage(&mut self) -> Option<Usage> {
+        None
+    }
     fn finish(self: Box<Self>) -> StreamResult;
 }
 
 fn clip(text: &str, max: usize) -> String {
     crate::fsutil::clip_text(text, max)
+}
+
+/// Truncate `text` to at most `max_bytes` UTF-8 bytes without splitting a char.
+pub fn clip_bytes(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let ellipsis = "…";
+    if max_bytes < ellipsis.len() {
+        let mut end = 0;
+        for (idx, ch) in text.char_indices() {
+            let next = idx + ch.len_utf8();
+            if next > max_bytes {
+                break;
+            }
+            end = next;
+        }
+        return text[..end].to_owned();
+    }
+    let budget = max_bytes - ellipsis.len();
+    let mut end = 0;
+    for (idx, ch) in text.char_indices() {
+        let next = idx + ch.len_utf8();
+        if next > budget {
+            break;
+        }
+        end = next;
+    }
+    let mut out = String::with_capacity(end + ellipsis.len());
+    out.push_str(&text[..end]);
+    out.push_str(ellipsis);
+    out
+}
+
+pub fn clip_preview(text: &str) -> String {
+    clip_bytes(text.trim(), MAX_PREVIEW_BYTES)
+}
+
+fn nonempty_preview(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| clip_bytes(trimmed, MAX_PREVIEW_BYTES))
+}
+
+fn parse_checklist(items: Option<&Vec<Value>>) -> Option<Vec<ChecklistItem>> {
+    let arr = items?;
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let text = item
+            .get("content")
+            .or_else(|| item.get("text"))
+            .or_else(|| item.get("activeForm"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if text.is_empty() {
+            continue;
+        }
+        let status = match item.get("status").and_then(Value::as_str) {
+            Some(s) if !s.trim().is_empty() => s.trim().to_owned(),
+            _ => match item.get("completed").and_then(Value::as_bool) {
+                Some(true) => "completed".to_owned(),
+                _ => "pending".to_owned(),
+            },
+        };
+        out.push(ChecklistItem {
+            text: clip(text, 240),
+            status,
+        });
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn tool_target(name: &str, input: Option<&Value>, strip: &[String]) -> Option<String> {
+    let str_field = |k: &str| -> &str {
+        input
+            .and_then(|v| v.get(k))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+    };
+    let raw = match name {
+        "Read" | "read" => base_name(
+            [
+                str_field("file_path"),
+                str_field("path"),
+                str_field("filePath"),
+            ]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .unwrap_or(""),
+        )
+        .to_owned(),
+        "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "write" | "edit" | "multiedit"
+        | "patch" => {
+            let p = [
+                str_field("file_path"),
+                str_field("notebook_path"),
+                str_field("path"),
+                str_field("filePath"),
+            ]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .unwrap_or("");
+            short_path(p)
+        }
+        "Glob" | "glob" => str_field("pattern").to_owned(),
+        "Grep" | "grep" => [str_field("pattern"), str_field("query")]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_owned(),
+        "Bash" | "PowerShell" | "bash" => {
+            let cmd = strip_prefixes(str_field("command"), strip);
+            clip(first_line(&cmd), 120)
+        }
+        "WebSearch" | "websearch" => clip(str_field("query"), 100),
+        "WebFetch" | "webfetch" => clip(
+            [str_field("url"), str_field("Url")]
+                .into_iter()
+                .find(|s| !s.is_empty())
+                .unwrap_or(""),
+            120,
+        ),
+        "Task" | "Agent" | "task" => clip(str_field("description"), 80),
+        _ => String::new(),
+    };
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 fn first_line(text: &str) -> &str {
@@ -140,6 +366,10 @@ fn push_log(logs: &mut Vec<Log>, kind: &str, text: &str) {
     if !trimmed.is_empty() {
         logs.push(Log::new(kind, trimmed));
     }
+}
+
+fn push_detail(logs: &mut Vec<Log>, kind: &str, text: &str, detail: ActivityDetail) {
+    logs.push(Log::with_detail(kind, text.trim(), detail));
 }
 
 fn decode_json_line(line: &str, logs: &mut Vec<Log>) -> Option<Value> {
@@ -343,6 +573,21 @@ fn opencode_tool_summary(name: &str, input: Option<&Value>, strip: &[String]) ->
 
 // ---------------------------------------------------------------- Claude
 
+struct PendingTool {
+    name: String,
+    target: Option<String>,
+    summary: String,
+    started_at: Instant,
+    parent_call_id: Option<String>,
+}
+
+enum ClaudeBlock {
+    Thinking { started_at: Instant },
+    Text,
+    ToolUse,
+    Other,
+}
+
 #[derive(Default)]
 struct ClaudeParser {
     strip: Vec<String>,
@@ -356,8 +601,163 @@ struct ClaudeParser {
     model: String,
     session: String,
     usage: Option<Usage>,
+    pending_usage: Option<Usage>,
+    live_usage: Usage,
     usage_by_model: BTreeMap<String, Usage>,
     tool_calls: i64,
+    pending_tools: HashMap<String, PendingTool>,
+    active_blocks: HashMap<usize, ClaudeBlock>,
+    streamed_text_in_turn: bool,
+    streamed_thinking_in_turn: bool,
+    stream_text_buf: String,
+}
+
+fn tool_result_text(item: &Value) -> String {
+    match item.get("content") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .filter_map(|p| p.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(other) => other.to_string(),
+        None => String::new(),
+    }
+}
+
+impl ClaudeParser {
+    fn handle_stream_event(&mut self, ev: &Value) {
+        let Some(inner) = ev.get("event") else {
+            return;
+        };
+        let parent_call_id = ev
+            .get("parent_tool_use_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let etype = inner.get("type").and_then(Value::as_str).unwrap_or("");
+        match etype {
+            "message_start" => {
+                self.streamed_text_in_turn = false;
+                self.streamed_thinking_in_turn = false;
+                self.stream_text_buf.clear();
+                self.active_blocks.clear();
+                if let Some(u) = inner.get("message").and_then(|m| m.get("usage")) {
+                    self.live_usage.input_tokens += as_i64(u.get("input_tokens")).unwrap_or(0);
+                    add_opt(
+                        &mut self.live_usage.cache_read_tokens,
+                        as_i64(u.get("cache_read_input_tokens")).unwrap_or(0),
+                    );
+                    add_opt(
+                        &mut self.live_usage.cache_write_tokens,
+                        as_i64(u.get("cache_creation_input_tokens")).unwrap_or(0),
+                    );
+                    self.pending_usage = Some(self.live_usage.clone());
+                }
+            }
+            "content_block_start" => {
+                let idx = inner.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let cb = inner.get("content_block");
+                let btype = cb
+                    .and_then(|b| b.get("type"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                match btype {
+                    "thinking" => {
+                        self.active_blocks.insert(
+                            idx,
+                            ClaudeBlock::Thinking {
+                                started_at: Instant::now(),
+                            },
+                        );
+                    }
+                    "text" => {
+                        self.active_blocks.insert(idx, ClaudeBlock::Text);
+                    }
+                    "tool_use" => {
+                        self.active_blocks.insert(idx, ClaudeBlock::ToolUse);
+                    }
+                    _ => {
+                        self.active_blocks.insert(idx, ClaudeBlock::Other);
+                    }
+                }
+            }
+            "content_block_delta" => {
+                let Some(delta) = inner.get("delta") else {
+                    return;
+                };
+                match delta.get("type").and_then(Value::as_str).unwrap_or("") {
+                    "thinking_delta" => {
+                        if let Some(chunk) = delta.get("thinking").and_then(Value::as_str)
+                            && !chunk.is_empty()
+                        {
+                            self.streamed_thinking_in_turn = true;
+                            self.logs.push(Log::delta(
+                                "thinking",
+                                chunk,
+                                ActivityDetail::Thinking {
+                                    delta: true,
+                                    duration_ms: None,
+                                },
+                            ));
+                        }
+                    }
+                    "text_delta" => {
+                        if let Some(chunk) = delta.get("text").and_then(Value::as_str)
+                            && !chunk.is_empty()
+                        {
+                            self.streamed_text_in_turn = true;
+                            if parent_call_id.is_none() {
+                                self.stream_text_buf.push_str(chunk);
+                                self.last_text = self.stream_text_buf.clone();
+                            }
+                            self.logs.push(Log::delta(
+                                "text",
+                                chunk,
+                                ActivityDetail::Text { delta: true },
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "content_block_stop" => {
+                let idx = inner.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                if let Some(ClaudeBlock::Thinking { started_at }) = self.active_blocks.remove(&idx)
+                    && self.streamed_thinking_in_turn
+                {
+                    let duration_ms = started_at.elapsed().as_millis() as u64;
+                    push_detail(
+                        &mut self.logs,
+                        "thinking",
+                        "",
+                        ActivityDetail::Thinking {
+                            delta: false,
+                            duration_ms: Some(duration_ms),
+                        },
+                    );
+                }
+            }
+            "message_delta" => {
+                if let Some(u) = inner.get("usage") {
+                    if let Some(out) = as_i64(u.get("output_tokens")) {
+                        self.live_usage.output_tokens += out;
+                    }
+                    if let Some(inp) = as_i64(u.get("input_tokens")) {
+                        self.live_usage.input_tokens += inp;
+                    }
+                    add_opt(
+                        &mut self.live_usage.cache_read_tokens,
+                        as_i64(u.get("cache_read_input_tokens")).unwrap_or(0),
+                    );
+                    if !self.live_usage.is_empty() {
+                        self.pending_usage = Some(self.live_usage.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Parser for ClaudeParser {
@@ -386,6 +786,9 @@ impl Parser for ClaudeParser {
                     }
                 }
             }
+            "stream_event" => {
+                self.handle_stream_event(&ev);
+            }
             "rate_limit_event" => {
                 if let Some(status) = ev
                     .get("rate_limit_info")
@@ -399,10 +802,12 @@ impl Parser for ClaudeParser {
                 }
             }
             "assistant" => {
-                let sub = ev
+                let parent_call_id = ev
                     .get("parent_tool_use_id")
                     .and_then(Value::as_str)
-                    .is_some_and(|s| !s.is_empty());
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let sub = parent_call_id.is_some();
                 if let Some(items) = ev
                     .get("message")
                     .and_then(|m| m.get("content"))
@@ -411,12 +816,35 @@ impl Parser for ClaudeParser {
                     for item in items {
                         let ctype = item.get("type").and_then(Value::as_str).unwrap_or("");
                         match ctype {
+                            "thinking" => {
+                                if !self.streamed_thinking_in_turn
+                                    && let Some(text) = item.get("thinking").and_then(Value::as_str)
+                                    && !text.trim().is_empty()
+                                {
+                                    push_detail(
+                                        &mut self.logs,
+                                        "thinking",
+                                        &clip(text, MAX_LOG_CHARS),
+                                        ActivityDetail::Thinking {
+                                            delta: false,
+                                            duration_ms: None,
+                                        },
+                                    );
+                                }
+                            }
                             "text" => {
                                 if let Some(text) = item.get("text").and_then(Value::as_str) {
                                     if !sub {
                                         self.last_text = text.to_owned();
                                     }
-                                    push_log(&mut self.logs, "text", &clip(text, MAX_LOG_CHARS));
+                                    if !self.streamed_text_in_turn {
+                                        push_detail(
+                                            &mut self.logs,
+                                            "text",
+                                            &clip(text, MAX_LOG_CHARS),
+                                            ActivityDetail::Text { delta: false },
+                                        );
+                                    }
                                 }
                             }
                             "tool_use" => {
@@ -426,17 +854,86 @@ impl Parser for ClaudeParser {
                                     push_log(&mut self.logs, "info", "Structured output returned");
                                     continue;
                                 }
+                                let call_id = item
+                                    .get("id")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_owned();
+                                let input = item.get("input");
+                                let summary = tool_summary(name, input, &self.strip);
+                                let target = tool_target(name, input, &self.strip);
                                 self.tool_calls += 1;
-                                push_log(
-                                    &mut self.logs,
-                                    "tool",
-                                    &tool_summary(name, item.get("input"), &self.strip),
-                                );
+                                if !call_id.is_empty() {
+                                    self.pending_tools.insert(
+                                        call_id.clone(),
+                                        PendingTool {
+                                            name: name.to_owned(),
+                                            target: target.clone(),
+                                            summary: summary.clone(),
+                                            started_at: Instant::now(),
+                                            parent_call_id: parent_call_id.clone(),
+                                        },
+                                    );
+                                }
+                                if name == "TodoWrite" {
+                                    let checklist = parse_checklist(
+                                        input
+                                            .and_then(|v| v.get("todos"))
+                                            .and_then(Value::as_array),
+                                    );
+                                    push_detail(
+                                        &mut self.logs,
+                                        "tool",
+                                        &summary,
+                                        ActivityDetail::Substep {
+                                            label: summary.clone(),
+                                            checklist,
+                                        },
+                                    );
+                                } else {
+                                    push_detail(
+                                        &mut self.logs,
+                                        "tool",
+                                        &summary,
+                                        ActivityDetail::Tool {
+                                            call_id: call_id.clone(),
+                                            name: name.to_owned(),
+                                            phase: "start".to_owned(),
+                                            target: target.clone(),
+                                            exit_code: None,
+                                            duration_ms: None,
+                                            preview: None,
+                                            parent_call_id: parent_call_id.clone(),
+                                        },
+                                    );
+                                    if matches!(
+                                        name,
+                                        "Write" | "Edit" | "MultiEdit" | "NotebookEdit"
+                                    ) && let Some(path) = target
+                                    {
+                                        let action = if name == "Write" { "write" } else { "edit" };
+                                        push_detail(
+                                            &mut self.logs,
+                                            "info",
+                                            &summary,
+                                            ActivityDetail::FileChanged {
+                                                path,
+                                                action: action.to_owned(),
+                                                target_ref: (!call_id.is_empty())
+                                                    .then_some(call_id),
+                                            },
+                                        );
+                                    }
+                                    continue;
+                                }
                             }
                             _ => {}
                         }
                     }
                 }
+                self.streamed_text_in_turn = false;
+                self.streamed_thinking_in_turn = false;
+                self.stream_text_buf.clear();
             }
             "user" => {
                 if let Some(items) = ev
@@ -445,20 +942,49 @@ impl Parser for ClaudeParser {
                     .and_then(Value::as_array)
                 {
                     for item in items {
-                        if item.get("type").and_then(Value::as_str) == Some("tool_result")
-                            && item.get("is_error").and_then(Value::as_bool) == Some(true)
-                        {
-                            let raw = match item.get("content") {
-                                Some(Value::String(s)) => s.clone(),
-                                Some(Value::Array(arr)) => arr
-                                    .iter()
-                                    .filter_map(|p| p.get("text").and_then(Value::as_str))
-                                    .collect::<String>(),
-                                Some(other) => other.to_string(),
-                                None => String::new(),
-                            };
-                            push_log(&mut self.logs, "error", &clip(first_line(&raw), 300));
+                        if item.get("type").and_then(Value::as_str) != Some("tool_result") {
+                            continue;
                         }
+                        let call_id = item
+                            .get("tool_use_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned();
+                        let pending = if !call_id.is_empty() {
+                            self.pending_tools.remove(&call_id)
+                        } else {
+                            None
+                        };
+                        let is_error = item.get("is_error").and_then(Value::as_bool) == Some(true);
+                        let raw = tool_result_text(item);
+                        let preview = nonempty_preview(&raw);
+                        let duration_ms = pending
+                            .as_ref()
+                            .map(|p| p.started_at.elapsed().as_millis() as u64);
+                        let (name, target, summary, parent_call_id) = match pending {
+                            Some(p) => (p.name, p.target, p.summary, p.parent_call_id),
+                            None => (String::new(), None, String::new(), None),
+                        };
+                        let (kind, text) = if is_error {
+                            ("error", clip(first_line(&raw), 300))
+                        } else {
+                            ("tool", summary)
+                        };
+                        push_detail(
+                            &mut self.logs,
+                            kind,
+                            &text,
+                            ActivityDetail::Tool {
+                                call_id,
+                                name,
+                                phase: "end".to_owned(),
+                                target,
+                                exit_code: is_error.then_some(1),
+                                duration_ms,
+                                preview,
+                                parent_call_id,
+                            },
+                        );
                     }
                 }
             }
@@ -532,7 +1058,8 @@ impl Parser for ClaudeParser {
                     if trips > 0 {
                         total.llm_trips = Some(trips);
                     }
-                    self.usage = Some(total);
+                    self.usage = Some(total.clone());
+                    self.pending_usage = Some(total);
                 } else if let Some(u) = ev.get("usage") {
                     let trips = u
                         .get("iterations")
@@ -540,7 +1067,7 @@ impl Parser for ClaudeParser {
                         .map(|a| a.len() as i64)
                         .filter(|&n| n > 0)
                         .unwrap_or(num_turns);
-                    self.usage = Some(Usage {
+                    let parsed = Usage {
                         input_tokens: as_i64(u.get("input_tokens")).unwrap_or(0),
                         output_tokens: as_i64(u.get("output_tokens")).unwrap_or(0),
                         cache_read_tokens: as_i64(u.get("cache_read_input_tokens")),
@@ -555,7 +1082,9 @@ impl Parser for ClaudeParser {
                         duration_ms: (duration_ms > 0).then_some(duration_ms),
                         cost_usd: total_cost,
                         cost_estimated: None,
-                    });
+                    };
+                    self.pending_usage = Some(parsed.clone());
+                    self.usage = Some(parsed);
                 }
 
                 if let Some(denials) = ev.get("permission_denials").and_then(Value::as_array) {
@@ -608,6 +1137,10 @@ impl Parser for ClaudeParser {
         std::mem::take(&mut self.logs)
     }
 
+    fn take_usage(&mut self) -> Option<Usage> {
+        self.pending_usage.take().filter(|u| !u.is_empty())
+    }
+
     fn finish(self: Box<Self>) -> StreamResult {
         let text = if !self.has_result || self.result.is_empty() {
             self.last_text
@@ -638,6 +1171,12 @@ impl Parser for ClaudeParser {
 
 // ---------------------------------------------------------------- Codex
 
+struct CodexPendingItem {
+    target: Option<String>,
+    summary: String,
+    started_at: Instant,
+}
+
 #[derive(Default)]
 struct CodexParser {
     strip: Vec<String>,
@@ -647,7 +1186,9 @@ struct CodexParser {
     done: bool,
     session: String,
     usage: Usage,
+    pending_usage: Option<Usage>,
     tool_ids: HashSet<String>,
+    pending_items: HashMap<String, CodexPendingItem>,
 }
 
 impl Parser for CodexParser {
@@ -683,6 +1224,7 @@ impl Parser for CodexParser {
                     add_opt(&mut self.usage.cached_output, reasoning);
                     add_opt(&mut self.usage.turns, 1);
                     add_opt(&mut self.usage.llm_trips, 1);
+                    self.pending_usage = Some(self.usage.clone());
                 }
             }
             "turn.failed" => {
@@ -715,44 +1257,172 @@ impl Parser for CodexParser {
                     return;
                 };
                 let it_type = it.get("type").and_then(Value::as_str).unwrap_or("");
+                let call_id = it
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
                 let started = kind == "item.started";
                 let completed = kind == "item.completed";
+                let updated = kind == "item.updated";
                 if matches!(
                     it_type,
                     "command_execution" | "mcp_tool_call" | "file_change" | "web_search"
-                ) && let Some(id) = it.get("id").and_then(Value::as_str)
-                    && self.tool_ids.insert(id.to_owned())
+                ) && !call_id.is_empty()
+                    && self.tool_ids.insert(call_id.clone())
                 {
                     add_opt(&mut self.usage.tool_calls, 1);
                 }
                 match it_type {
+                    "reasoning" => {
+                        if started && !call_id.is_empty() {
+                            self.pending_items.insert(
+                                call_id,
+                                CodexPendingItem {
+                                    target: None,
+                                    summary: String::new(),
+                                    started_at: Instant::now(),
+                                },
+                            );
+                        } else if updated || completed {
+                            let text = it
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned)
+                                .or_else(|| {
+                                    it.get("summary").and_then(Value::as_array).map(|arr| {
+                                        arr.iter()
+                                            .filter_map(|v| {
+                                                v.as_str().or_else(|| {
+                                                    v.get("text").and_then(Value::as_str)
+                                                })
+                                            })
+                                            .collect::<Vec<_>>()
+                                            .join("\n")
+                                    })
+                                })
+                                .unwrap_or_default();
+                            let duration_ms = if completed && !call_id.is_empty() {
+                                self.pending_items
+                                    .remove(&call_id)
+                                    .map(|p| p.started_at.elapsed().as_millis() as u64)
+                            } else {
+                                None
+                            };
+                            if !text.trim().is_empty() || duration_ms.is_some() {
+                                push_detail(
+                                    &mut self.logs,
+                                    "thinking",
+                                    &clip(&text, MAX_LOG_CHARS),
+                                    ActivityDetail::Thinking {
+                                        delta: updated,
+                                        duration_ms,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    "todo_list" => {
+                        if completed || updated {
+                            let checklist =
+                                parse_checklist(it.get("items").and_then(Value::as_array));
+                            push_detail(
+                                &mut self.logs,
+                                "tool",
+                                "Update plan",
+                                ActivityDetail::Substep {
+                                    label: "Update plan".to_owned(),
+                                    checklist,
+                                },
+                            );
+                        }
+                    }
                     "agent_message" => {
                         if completed && let Some(text) = it.get("text").and_then(Value::as_str) {
                             self.last_text = text.to_owned();
-                            push_log(&mut self.logs, "text", &clip(text, MAX_LOG_CHARS));
+                            push_detail(
+                                &mut self.logs,
+                                "text",
+                                &clip(text, MAX_LOG_CHARS),
+                                ActivityDetail::Text { delta: false },
+                            );
                         }
                     }
                     "command_execution" => {
+                        let cmd = it.get("command").and_then(Value::as_str).unwrap_or("");
+                        let cleaned = strip_prefixes(cmd, &self.strip);
+                        let target_str = clip(first_line(&cleaned), 120);
+                        let summary = format!("Run {target_str}");
+                        let target = (!target_str.is_empty()).then_some(target_str);
                         if started {
-                            let cmd = it.get("command").and_then(Value::as_str).unwrap_or("");
-                            let cleaned = strip_prefixes(cmd, &self.strip);
-                            push_log(
+                            if !call_id.is_empty() {
+                                self.pending_items.insert(
+                                    call_id.clone(),
+                                    CodexPendingItem {
+                                        target: target.clone(),
+                                        summary: summary.clone(),
+                                        started_at: Instant::now(),
+                                    },
+                                );
+                            }
+                            push_detail(
                                 &mut self.logs,
                                 "tool",
-                                &format!("Run {}", clip(first_line(&cleaned), 120)),
+                                &summary,
+                                ActivityDetail::Tool {
+                                    call_id,
+                                    name: "Bash".to_owned(),
+                                    phase: "start".to_owned(),
+                                    target,
+                                    exit_code: None,
+                                    duration_ms: None,
+                                    preview: None,
+                                    parent_call_id: None,
+                                },
                             );
-                        } else if completed
-                            && it.get("status").and_then(Value::as_str) == Some("failed")
-                            && as_i64(it.get("exit_code")).is_none_or(|c| c != 0)
-                        {
+                        } else if completed {
+                            let pending = if !call_id.is_empty() {
+                                self.pending_items.remove(&call_id)
+                            } else {
+                                None
+                            };
+                            let duration_ms = pending
+                                .as_ref()
+                                .map(|p| p.started_at.elapsed().as_millis() as u64);
+                            let exit_code =
+                                as_i64(it.get("exit_code")).and_then(|c| i32::try_from(c).ok());
                             let out = it
                                 .get("aggregated_output")
                                 .and_then(Value::as_str)
                                 .unwrap_or("");
-                            push_log(
+                            let failed = it.get("status").and_then(Value::as_str) == Some("failed")
+                                && exit_code.is_none_or(|c| c != 0)
+                                || exit_code.is_some_and(|c| c != 0);
+                            let (kind, text) = if failed {
+                                (
+                                    "error",
+                                    format!("Command failed: {}", clip(first_line(out), 300)),
+                                )
+                            } else {
+                                (
+                                    "tool",
+                                    pending.as_ref().map_or(summary, |p| p.summary.clone()),
+                                )
+                            };
+                            push_detail(
                                 &mut self.logs,
-                                "error",
-                                &format!("Command failed: {}", clip(first_line(out), 300)),
+                                kind,
+                                &text,
+                                ActivityDetail::Tool {
+                                    call_id,
+                                    name: "Bash".to_owned(),
+                                    phase: "end".to_owned(),
+                                    target: pending.and_then(|p| p.target).or(target),
+                                    exit_code,
+                                    duration_ms,
+                                    preview: nonempty_preview(out),
+                                    parent_call_id: None,
+                                },
                             );
                         }
                     }
@@ -761,52 +1431,159 @@ impl Parser for CodexParser {
                             && let Some(changes) = it.get("changes").and_then(Value::as_array)
                         {
                             for c in changes {
-                                let verb = match c.get("kind").and_then(Value::as_str).unwrap_or("")
-                                {
-                                    "add" => "Write",
-                                    "delete" => "Delete",
-                                    _ => "Edit",
-                                };
+                                let (verb, action) =
+                                    match c.get("kind").and_then(Value::as_str).unwrap_or("") {
+                                        "add" => ("Write", "write"),
+                                        "delete" => ("Delete", "delete"),
+                                        _ => ("Edit", "edit"),
+                                    };
                                 let p = c.get("path").and_then(Value::as_str).unwrap_or("");
-                                push_log(
+                                let sp = short_path(p);
+                                push_detail(
                                     &mut self.logs,
                                     "tool",
-                                    &format!("{verb} {}", short_path(p)),
+                                    &format!("{verb} {sp}"),
+                                    ActivityDetail::FileChanged {
+                                        path: sp,
+                                        action: action.to_owned(),
+                                        target_ref: (!call_id.is_empty()).then(|| call_id.clone()),
+                                    },
                                 );
                             }
                         }
                     }
                     "mcp_tool_call" => {
+                        let server = it.get("server").and_then(Value::as_str).unwrap_or("");
+                        let tool = it.get("tool").and_then(Value::as_str).unwrap_or("");
+                        let title = it
+                            .get("arguments")
+                            .and_then(|a| a.get("title"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let mut s = format!("{server}.{tool}");
+                        if !title.is_empty() {
+                            s.push(' ');
+                            s.push_str(title);
+                        }
+                        let name = if server.is_empty() {
+                            tool.to_owned()
+                        } else {
+                            format!("{server}.{tool}")
+                        };
                         if started {
-                            let server = it.get("server").and_then(Value::as_str).unwrap_or("");
-                            let tool = it.get("tool").and_then(Value::as_str).unwrap_or("");
-                            let title = it
-                                .get("arguments")
-                                .and_then(|a| a.get("title"))
-                                .and_then(Value::as_str)
-                                .unwrap_or("");
-                            let mut s = format!("{server}.{tool}");
-                            if !title.is_empty() {
-                                s.push(' ');
-                                s.push_str(title);
+                            if !call_id.is_empty() {
+                                self.pending_items.insert(
+                                    call_id.clone(),
+                                    CodexPendingItem {
+                                        target: (!title.is_empty()).then(|| title.to_owned()),
+                                        summary: clip(&s, 120),
+                                        started_at: Instant::now(),
+                                    },
+                                );
                             }
-                            push_log(&mut self.logs, "tool", &clip(&s, 120));
+                            push_detail(
+                                &mut self.logs,
+                                "tool",
+                                &clip(&s, 120),
+                                ActivityDetail::Tool {
+                                    call_id,
+                                    name,
+                                    phase: "start".to_owned(),
+                                    target: (!title.is_empty()).then(|| title.to_owned()),
+                                    exit_code: None,
+                                    duration_ms: None,
+                                    preview: None,
+                                    parent_call_id: None,
+                                },
+                            );
                         } else if completed {
+                            let pending = if !call_id.is_empty() {
+                                self.pending_items.remove(&call_id)
+                            } else {
+                                None
+                            };
+                            let duration_ms = pending
+                                .as_ref()
+                                .map(|p| p.started_at.elapsed().as_millis() as u64);
                             let msg = error_message_from_value(it.get("error"));
-                            if !msg.is_empty() {
-                                push_log(&mut self.logs, "error", &clip(&msg, 300));
-                            }
+                            let is_err = !msg.is_empty();
+                            let result_preview = if is_err {
+                                nonempty_preview(&msg)
+                            } else {
+                                it.get("result")
+                                    .map(|r| match r {
+                                        Value::String(text) => text.clone(),
+                                        other => other.to_string(),
+                                    })
+                                    .and_then(|s| nonempty_preview(&s))
+                            };
+                            let (kind, text) = if is_err {
+                                ("error", clip(&msg, 300))
+                            } else {
+                                ("tool", pending.map_or_else(|| clip(&s, 120), |p| p.summary))
+                            };
+                            push_detail(
+                                &mut self.logs,
+                                kind,
+                                &text,
+                                ActivityDetail::Tool {
+                                    call_id,
+                                    name,
+                                    phase: "end".to_owned(),
+                                    target: (!title.is_empty()).then(|| title.to_owned()),
+                                    exit_code: is_err.then_some(1),
+                                    duration_ms,
+                                    preview: result_preview,
+                                    parent_call_id: None,
+                                },
+                            );
                         }
                     }
                     "web_search" => {
-                        if completed
-                            && let Some(q) = it.get("query").and_then(Value::as_str)
-                            && !q.is_empty()
-                        {
-                            push_log(
+                        let q = it.get("query").and_then(Value::as_str).unwrap_or("");
+                        if started && !call_id.is_empty() {
+                            self.pending_items.insert(
+                                call_id.clone(),
+                                CodexPendingItem {
+                                    target: (!q.is_empty()).then(|| clip(q, 100)),
+                                    summary: format!("WebSearch {}", clip(q, 100)),
+                                    started_at: Instant::now(),
+                                },
+                            );
+                            push_detail(
                                 &mut self.logs,
                                 "tool",
                                 &format!("WebSearch {}", clip(q, 100)),
+                                ActivityDetail::Tool {
+                                    call_id,
+                                    name: "WebSearch".to_owned(),
+                                    phase: "start".to_owned(),
+                                    target: (!q.is_empty()).then(|| clip(q, 100)),
+                                    exit_code: None,
+                                    duration_ms: None,
+                                    preview: None,
+                                    parent_call_id: None,
+                                },
+                            );
+                        } else if completed && !q.is_empty() {
+                            let duration_ms = (!call_id.is_empty())
+                                .then(|| self.pending_items.remove(&call_id))
+                                .flatten()
+                                .map(|p| p.started_at.elapsed().as_millis() as u64);
+                            push_detail(
+                                &mut self.logs,
+                                "tool",
+                                &format!("WebSearch {}", clip(q, 100)),
+                                ActivityDetail::Tool {
+                                    call_id,
+                                    name: "WebSearch".to_owned(),
+                                    phase: "end".to_owned(),
+                                    target: Some(clip(q, 100)),
+                                    exit_code: None,
+                                    duration_ms,
+                                    preview: None,
+                                    parent_call_id: None,
+                                },
                             );
                         }
                     }
@@ -827,6 +1604,10 @@ impl Parser for CodexParser {
 
     fn take_logs(&mut self) -> Vec<Log> {
         std::mem::take(&mut self.logs)
+    }
+
+    fn take_usage(&mut self) -> Option<Usage> {
+        self.pending_usage.take().filter(|u| !u.is_empty())
     }
 
     fn finish(self: Box<Self>) -> StreamResult {
@@ -862,6 +1643,9 @@ struct OpenCodeParser {
     session: String,
     model: String,
     usage: Usage,
+    pending_usage: Option<Usage>,
+    call_ids_counted: HashSet<String>,
+    call_phases_emitted: HashSet<(String, String)>,
 }
 
 impl OpenCodeParser {
@@ -877,8 +1661,20 @@ impl OpenCodeParser {
             session: String::new(),
             model: String::new(),
             usage: Usage::default(),
+            pending_usage: None,
+            call_ids_counted: HashSet::new(),
+            call_phases_emitted: HashSet::new(),
         }
     }
+}
+
+fn opencode_duration_ms(part: Option<&Value>, state: Option<&Value>) -> Option<u64> {
+    let time = state
+        .and_then(|s| s.get("time"))
+        .or_else(|| part.and_then(|p| p.get("time")))?;
+    let start = as_i64(time.get("start"))?;
+    let end = as_i64(time.get("end"))?;
+    (end >= start).then_some((end - start) as u64)
 }
 
 impl Parser for OpenCodeParser {
@@ -905,6 +1701,25 @@ impl Parser for OpenCodeParser {
             "step_start" => {
                 self.step.clear();
             }
+            "reasoning" => {
+                if let Some(text) = part
+                    .and_then(|p| p.get("text"))
+                    .or_else(|| ev.get("text"))
+                    .and_then(Value::as_str)
+                    && !text.trim().is_empty()
+                {
+                    let duration_ms = opencode_duration_ms(part, None);
+                    push_detail(
+                        &mut self.logs,
+                        "thinking",
+                        &clip(text, MAX_LOG_CHARS),
+                        ActivityDetail::Thinking {
+                            delta: false,
+                            duration_ms,
+                        },
+                    );
+                }
+            }
             "text" => {
                 if let Some(text) = part
                     .and_then(|p| p.get("text"))
@@ -913,30 +1728,147 @@ impl Parser for OpenCodeParser {
                     && !text.is_empty()
                 {
                     self.step.push_str(text);
-                    push_log(&mut self.logs, "text", &clip(text, MAX_LOG_CHARS));
+                    push_detail(
+                        &mut self.logs,
+                        "text",
+                        &clip(text, MAX_LOG_CHARS),
+                        ActivityDetail::Text { delta: false },
+                    );
                 }
             }
             "tool_use" => {
-                add_opt(&mut self.usage.tool_calls, 1);
                 let tool = part
                     .and_then(|p| p.get("tool"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
                 let state = part.and_then(|p| p.get("state"));
-                push_log(
-                    &mut self.logs,
-                    "tool",
-                    &opencode_tool_summary(tool, state.and_then(|s| s.get("input")), &self.strip),
-                );
-                if state.and_then(|s| s.get("status")).and_then(Value::as_str) == Some("error")
-                    && let Some(err) = state.and_then(|s| s.get("error")).and_then(Value::as_str)
-                    && !err.is_empty()
+                let call_id = part
+                    .and_then(|p| p.get("callID").or_else(|| p.get("id")))
+                    .or_else(|| ev.get("callID"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let status = state
+                    .and_then(|s| s.get("status"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let phase = match status {
+                    "pending" | "running" => "start",
+                    "completed" | "error" => "end",
+                    _ => "end",
+                };
+                if call_id.is_empty() || self.call_ids_counted.insert(call_id.clone()) {
+                    add_opt(&mut self.usage.tool_calls, 1);
+                }
+                if !call_id.is_empty()
+                    && !self
+                        .call_phases_emitted
+                        .insert((call_id.clone(), phase.to_owned()))
                 {
-                    push_log(
+                    return;
+                }
+                let input = state.and_then(|s| s.get("input"));
+                let summary = opencode_tool_summary(tool, input, &self.strip);
+                let target = tool_target(tool, input, &self.strip);
+                let duration_ms = opencode_duration_ms(part, state);
+                let is_err = status == "error";
+                let err_str = state
+                    .and_then(|s| s.get("error"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let preview_raw = if is_err && !err_str.is_empty() {
+                    Some(strip_ansi(err_str))
+                } else {
+                    state
+                        .and_then(|s| {
+                            s.get("metadata")
+                                .and_then(|m| m.get("diff"))
+                                .or_else(|| s.get("output"))
+                        })
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                };
+                let preview = preview_raw.as_deref().and_then(nonempty_preview);
+                if tool == "todowrite"
+                    && let Some(checklist) = parse_checklist(
+                        input.and_then(|v| v.get("todos")).and_then(Value::as_array),
+                    )
+                {
+                    push_detail(
                         &mut self.logs,
-                        "info",
-                        &clip(&format!("{tool} failed: {}", strip_ansi(err)), 300),
+                        "tool",
+                        &summary,
+                        ActivityDetail::Substep {
+                            label: summary.clone(),
+                            checklist: Some(checklist),
+                        },
                     );
+                } else {
+                    let text = if is_err && !err_str.is_empty() {
+                        clip(&format!("{tool} failed: {}", strip_ansi(err_str)), 300)
+                    } else {
+                        summary.clone()
+                    };
+                    let log_kind = if is_err { "info" } else { "tool" };
+                    push_detail(
+                        &mut self.logs,
+                        log_kind,
+                        &text,
+                        ActivityDetail::Tool {
+                            call_id: call_id.clone(),
+                            name: tool.to_owned(),
+                            phase: phase.to_owned(),
+                            target: target.clone(),
+                            exit_code: is_err.then_some(1),
+                            duration_ms,
+                            preview,
+                            parent_call_id: None,
+                        },
+                    );
+                }
+                // Emit FileChanged for patch files or completed write/edit tools.
+                if phase == "end" && !is_err {
+                    let files = state
+                        .and_then(|s| s.get("metadata"))
+                        .and_then(|m| m.get("files"))
+                        .or_else(|| part.and_then(|p| p.get("files")))
+                        .and_then(Value::as_array);
+                    if let Some(files) = files {
+                        for f in files {
+                            let path_str = f
+                                .as_str()
+                                .or_else(|| f.get("filePath").and_then(Value::as_str))
+                                .or_else(|| f.get("path").and_then(Value::as_str))
+                                .unwrap_or("");
+                            if !path_str.is_empty() {
+                                let sp = short_path(path_str);
+                                push_detail(
+                                    &mut self.logs,
+                                    "info",
+                                    &format!("Edit {sp}"),
+                                    ActivityDetail::FileChanged {
+                                        path: sp,
+                                        action: "patch".to_owned(),
+                                        target_ref: (!call_id.is_empty()).then(|| call_id.clone()),
+                                    },
+                                );
+                            }
+                        }
+                    } else if matches!(tool, "write" | "edit" | "multiedit" | "patch")
+                        && let Some(path) = target
+                    {
+                        let action = if tool == "write" { "write" } else { "edit" };
+                        push_detail(
+                            &mut self.logs,
+                            "info",
+                            &summary,
+                            ActivityDetail::FileChanged {
+                                path,
+                                action: action.to_owned(),
+                                target_ref: (!call_id.is_empty()).then_some(call_id),
+                            },
+                        );
+                    }
                 }
             }
             "step_finish" => {
@@ -973,6 +1905,7 @@ impl Parser for OpenCodeParser {
                     }
                     add_opt(&mut self.usage.turns, 1);
                     add_opt(&mut self.usage.llm_trips, 1);
+                    self.pending_usage = Some(self.usage.clone());
                 }
                 if let Some(reason) = part.and_then(|p| p.get("reason")).and_then(Value::as_str)
                     && matches!(reason, "stop" | "length")
@@ -987,6 +1920,7 @@ impl Parser for OpenCodeParser {
                     if let Some(c) = as_f64(u.get("cost_usd")) {
                         self.usage.cost_usd = Some(self.usage.cost_usd.unwrap_or(0.0) + c);
                     }
+                    self.pending_usage = Some(self.usage.clone());
                 }
             }
             "error" => {
@@ -1006,6 +1940,10 @@ impl Parser for OpenCodeParser {
 
     fn take_logs(&mut self) -> Vec<Log> {
         std::mem::take(&mut self.logs)
+    }
+
+    fn take_usage(&mut self) -> Option<Usage> {
+        self.pending_usage.take().filter(|u| !u.is_empty())
     }
 
     fn finish(self: Box<Self>) -> StreamResult {
@@ -1145,5 +2083,213 @@ mod tests {
             3
         );
         assert!(extract_json("no json here").is_none());
+    }
+
+    #[test]
+    fn claude_partial_stream_dedups_and_pairs_tool_results() {
+        use super::{ActivityDetail, MAX_PREVIEW_BYTES};
+        let mut p = parser("claude");
+        p.line(r#"{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":4}}}}"#);
+        p.line(r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}}"#);
+        p.line(r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Plan "}}}"#);
+        p.line(r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"next"}}}"#);
+        p.line(r#"{"type":"stream_event","event":{"type":"content_block_stop","index":0}}"#);
+        p.line(r#"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"text"}}}"#);
+        p.line(r#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Hello "}}}"#);
+        p.line(r#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"world"}}}"#);
+        p.line(r#"{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":7}}}"#);
+        let live_usage = p
+            .take_usage()
+            .expect("expected live usage from stream_event");
+        assert_eq!(live_usage.input_tokens, 10);
+        assert_eq!(live_usage.output_tokens, 7);
+        assert_eq!(live_usage.cache_read_tokens, Some(4));
+
+        // Final assistant message repeats thinking + text; dedup must skip duplicates.
+        p.line(r#"{"type":"assistant","parent_tool_use_id":"parent-1","message":{"content":[{"type":"thinking","thinking":"Plan next"},{"type":"text","text":"Hello world"},{"type":"tool_use","id":"tu-1","name":"Write","input":{"file_path":"/c/study/lessons/01/lesson.md"}},{"type":"tool_use","id":"tu-2","name":"TodoWrite","input":{"todos":[{"content":"Write intro","status":"completed"},{"content":"Add diagram","status":"in_progress"}]}}]}}"#);
+        let big = "x".repeat(4000);
+        p.line(&format!(
+            r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"tu-1","is_error":false,"content":"{big}"}},{{"type":"tool_result","tool_use_id":"tu-2","is_error":true,"content":"todo failed"}}]}}}}"#
+        ));
+        let logs = p.take_logs();
+
+        let text_deltas: Vec<&str> = logs
+            .iter()
+            .filter(|l| matches!(l.detail, Some(ActivityDetail::Text { delta: true })))
+            .map(|l| l.text.as_str())
+            .collect();
+        assert_eq!(text_deltas, vec!["Hello ", "world"]);
+        assert!(
+            logs.iter()
+                .all(|l| !matches!(l.detail, Some(ActivityDetail::Text { delta: false }))),
+            "assistant text should not double-emit after stream_event"
+        );
+        assert!(logs.iter().any(|l| matches!(
+            &l.detail,
+            Some(ActivityDetail::Thinking {
+                delta: false,
+                duration_ms: Some(_)
+            })
+        )));
+        assert!(logs.iter().any(|l| matches!(
+            &l.detail,
+            Some(ActivityDetail::FileChanged { action, target_ref: Some(r), .. })
+            if action == "write" && r == "tu-1"
+        )));
+        assert!(logs.iter().any(|l| matches!(
+            &l.detail,
+            Some(ActivityDetail::Substep { checklist: Some(items), .. })
+            if items.len() == 2 && items[0].status == "completed" && items[1].status == "in_progress"
+        )));
+        let end_ok = logs
+            .iter()
+            .find(|l| {
+                matches!(
+                    &l.detail,
+                    Some(ActivityDetail::Tool { call_id, phase, .. })
+                    if call_id == "tu-1" && phase == "end"
+                )
+            })
+            .expect("paired success tool_result");
+        if let Some(ActivityDetail::Tool {
+            duration_ms,
+            preview,
+            exit_code,
+            parent_call_id,
+            ..
+        }) = &end_ok.detail
+        {
+            assert!(duration_ms.is_some());
+            assert_eq!(*exit_code, None);
+            assert_eq!(parent_call_id.as_deref(), Some("parent-1"));
+            assert!(preview.as_deref().unwrap().len() <= MAX_PREVIEW_BYTES);
+        }
+        assert!(logs.iter().any(|l| matches!(
+            &l.detail,
+            Some(ActivityDetail::Tool { call_id, phase, exit_code: Some(1), .. })
+            if call_id == "tu-2" && phase == "end"
+        )));
+    }
+
+    #[test]
+    fn codex_parses_reasoning_todos_file_changes_and_live_usage() {
+        use super::{ActivityDetail, MAX_PREVIEW_BYTES};
+        let mut p = parser("codex");
+        p.line(r#"{"type":"item.started","item":{"id":"r1","type":"reasoning"}}"#);
+        p.line(r#"{"type":"item.completed","item":{"id":"r1","type":"reasoning","text":"Checking files"}}"#);
+        p.line(r#"{"type":"item.completed","item":{"id":"t1","type":"todo_list","items":[{"text":"Parse","completed":true},{"text":"Verify","completed":false}]}}"#);
+        p.line(r#"{"type":"item.started","item":{"id":"c1","type":"command_execution","command":"cargo test"}}"#);
+        let big = "a".repeat(3500);
+        p.line(&format!(
+            r#"{{"type":"item.completed","item":{{"id":"c1","type":"command_execution","command":"cargo test","status":"failed","exit_code":2,"aggregated_output":"{big}"}}}}"#
+        ));
+        p.line(r#"{"type":"item.completed","item":{"id":"f1","type":"file_change","changes":[{"kind":"add","path":"/x/study/a.md"}]}}"#);
+        p.line(r#"{"type":"turn.completed","usage":{"input_tokens":50,"cached_input_tokens":10,"output_tokens":12}}"#);
+
+        let logs = p.take_logs();
+        let live_usage = p.take_usage().expect("expected codex live usage");
+        assert_eq!(live_usage.input_tokens, 40);
+        assert_eq!(live_usage.output_tokens, 12);
+        assert_eq!(live_usage.cache_read_tokens, Some(10));
+
+        assert!(logs.iter().any(|l| matches!(
+            &l.detail,
+            Some(ActivityDetail::Thinking {
+                delta: false,
+                duration_ms: Some(_)
+            })
+        ) && l.text == "Checking files"));
+        assert!(logs.iter().any(|l| matches!(
+            &l.detail,
+            Some(ActivityDetail::Substep { checklist: Some(items), .. })
+            if items.len() == 2 && items[0].status == "completed" && items[1].status == "pending"
+        )));
+        assert!(logs.iter().any(|l| matches!(
+            &l.detail,
+            Some(ActivityDetail::Tool { call_id, phase, .. })
+            if call_id == "c1" && phase == "start"
+        )));
+        let end = logs
+            .iter()
+            .find(|l| {
+                matches!(
+                    &l.detail,
+                    Some(ActivityDetail::Tool { call_id, phase, .. })
+                    if call_id == "c1" && phase == "end"
+                )
+            })
+            .expect("command end event");
+        if let Some(ActivityDetail::Tool {
+            exit_code,
+            duration_ms,
+            preview,
+            ..
+        }) = &end.detail
+        {
+            assert_eq!(*exit_code, Some(2));
+            assert!(duration_ms.is_some());
+            assert!(preview.as_deref().unwrap().len() <= MAX_PREVIEW_BYTES);
+        }
+        assert!(logs.iter().any(|l| matches!(
+            &l.detail,
+            Some(ActivityDetail::FileChanged { action, path, .. })
+            if action == "write" && path == "a.md"
+        )));
+    }
+
+    #[test]
+    fn opencode_dedups_calls_tracks_times_reasoning_patches_and_usage() {
+        use super::{ActivityDetail, MAX_PREVIEW_BYTES};
+        let mut p = parser("opencode");
+        p.line(r#"{"type":"step_start","sessionID":"s-9"}"#);
+        p.line(r#"{"type":"reasoning","part":{"text":"Thinking hard","time":{"start":100,"end":350}}}"#);
+        p.line(r#"{"type":"tool_use","part":{"callID":"call-1","tool":"patch","state":{"status":"running","time":{"start":1000}}}}"#);
+        let big_diff = "+".repeat(3000);
+        p.line(&format!(
+            r#"{{"type":"tool_use","part":{{"callID":"call-1","tool":"patch","state":{{"status":"completed","time":{{"start":1000,"end":1420}},"metadata":{{"diff":"{big_diff}","files":["/repo/study/ch1.md"]}}}}}}}}"#
+        ));
+        // Duplicate completed event for same callID must be ignored.
+        p.line(r#"{"type":"tool_use","part":{"callID":"call-1","tool":"patch","state":{"status":"completed","time":{"start":1000,"end":1420}}}}"#);
+        p.line(r#"{"type":"step_finish","part":{"reason":"stop","tokens":{"input":20,"output":5,"cache":{"read":8}}}}"#);
+
+        let logs = p.take_logs();
+        let usage = p.take_usage().expect("expected opencode step usage");
+        assert_eq!(usage.input_tokens, 20);
+        assert_eq!(usage.output_tokens, 5);
+        assert_eq!(usage.cache_read_tokens, Some(8));
+        assert_eq!(usage.tool_calls, Some(1));
+
+        assert!(logs.iter().any(|l| matches!(
+            &l.detail,
+            Some(ActivityDetail::Thinking {
+                delta: false,
+                duration_ms: Some(250)
+            })
+        )));
+        let ends: Vec<_> = logs
+            .iter()
+            .filter(|l| {
+                matches!(
+                    &l.detail,
+                    Some(ActivityDetail::Tool { call_id, phase, .. })
+                    if call_id == "call-1" && phase == "end"
+                )
+            })
+            .collect();
+        assert_eq!(ends.len(), 1, "duplicate callID end must be deduped");
+        if let Some(ActivityDetail::Tool {
+            duration_ms,
+            preview,
+            ..
+        }) = &ends[0].detail
+        {
+            assert_eq!(*duration_ms, Some(420));
+            assert!(preview.as_deref().unwrap().len() <= MAX_PREVIEW_BYTES);
+        }
+        assert!(logs.iter().any(|l| matches!(
+            &l.detail,
+            Some(ActivityDetail::FileChanged { action, path, target_ref: Some(r) })
+            if action == "patch" && path == "ch1.md" && r == "call-1"
+        )));
     }
 }

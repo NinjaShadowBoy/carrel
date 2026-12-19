@@ -11,10 +11,68 @@ pub const TIER_DEEP: &str = "deep";
 pub const TIERS: [&str; 3] = [TIER_FAST, TIER_BALANCED, TIER_DEEP];
 
 /// Canonical provider order shown in config validation and provider detection.
-pub const PROVIDER_IDS: &[&str] = &["claude", "codex", "opencode"];
+pub const PROVIDER_IDS: &[&str] = &["claude", "codex", "opencode", "http"];
 
 pub fn valid_provider(id: &str) -> bool {
     PROVIDER_IDS.contains(&id)
+}
+
+/// Jobs that may run as single-shot `no_tools` calls on the direct HTTP provider.
+pub fn is_http_single_shot_job(kind: &str) -> bool {
+    matches!(
+        kind,
+        "materials.classify" | "thread.answer" | "text.polish" | "icon.generate" | "exam.grade"
+    )
+}
+
+/// Fast/low-risk jobs eligible for automatic HTTP routing when configured.
+/// `exam.grade` keeps a quality floor and only routes to HTTP when explicitly selected.
+pub fn is_http_auto_job(kind: &str) -> bool {
+    matches!(kind, "materials.classify" | "thread.answer" | "text.polish")
+}
+
+/// True when the user explicitly selected `"http"` in routing settings for `kind`/`tier`.
+pub fn http_explicitly_routed(settings: &Value, kind: &str, tier: &str) -> bool {
+    let primary = settings
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let tier_provider = settings
+        .get("tier_providers")
+        .and_then(Value::as_object)
+        .and_then(|m| m.get(tier))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let job_provider = settings
+        .get("job_providers")
+        .and_then(Value::as_object)
+        .and_then(|m| m.get(kind))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if job_provider == "http" || tier_provider == "http" || primary == "http" {
+        return true;
+    }
+    settings
+        .get("fallbacks")
+        .and_then(Value::as_object)
+        .and_then(|m| m.get(tier))
+        .and_then(Value::as_array)
+        .is_some_and(|arr| {
+            arr.iter()
+                .any(|v| v.get("provider").and_then(Value::as_str) == Some("http"))
+        })
+}
+
+/// Enforce the risk-split rule: agentic jobs stay on CLIs, `exam.grade` requires
+/// explicit user routing, and fast single-shot jobs can use `"http"` automatically.
+pub fn http_allowed_for_job(settings: &Value, kind: &str, tier: &str) -> bool {
+    if is_http_auto_job(kind) {
+        true
+    } else if is_http_single_shot_job(kind) {
+        http_explicitly_routed(settings, kind, tier)
+    } else {
+        false
+    }
 }
 
 /// Provider and its three tier models, in Go's `FallbackOrder`: one table
@@ -275,6 +333,30 @@ pub fn fallback_chain(settings: &Value, first: RunStep, tier: &str) -> Vec<RunSt
         });
     }
     out
+}
+
+/// Fallback chain filtered by risk-split policy for `kind` (keeping agentic
+/// file-editing jobs on CLI providers and enforcing the `exam.grade` quality floor).
+pub fn fallback_chain_for_job(
+    settings: &Value,
+    first: RunStep,
+    tier: &str,
+    kind: &str,
+) -> Vec<RunStep> {
+    let allow_http = http_allowed_for_job(settings, kind, tier);
+    let mut chain = fallback_chain(settings, first, tier);
+    if !allow_http {
+        chain.retain(|step| step.provider != "http");
+        if chain.is_empty() {
+            let (model, effort) = tier_route_from_settings(settings, "claude", tier);
+            chain.push(RunStep {
+                provider: "claude".to_owned(),
+                model,
+                effort,
+            });
+        }
+    }
+    chain
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
