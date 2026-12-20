@@ -102,7 +102,7 @@ function updateTabOverflow() {
 }
 function revealCurrentTab() {
   nextTick(() => {
-    tabsEl.value?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+    tabsEl.value?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ inline: 'nearest', behavior: 'instant' as ScrollBehavior })
     updateTabOverflow()
   })
 }

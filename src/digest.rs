@@ -45,27 +45,28 @@ impl From<std::io::Error> for DigestError {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Entry {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub sha256: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub size: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub pages: i32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub digested: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(
         default,
         rename = "figures_pending",
-        skip_serializing_if = "Vec::is_empty"
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::fsutil::null_default"
     )]
     pub figures_pending: Vec<i32>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Index {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub files: BTreeMap<String, Entry>,
 }
 

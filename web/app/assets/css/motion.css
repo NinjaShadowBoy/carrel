@@ -1,25 +1,27 @@
 /* Curated GPU-only motion system (transform + opacity only; zero backdrop-blur
    or layout thrashing so animations stay crisp at 60fps on WebKitGTK/Tauri,
    Firefox, Chromium, and Safari).
-   All motion respects prefers-reduced-motion: reduce. */
+   Never starts page/tab swaps at opacity: 0 so KeepAlive/SPA switches never
+   flash blank. All motion respects prefers-reduced-motion: reduce. */
 
 :root {
   --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in-soft: cubic-bezier(0.4, 0, 1, 1);
-  --t-pop-in: 145ms;
-  --t-pop-out: 85ms;
-  --t-page: 165ms;
-  --t-tab: 140ms;
-  --t-morph: 220ms;
+  --t-pop-in: 120ms;
+  --t-pop-out: 80ms;
+  --t-page: 145ms;
+  --t-tab: 125ms;
+  --t-morph: 200ms;
 }
 
 /* ------------------------------------------- App-wide page & tab transitions
-   Instant-swap exit (display: none) avoids out-in lag and vertical stacking,
-   so every page and tab renders on frame 0 and settles smoothly via GPU. */
+   Instant-swap exit (display: none) avoids out-in lag and vertical stacking.
+   Enter settles gently from a slight vertical offset and high opacity so no
+   frame ever flashes blank or leaves a lingering transform containing block. */
 @keyframes crl-page-in {
   from {
-    opacity: 0;
-    transform: translate3d(0, 6px, 0);
+    opacity: 0.92;
+    transform: translate3d(0, 5px, 0);
   }
   to {
     opacity: 1;
@@ -29,8 +31,8 @@
 
 @keyframes crl-tab-in {
   from {
-    opacity: 0;
-    transform: translate3d(0, 4px, 0);
+    opacity: 0.94;
+    transform: translate3d(0, 3px, 0);
   }
   to {
     opacity: 1;
@@ -39,7 +41,7 @@
 }
 
 .crl-page-enter-active {
-  animation: crl-page-in var(--t-page) var(--ease-out-quint) both;
+  animation: crl-page-in var(--t-page) var(--ease-out-quint);
 }
 
 .crl-page-leave-active {
@@ -47,18 +49,24 @@
 }
 
 .crl-tab-enter-active {
-  animation: crl-tab-in var(--t-tab) var(--ease-out-quint) both;
+  animation: crl-tab-in var(--t-tab) var(--ease-out-quint);
 }
 
 .crl-tab-leave-active {
   display: none;
 }
 
+/* Avoid double/triple animation when the course card <-> header FLIP morph plays. */
+html.crl-morphing .crl-page-enter-active,
+html.crl-morphing .crl-tab-enter-active {
+  animation: none;
+}
+
 /* ------------------------------------------- Origin-aware menu/popover motion */
 @keyframes crl-pop-in-down {
   from {
-    opacity: 0;
-    transform: translate3d(0, -4px, 0) scale(0.97);
+    opacity: 0.72;
+    transform: translate3d(0, -3px, 0) scale(0.98);
   }
   to {
     opacity: 1;
@@ -68,8 +76,8 @@
 
 @keyframes crl-pop-in-up {
   from {
-    opacity: 0;
-    transform: translate3d(0, 4px, 0) scale(0.97);
+    opacity: 0.72;
+    transform: translate3d(0, 3px, 0) scale(0.98);
   }
   to {
     opacity: 1;
@@ -79,8 +87,8 @@
 
 @keyframes crl-pop-in-left {
   from {
-    opacity: 0;
-    transform: translate3d(4px, 0, 0) scale(0.97);
+    opacity: 0.72;
+    transform: translate3d(3px, 0, 0) scale(0.98);
   }
   to {
     opacity: 1;
@@ -90,8 +98,8 @@
 
 @keyframes crl-pop-in-right {
   from {
-    opacity: 0;
-    transform: translate3d(-4px, 0, 0) scale(0.97);
+    opacity: 0.72;
+    transform: translate3d(-3px, 0, 0) scale(0.98);
   }
   to {
     opacity: 1;
@@ -106,36 +114,53 @@
   }
   to {
     opacity: 0;
-    transform: scale(0.97);
+    transform: scale(0.985);
   }
 }
 
-/* Target Reka / Nuxt UI floating surfaces so every select, select-menu,
-   dropdown menu, submenu, and popover expands from its trigger point. */
-[data-reka-popper-content-wrapper] > [data-state="open"] {
-  animation: crl-pop-in-down var(--t-pop-in) var(--ease-out-quint) both;
+/* Target Reka / Nuxt UI floating surfaces only once `data-side` is resolved so
+   Floating UI placement never switches animation-name mid-flight, and keep
+   transform-origin across both open and closed states. */
+[data-reka-popper-content-wrapper] > [data-side="bottom"] {
+  transform-origin: top center;
+}
+
+[data-reka-popper-content-wrapper] > [data-side="top"] {
+  transform-origin: bottom center;
+}
+
+[data-reka-popper-content-wrapper] > [data-side="left"] {
+  transform-origin: center right;
+}
+
+[data-reka-popper-content-wrapper] > [data-side="right"] {
+  transform-origin: center left;
+}
+
+[data-reka-popper-content-wrapper] > [data-state="open"][data-side="bottom"] {
+  animation: crl-pop-in-down var(--t-pop-in) var(--ease-out-quint) backwards;
 }
 
 [data-reka-popper-content-wrapper] > [data-state="open"][data-side="top"] {
-  animation-name: crl-pop-in-up;
+  animation: crl-pop-in-up var(--t-pop-in) var(--ease-out-quint) backwards;
 }
 
 [data-reka-popper-content-wrapper] > [data-state="open"][data-side="left"] {
-  animation-name: crl-pop-in-left;
+  animation: crl-pop-in-left var(--t-pop-in) var(--ease-out-quint) backwards;
 }
 
 [data-reka-popper-content-wrapper] > [data-state="open"][data-side="right"] {
-  animation-name: crl-pop-in-right;
+  animation: crl-pop-in-right var(--t-pop-in) var(--ease-out-quint) backwards;
 }
 
 [data-reka-popper-content-wrapper] > [data-state="closed"] {
-  animation: crl-pop-out var(--t-pop-out) var(--ease-in-soft) both;
+  animation: crl-pop-out var(--t-pop-out) var(--ease-in-soft) forwards;
 }
 
 /* Soft settle for disclosure & collapsible panels */
 @keyframes crl-panel-in {
   from {
-    opacity: 0;
+    opacity: 0.85;
     transform: translate3d(0, -3px, 0);
   }
   to {
@@ -146,7 +171,7 @@
 
 [data-slot="panel"][data-open],
 .adv-panel[data-open] {
-  animation: crl-panel-in 140ms var(--ease-out-quint) both;
+  animation: crl-panel-in 125ms var(--ease-out-quint);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -27,10 +27,21 @@ export interface MorphSnapshot {
 }
 
 const EASE_OUT_QUINT = 'cubic-bezier(0.22, 1, 0.36, 1)'
-const MORPH_MS = 220
+const MORPH_MS = 200
 const SNAPSHOT_TTL_MS = 1800
 
 let pendingSnapshot: MorphSnapshot | null = null
+let morphClassTimer: number | null = null
+
+function markMorphActive(): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return
+  document.documentElement.classList.add('crl-morphing')
+  if (morphClassTimer !== null) window.clearTimeout(morphClassTimer)
+  morphClassTimer = window.setTimeout(() => {
+    document.documentElement.classList.remove('crl-morphing')
+    morphClassTimer = null
+  }, MORPH_MS + 60)
+}
 
 function readRect(el: Element | null): MorphRect | null {
   if (!el || typeof el.getBoundingClientRect !== 'function') return null
@@ -75,6 +86,7 @@ export function captureCourseMorph(courseId: string, direction: 'enter' | 'exit'
     radius: direction === 'enter' ? cs.borderRadius || '14px' : '0px',
     capturedAt: Date.now(),
   }
+  markMorphActive()
 }
 
 export function consumeMorphSnapshot(courseId: string): MorphSnapshot | null {
@@ -101,13 +113,19 @@ function animateFlip(
     return
   }
   try {
-    el.animate(
+    if (typeof el.getAnimations === 'function') {
+      for (const a of el.getAnimations()) {
+        if (a.id === 'crl-morph') a.cancel()
+      }
+    }
+    const anim = el.animate(
       [
         { transformOrigin: 'top left', transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})` },
         { transformOrigin: 'top left', transform: 'translate3d(0, 0, 0) scale(1, 1)' },
       ],
-      { duration, easing: EASE_OUT_QUINT },
+      { duration, easing: EASE_OUT_QUINT, fill: 'backwards' },
     )
+    if (anim) anim.id = 'crl-morph'
   } catch {
     // Animation failures must never disrupt navigation.
   }
@@ -123,14 +141,14 @@ function spawnShellGhost(snap: MorphSnapshot, to: MorphRect): void {
     top: `${snap.shell.top}px`,
     width: `${snap.shell.width}px`,
     height: `${snap.shell.height}px`,
-    background: snap.bg,
+    background: 'transparent',
     border: `1px solid ${snap.borderColor}`,
     borderRadius: snap.radius,
     pointerEvents: 'none',
-    zIndex: '60',
+    zIndex: '45',
     boxSizing: 'border-box',
     transformOrigin: 'top left',
-    willChange: 'transform, opacity, border-radius',
+    willChange: 'transform, opacity',
   })
   document.body.appendChild(ghost)
 
@@ -153,7 +171,7 @@ function spawnShellGhost(snap: MorphSnapshot, to: MorphRect): void {
       [
         {
           transform: 'translate3d(0, 0, 0) scale(1, 1)',
-          opacity: '0.92',
+          opacity: '0.7',
         },
         {
           transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
@@ -181,6 +199,7 @@ export function playCourseMorph(courseId: string): void {
   }
   const snap = consumeMorphSnapshot(courseId)
   if (!snap) return
+  markMorphActive()
 
   let attempts = 0
   const maxAttempts = 12
@@ -188,54 +207,32 @@ export function playCourseMorph(courseId: string): void {
   const tryPlay = () => {
     attempts += 1
     const shellEl = findPart(courseId, 'shell')
-    const shellRect = readRect(shellEl)
-    if (!shellEl || !shellRect) {
+    if (!shellEl) {
       if (attempts < maxAttempts) requestAnimationFrame(tryPlay)
       return
     }
+    // Scroll target card into view BEFORE measuring rects so FLIP targets post-scroll coords.
+    if (snap.direction === 'exit') {
+      try {
+        shellEl.scrollIntoView({ block: 'nearest', behavior: 'instant' as ScrollBehavior })
+      } catch {
+        // Ignore scroll errors.
+      }
+    }
+    const shellRect = readRect(shellEl)
+    if (!shellRect) {
+      if (attempts < maxAttempts) requestAnimationFrame(tryPlay)
+      return
+    }
+    markMorphActive()
 
-    const cs = window.getComputedStyle(shellEl)
-    const toRadius = snap.direction === 'enter' ? '0px' : cs.borderRadius || '14px'
-    void toRadius
-
-    // Expand/shrink floating shell ghost from source rect to destination rect.
+    // Expand/shrink hairline shell ghost from source rect to destination rect
+    // without obscuring live header/card content.
     spawnShellGhost(snap, shellRect)
 
     // Glide icon and title seamlessly into their destination coordinates.
     animateFlip(findPart(courseId, 'icon'), snap.icon)
-    animateFlip(findPart(courseId, 'title'), snap.title, 200)
-
-    // Subtle lift-in on destination page body or target card so the morph feels grounded.
-    const bodyEl =
-      snap.direction === 'enter'
-        ? document.querySelector<HTMLElement>('.tab-page')
-        : null
-    if (bodyEl && typeof bodyEl.animate === 'function') {
-      try {
-        bodyEl.animate(
-          [
-            { opacity: 0.4, transform: 'translate3d(0, 6px, 0)' },
-            { opacity: 1, transform: 'translate3d(0, 0, 0)' },
-          ],
-          { duration: 180, easing: EASE_OUT_QUINT },
-        )
-      } catch {
-        // Ignore animation errors.
-      }
-    } else if (snap.direction === 'exit' && typeof shellEl.animate === 'function') {
-      try {
-        shellEl.scrollIntoView({ block: 'nearest', behavior: 'instant' as ScrollBehavior })
-        shellEl.animate(
-          [
-            { opacity: 0.55, transform: 'scale(0.985)' },
-            { opacity: 1, transform: 'scale(1)' },
-          ],
-          { duration: 170, easing: EASE_OUT_QUINT },
-        )
-      } catch {
-        // Ignore animation errors.
-      }
-    }
+    animateFlip(findPart(courseId, 'title'), snap.title, 180)
   }
 
   requestAnimationFrame(tryPlay)

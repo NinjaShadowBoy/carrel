@@ -2,7 +2,7 @@
 //! Findings are returned without the `exam/bank.json: ` prefix added by the caller.
 
 use super::validate::{CourseInfo, valid_timestamp};
-use crate::fsutil;
+use crate::fsutil::{self, null_default};
 use crate::visual::envelope;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -69,15 +69,6 @@ const CLOSED: &[&str] = &[
     "code_trace",
     "parsons",
 ];
-
-/// Go leaves a JSON `null` at the zero value; serde needs a nudge for arrays.
-fn null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Default + Deserialize<'de>,
-{
-    Option::<T>::deserialize(deserializer).map(Option::unwrap_or_default)
-}
 
 #[derive(Default, Deserialize)]
 #[serde(default)]

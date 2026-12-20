@@ -63,7 +63,7 @@ in `summary`.
 ## Output
 
 Return only the JSON object required by the output schema:
-`answers` (paper only, else `{}`), `items` keyed by item number,
+`answers` (paper only, else `{}`), `items` keyed by item number (**include every pending item listed above, including blank answers** — score every rubric point of a blank item as `0` with `comment` `"No answer."`; never omit a blank item),
 `misconceptions` (new confusions you saw, one sentence each, with the concept
 id; none for blank answers or guesses), and `summary` (two sentences for the
 learner: what drove the score and the one thing to review first).

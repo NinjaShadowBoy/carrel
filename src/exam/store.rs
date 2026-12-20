@@ -379,7 +379,7 @@ impl Store {
                 .flatten();
             let states = super::summary::states(progress.as_ref());
             let today = timeutil::today_date();
-            let mut rng = Rng::from_clock();
+            let mut rng = Rng::from_os();
             self.new_attempt_at(opts, &bank, &states, &today, &mut rng)
         })
     }
@@ -588,6 +588,17 @@ impl Store {
             self.primary.clone()
         };
 
+        let mut prev_options: HashMap<String, Value> = HashMap::new();
+        for past in self.load_attempts().unwrap_or_default() {
+            for item in past.items {
+                if !item.variant.is_empty()
+                    && let Some(opts) = item.q.get("options").filter(|o| o.is_array())
+                {
+                    prev_options.insert(item.variant, opts.clone());
+                }
+            }
+        }
+
         let mut used_formats: HashMap<String, usize> = HashMap::new();
         let mut items: Vec<Item> = Vec::new();
         let mut total_min = 0.0_f64;
@@ -625,9 +636,11 @@ impl Store {
                 None
             };
             let st_ref = relearn_state.as_ref().or(base_state);
-            let Some(v) = pick_variant(&variants, st_ref, &used_formats, rng) else {
+            let Some(mut v) = pick_variant(&variants, st_ref, &used_formats, rng) else {
                 continue;
             };
+            let vid = v.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
+            shuffle_variant_options(&mut v, prev_options.get(&vid), rng);
             let fmt = v
                 .get("format")
                 .and_then(Value::as_str)
@@ -1074,6 +1087,17 @@ fn round3(value: f64) -> f64 {
 struct Rng(u64);
 
 impl Rng {
+    fn from_os() -> Self {
+        let mut buf = [0_u8; 8];
+        if getrandom::fill(&mut buf).is_ok() {
+            let seed = u64::from_le_bytes(buf);
+            if seed != 0 {
+                return Self(seed);
+            }
+        }
+        Self::from_clock()
+    }
+
     fn from_clock() -> Self {
         use std::time::{SystemTime, UNIX_EPOCH};
         let seed = SystemTime::now()
@@ -1096,12 +1120,183 @@ impl Rng {
         (self.next_u64() >> 11) as f64 * (1.0 / ((1_u64 << 53) as f64))
     }
 
+    fn next_usize(&mut self, upper: usize) -> usize {
+        if upper <= 1 {
+            return 0;
+        }
+        let n = upper as u64;
+        let threshold = n.wrapping_neg() % n;
+        loop {
+            let product = u128::from(self.next_u64()) * u128::from(n);
+            if (product as u64) >= threshold {
+                return (product >> 64) as usize;
+            }
+        }
+    }
+
     fn shuffle<T>(&mut self, slice: &mut [T]) {
         for i in (1..slice.len()).rev() {
-            let j = (self.next_u64() as usize) % (i + 1);
+            let j = self.next_usize(i + 1);
             slice.swap(i, j);
         }
     }
+}
+
+/// Randomly permute options on `mcq`, `pick_false`, `multi`, and `justify_options`
+/// items and remap `key` so correctness is tied to the option element/subset rather
+/// than its bank letter. Avoids repeating the bank order and (when available) the
+/// previous attempt's option order for the same variant.
+fn shuffle_variant_options(v: &mut Value, prev_options: Option<&Value>, rng: &mut Rng) {
+    let Some(obj) = v.as_object_mut() else {
+        return;
+    };
+    let fmt = obj
+        .get("format")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    if !matches!(
+        fmt.as_str(),
+        "mcq" | "pick_false" | "multi" | "justify_options"
+    ) {
+        return;
+    }
+    let Some(old_opts) = obj.get("options").and_then(Value::as_array).cloned() else {
+        return;
+    };
+    let n = old_opts.len();
+    if n < 2 {
+        return;
+    }
+    // Skip if every option value is identical (no distinct permutation exists).
+    if old_opts.iter().all(|o| o == &old_opts[0]) {
+        return;
+    }
+
+    // Validate `key` before mutating anything so malformed items stay untouched.
+    let key_val = obj.get("key").cloned();
+    match fmt.as_str() {
+        "mcq" | "pick_false" => {
+            let Some(idx) = key_val
+                .as_ref()
+                .and_then(Value::as_u64)
+                .and_then(|u| usize::try_from(u).ok())
+            else {
+                return;
+            };
+            if idx >= n {
+                return;
+            }
+        }
+        "multi" => {
+            let Some(keys) = key_val.as_ref().and_then(Value::as_array) else {
+                return;
+            };
+            if !keys.iter().all(|k| {
+                k.as_u64()
+                    .and_then(|u| usize::try_from(u).ok())
+                    .is_some_and(|i| i < n)
+            }) {
+                return;
+            }
+        }
+        "justify_options" => {
+            let Some(keys) = key_val.as_ref().and_then(Value::as_array) else {
+                return;
+            };
+            if keys.len() != n || !keys.iter().all(Value::is_boolean) {
+                return;
+            }
+        }
+        _ => return,
+    }
+
+    let apply_perm = |perm: &[usize]| -> Vec<Value> {
+        perm.iter()
+            .map(|&old_idx| old_opts[old_idx].clone())
+            .collect()
+    };
+    let prev_slice = prev_options.and_then(Value::as_array);
+    let matches_prev = |candidate: &[Value]| prev_slice.is_some_and(|p| p.as_slice() == candidate);
+    let matches_bank = |candidate: &[Value]| candidate == old_opts.as_slice();
+
+    let mut perm: Vec<usize> = (0..n).collect();
+    let mut chosen: Option<Vec<usize>> = None;
+    for _ in 0..16 {
+        rng.shuffle(&mut perm);
+        let cand = apply_perm(&perm);
+        if !matches_prev(&cand) && !matches_bank(&cand) {
+            chosen = Some(perm.clone());
+            break;
+        }
+    }
+    let perm = chosen.unwrap_or_else(|| {
+        // Fallback (e.g. n == 2 where only 2 permutations exist): prioritize
+        // differing from the previous attempt's order, otherwise bank order.
+        let base: Vec<usize> = (0..n).collect();
+        for shift in 1..n {
+            let mut p = base.clone();
+            p.rotate_left(shift);
+            let cand = apply_perm(&p);
+            if !matches_prev(&cand) && (n == 2 || !matches_bank(&cand)) {
+                return p;
+            }
+        }
+        for shift in 1..n {
+            let mut p = base.clone();
+            p.rotate_left(shift);
+            let cand = apply_perm(&p);
+            if !matches_prev(&cand) {
+                return p;
+            }
+        }
+        let mut p = base;
+        p.rotate_left(1);
+        p
+    });
+
+    let new_opts = apply_perm(&perm);
+    let mut old_to_new = vec![0_usize; n];
+    for (new_idx, &old_idx) in perm.iter().enumerate() {
+        old_to_new[old_idx] = new_idx;
+    }
+
+    let new_key = match fmt.as_str() {
+        "mcq" | "pick_false" => {
+            let old_idx = key_val.as_ref().and_then(Value::as_u64).unwrap_or(0) as usize;
+            Value::from(old_to_new[old_idx])
+        }
+        "multi" => {
+            let mut mapped: Vec<usize> = key_val
+                .as_ref()
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|k| k.as_u64().map(|u| old_to_new[u as usize]))
+                        .collect()
+                })
+                .unwrap_or_default();
+            mapped.sort_unstable();
+            mapped.dedup();
+            Value::Array(mapped.into_iter().map(Value::from).collect())
+        }
+        "justify_options" => {
+            let old_keys = key_val
+                .as_ref()
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            Value::Array(
+                perm.iter()
+                    .map(|&old_idx| old_keys[old_idx].clone())
+                    .collect(),
+            )
+        }
+        _ => return,
+    };
+
+    obj.insert("options".to_owned(), Value::Array(new_opts));
+    obj.insert("key".to_owned(), new_key);
 }
 
 fn interleave(chosen: Vec<Value>) -> Vec<Value> {
@@ -1652,6 +1847,94 @@ mod tests {
             .find(|it| it.concept == "due-old")
             .unwrap();
         assert_eq!(due_old_item.variant, "do.b");
+    }
+
+    #[test]
+    fn shuffle_variant_options_remaps_keys_and_avoids_repeat_order() {
+        let mut rng = Rng(7);
+
+        // mcq: key element stays attached to the same option text
+        let mut mcq = json!({
+            "format": "mcq",
+            "options": ["alpha", "beta", "gamma", "delta"],
+            "key": 2
+        });
+        let bank_opts = mcq["options"].clone();
+        shuffle_variant_options(&mut mcq, None, &mut rng);
+        assert_ne!(mcq["options"], bank_opts);
+        let k = mcq["key"].as_u64().unwrap() as usize;
+        assert_eq!(mcq["options"][k], "gamma");
+
+        // Second draw avoids previous attempt's option order too.
+        let prev_opts = mcq["options"].clone();
+        shuffle_variant_options(&mut mcq, Some(&prev_opts), &mut rng);
+        assert_ne!(mcq["options"], prev_opts);
+        let k2 = mcq["key"].as_u64().unwrap() as usize;
+        assert_eq!(mcq["options"][k2], "gamma");
+
+        // multi: key subset stays attached to the exact same subset of texts, sorted ascending
+        let mut multi = json!({
+            "format": "multi",
+            "options": ["a", "b", "c", "d"],
+            "key": [0, 3]
+        });
+        let multi_bank = multi["options"].clone();
+        shuffle_variant_options(&mut multi, None, &mut rng);
+        assert_ne!(multi["options"], multi_bank);
+        let mut chosen_texts: Vec<&str> = multi["key"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                multi["options"][i.as_u64().unwrap() as usize]
+                    .as_str()
+                    .unwrap()
+            })
+            .collect();
+        chosen_texts.sort();
+        assert_eq!(chosen_texts, vec!["a", "d"]);
+        let key_indices: Vec<u64> = multi["key"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap())
+            .collect();
+        assert!(key_indices.windows(2).all(|w| w[0] < w[1]));
+
+        // justify_options: boolean key stays aligned with each statement
+        let mut tf = json!({
+            "format": "justify_options",
+            "options": ["true-1", "false-1", "true-2"],
+            "key": [true, false, true]
+        });
+        shuffle_variant_options(&mut tf, None, &mut rng);
+        for (opt, key_b) in tf["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(tf["key"].as_array().unwrap().iter())
+        {
+            assert_eq!(
+                opt.as_str().unwrap().starts_with("true"),
+                key_b.as_bool().unwrap()
+            );
+        }
+
+        // 2-option mcq alternates away from previous order
+        let mut two = json!({"format": "mcq", "options": ["x", "y"], "key": 0});
+        shuffle_variant_options(&mut two, None, &mut rng);
+        assert_eq!(two["options"], json!(["y", "x"]));
+        assert_eq!(two["key"], 1);
+        let two_prev = two["options"].clone();
+        shuffle_variant_options(&mut two, Some(&two_prev), &mut rng);
+        assert_eq!(two["options"], json!(["x", "y"]));
+        assert_eq!(two["key"], 0);
+
+        // malformed out-of-bounds key left untouched
+        let mut bad = json!({"format": "mcq", "options": ["x", "y"], "key": 5});
+        shuffle_variant_options(&mut bad, None, &mut rng);
+        assert_eq!(bad["options"], json!(["x", "y"]));
+        assert_eq!(bad["key"], 5);
     }
 
     #[test]

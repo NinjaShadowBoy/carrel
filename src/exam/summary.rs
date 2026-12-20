@@ -19,7 +19,7 @@ pub struct HistoryEntry {
     pub variant: String,
     #[serde(default)]
     pub format: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub r: f64,
     #[serde(default)]
     pub confidence: Value,
@@ -37,7 +37,7 @@ pub struct ConceptState {
     pub seen: i64,
     #[serde(default)]
     pub confident_error: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub history: Vec<HistoryEntry>,
     #[serde(default)]
     pub due: String,

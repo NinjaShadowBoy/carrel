@@ -350,7 +350,7 @@ pub struct Item {
     pub topic: String,
     pub variant: String,
     pub points: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub sources: Vec<String>,
     pub q: Value,
     #[serde(default)]
@@ -391,7 +391,7 @@ pub struct Attempt {
     pub lang: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_transcription: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub items: Vec<Item>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub score: Option<Score>,
@@ -456,7 +456,7 @@ pub struct ExamExport {
     pub exported: String,
     #[serde(default)]
     pub progress: Value,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub attempts: Vec<Attempt>,
 }
 

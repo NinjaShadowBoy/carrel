@@ -353,16 +353,22 @@ impl fmt::Display for ThreadStatus {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Anchor {
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub quote: String,
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub prefix: String,
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub suffix: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Message {
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub role: String,
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub text: String,
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,
@@ -371,12 +377,18 @@ pub struct Message {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Thread {
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub id: String,
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub kind: String,
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub lang: String,
     pub anchor: Option<Anchor>,
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub status: ThreadStatus,
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub messages: Vec<Message>,
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub created: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -385,6 +397,7 @@ pub struct Thread {
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ThreadsFile {
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub threads: Vec<Thread>,
 }
 

@@ -532,9 +532,13 @@ pub struct Course {
     pub color: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    #[serde(deserialize_with = "crate::fsutil::null_default")]
     pub languages: Vec<String>,
+    #[serde(deserialize_with = "crate::fsutil::null_default")]
     pub primary_language: String,
+    #[serde(deserialize_with = "crate::fsutil::null_default")]
     pub mode: String,
+    #[serde(deserialize_with = "crate::fsutil::null_default")]
     pub materials: Vec<String>,
     pub restricted: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -599,6 +603,7 @@ pub struct Syllabus {
     pub created: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated: Option<String>,
+    #[serde(deserialize_with = "crate::fsutil::null_default")]
     pub modules: Vec<Module>,
 }
 
@@ -622,24 +627,30 @@ impl Syllabus {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Module {
+    #[serde(deserialize_with = "crate::fsutil::null_default")]
     pub id: String,
     pub title: Value,
+    #[serde(deserialize_with = "crate::fsutil::null_default")]
     pub lessons: Vec<SyllabusLesson>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct SyllabusLesson {
+    #[serde(deserialize_with = "crate::fsutil::null_default")]
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created: Option<String>,
     pub title: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<Value>,
+    #[serde(deserialize_with = "crate::fsutil::null_default")]
     pub concepts: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sources: Option<Value>,
+    #[serde(deserialize_with = "crate::fsutil::null_default")]
     pub status: String,
+    #[serde(deserialize_with = "crate::fsutil::null_default")]
     pub langs: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped: Option<bool>,

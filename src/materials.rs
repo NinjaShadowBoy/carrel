@@ -29,17 +29,22 @@ pub const SKIP_DIRS: &[&str] = &[
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Seen {
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub size: i64,
-    #[serde(alias = "first")]
+    #[serde(alias = "first", deserialize_with = "fsutil::null_default")]
     pub first_seen: String,
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub planned: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Rule {
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub path: String,
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub role: String,
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub by: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
@@ -50,9 +55,13 @@ pub struct Rule {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct MaterialsState {
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub version: i64,
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub rules: Vec<Rule>,
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub files: BTreeMap<String, Seen>,
+    #[serde(deserialize_with = "fsutil::null_default")]
     pub scanned: String,
 }
 
@@ -705,5 +714,22 @@ mod tests {
         assert_eq!(resolve(&updated.rules, "tp/lab1.pdf").0, "exercise");
         assert!(updated.files["tp/lab1.pdf"].planned);
         assert!(!updated.files["slides.pdf"].planned);
+    }
+
+    #[test]
+    fn load_accepts_go_era_null_rules_and_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let study = tmp.path().join("study");
+        std::fs::create_dir_all(&study).unwrap();
+        std::fs::write(
+            study.join("materials.json"),
+            r#"{"version":1,"rules":null,"files":null,"scanned":null}"#,
+        )
+        .unwrap();
+        let state = load(tmp.path()).unwrap();
+        assert_eq!(state.version, 1);
+        assert!(state.rules.is_empty());
+        assert!(state.files.is_empty());
+        assert!(state.scanned.is_empty());
     }
 }

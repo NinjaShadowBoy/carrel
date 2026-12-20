@@ -16,19 +16,19 @@ use std::collections::{BTreeMap, HashSet};
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct GradeOutput {
     /// Go's `map[string]map[string]any`: a non-object entry is a decode error.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub answers: BTreeMap<String, BTreeMap<String, Value>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub items: BTreeMap<String, ItemGrade>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub misconceptions: Vec<Misconception>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub summary: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ItemGrade {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub points: Vec<GradePoint>,
     #[serde(default)]
     pub feedback: Option<String>,
@@ -39,13 +39,13 @@ pub struct ItemGrade {
 /// Grader input shape: evidence and comment are optional in the wire format.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct GradePoint {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub award: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub evidence: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub comment: String,
 }
 
@@ -62,9 +62,9 @@ impl GradePoint {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct Misconception {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub concept: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::fsutil::null_default")]
     pub text: String,
 }
 
@@ -94,6 +94,42 @@ fn points_for(item: &super::types::Item) -> BTreeMap<String, f64> {
 
 fn round2(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
+}
+
+fn value_is_blank(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::String(s) => s.trim().is_empty(),
+        Value::Array(a) => a.is_empty() || a.iter().all(value_is_blank),
+        Value::Object(m) => m
+            .iter()
+            .all(|(k, val)| k == "confidence" || value_is_blank(val)),
+        _ => false,
+    }
+}
+
+/// True when the rubric-graded part of an item's answer is empty.
+/// For `pick_false` / `justify_options`, the closed choice is auto-scored, so
+/// the rubric grades only `answer.text` (the justification).
+fn is_blank_rubric_answer(item: &super::types::Item) -> bool {
+    let format = item.q.get("format").and_then(Value::as_str).unwrap_or("");
+    if matches!(format, "pick_false" | "justify_options") {
+        return item.answer.get("text").is_none_or(value_is_blank);
+    }
+    value_is_blank(&item.answer)
+}
+
+fn auto_part_satisfied(item: &super::types::Item) -> bool {
+    let format = item.q.get("format").and_then(Value::as_str).unwrap_or("");
+    let choice_points = item
+        .q
+        .get("choice_points")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let auto_gradable = grading::is_closed(format)
+        || grading::has_valid_matcher(&item.q)
+        || grading::has_sandbox_tests(item);
+    !auto_gradable || choice_points == 0.0 || item.auto.is_some()
 }
 
 /// Check a grade output against an attempt without changing anything.
@@ -254,6 +290,48 @@ pub fn apply_grades(store: &Store, id: &str, output: &GradeOutput) -> Result<App
         let mut missing = Vec::new();
         for item in &mut attempt.items {
             if pending_before.contains(&item.n) && grading::needs_grade(item) {
+                let unresolved_contest = item
+                    .contest
+                    .as_ref()
+                    .is_some_and(|c| c.resolution.is_empty());
+                let paper_untranscribed = attempt.mode == "paper"
+                    && (attempt.needs_transcription
+                        || !output.answers.contains_key(&item.n.to_string()));
+                let can_auto_zero_blank = grading::needs_rubric(item)
+                    && auto_part_satisfied(item)
+                    && !unresolved_contest
+                    && !paper_untranscribed
+                    && is_blank_rubric_answer(item);
+                if can_auto_zero_blank {
+                    let rubric = points_for(item);
+                    let max: f64 = rubric.values().sum();
+                    let points: Vec<StoredGradePoint> = rubric
+                        .keys()
+                        .map(|id| StoredGradePoint {
+                            id: id.clone(),
+                            award: 0.0,
+                            evidence: String::new(),
+                            comment: "No answer.".to_owned(),
+                        })
+                        .collect();
+                    tracing::info!(
+                        attempt = %id,
+                        item = item.n,
+                        max,
+                        "grader omitted blank rubric item; auto-scored 0"
+                    );
+                    item.grading = Some(Grading {
+                        status: GradingStatus::Graded,
+                        pts: Some(0.0),
+                        max: Some(max),
+                        points: (!points.is_empty()).then_some(points),
+                        feedback: Some("No answer.".to_owned()),
+                        grader: Some("auto_blank".to_owned()),
+                        graded_at: Some(now.clone()),
+                        error: None,
+                    });
+                    continue;
+                }
                 missing.push(item.n);
                 if grading::needs_rubric(item) || !grading::item_done(item) {
                     item.grading = Some(Grading {
@@ -339,9 +417,13 @@ struct CodexItemRow {
 #[derive(Debug, Deserialize, Default)]
 #[serde(default)]
 struct CodexGradeDoc {
+    #[serde(deserialize_with = "crate::fsutil::null_default")]
     answers: Vec<CodexAnswerRow>,
+    #[serde(deserialize_with = "crate::fsutil::null_default")]
     items: Vec<CodexItemRow>,
+    #[serde(deserialize_with = "crate::fsutil::null_default")]
     misconceptions: Vec<Misconception>,
+    #[serde(deserialize_with = "crate::fsutil::null_default")]
     summary: String,
 }
 
@@ -385,4 +467,130 @@ pub fn from_codex_grade(raw: &Value) -> Result<GradeOutput, FsError> {
         misconceptions: doc.misconceptions,
         summary: doc.summary,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exam::types::{Contest, Item};
+    use serde_json::json;
+
+    fn make_store() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_path_buf(), "C".to_owned(), "en".to_owned());
+        (dir, store)
+    }
+
+    fn save_attempt(
+        store: &Store,
+        id: &str,
+        mode: &str,
+        needs_transcription: bool,
+        items: Vec<Item>,
+    ) {
+        let attempt = Attempt {
+            id: id.to_owned(),
+            course: "C".to_owned(),
+            mode: mode.to_owned(),
+            kind: "exam".to_owned(),
+            status: AttemptStatus::Submitted,
+            created: "2026-12-20T12:00:00Z".to_owned(),
+            needs_transcription,
+            items,
+            ..Attempt::default()
+        };
+        store
+            .with_attempts_lock(|| store.save_attempt_locked(&attempt))
+            .unwrap();
+    }
+
+    fn rubric_item(n: i64, format: &str, answer: Value, contest: Option<Contest>) -> Item {
+        Item {
+            n,
+            concept: "c1".to_owned(),
+            points: 3.0,
+            q: json!({
+                "format": format,
+                "rubric": [
+                    {"id": "r1", "pts": 2.0, "text": "core"},
+                    {"id": "r2", "pts": 1.0, "text": "detail"}
+                ]
+            }),
+            answer,
+            contest,
+            ..Item::default()
+        }
+    }
+
+    #[test]
+    fn omitted_blank_rubric_item_auto_scores_zero() {
+        let (_dir, store) = make_store();
+        save_attempt(
+            &store,
+            "a1",
+            "screen",
+            false,
+            vec![
+                rubric_item(8, "open", json!({"text": "   "}), None),
+                rubric_item(9, "code_write", Value::Null, None),
+                rubric_item(10, "open", json!({"confidence": "guess"}), None),
+            ],
+        );
+        let out = GradeOutput {
+            summary: "Left blank.".to_owned(),
+            ..GradeOutput::default()
+        };
+        let res = apply_grades(&store, "a1", &out).unwrap();
+        assert!(res.missing.is_empty());
+        assert_eq!(res.attempt.status, AttemptStatus::Graded);
+        for it in &res.attempt.items {
+            let g = it.grading.as_ref().unwrap();
+            assert_eq!(g.status, GradingStatus::Graded);
+            assert_eq!(g.pts, Some(0.0));
+            assert_eq!(g.max, Some(3.0));
+            assert_eq!(g.grader.as_deref(), Some("auto_blank"));
+            assert_eq!(g.points.as_ref().unwrap().len(), 2);
+        }
+    }
+
+    #[test]
+    fn omitted_non_blank_or_contested_or_untranscribed_paper_still_errors() {
+        let (_dir, store) = make_store();
+        save_attempt(
+            &store,
+            "a2",
+            "screen",
+            false,
+            vec![
+                rubric_item(1, "open", json!({"text": "actual answer"}), None),
+                rubric_item(
+                    2,
+                    "open",
+                    json!({"text": ""}),
+                    Some(Contest {
+                        note: "wrong key".to_owned(),
+                        at: "2026-12-20T12:00:00Z".to_owned(),
+                        resolution: String::new(),
+                    }),
+                ),
+                rubric_item(3, "open", Value::Null, None),
+            ],
+        );
+        let res = apply_grades(&store, "a2", &GradeOutput::default()).unwrap();
+        assert_eq!(res.missing, vec![1, 2]);
+        assert_eq!(
+            res.attempt.items[2].grading.as_ref().unwrap().status,
+            GradingStatus::Graded
+        );
+
+        save_attempt(
+            &store,
+            "p1",
+            "paper",
+            true,
+            vec![rubric_item(1, "open", Value::Null, None)],
+        );
+        let res_paper = apply_grades(&store, "p1", &GradeOutput::default()).unwrap();
+        assert_eq!(res_paper.missing, vec![1]);
+    }
 }

@@ -389,8 +389,7 @@ onBeforeUnmount(() => {
   gap: 2px;
   padding: 4px 6px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
-  backdrop-filter: blur(8px);
+  background: var(--surface);
   border: 1px solid var(--rule);
   box-shadow: var(--shadow-m);
   z-index: 2;

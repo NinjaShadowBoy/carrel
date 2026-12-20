@@ -252,6 +252,9 @@ course each minute and when a course is opened.
   (`course.plan` with `{"update": true}`), which extends the syllabus without
   touching written lessons.
 - `course.json` `materials` globs, when set, limit which files are tracked.
+- Older Go-era files may carry explicit JSON `null` for `rules`, `files`, or
+  `scanned`; `MaterialsState` deserializes `null` as empty via
+  `fsutil::null_default`.
 
 ### `digest/<file>.md`
 

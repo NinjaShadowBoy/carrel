@@ -345,8 +345,7 @@ async function submit(auto: boolean) {
     position: sticky; bottom: 0; z-index: 25; flex-wrap: nowrap; align-items: center; gap: 8px;
     margin: 18px calc(-1 * var(--gutter)) 0;
     padding: 10px var(--gutter) max(10px, env(safe-area-inset-bottom));
-    background: color-mix(in srgb, var(--bg) 94%, transparent);
-    backdrop-filter: blur(8px);
+    background: var(--bg);
     border-top: 1px solid var(--rule);
   }
   .nav-progress { display: inline-block; min-width: 34px; text-align: center; }
