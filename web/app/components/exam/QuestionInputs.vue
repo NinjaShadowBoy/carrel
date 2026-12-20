@@ -479,6 +479,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcutKey))
 
 <style scoped>
 /* option text is a paragraph; no bottom margin inside a card */
+.inputs { min-width: 0; }
 .opt-label :deep(p), .opt :deep(p) { margin: 0; }
 .choice-list { width: 100%; }
 .choice-list :deep(fieldset) { width: 100%; }
@@ -521,7 +522,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcutKey))
 .label-diag { display: grid; gap: 12px; margin-bottom: 14px; }
 .word-bank { list-style: none; padding: 10px 12px; margin: 0; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface-2); display: grid; gap: 6px; }
 .word-bank li { display: flex; gap: 10px; align-items: baseline; font: 400 1rem/1.45 var(--serif); }
-.pin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.pin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 120px), 1fr)); gap: 8px; }
 .pin-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--rule-strong); border-radius: var(--radius); background: var(--surface); }
 .pin-badge { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 999px; background: var(--primary); color: var(--primary-ink); font: 700 var(--fs-xs) var(--sans); flex: none; }
 .pin-select { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink); font: 600 var(--fs-sm) var(--sans); cursor: pointer; }
@@ -555,7 +556,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcutKey))
 .code-write { display: grid; gap: 6px; margin-bottom: 14px; }
 .code-write-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .code-env { justify-self: start; padding: 2px 8px; border-radius: var(--radius-s); border: 1px solid var(--rule); background: var(--surface-2); color: var(--muted); font-size: var(--fs-xs); }
-.parsons { display: grid; gap: 8px; margin-bottom: 14px; }
+.parsons { display: grid; gap: 8px; margin-bottom: 14px; min-width: 0; }
 .p-label { margin: 0; font: 600 var(--fs-sm) var(--sans); color: var(--muted); }
 .p-empty { margin: 0; padding: 10px 12px; border: 1px dashed var(--rule-strong); border-radius: var(--radius); background: var(--surface-2); color: var(--muted); font: 400 var(--fs-sm)/1.5 var(--sans); }
 .p-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
@@ -572,7 +573,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcutKey))
   .p-line { flex-wrap: wrap; padding: 8px; }
   .p-line .p-code { flex: 1 1 calc(100% - 28px); }
   .p-acts { flex: 1 0 100%; max-width: none; justify-content: flex-end; padding-top: 6px; border-top: 1px dashed var(--rule); gap: 4px; }
-  .p-acts :deep(button) { min-width: 36px; min-height: 36px; }
+  .p-acts :deep(button) { min-width: 44px; min-height: 44px; }
+  .mvs :deep(button) { min-width: 44px; min-height: 44px; }
   .p-pool-line { min-height: 44px; }
 }
 </style>

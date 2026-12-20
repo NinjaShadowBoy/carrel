@@ -1008,32 +1008,12 @@ const canDeleteCurrentThread = computed(
 .asst-resize:focus-visible { outline: none; }
 
 .asst-backdrop { display: none; }
-@media (max-width: 900px) {
-  .asst-backdrop {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 870;
-    background: rgb(0 0 0 / 32%);
-    backdrop-filter: blur(2px);
-  }
-  .asst-pane {
-    position: fixed;
-    top: 0;
-    bottom: 0;
-    right: 0;
-    width: min(100vw, var(--asst-w, 420px));
-    z-index: 880;
-    box-shadow: var(--shadow-pop);
-  }
+@media (max-width: 1200px) {
+  .asst-backdrop { display: block; position: fixed; inset: 0; z-index: 870; background: rgb(0 0 0 / 32%); backdrop-filter: blur(2px); }
+  .asst-pane { position: fixed; top: 0; bottom: 0; right: 0; width: min(100vw, var(--asst-w, 420px)); z-index: 880; box-shadow: var(--shadow-pop); }
   .asst-resize { display: none; }
 }
-@media (max-width: 640px) {
-  .asst-pane {
-    width: 100vw;
-    border-left: 0;
-  }
-}
+@media (max-width: 640px) { .asst-pane { width: 100vw; border-left: 0; } }
 
 .asst-head {
   display: flex;
@@ -1045,21 +1025,9 @@ const canDeleteCurrentThread = computed(
   flex: none;
   border-bottom: 1px solid var(--rule);
 }
-.asst-thread-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 260px;
-  min-width: 0;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink);
-  cursor: pointer;
-}
+.asst-thread-btn { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; max-width: min(260px, 100%); min-width: 0; padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); cursor: pointer; }
 .asst-thread-btn:hover { background: var(--surface-2); }
-.asst-title { font: 600 13px/1.2 var(--sans); }
+.asst-title { font: 600 13px/1.2 var(--sans); min-width: 0; }
 .asst-head-actions { display: flex; align-items: center; gap: 2px; flex: none; }
 .asst-jobs-dot {
   display: inline-flex;
@@ -1104,7 +1072,7 @@ const canDeleteCurrentThread = computed(
   gap: 18px;
 }
 
-.asst-empty { margin-top: 16vh; display: grid; gap: 14px; padding: 0 2px; }
+.asst-empty { margin-top: clamp(24px, 10dvh, 120px); display: grid; gap: 14px; padding: 0 2px; }
 .asst-empty-lead { margin: 0; font: 500 14px/1.45 var(--sans); color: var(--ink-2); max-width: 32ch; }
 .asst-chips { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .asst-chip {
@@ -1341,7 +1309,7 @@ const canDeleteCurrentThread = computed(
   width: 16px; height: 16px; border-radius: 999px;
   background: var(--surface); border: 1px solid var(--rule-strong); color: var(--ink);
 }
-.asst-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 8px 7px; }
+.asst-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; padding: 4px 8px 7px; }
 .asst-bar-right { display: flex; align-items: center; gap: 4px; flex: none; }
 .asst-ico-btn {
   display: inline-grid; place-items: center; width: 28px; height: 28px;
@@ -1358,7 +1326,11 @@ const canDeleteCurrentThread = computed(
   margin-left: 2px; transition: opacity 120ms ease;
 }
 .asst-send:disabled { opacity: 0.35; cursor: not-allowed; }
-.asst-send.is-stop { background: var(--bad); color: #fff; }
+.asst-send.is-stop { background: var(--bad); color: var(--bg); }
+@media (pointer: coarse) {
+  .asst-ico-btn, .asst-send { width: 40px; height: 40px; }
+  .asst-thread-btn { min-height: 40px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .asst-resize::after, .asst-chip, .asst-chip-arr { transition: none; }
 }

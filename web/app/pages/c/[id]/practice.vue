@@ -520,15 +520,15 @@ async function removeAttempt(a: AttemptSummary) {
 @media (max-width: 860px) { .cols { grid-template-columns: 1fr; } }
 .h { font-size: 1.3rem; margin: 10px 0 12px; }
 .sprint { display: grid; gap: 6px; padding: 16px 18px; margin-bottom: 14px; border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--rule)); border-radius: 12px; background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 3%, var(--surface)) 0%, var(--surface) 60%); box-shadow: var(--shadow-xs); }
-.topic-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.topic-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
 .topic-head .label { margin: 0; }
 .topic-acts { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); }
 .sprint-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sprint p { margin: 0; }
 .sprint .row { flex-wrap: wrap; gap: 8px; }
 .form { padding: 20px 22px; border-radius: 12px; }
-.fields { gap: 18px; align-items: flex-start; }
-.fields .field { margin-bottom: 14px; }
+.fields { flex-wrap: wrap; gap: 12px 18px; align-items: flex-start; }
+.fields .field { flex: 1 1 130px; min-width: 0; margin-bottom: 14px; }
 fieldset.field { border: 0; padding: 0; margin: 0 0 16px; }
 .checks.col { flex-direction: column; gap: 8px; }
 .weak-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
@@ -539,13 +539,13 @@ fieldset.field { border: 0; padding: 0; margin: 0 0 16px; }
 .w-meta { margin: 3px 0 8px; }
 .concepts { margin-top: 14px; }
 .measure { max-width: 70ch; }
-.calib { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.calib { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
 .cal { padding: 16px 18px; border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-xs); }
 .cal-v { margin: 0; font: 600 1.5rem/1.1 var(--sans); letter-spacing: -0.02em; }
 .cal-bar { position: relative; height: 6px; background: var(--surface-2); border-radius: 3px; margin: 10px 0 6px; }
 .cal-bar i { display: block; height: 100%; background: var(--course-deco); border-radius: 3px; }
 .cal-bar b { position: absolute; top: -3px; width: 1.5px; height: 12px; background: var(--ink-2); }
 .cal p { margin-bottom: 4px; }
-@media (max-width: 480px) { .form { padding: 16px; } .w-top { align-items: flex-start; flex-direction: column; } .fields { gap: 0; } }
+@media (max-width: 480px) { .form { padding: 16px; } .w-top { align-items: flex-start; flex-direction: column; } .fields { gap: 8px 12px; } }
 @media (prefers-reduced-motion: reduce) { .weak-list li { transition: none; } }
 </style>

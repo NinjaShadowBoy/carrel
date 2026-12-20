@@ -4,7 +4,6 @@ import { useI18n } from 'vue-i18n'
 import AppHeader from '~/components/AppHeader.vue'
 import AppSidebar from '~/components/AppSidebar.vue'
 import TaskQueueBar from '~/components/TaskQueueBar.vue'
-import CommandPalette from '~/components/CommandPalette.vue'
 import ConfirmHost from '~/components/ConfirmHost.vue'
 import JobsDrawer from '~/components/JobsDrawer.vue'
 import ToastHost from '~/components/ToastHost.vue'
@@ -18,6 +17,7 @@ import { store } from '~/lib/storage'
 import { installApp, pwa, wasPairedDevice } from '~/lib/pwa'
 
 const AssistantPanel = defineAsyncComponent(() => import('~/components/AssistantPanel.vue'))
+const CommandPalette = defineAsyncComponent(() => import('~/components/CommandPalette.vue'))
 
 const { t } = useI18n()
 const route = useRoute()
@@ -27,11 +27,19 @@ const uiStore = useUiStore()
 const pairedBefore = wasPairedDevice()
 const retrying = ref(false)
 const assistantMounted = ref(false)
+const commandMounted = ref(false)
 
 watch(
   () => uiStore.assistantOpen,
   (isOpen) => {
     if (isOpen) assistantMounted.value = true
+  },
+  { immediate: true },
+)
+watch(
+  () => uiStore.commandPaletteOpen,
+  (isOpen) => {
+    if (isOpen) commandMounted.value = true
   },
   { immediate: true },
 )
@@ -73,20 +81,25 @@ function dismissInstall() {
 }
 
 let offAssistantShortcut: (() => void) | null = null
+let offCommandShortcut: (() => void) | null = null
 onMounted(() => {
   void appStore.loadApp()
   offAssistantShortcut = registerShortcut('mod+j', () => {
     if (!showSidebar.value) return
     uiStore.assistantOpen = !uiStore.assistantOpen
   })
+  offCommandShortcut = registerShortcut('mod+k', () => {
+    uiStore.commandPaletteOpen = !uiStore.commandPaletteOpen
+  })
 })
 onBeforeUnmount(() => {
   offAssistantShortcut?.()
+  offCommandShortcut?.()
 })
 </script>
 
 <template>
-  <UApp :toaster="{ position: 'bottom-right', duration: 0 }">
+  <UApp :toaster="{ position: 'bottom-right', duration: 4500, ui: { viewport: 'max-sm:inset-x-3 max-sm:w-auto max-sm:max-w-none max-sm:bottom-[max(12px,env(safe-area-inset-bottom))]' } }">
     <a href="#main" class="skip-link">{{ t('app.skip') }}</a>
     <div class="app-shell" :class="{ 'has-sidebar': showSidebar }">
       <AppSidebar v-if="showSidebar" />
@@ -142,7 +155,7 @@ onBeforeUnmount(() => {
       </div>
       <AssistantPanel v-if="assistantMounted" />
     </div>
-    <CommandPalette />
+    <CommandPalette v-if="commandMounted" />
     <JobsDrawer />
     <WhatsNew />
     <ConfirmHost />
@@ -153,6 +166,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .app-shell {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
 }
 .app-shell-main {

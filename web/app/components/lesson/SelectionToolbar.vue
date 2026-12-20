@@ -63,7 +63,7 @@ const ease = 'ease-[cubic-bezier(0.23,1,0.32,1)]'
   <div
     v-if="rect"
     ref="bar"
-    class="seltool fixed z-40 w-fit max-w-[calc(100vw-24px)] overflow-hidden rounded-full bg-default p-1 font-sans text-highlighted shadow-lg ring ring-default"
+    class="seltool fixed z-40 w-fit max-w-[calc(100vw-24px)] overflow-x-auto [scrollbar-width:none] rounded-full bg-default p-1 font-sans text-highlighted shadow-lg ring ring-default"
     :style="style"
     @mousedown.stop
     @keydown.esc="emit('close')"
@@ -79,7 +79,7 @@ const ease = 'ease-[cubic-bezier(0.23,1,0.32,1)]'
           :aria-label="$t('threads.yourQuestion')"
           :placeholder="$t('threads.askShort')"
           class="h-7 bg-transparent ps-2 pe-2.5 text-[12.5px] text-highlighted outline-none transition-[width] duration-300 placeholder:text-dimmed max-w-[calc(100vw-110px)]"
-          :class="[ease, typing ? 'w-[280px]' : 'w-[140px]']"
+          :class="[ease, typing ? 'w-[220px] sm:w-[280px]' : 'w-[104px] sm:w-[140px]']"
         />
       </form>
 

@@ -261,9 +261,9 @@ function remove() {
   transition: transform 180ms var(--ease);
 }
 .chev.open { transform: rotate(180deg); }
-.kind { display: inline-flex; align-items: center; gap: 6px; font: 500 var(--fs-sm) var(--sans); color: var(--muted); flex: 1; }
-.kind .ico { width: 15px; height: 15px; color: var(--primary); }
-.when { white-space: nowrap; font-size: var(--fs-xs); }
+.kind { display: inline-flex; align-items: center; gap: 6px; font: 500 var(--fs-sm) var(--sans); color: var(--muted); flex: 1; min-width: 0; }
+.kind .ico { width: 15px; height: 15px; color: var(--primary); flex-shrink: 0; }
+.when { white-space: nowrap; flex-shrink: 0; font-size: var(--fs-xs); }
 .th-head .del { opacity: 0; transition: opacity var(--t-fast); }
 .thread:hover .th-head .del, .thread:focus-within .th-head .del { opacity: 1; }
 @media (hover: none) { .th-head .del { opacity: 1; } }

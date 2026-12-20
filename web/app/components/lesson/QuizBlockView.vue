@@ -273,9 +273,9 @@ const isMine = (i: number) =>
 .opt .o { flex: 1; min-width: 0; }
 .opt .o :deep(p) { margin: 0; }
 .opt.right { border-color: color-mix(in srgb, var(--ok) 65%, var(--rule)); background: var(--ok-soft); }
-.opt.right .l { border-color: var(--ok); background: var(--ok); color: #ffffff; }
+.opt.right .l { border-color: var(--ok); background: var(--ok); color: var(--surface); }
 .opt.wrong { border-color: color-mix(in srgb, var(--bad) 65%, var(--rule)); background: var(--bad-soft); }
-.opt.wrong .l { border-color: var(--bad); background: var(--bad); color: #ffffff; }
+.opt.wrong .l { border-color: var(--bad); background: var(--bad); color: var(--surface); }
 .opt.missed { border-color: var(--warn); border-style: dashed; }
 .tf { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
 .tf-choice { justify-content: center; min-height: 46px; transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease; }

@@ -40,7 +40,7 @@ localhost-owner ephemeral OCI containers (`src/sandbox/`).
 | Container | Tech | Responsibility |
 |---|---|---|
 | Carrel binary | Rust (edition 2024) + Axum 0.8 + Tokio, single executable | HTTP API, SSE (`ping`/`resync`/`job.usage`), job queue + `LiveJobBuffer`, exam engine (FSRS-5, matchers, hybrid grading), OCI sandbox runner, D2/`crop`/`structure` + PDFium, `ureq` HTTP runner, `tracing` + JSONL telemetry, CLI for agents, serves embedded SPA |
-| Desktop shell | Tauri 2.13 (`src-tauri/`, Wry/WebKitGTK), workspace member | Starts the in-process server on an ephemeral loopback port, hosts the SPA in a native window, shuts the server down on exit; no API logic of its own |
+| Desktop shell | Tauri 2.13 (`src-tauri/`, Wry/WebKitGTK), workspace member | Starts the in-process server on an ephemeral loopback port, hosts the SPA in a resizable native window (`1280×860`, min `320×480`), shuts the server down on exit; no API logic of its own |
 | Web UI | Nuxt 4 (`ssr: false`, Pinia, `@nuxt/ui` v4, `@ui-sdk/vue`, lazy CodeMirror 6), embedded from `web/dist/` via `rust-embed` | All screens, `TaskQueueBar.vue`, `AssistantPanel.vue`, `CodeEditor.vue`, `ExecResultsPanel.vue`, semantic SVG hydration; talks only to the API |
 | Library | Folder of plain files (`docs/formats.md`) | Course materials and all study data |
 | Agent process / HTTP | `claude -p`, `codex exec`, `opencode --pure`, or `ureq` OpenAI-compatible HTTP | Writes lessons, banks, answers, redraws, grades, and chat turns |
@@ -358,17 +358,24 @@ first, then new round-robin across topics, then weakest.
 - **Theme**: CSS custom properties (`tokens.css`). Neutral paper and ink tokens
   for light and dark, plus `--diag-*` and `--code-*` tokens.
 - **Shell & Assistant**: Collapsible `AppSidebar.vue` (auto-hidden on focus
-  views) with dashboard KPI/filter/sort controls and a compact static
-  `Carrel Assistant` card opening lazy `AssistantPanel.vue` (backed by
-  `web/app/lib/actions.ts` 17-tool registry, `proactiveContext.ts`, and
-  streaming `POST /api/chat/turn` with `sessionStorage`-only history).
+  views; `<960px` `AppHeader.vue` mobile nav `UPopover` with due badge) with
+  dashboard KPI/filter/sort controls, lazy-mounted `CommandPalette.vue`
+  (`mod+k`), and a compact static `Carrel Assistant` card opening lazy
+  `AssistantPanel.vue` (`<=1200px` overlay; backed by `web/app/lib/actions.ts`
+  17-tool registry, `proactiveContext.ts`, and streaming `POST /api/chat/turn`
+  with `sessionStorage`-only history). Layout uses `100dvh` and `overflow-x: clip`;
+  `ToastHost.vue` keeps `error` toasts persistent (`duration: 0`) and
+  auto-dismisses `ok`/`info` after `4500 ms`.
 - **Typography**: serif for reading (lessons, questions), sans for UI chrome.
   Reading column about 68ch.
 - **Language**: UI strings in `fr` and `en` (vue-i18n). Content language
   toggle per course (`FR`, `EN`, `FR | EN`).
-- **Lesson reader**: selection toolbar, highlighted anchors with margin threads,
-  quiz blocks with instant feedback, "Test me" and "Mark as done".
-- **Live agent activity**: Persistent 36 px `TaskQueueBar.vue` while jobs run
+- **Lesson reader**: container-aware `ResizeObserver` layout (`tocWide >= 980px`,
+  `wide >= 1120px`, mobile TOC `UPopover`), selection toolbar, highlighted
+  anchors with margin threads, quiz blocks with instant feedback, "Test me" and
+  "Mark as done".
+- **Live agent activity**: Persistent wrapping `TaskQueueBar.vue`
+  (`min-height: 36px; height: auto`) while jobs run
   plus upgraded `JobLog.vue` rendering typed `ActivityDetail` cards, collapsible
   thinking, inline failover notices, modified file badges, and `job.usage`.
 - **Exam screens**: setup, runner with timer/confidence and lazy CodeMirror 6

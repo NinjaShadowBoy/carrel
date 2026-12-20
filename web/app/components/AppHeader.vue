@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import Icon from './Icon.vue'
 import { app, onDevice, saveSettings } from '../stores/app'
 import { reportError } from '../stores/toasts'
@@ -36,10 +36,36 @@ import { useUiStore } from '../stores/ui'
 
 const { t } = useI18n()
 const route = useRoute()
+const router = useRouter()
 const uiStore = useUiStore()
+const menuOpen = ref(false)
 const courseId = computed(() => (typeof route.params.id === 'string' ? route.params.id : null))
 const course = computed(() => library.cards.find((c) => c.id === courseId.value))
+const totalDue = computed(() => library.cards.reduce((s, c) => s + (c.stats?.due ?? 0), 0))
 const running = computed(() => activeJobs.value.length)
+interface MobItem { k: string; i: string; l: string; a?: boolean; b?: number; fn: () => unknown }
+const mobItems = computed<MobItem[]>(() => {
+  const r = route.name
+  const due = r === 'home' && uiStore.dashboardFilter === 'due'
+  const dev = onDevice()
+  return [
+    { k: 'c', i: 'i-lucide-library', l: t('sidebar.courses'), a: r === 'home' && !due, fn: () => { uiStore.dashboardFilter = 'all'; if (r !== 'home') void router.push({ name: 'home' }) } },
+    { k: 'd', i: 'i-lucide-zap', l: t('sidebar.dueReviews'), a: due, b: totalDue.value, fn: () => { uiStore.dashboardFilter = 'due'; uiStore.dashboardSort = 'due'; if (r !== 'home') void router.push({ name: 'home' }) } },
+    ...(dev
+      ? [{ k: 'p', i: 'i-lucide-smartphone', l: t('phone.thisDevice'), a: r === 'pair', fn: () => router.push('/pair') }]
+      : [
+          { k: 'a', i: 'i-lucide-bar-chart-2', l: t('sidebar.analytics'), a: r === 'analytics', fn: () => router.push('/analytics') },
+          { k: 'l', i: 'i-lucide-folder-sync', l: t('home.library'), a: r === 'library', fn: () => router.push('/library') },
+          { k: 'p', i: 'i-lucide-smartphone', l: t('phone.button'), fn: () => { phoneOpen.value = true } },
+        ]),
+    { k: 'r', i: 'i-lucide-message-square-warning', l: t('report.button'), fn: openReport },
+    ...(dev ? [] : [{ k: 's', i: 'i-lucide-settings', l: t('sidebar.settings'), a: r === 'settings', fn: () => router.push('/settings') }]),
+  ]
+})
+function runMob(fn: () => unknown) {
+  menuOpen.value = false
+  void fn()
+}
 const pageCrumb = computed(() => {
   if (route.name === 'settings') return t('settings.title')
   if (route.name === 'analytics') return t('analytics.title')
@@ -194,7 +220,7 @@ async function toggleTheme() {
             variant="ghost"
             color="neutral"
             square
-            class="nav-icon desk-hide-dup"
+            class="nav-icon desk-hide-dup hide-xs"
             :class="{ 'is-active': route.name === 'settings' }"
             icon="i-lucide-settings"
             :aria-label="$t('settings.title')"
@@ -202,6 +228,26 @@ async function toggleTheme() {
           />
         </template>
       </div>
+      <UPopover v-model:open="menuOpen" :content="{ side: 'bottom', align: 'end', sideOffset: 6 }">
+        <UButton
+          class="desk-hide-dup mobile-menu-btn"
+          variant="ghost"
+          color="neutral"
+          square
+          icon="i-lucide-menu"
+          :aria-label="$t('sidebar.navLabel')"
+          :title="$t('sidebar.navLabel')"
+        />
+        <template #content>
+          <nav class="mob-nav" :aria-label="$t('sidebar.navLabel')">
+            <button v-for="m in mobItems" :key="m.k" type="button" class="mob-item" :class="{ active: m.a }" @click="runMob(m.fn)">
+              <UIcon :name="m.i" class="size-4 shrink-0" aria-hidden="true" />
+              <span class="mob-label">{{ m.l }}</span>
+              <span v-if="m.b" class="mob-badge num">{{ m.b }}</span>
+            </button>
+          </nav>
+        </template>
+      </UPopover>
       </template>
     </div>
     <PhoneAccess v-if="!onDevice() && phoneMounted" v-model:open="phoneOpen" />
@@ -291,8 +337,49 @@ async function toggleTheme() {
 }
 @media (max-width: 440px) {
   .hide-xs { display: none; }
-  .crumbs { display: none; }
-  .bar-inner { justify-content: space-between; }
+  .crumbs { display: flex; flex: 1 1 0; min-width: 0; overflow: hidden; }
+  .crumb.course { max-width: 100%; }
+  .crumb-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+.mob-nav {
+  min-width: 210px;
+  max-width: calc(100vw - 24px);
+  padding: 5px;
+  display: grid;
+  gap: 2px;
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 10px;
+}
+.mob-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-2);
+  font: 500 var(--fs-sm)/1.3 var(--sans);
+  text-align: left;
+  cursor: pointer;
+}
+.mob-item:hover, .mob-item.active { background: var(--surface-2); color: var(--ink); }
+.mob-item.active { font-weight: 600; }
+.mob-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mob-badge {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+}
+@media (pointer: coarse) {
+  .mob-item { min-height: 44px; }
 }
 .asst-trigger-btn[aria-expanded="true"] { background: var(--primary-soft); color: var(--primary); }
 </style>

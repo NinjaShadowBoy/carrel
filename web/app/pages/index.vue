@@ -151,27 +151,23 @@ const bestExam = computed(() => {
 const topDueCourse = computed(() =>
   [...library.cards].filter((c) => (c.stats?.due ?? 0) > 0).sort((a, b) => (b.stats?.due ?? 0) - (a.stats?.due ?? 0))[0] ?? null,
 )
-const filterTabs = computed<{ id: DashboardFilter; label: string }[]>(() => [
-  { id: 'all', label: t('dashboard.filterAll') },
-  { id: 'due', label: t('dashboard.filterDue') },
-  { id: 'in_progress', label: t('dashboard.filterInProgress') },
-  { id: 'completed', label: t('dashboard.filterCompleted') },
+const isCompleted = (c: CourseCard) =>
+  (c.stats?.lessons_planned ?? 0) > 0 && (c.stats?.lessons_done ?? 0) >= (c.stats?.lessons_planned ?? 0)
+const matchesFilter = (c: CourseCard, f: DashboardFilter) =>
+  f === 'due' ? (c.stats?.due ?? 0) > 0 : f === 'completed' ? isCompleted(c) : f === 'in_progress' ? !isCompleted(c) && ((c.stats?.lessons_done ?? 0) > 0 || (c.stats?.lessons_ready ?? 0) > 0) : true
+const filterTabs = computed<{ id: DashboardFilter; label: string; count: number }[]>(() => [
+  { id: 'all', label: t('dashboard.filterAll'), count: library.cards.length },
+  { id: 'due', label: t('dashboard.filterDue'), count: library.cards.filter((c) => matchesFilter(c, 'due')).length },
+  { id: 'in_progress', label: t('dashboard.filterInProgress'), count: library.cards.filter((c) => matchesFilter(c, 'in_progress')).length },
+  { id: 'completed', label: t('dashboard.filterCompleted'), count: library.cards.filter((c) => matchesFilter(c, 'completed')).length },
 ])
 const sortOptions = computed<{ value: DashboardSort; label: string }[]>(() => [
   { value: 'due', label: t('dashboard.sortDue') },
   { value: 'alpha', label: t('dashboard.sortAlpha') },
   { value: 'progress', label: t('dashboard.sortProgress') },
 ])
-const isCompleted = (c: CourseCard) =>
-  (c.stats?.lessons_planned ?? 0) > 0 && (c.stats?.lessons_done ?? 0) >= (c.stats?.lessons_planned ?? 0)
 const cards = computed(() => {
-  const f = uiStore.dashboardFilter
-  const filtered = library.cards.filter((c) => {
-    if (f === 'due') return (c.stats?.due ?? 0) > 0
-    if (f === 'completed') return isCompleted(c)
-    if (f === 'in_progress') return !isCompleted(c) && ((c.stats?.lessons_done ?? 0) > 0 || (c.stats?.lessons_ready ?? 0) > 0)
-    return true
-  })
+  const filtered = library.cards.filter((c) => matchesFilter(c, uiStore.dashboardFilter))
   const sort = uiStore.dashboardSort
   return [...filtered].sort((a, b) => {
     if (sort === 'due') {
@@ -291,8 +287,8 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
         <UButton
           v-if="topDueCourse"
           size="xs"
-          color="neutral"
-          variant="soft"
+          color="primary"
+          variant="solid"
           trailing-icon="i-lucide-arrow-right"
           :loading="reviewing"
           @click="reviewNow"
@@ -329,7 +325,7 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
           :class="{ active: uiStore.dashboardFilter === tab.id }"
           @click="uiStore.dashboardFilter = tab.id"
         >
-          {{ tab.label }}
+          {{ tab.label }} <span class="tab-cnt num">({{ tab.count }})</span>
         </button>
       </div>
       <div class="dash-controls">
@@ -558,21 +554,8 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
 
 .mastery-chip { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; flex: none; padding-top: 2px; }
 .mastery-val { font: 600 var(--fs-xs)/1 var(--sans); color: var(--muted); }
-.mastery-track {
-  display: block;
-  width: 38px;
-  height: 2px;
-  border-radius: 999px;
-  background: var(--surface-3);
-  overflow: hidden;
-}
-.mastery-fill {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: var(--course-deco);
-  transition: width 260ms var(--ease);
-}
+.mastery-track { display: block; width: 48px; height: 4px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.mastery-fill { display: block; height: 100%; border-radius: 999px; background: var(--course-deco); transition: width 260ms var(--ease); }
 
 .facts {
   display: grid;
@@ -684,46 +667,23 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
   transition: color var(--t-fast), border-color var(--t-fast);
 }
 .dash-tab:hover { color: var(--ink); }
-.dash-tab.active {
-  color: var(--ink);
-  font-weight: 600;
-  border-bottom-color: var(--ink);
-}
+.dash-tab.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
+.tab-cnt { font-weight: 400; color: var(--muted); }
 .dash-controls { display: inline-flex; align-items: center; gap: 8px; padding-bottom: 6px; }
 .dash-sort { width: 132px; }
-.view-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.vt-btn {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
+.view-toggle { display: inline-flex; align-items: center; gap: 2px; }
+.vt-btn { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
 .vt-btn:hover { color: var(--ink); }
 .vt-btn.active { background: var(--surface-2); color: var(--ink); }
 
 .list-cards { display: grid; gap: 6px; }
-.list-cards .card-main {
-  flex-direction: row;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px 20px;
-  padding: 12px 14px;
-}
-.list-cards .top { flex: 1 1 240px; min-height: 0; align-items: center; }
-.list-cards .facts { margin: 0; width: 220px; flex: none; }
-.list-cards .foot {
-  flex: 1 1 220px;
-  border-top: 0;
-  padding-top: 0;
+.list-cards .card-main { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 10px 20px; padding: 12px 14px; }
+.list-cards .top { flex: 1 1 min(100%, 240px); min-height: 0; align-items: center; }
+.list-cards .facts { margin: 0; width: 220px; max-width: 100%; flex: none; }
+.list-cards .foot { flex: 1 1 min(100%, 220px); border-top: 0; padding-top: 0; }
+@media (pointer: coarse) {
+  .dash-tab { min-height: 44px; display: inline-flex; align-items: center; gap: 4px; padding: 0 2px; }
+  .vt-btn { width: 44px; height: 44px; }
 }
 
 @media (min-width: 960px) {
@@ -746,6 +706,7 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
   .dash-sort { flex: 1; min-width: 0; max-width: 180px; }
   .card-main { padding: 14px; gap: 12px; }
   .top { gap: 10px; }
+  .list-cards .card-main { flex-direction: column; align-items: stretch; }
   .list-cards .facts { width: 100%; }
 }
 </style>

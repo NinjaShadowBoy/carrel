@@ -26,7 +26,6 @@ import type { TocEntry } from '~/lib/markdown'
 import { useLessonSections } from '~/composables/useLessonSections'
 import { useLessonAnchors } from '~/composables/useLessonAnchors'
 import { useTextSelection } from '~/composables/useTextSelection'
-import { useMediaQuery } from '~/composables/useMediaQuery'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -192,8 +191,12 @@ const foldKey = computed(() => `carrel:folded:${id.value}/${lid.value}`)
 let scheduleAnchors = () => {}
 const sections = useLessonSections(roots, foldKey, () => scheduleAnchors())
 const { toc, activeSec, folded, allFolded, syncDetails, foldAll, goTo, spy, listen } = sections
-const tocWide = useMediaQuery('(min-width: 1000px)')
-const wide = useMediaQuery('(min-width: 1180px)')
+const lessonPageEl = ref<HTMLElement | null>(null)
+const containerW = ref(0)
+const tocOpen = ref(false)
+let pageRo: ResizeObserver | null = null
+const tocWide = computed(() => containerW.value >= 980)
+const wide = computed(() => containerW.value >= 1120)
 const useMargin = computed(() => wide.value && !sideBySide.value)
 const threads = computed(() => d.value?.threads ?? [])
 const anchors = useLessonAnchors({ roots, threads, useMargin, bodyEl, marginEl })
@@ -477,20 +480,31 @@ function updateReadProgress() {
 function onScrollProgress() {
   if (!rafProgress) rafProgress = requestAnimationFrame(updateReadProgress)
 }
+function measureContainer() {
+  const el = lessonPageEl.value?.parentElement ?? lessonPageEl.value
+  if (el) containerW.value = el.getBoundingClientRect().width
+}
 onMounted(() => {
   updateReadProgress()
+  measureContainer()
+  const target = lessonPageEl.value?.parentElement ?? lessonPageEl.value
+  if (target && typeof ResizeObserver !== 'undefined') {
+    pageRo = new ResizeObserver((entries) => { containerW.value = entries[0]?.contentRect.width ?? target.getBoundingClientRect().width })
+    pageRo.observe(target)
+  }
   window.addEventListener('scroll', onScrollProgress, { passive: true })
   window.addEventListener('resize', onScrollProgress, { passive: true })
 })
 onBeforeUnmount(() => {
   if (rafProgress) cancelAnimationFrame(rafProgress)
+  pageRo?.disconnect()
   window.removeEventListener('scroll', onScrollProgress)
   window.removeEventListener('resize', onScrollProgress)
 })
 </script>
 
 <template>
-  <div class="lesson-page" :class="{ wide: useMargin, sbs: sideBySide, 'toc-on': tocWide && toc.length > 1 }">
+  <div ref="lessonPageEl" class="lesson-page" :class="{ wide: useMargin, sbs: sideBySide, 'toc-on': tocWide && toc.length > 1 }">
     <div v-if="d" class="read-rail noprint" aria-hidden="true">
       <span class="read-rail-fill" :style="{ transform: `scaleX(${readProgress})` }"></span>
     </div>
@@ -511,6 +525,15 @@ onBeforeUnmount(() => {
         <UButton :to="{ name: 'learn', params: { id } }" variant="ghost" size="xs" icon="i-lucide-chevron-left" class="-ms-2">{{ $t('lesson.backToCourse') }}</UButton>
         <span v-if="here >= 0" class="small muted pos num">{{ $t('lesson.number', { n: here + 1, total: flat.length }) }}</span>
         <span class="spacer"></span>
+        <UPopover v-if="!tocWide && toc.length > 1" v-model:open="tocOpen">
+          <UButton variant="ghost" color="neutral" size="xs" icon="i-lucide-list">{{ $t('lesson.contents') }}</UButton>
+          <template #content>
+            <nav class="toc-pop" :aria-label="$t('lesson.contents')">
+              <ol><li v-for="e in toc" :key="e.id" :class="{ on: activeSec === e.index, folded: folded.has(e.index) }"><a :href="`#${e.id}`" @click.prevent="tocOpen = false; goTo(e)">{{ e.title }}</a></li></ol>
+              <p v-if="quizStats.n" class="toc-quiz small muted"><Icon name="checks" /> {{ $t('lesson.quizStats', { ok: quizStats.ok, n: quizStats.n }) }}</p>
+            </nav>
+          </template>
+        </UPopover>
         <UButton v-if="toc.length > 1" variant="ghost" size="xs" :icon="allFolded ? 'i-lucide-chevrons-up-down' : 'i-lucide-chevrons-down-up'" @click="foldAll(!allFolded)">
           {{ allFolded ? $t('lesson.expandAll') : $t('lesson.collapseAll') }}
         </UButton>
@@ -734,25 +757,8 @@ onBeforeUnmount(() => {
 .lesson-page.wide.toc-on { max-width: calc(var(--read) + 540px + 2 * var(--gutter)); }
 .lesson-page.sbs { max-width: calc(1400px + 2 * var(--gutter)); }
 
-.read-rail {
-  position: fixed;
-  top: var(--header-h);
-  left: 0;
-  right: 0;
-  height: 2px;
-  z-index: 31;
-  pointer-events: none;
-  background: transparent;
-}
-.read-rail-fill {
-  display: block;
-  width: 100%;
-  height: 100%;
-  background: var(--primary);
-  transform-origin: left center;
-  will-change: transform;
-  opacity: 0.85;
-}
+.read-rail { position: fixed; top: var(--header-h); left: 0; right: 0; height: 2px; z-index: 31; pointer-events: none; background: transparent; }
+.read-rail-fill { display: block; width: 100%; height: 100%; background: var(--primary); transform-origin: left center; will-change: transform; opacity: 0.85; }
 
 .l-bar { display: flex; align-items: center; gap: 10px; padding: 14px 0 0; flex-wrap: wrap; }
 .back { margin-left: -8px; }
@@ -760,17 +766,18 @@ onBeforeUnmount(() => {
 
 .l-shell.has-toc { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: 40px; }
 .l-main { min-width: 0; }
-.toc { position: sticky; top: calc(var(--header-h) + 22px); align-self: start; max-height: calc(100vh - var(--header-h) - 44px); overflow-y: auto; padding: 34px 0 20px; scrollbar-width: thin; }
-.toc ol { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--rule); }
-.toc a {
+.toc { position: sticky; top: calc(var(--header-h) + 22px); align-self: start; max-height: calc(100vh - var(--header-h) - 44px); max-height: calc(100dvh - var(--header-h) - 44px); overflow-y: auto; padding: 34px 0 20px; scrollbar-width: thin; }
+.toc ol, .toc-pop ol { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--rule); }
+.toc-pop { width: min(300px, calc(100vw - 2 * var(--gutter))); max-height: min(60dvh, 420px); overflow-y: auto; padding: 10px 12px; }
+.toc a, .toc-pop a {
   display: block; padding: 5px 8px 5px 12px; margin-left: -1px; border-left: 2px solid transparent; border-radius: 0 6px 6px 0;
   color: var(--muted); font-size: var(--fs-sm); line-height: 1.38; text-decoration: none;
   transition: color var(--t-fast), border-color var(--t-fast), background-color var(--t-fast);
 }
-.toc a:hover { color: var(--ink); background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
-.toc li.on a { color: var(--ink); border-left-color: var(--primary); background: color-mix(in srgb, var(--primary-soft) 55%, transparent); font-weight: 500; }
-.toc li.folded a { color: var(--faint); }
-.toc li.folded.on a, .toc li.folded a:hover { color: var(--ink-2); }
+.toc a:hover, .toc-pop a:hover { color: var(--ink); background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
+.toc li.on a, .toc-pop li.on a { color: var(--ink); border-left-color: var(--primary); background: color-mix(in srgb, var(--primary-soft) 55%, transparent); font-weight: 500; }
+.toc li.folded a, .toc-pop li.folded a { color: var(--faint); }
+.toc li.folded.on a, .toc li.folded a:hover, .toc-pop li.folded.on a, .toc-pop li.folded a:hover { color: var(--ink-2); }
 .toc-quiz { display: flex; align-items: center; gap: 6px; margin: 16px 0 0; }
 .toc-quiz .ico { width: 14px; height: 14px; }
 
@@ -833,18 +840,10 @@ onBeforeUnmount(() => {
 .tutor-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 10px; }
 .ask-box { margin-top: 14px; }
 .src-inspector {
-  position: fixed;
-  top: var(--header-h);
-  right: 0;
-  bottom: 0;
-  z-index: 40;
-  width: min(460px, 100vw);
-  display: flex;
-  flex-direction: column;
-  background: var(--surface);
-  border-left: 1px solid var(--rule-strong);
-  box-shadow: var(--shadow-pop);
+  position: fixed; top: var(--header-h); right: 0; bottom: 0; z-index: 45; width: min(460px, 100vw); max-width: 100%;
+  display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--rule-strong); box-shadow: var(--shadow-pop);
 }
+@media (max-width: 640px) { .src-inspector { width: 100vw; border-left: 0; } }
 .src-insp-head {
   display: flex;
   align-items: center;

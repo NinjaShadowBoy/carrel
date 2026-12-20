@@ -316,9 +316,9 @@ async function replan() {
 .cs { max-width: 760px; }
 .grp { padding: 4px 0 22px; border-bottom: 1px solid var(--rule); margin-bottom: 22px; }
 .h { font-size: 1.25rem; margin: 0 0 14px; }
-.section-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.section-title { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
 .section-title .h { margin-bottom: 10px; }
-.label-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.label-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }
 .mode-grid :deep([data-slot="item"]) { min-width: 0; align-items: flex-start; height: 100%; }
 .mode-grid :deep([data-slot="description"]) { line-height: 1.4; white-space: normal; }
 .two-col { display: grid; gap: 0 18px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
@@ -330,7 +330,8 @@ fieldset.field { border: 0; padding: 0; }
 .mono-ish :deep(textarea) { font: 400 .95rem/1.55 var(--mono); }
 .savebar {
   position: sticky; bottom: 0; z-index: 5; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
-  padding: 12px 0; margin: -10px 0 26px; background: var(--bg); border-top: 1px solid transparent;
+  padding: 12px 0 max(12px, env(safe-area-inset-bottom)); margin: -10px 0 26px;
+  background: var(--bg); border-top: 1px solid var(--rule);
 }
 .savebar.dirty { border-top-color: var(--primary-line); }
 .danger-zone { border-bottom: 0; }

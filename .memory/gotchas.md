@@ -4,7 +4,7 @@ description: "Build, test, toolchain, and runtime traps in _carrel-rs (embedded 
 metadata:
   type: note
   status: active
-  updated: 2026-12-19
+  updated: 2026-12-20
 ---
 
 # Gotchas
@@ -15,6 +15,8 @@ Verified build, toolchain, testing, and runtime traps in `_carrel-rs`. For the f
 
 - **Embedded `web/dist/index.html` is required at compile time**: `build.rs` panics if `web/dist/index.html`, `agent/`, or `docs/` is missing (`assets/` and `atlases/` were deleted in Phase 0 `ed1eb4c`). `build.rs` recursively emits `cargo:rerun-if-changed` on nested files. Rebuild with `bun --cwd=web run build` whenever `web/` changes so the embedded SPA matches source and `cargo test` embedded-serving assertions stay valid [build.rs:L5-L56] [scripts/check.ps1:L4-L6].
 - **CodeMirror 6 entry-bundle guard**: `web/scripts/check-bundle.ts` blocks `@codemirror|EditorView|lezer` in `entryJsGzip` (`heavyMarkers`). Always lazy-load `CodeEditor.vue` and Lezer language packs via dynamic `import()` so entry bundle stays lean (`0 kB` added to entry).
+- **Lazy-mount shell modals (`CommandPalette.vue`, `AssistantPanel.vue`)**: Keep `CommandPalette.vue` behind `defineAsyncComponent` + `v-if="commandMounted"` in `web/app/app.vue` with `mod+k` registered in `app.vue` so the shortcut works before mount. Keeps `entryJsGzip` at `386.5 kB` (`95%` of the `408.2 kB` / `418000 B` budget) [web/app/app.vue:L19-L93] [web/bundle-budget.json:L1-L6].
+- **Linux Tauri build without `sudo`**: See `.memory/tauri-desktop-shell.md` for the persistent userland WebKitGTK sysroot (`~/.local/share/carrel-tauri-sysroot`), `pkg-config` wrapper, and `~/.cargo/config.toml` `[env]` setup.
 - **Windows GNU linker config**: `.cargo/config.toml` sets `linker = "x86_64-w64-mingw32-gcc"` only for `[target.x86_64-pc-windows-gnu]`. On MinGW-only Windows hosts, stay on `stable-x86_64-pc-windows-gnu` rather than switching to MSVC to troubleshoot link errors [AGENTS.md:L20] [.cargo/config.toml:L1-L3].
 - **Windows release binary integrity level**: `scripts/build.ps1` runs `icacls <exe> /setintegritylevel Medium` on `dist/carrel-windows-amd64.exe` so the binary does not inherit Low Mandatory Level from a sandboxed ancestor folder (which blocks browser launch and `%APPDATA%` writes) [scripts/build.ps1:L71-L75].
 - **Bun required for frontend tooling**: Frontend scripts (`build`, `typecheck`, `test`, `check:structure`) use Bun (`bun --cwd=web run ...`); on hosts without `bun` on `PATH`, Rust backend `cargo run -- serve` still serves the prebuilt embedded `web/dist/` [docs/engineering-guide.md:L145] [README.md:L68-L78].
@@ -23,6 +25,11 @@ Verified build, toolchain, testing, and runtime traps in `_carrel-rs`. For the f
 
 - **Do not rename or break `## ` headings in `docs/formats.md`**: `src/agent/prompt.rs` slices job-specific format sections by `## ` heading (`Shared types`, `Library`, `Lessons`, `Exam`, `Diagrams`). Verify with `cargo test --lib prompt` after editing `docs/formats.md` [src/agent/prompt.rs:L85-L135] [AGENTS.md:L50].
 - **Prompt placeholder strictness**: Only placeholders registered in `src/agent/prompt.rs` (documented in `docs/design.md`) are allowed; any unknown `{{...}}` must fail rather than expanding to an empty string [AGENTS.md:L82] [docs/engineering-guide.md:L163].
+
+## Frontend Layout Traps
+
+- **Container-aware lesson layout (`ResizeObserver`, not `useMediaQuery`)**: `web/app/pages/c/[id]/lessons/[lid].vue` observes `lessonPageEl.value?.parentElement` (`<main>`) for `tocWide` (`>= 980px`) and `wide` (`>= 1120px`) instead of `useMediaQuery`. This avoids `max-width` feedback loops and handles the sidebar + assistant squeeze zone cleanly [web/app/pages/c/[id]/lessons/[lid].vue:L194-L200,L483-L500].
+- **`100dvh` + `overflow-x: clip` (not `hidden`)**: `web/app/assets/css/base.css` uses `min-height: 100dvh` (after `100vh` fallback) and `overflow-x: clip`; using `overflow-x: hidden` on `body` breaks `position: sticky` in Chromium/WebKit [web/app/assets/css/base.css:L13-L25].
 
 ## Testing & Runtime Traps
 

@@ -497,6 +497,7 @@ defineExpose({
 <style scoped>
 .ic-wrap {
   position: relative;
+  min-width: 0;
   border-radius: 9px 9px 0 0;
   transition: background-color 120ms ease;
 }
@@ -553,7 +554,8 @@ defineExpose({
   opacity: 0.85;
 }
 .ic-editor :deep(.ic-chip-label) {
-  max-width: 180px;
+  min-width: 0;
+  max-width: min(180px, 55vw);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -574,5 +576,9 @@ defineExpose({
 .ic-editor :deep(.ic-chip-x:hover) {
   background: var(--surface-3);
   color: var(--ink);
+}
+@media (pointer: coarse) {
+  .ic-editor { min-height: 44px; font-size: 16px; }
+  .ic-editor :deep(.ic-chip-x) { width: 22px; height: 22px; }
 }
 </style>

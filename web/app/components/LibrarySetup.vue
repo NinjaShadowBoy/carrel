@@ -210,7 +210,7 @@ const kindItems = computed(() => [
 .pane .field { margin: 0; }
 .preview { display: grid; gap: 10px; justify-items: start; }
 .preview p { margin: 0; }
-.where { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; overflow-wrap: anywhere; }
+.where { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 8px; overflow-wrap: anywhere; }
 .kinds :deep(.library-kind-grid) { display: grid; grid-template-columns: 1fr; gap: 10px; }
 @media (min-width: 640px) {
   .kinds :deep(.library-kind-grid) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -222,5 +222,8 @@ const kindItems = computed(() => [
   .rec { grid-template-columns: 22px 1fr; }
   .pth { grid-column: 2; }
   .rec-tag { grid-column: 2; justify-self: start; }
+}
+@media (pointer: coarse) {
+  .rec-row :deep(button) { min-width: 44px; min-height: 44px; }
 }
 </style>

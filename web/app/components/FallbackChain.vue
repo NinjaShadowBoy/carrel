@@ -154,6 +154,13 @@ function add() {
 .fb-ico { align-self: center; }
 .fb-act { display: flex; gap: 2px; flex: none; }
 .fb-add { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.fb-prov { width: 180px; }
+.fb-prov { width: 180px; max-width: 100%; }
 .fb-model { flex: 1 1 200px; min-width: 0; }
+@media (max-width: 480px) {
+  .fb-row { flex-wrap: wrap; }
+  .fb-act { margin-left: auto; }
+}
+@media (pointer: coarse) {
+  .fb-act :deep(button) { min-width: 44px; min-height: 44px; }
+}
 </style>

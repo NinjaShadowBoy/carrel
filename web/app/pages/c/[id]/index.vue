@@ -34,6 +34,14 @@ const replanOpen = ref(false)
 const replanReason = ref('')
 const topic = ref('')
 const records = ref<LearningRecord[]>([])
+const toggledMods = reactive<Record<string, boolean>>({})
+const defaultOpenModId = computed(() => {
+  const nid = next.value?.id
+  if (nid) return modules.value.find((m) => m.lessons.some((l) => l.id === nid))?.id ?? ''
+  return modules.value.find((m) => m.lessons.some((l) => l.status !== 'done'))?.id ?? modules.value[0]?.id ?? ''
+})
+const isModOpen = (m: Mod) => editingModId.value === m.id || (m.id in toggledMods ? toggledMods[m.id] : m.id === defaultOpenModId.value)
+const toggleMod = (m: Mod) => { toggledMods[m.id] = !isModOpen(m) }
 
 const next = computed(() => {
   const n = course.value.next_lesson
@@ -484,17 +492,7 @@ async function removeRecord(r: LearningRecord) {
           </span>
           <span v-if="dt.status !== 'complete' && dt.status !== 'past'" class="small pace-target">{{ dtPlan }}</span>
           <span v-else-if="dt.status === 'complete'" class="small muted">{{ $t('pacing.complete') }}</span>
-          <UButton
-            v-if="dt.due_today > 0 && canStudy() && (summary?.closed_concepts ?? 0) > 0"
-            size="xs"
-            variant="outline"
-            icon="i-lucide-zap"
-            class="ms-auto"
-            :loading="sprinting"
-            @click="startSprint"
-          >
-            {{ $t('pacing.startSprint') }}
-          </UButton>
+          <UButton v-if="dt.due_today > 0 && canStudy() && (summary?.closed_concepts ?? 0) > 0" size="xs" variant="outline" icon="i-lucide-zap" class="ms-auto" :loading="sprinting" @click="startSprint">{{ $t('pacing.startSprint') }}</UButton>
         </div>
 
         <div v-if="next" class="next-body" :class="{ 'has-pace': !!dt }">
@@ -504,25 +502,8 @@ async function removeRecord(r: LearningRecord) {
             <p v-if="next.summary" class="next-sum"><Tx :t="next.summary" /></p>
           </div>
           <div class="next-cta">
-            <UButton
-              v-if="next.status !== 'planned'"
-              color="primary"
-              variant="solid"
-              size="md"
-              icon="i-lucide-book-open"
-              :to="{ name: 'lesson', params: { id, lid: next.id } }"
-            >
-              {{ next.status === 'reading' ? $t('learn.continue') : $t('learn.startReading') }}
-            </UButton>
-            <JobButton
-              v-else-if="canStart('lesson.create')"
-              :job="lessonJob(next.id)"
-              :label="$t('learn.writeNext')"
-              :running-label="$t('learn.writing')"
-              icon="pen"
-              variant="primary big"
-              @start="createLesson(next.id)"
-            />
+            <UButton v-if="next.status !== 'planned'" color="primary" variant="solid" size="md" icon="i-lucide-book-open" :to="{ name: 'lesson', params: { id, lid: next.id } }">{{ next.status === 'reading' ? $t('learn.continue') : $t('learn.startReading') }}</UButton>
+            <JobButton v-else-if="canStart('lesson.create')" :job="lessonJob(next.id)" :label="$t('learn.writeNext')" :running-label="$t('learn.writing')" icon="pen" variant="primary big" @start="createLesson(next.id)" />
             <p v-if="next.status === 'planned' && !lessonJob(next.id) && canStart('lesson.create')" class="small muted">{{ $t('learn.writeHint') }}</p>
           </div>
         </div>
@@ -591,43 +572,29 @@ async function removeRecord(r: LearningRecord) {
         <div v-for="m in modules" :key="m.id" class="module">
           <header class="mod-head">
             <form v-if="editingModId === m.id" class="flex flex-1 items-center gap-2" @submit.prevent="saveModuleRename(m)">
-              <UInput v-model="modTitleDraft" size="xs" class="flex-1" autofocus />
+              <UInput v-model="modTitleDraft" size="xs" class="flex-1 min-w-0" autofocus />
               <UButton type="submit" size="xs" color="primary" :loading="savingMod" :disabled="!modTitleDraft.trim()">{{ $t('lifecycle.save') }}</UButton>
               <UButton type="button" size="xs" variant="ghost" @click="editingModId = ''">{{ $t('lifecycle.cancel') }}</UButton>
             </form>
-            <h3 v-else><Tx :t="m.title" /></h3>
+            <button v-else type="button" class="mod-toggle" :aria-expanded="isModOpen(m)" @click="toggleMod(m)">
+              <UIcon name="i-lucide-chevron-right" class="mod-chev" :class="{ open: isModOpen(m) }" aria-hidden="true" />
+              <h3><Tx :t="m.title" /></h3>
+            </button>
             <template v-if="m.lessons.length">
               <UProgress :model-value="doneCount(m.lessons)" :max="m.lessons.length" size="sm" class="mod-bar" aria-hidden="true" :ui="{ indicator: 'bg-(--course-deco)' }" />
               <span class="small muted num">{{ $t('learn.moduleProgress', { done: doneCount(m.lessons), total: m.lessons.length }) }}</span>
             </template>
             <span v-else class="small muted">{{ $t('learn.moduleEmpty') }}</span>
             <UDropdownMenu v-if="editingModId !== m.id && moduleMenuItems(m).length" :items="moduleMenuItems(m)">
-              <UButton
-                class="row-hover-act"
-                variant="ghost"
-                color="neutral"
-                size="xs"
-                square
-                icon="i-lucide-ellipsis"
-                :aria-label="$t('common.more')"
-              />
+              <UButton class="row-hover-act" variant="ghost" color="neutral" size="xs" square icon="i-lucide-ellipsis" :aria-label="$t('common.more')" />
             </UDropdownMenu>
           </header>
+          <template v-if="isModOpen(m)">
           <div v-if="skippedIn(m).length" class="skip-bar">
             <span class="grow small">{{ $t('learn.skippedInfo', skippedIn(m).length) }}</span>
             <template v-if="canStart('bank.build')">
-              <JobButton
-                v-if="missingConcepts(m).length"
-                :job="bankJob(m)"
-                :label="$t('learn.prepareTest')"
-                :running-label="$t('learn.preparingTest')"
-                icon="sparkle"
-                variant="small"
-                @start="prepareTest(m)"
-              />
-              <UButton v-else size="xs" color="primary" icon="i-lucide-clipboard-check" :loading="testing === m.id" @click="takeTest(m)">
-                {{ $t('learn.takeTest', conceptCount(m)) }}
-              </UButton>
+              <JobButton v-if="missingConcepts(m).length" :job="bankJob(m)" :label="$t('learn.prepareTest')" :running-label="$t('learn.preparingTest')" icon="sparkle" variant="small" @start="prepareTest(m)" />
+              <UButton v-else size="xs" color="primary" icon="i-lucide-clipboard-check" :loading="testing === m.id" @click="takeTest(m)">{{ $t('learn.takeTest', conceptCount(m)) }}</UButton>
             </template>
             <UButton variant="ghost" size="xs" @click="setSkipped(skippedIn(m).map((l) => l.id), false)">{{ $t('learn.unskipPart') }}</UButton>
           </div>
@@ -657,31 +624,15 @@ async function removeRecord(r: LearningRecord) {
                 </p>
               </div>
               <div class="l-act">
-                <JobButton
-                  v-if="l.status === 'planned' && !l.skipped && canStart('lesson.create')"
-                  :job="lessonJob(l.id)"
-                  :label="$t('learn.create')"
-                  :running-label="$t('learn.writing')"
-                  variant="small"
-                  @start="createLesson(l.id)"
-                />
-                <UButton v-else-if="l.status !== 'planned'" variant="ghost" size="xs" @click="open(l)">
-                  {{ l.status === 'done' ? $t('learn.review') : l.status === 'reading' ? $t('learn.continue') : $t('learn.read') }}
-                </UButton>
+                <JobButton v-if="l.status === 'planned' && !l.skipped && canStart('lesson.create')" :job="lessonJob(l.id)" :label="$t('learn.create')" :running-label="$t('learn.writing')" variant="small" @start="createLesson(l.id)" />
+                <UButton v-else-if="l.status !== 'planned'" variant="ghost" size="xs" @click="open(l)">{{ l.status === 'done' ? $t('learn.review') : l.status === 'reading' ? $t('learn.continue') : $t('learn.read') }}</UButton>
                 <UDropdownMenu v-if="lessonMenuItems(m, l).length" :items="lessonMenuItems(m, l)">
-                  <UButton
-                    class="row-hover-act"
-                    variant="ghost"
-                    color="neutral"
-                    size="xs"
-                    square
-                    icon="i-lucide-ellipsis"
-                    :aria-label="$t('common.more')"
-                  />
+                  <UButton class="row-hover-act" variant="ghost" color="neutral" size="xs" square icon="i-lucide-ellipsis" :aria-label="$t('common.more')" />
                 </UDropdownMenu>
               </div>
             </li>
           </ol>
+          </template>
         </div>
       </section>
 
@@ -691,7 +642,7 @@ async function removeRecord(r: LearningRecord) {
         <p class="small muted">{{ $t('learn.addTopicHint') }}</p>
         <form v-if="canStart('lesson.create')" class="row" @submit.prevent="addTopic">
           <label class="sr-only" for="topic-in">{{ $t('learn.topic') }}</label>
-          <UInput id="topic-in" v-model="topic" class="flex-1 min-w-50" :placeholder="$t('learn.topicPh')" />
+          <UInput id="topic-in" v-model="topic" class="min-w-0 flex-1" :placeholder="$t('learn.topicPh')" />
           <UButton type="submit" icon="i-lucide-plus" :disabled="!topic.trim()">{{ $t('learn.addTopicBtn') }}</UButton>
         </form>
         <ul v-if="topicJobs.length" class="topic-jobs">
@@ -747,19 +698,11 @@ async function removeRecord(r: LearningRecord) {
 .pace-state.success { color: var(--ok); }
 .pace-state.warning { color: var(--warn); }
 .pace-target { font-weight: 500; color: var(--ink-2); }
-.next-card {
-  position: relative;
-  overflow: hidden;
-  border: 1px solid var(--rule);
-  background: var(--surface);
-  border-radius: 10px;
-  padding: 18px 20px;
-  transition: border-color var(--t-fast) var(--ease);
-}
+.next-card { position: relative; overflow: hidden; border: 1px solid var(--rule); background: var(--surface); border-radius: 10px; padding: 18px 20px; transition: border-color var(--t-fast) var(--ease); }
 .next-card:hover { border-color: var(--rule-strong); }
 .next-body { display: flex; gap: 20px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .next-body.has-pace { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--rule); }
-.next-text { flex: 1 1 340px; min-width: 0; }
+.next-text { flex: 1 1 240px; min-width: 0; }
 .mod { margin: 2px 0 6px; font-weight: 500; }
 .next-title { margin: 0; font-size: 1.32rem; line-height: 1.25; }
 .next-sum { margin: 0; font-size: var(--fs-ui); line-height: 1.55; color: var(--muted); }
@@ -777,8 +720,12 @@ async function removeRecord(r: LearningRecord) {
 }
 .module:hover { border-color: var(--rule-strong); }
 .module + .module { margin-top: 12px; }
-.mod-head { display: flex; align-items: center; gap: 12px; padding: 13px 16px; background: color-mix(in srgb, var(--surface-2) 38%, var(--surface)); }
-.mod-head h3 { margin: 0; flex: 1; font-size: .975rem; }
+.mod-head { display: flex; align-items: center; gap: 10px 12px; padding: 11px 16px; background: color-mix(in srgb, var(--surface-2) 38%, var(--surface)); }
+.mod-toggle { display: flex; align-items: center; gap: 8px; flex: 1 1 180px; min-width: 0; padding: 2px 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.mod-toggle:hover h3 { color: var(--primary); }
+.mod-toggle h3 { margin: 0; font-size: .975rem; min-width: 0; overflow-wrap: anywhere; }
+.mod-chev { width: 15px; height: 15px; flex: none; color: var(--muted); transition: transform var(--t-fast) var(--ease); }
+.mod-chev.open { transform: rotate(90deg); }
 .skip-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 16px 10px; padding: 8px 12px; border-radius: 8px; background: var(--surface-2); }
 .lesson.skipped .l-title, .lesson.skipped .l-sum { color: var(--muted); }
 .skip-tag { font-weight: 600; }
@@ -829,12 +776,15 @@ async function removeRecord(r: LearningRecord) {
 .record { border-bottom: 1px solid var(--rule); padding: 10px 0; }
 .record .grow { flex: 1; min-width: 0; }
 @media (max-width: 560px) {
-  .mod-head { flex-wrap: wrap; gap: 8px; }
-  .mod-head h3 { flex-basis: 100%; }
+  .mod-head { flex-wrap: wrap; gap: 6px 8px; }
+  .mod-toggle { flex-basis: calc(100% - 36px); }
   .next-card { padding: 16px; }
   .next-cta { width: 100%; }
   .lesson { grid-template-columns: 22px 1fr; }
   .l-act { grid-column: 2; }
+}
+@media (pointer: coarse) {
+  .mod-toggle { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .next-card, .module, .lesson { transition: none; } }
 </style>

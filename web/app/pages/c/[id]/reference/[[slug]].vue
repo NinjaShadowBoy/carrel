@@ -206,7 +206,7 @@ async function removeSheet() {
     <article class="ref-view">
       <UButton v-if="slug" :to="{ name: 'reference', params: { id } }" variant="ghost" size="xs" icon="i-lucide-arrow-left" class="mobile-back">{{ $t('tabs.reference') }}</UButton>
       <template v-if="sheet">
-        <div class="mb-3 flex items-center gap-2">
+        <div class="mb-3 flex flex-wrap items-center gap-2">
           <UBadge v-if="sheet.lang !== ctx.lang.value" variant="outline" size="sm" class="uppercase">{{ sheet.lang }}</UBadge>
           <span class="spacer"></span>
           <UButton v-if="!onDevice()" variant="ghost" size="xs" icon="i-lucide-pencil" @click="editingSheet ? (editingSheet = false) : openEditSheet()">
@@ -250,11 +250,11 @@ async function removeSheet() {
 
 <style scoped>
 .ref { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 36px; align-items: start; }
-.ref-list { position: sticky; top: 70px; }
+.ref-list { position: sticky; top: calc(var(--header-h) + 18px); min-width: 0; }
 .create { display: grid; gap: 9px; padding: 15px; border: 1px dashed var(--rule-strong); border-radius: 10px; background: color-mix(in srgb, var(--surface) 60%, transparent); margin-bottom: 18px; }
 .create .label { margin: 0; }
 .ref-item {
-  display: flex; flex-direction: column; gap: 2px; padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; overflow-wrap: anywhere;
   border: 1px solid transparent; border-radius: 9px; text-decoration: none; color: var(--ink);
   transition: background-color var(--t-fast), border-color var(--t-fast);
 }
@@ -263,7 +263,7 @@ async function removeSheet() {
 .ref-view { max-width: var(--measure); min-width: 0; }
 .mobile-back { display: none; }
 @media (max-width: 860px) {
-  .ref { grid-template-columns: 1fr; }
+  .ref { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .ref-list { position: static; }
   .ref.viewing .ref-list { display: none; }
   .ref:not(.viewing) .ref-view { display: none; }

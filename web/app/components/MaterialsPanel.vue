@@ -260,7 +260,7 @@ const defaultOpenRoles = ROLES.filter((r) => r !== 'ignore')
 <style scoped>
 .files { margin: 0 0 24px; border: 1px solid var(--rule); border-radius: var(--radius-l); background: var(--surface); }
 .f-head { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; padding: 14px 16px; }
-.f-title { flex: 1 1 300px; }
+.f-title { flex: 1 1 220px; min-width: 0; }
 .f-title h2 { font-size: .975rem; margin: 0 0 2px; }
 .f-title p { margin: 0; max-width: 62ch; }
 .f-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -275,7 +275,7 @@ const defaultOpenRoles = ROLES.filter((r) => r !== 'ignore')
 .role-panel { height: var(--accordion-panel-height); overflow: hidden; transition: height 180ms var(--ease); }
 .role-panel[data-starting-style], .role-panel[data-ending-style] { height: 0; }
 .role-name { font-weight: 600; font-size: var(--fs-ui); }
-.role-desc { flex: 1 1 260px; }
+.role-desc { flex: 1 1 180px; min-width: 0; }
 .rows { list-style: none; margin: 0; padding: 0 16px 8px 34px; }
 .rows.inner { padding: 0 0 4px 20px; }
 .row { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 5px 0; }
@@ -290,9 +290,15 @@ const defaultOpenRoles = ROLES.filter((r) => r !== 'ignore')
 .by { white-space: nowrap; }
 .empty-files { padding: 0 16px 14px; margin: 0; }
 @media (max-width: 560px) {
-  .row { grid-template-columns: 18px minmax(0, 1fr) auto; }
+  .rows { padding: 0 12px 8px 14px; }
+  .rows.inner { padding: 0 0 4px 12px; }
+  .row { grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; }
+  .row :deep(button[role="combobox"]) { max-width: 7.75rem; }
   .folder-toggle { grid-column: 1 / 3; }
   .folder-toggle .num { display: none; }
   .by { display: none; }
+}
+@media (pointer: coarse) {
+  .row :deep(button[aria-label]) { min-width: 44px; min-height: 44px; }
 }
 </style>

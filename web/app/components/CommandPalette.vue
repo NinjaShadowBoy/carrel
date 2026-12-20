@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Command,
@@ -17,7 +17,6 @@ import {
   DialogContent,
   DialogTitle,
 } from '@ui-sdk/vue/dialog'
-import { registerShortcut } from '@ui-sdk/core/shortcuts'
 import { useAppStore } from '~/stores/app'
 import { useLibraryStore } from '~/stores/library'
 import { useUiStore } from '~/stores/ui'
@@ -44,16 +43,6 @@ const paletteActions = computed(() => getPaletteActions(actionCtx.value))
 const courseActions = computed(() => paletteActions.value.filter((a) => a.group === 'course'))
 const navActions = computed(() => paletteActions.value.filter((a) => a.group === 'nav'))
 const utilityActions = computed(() => paletteActions.value.filter((a) => a.group === 'action'))
-
-let offShortcut: (() => void) | null = null
-onMounted(() => {
-  offShortcut = registerShortcut('mod+k', () => {
-    uiStore.commandPaletteOpen = !uiStore.commandPaletteOpen
-  })
-})
-onBeforeUnmount(() => {
-  offShortcut?.()
-})
 
 const open = computed({
   get: () => uiStore.commandPaletteOpen,
@@ -212,6 +201,7 @@ function run(value: string) {
 .cmd-content {
   position: fixed;
   top: min(15vh, 116px);
+  top: min(15dvh, 116px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 960;
@@ -282,6 +272,7 @@ function run(value: string) {
   width: 100%;
   max-width: none;
   max-height: min(62vh, 460px);
+  max-height: min(62dvh, 460px);
   overflow-y: auto;
   padding: 6px;
 }
@@ -336,6 +327,9 @@ function run(value: string) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+@media (pointer: coarse) {
+  .cmd-item { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cmd-backdrop, .cmd-content { animation: none; }

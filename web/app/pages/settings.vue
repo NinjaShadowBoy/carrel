@@ -308,6 +308,17 @@ const usageRows = computed(() => {
   return { total: r.total, jobs: r.total.jobs, providers: Object.entries(r.by_provider), types: Object.entries(r.by_type) }
 })
 const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.name ?? id
+const sections = computed(() => [
+  { id: 'sec-appearance', label: t('settings.appearance') },
+  { id: 'sec-ai', label: t('settings.ai') },
+  ...(routing.value ? [{ id: 'sec-models', label: t('settings.models') }] : []),
+  { id: 'sec-jobs', label: t('settings.jobs') },
+  ...(!appStore.onDevice ? [{ id: 'sec-sandbox', label: t('settings.sandbox.title') }] : []),
+  { id: 'sec-tools', label: t('ux.localTools') },
+  { id: 'sec-library', label: t('settings.library') },
+  { id: 'sec-app', label: t('settings.application') },
+])
+const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 </script>
 
 <template>
@@ -321,7 +332,11 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
     </header>
 
     <template v-if="s">
-      <section class="grp">
+      <nav class="sec-nav" :aria-label="$t('settings.title')">
+        <button v-for="sec in sections" :key="sec.id" type="button" @click="jumpTo(sec.id)">{{ sec.label }}</button>
+      </nav>
+
+      <section id="sec-appearance" class="grp">
         <h2 class="h">{{ $t('settings.appearance') }}</h2>
         <div class="line">
           <span id="ui-l" class="label">{{ $t('settings.uiLang') }}</span>
@@ -345,18 +360,10 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
         </div>
       </section>
 
-      <section class="grp">
+      <section id="sec-ai" class="grp">
         <div class="h-row">
           <h2 class="h">{{ $t('settings.ai') }}</h2>
-          <UButton
-            size="xs"
-            variant="outline"
-            icon="i-lucide-refresh-cw"
-            :loading="refreshing"
-            @click="refreshProviders"
-          >
-            {{ $t('aiSetup.recheck') }}
-          </UButton>
+          <UButton size="xs" variant="outline" icon="i-lucide-refresh-cw" :loading="refreshing" @click="refreshProviders">{{ $t('aiSetup.recheck') }}</UButton>
         </div>
         <p class="small muted">{{ $t('settings.aiHint') }}</p>
         <ProviderSetup :model-value="s.provider" @update:model-value="set('provider', $event)" />
@@ -410,25 +417,8 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
                   <UBadge v-if="httpHasKey" color="success" variant="soft" size="xs">{{ $t('settings.http.apiKeySaved') }}</UBadge>
                 </span>
                 <div class="http-key-row">
-                  <UInput
-                    v-model="httpApiKey"
-                    type="password"
-                    autocomplete="off"
-                    class="w-full"
-                    :placeholder="httpHasKey ? $t('settings.http.apiKeySavedPh') : $t('settings.http.apiKeyPh')"
-                    @blur="commitHttpApiKey"
-                    @keydown.enter="commitHttpApiKey"
-                  />
-                  <UButton
-                    v-if="httpHasKey"
-                    size="sm"
-                    variant="ghost"
-                    color="neutral"
-                    icon="i-lucide-trash-2"
-                    @click="clearHttpApiKey"
-                  >
-                    {{ $t('settings.http.apiKeyClear') }}
-                  </UButton>
+                  <UInput v-model="httpApiKey" type="password" autocomplete="off" class="min-w-0 flex-1 basis-48" :placeholder="httpHasKey ? $t('settings.http.apiKeySavedPh') : $t('settings.http.apiKeyPh')" @blur="commitHttpApiKey" @keydown.enter="commitHttpApiKey" />
+                  <UButton v-if="httpHasKey" size="sm" variant="ghost" color="neutral" icon="i-lucide-trash-2" @click="clearHttpApiKey">{{ $t('settings.http.apiKeyClear') }}</UButton>
                 </div>
               </label>
             </div>
@@ -436,7 +426,7 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
         </Collapsible>
       </section>
 
-      <section v-if="routing" class="grp">
+      <section v-if="routing" id="sec-models" class="grp">
         <h2 class="h">{{ $t('settings.models') }}</h2>
         <p class="small muted">{{ $t('settings.modelsHint') }}</p>
         <URadioGroup
@@ -565,7 +555,7 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
         </div>
       </section>
 
-      <section class="grp">
+      <section id="sec-jobs" class="grp">
         <h2 class="h">{{ $t('settings.jobs') }}</h2>
         <div class="switches">
           <USwitch
@@ -594,7 +584,7 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
         </label>
       </section>
 
-      <section v-if="!appStore.onDevice" class="grp">
+      <section v-if="!appStore.onDevice" id="sec-sandbox" class="grp">
         <div class="h-row">
           <h2 class="h mb-0">{{ $t('settings.sandbox.title') }}</h2>
           <UBadge :color="sandboxRuntimeColor" variant="soft" size="sm">
@@ -622,24 +612,14 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
                   <UIcon name="i-lucide-check" class="size-3 mr-0.5" aria-hidden="true" />
                   {{ $t('settings.sandbox.cached') }}
                 </UBadge>
-                <UButton
-                  size="xs"
-                  :variant="isPresetCached(preset) ? 'ghost' : 'outline'"
-                  color="neutral"
-                  icon="i-lucide-download"
-                  :loading="pullingPreset === preset"
-                  :disabled="!sandbox?.daemon_running || (!!pullingPreset && pullingPreset !== preset)"
-                  @click="pullPreset(preset)"
-                >
-                  {{ pullingPreset === preset ? $t('settings.sandbox.pulling') : $t('settings.sandbox.pull') }}
-                </UButton>
+                <UButton size="xs" :variant="isPresetCached(preset) ? 'ghost' : 'outline'" color="neutral" icon="i-lucide-download" :loading="pullingPreset === preset" :disabled="!sandbox?.daemon_running || (!!pullingPreset && pullingPreset !== preset)" @click="pullPreset(preset)">{{ pullingPreset === preset ? $t('settings.sandbox.pulling') : $t('settings.sandbox.pull') }}</UButton>
               </span>
             </li>
           </ul>
         </div>
       </section>
 
-      <section class="grp">
+      <section id="sec-tools" class="grp">
         <Collapsible class="adv-collapse">
           <CollapsibleTrigger class="adv-trigger">
             <span>{{ $t('ux.localTools') }}</span>
@@ -672,7 +652,7 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
         </Collapsible>
       </section>
 
-      <section class="grp">
+      <section id="sec-library" class="grp">
         <h2 class="h">{{ $t('settings.library') }}</h2>
         <p v-if="app.info!.library"><b class="serif">{{ app.info!.library.name }}</b><br /><span class="mono small muted [overflow-wrap:anywhere]">{{ app.info!.library.path }}</span></p>
         <p v-else class="muted">{{ $t('settings.noLibrary') }}</p>
@@ -684,7 +664,7 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
         </div>
       </section>
 
-      <section class="grp">
+      <section id="sec-app" class="grp">
         <h2 class="h">{{ $t('settings.application') }}</h2>
         <p class="small muted">{{ $t('settings.quitHint') }}</p>
         <div class="row">
@@ -700,8 +680,11 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
 </template>
 
 <style scoped>
-.s-head { margin: 18px 0 26px; }
-.grp { padding: 4px 0 20px; border-bottom: 1px solid var(--rule); margin-bottom: 20px; }
+.s-head { margin: 18px 0 18px; }
+.sec-nav { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px 0 14px; margin: 0 0 16px; border-bottom: 1px solid var(--rule); }
+.sec-nav button { flex: none; padding: 6px 12px; border: 1px solid var(--rule); border-radius: 999px; background: var(--surface); color: var(--ink-2); font: 500 var(--fs-sm)/1.2 var(--sans); cursor: pointer; white-space: nowrap; transition: background-color var(--t-fast), border-color var(--t-fast), color var(--t-fast); }
+.sec-nav button:hover, .sec-nav button:focus-visible { border-color: var(--primary-line); background: var(--primary-soft); color: var(--primary); }
+.grp { padding: 4px 0 20px; border-bottom: 1px solid var(--rule); margin-bottom: 20px; scroll-margin-top: calc(var(--header-h) + 16px); }
 .grp:last-child { border-bottom: 0; }
 .h { font-size: 1.3rem; margin: 0 0 12px; }
 .line { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 10px 0; }
@@ -715,7 +698,7 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
 .req-action { margin-left: auto; }
 .sandbox-presets { display: grid; gap: 8px; }
 .preset-grid { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
-.preset-card { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); }
+.preset-card { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); }
 .preset-label { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .preset-name { font-size: var(--fs-sm); font-weight: 600; color: var(--ink); }
 .preset-acts { display: inline-flex; align-items: center; gap: 6px; }
@@ -727,39 +710,20 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
 .route-model { display: inline-flex; align-items: center; gap: 6px; }
 .sub { font-size: var(--fs-ui); margin: 20px 0 10px; }
 .tier-cards { display: grid; gap: 10px; }
-.tier-card {
-  padding: 12px 14px;
-  border: 1px solid var(--rule);
-  border-radius: var(--r);
-  background: var(--surface);
-}
-.tier-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-}
+.tier-card { padding: 12px 14px; border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); }
+.tier-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .tier-name { font-weight: 600; font-size: var(--fs-ui); }
-.tier-card-grid {
-  display: grid;
-  gap: 10px 12px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
-}
+.tier-card-grid { display: grid; gap: 10px 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
 .tier-card-grid .field { margin-bottom: 0; }
-.h-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.h-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 8px; }
 .h-row .h { margin-bottom: 0; }
 .http-trig-label { display: inline-flex; align-items: center; gap: 8px; }
 .http-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-.http-grid {
-  display: grid;
-  gap: 10px 12px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-}
+.http-grid { display: grid; gap: 10px 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
 .http-grid .field { margin-bottom: 0; }
 .http-key { grid-column: 1 / -1; }
-.http-key-label { display: inline-flex; align-items: center; gap: 8px; }
-.http-key-row { display: flex; align-items: center; gap: 8px; }
+.http-key-label { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.http-key-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .adv-collapse { border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-xs); overflow: hidden; }
 .adv-trigger {
   width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -775,12 +739,13 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
   margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   padding: 12px 16px; border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-xs);
 }
+@media (pointer: coarse) { .sec-nav button { min-height: 44px; padding: 8px 14px; } }
 @media (max-width: 640px) {
-  .s-head { margin: 12px 0 20px; }
+  .s-head { margin: 12px 0 16px; }
   .grp { padding-bottom: 16px; margin-bottom: 16px; }
   .line { align-items: flex-start; flex-direction: column; gap: 8px; }
   .line .label { min-width: 0; }
-  .h-row { gap: 12px; align-items: flex-start; }
+  .h-row { gap: 8px 12px; align-items: flex-start; }
   .routes { overflow-x: auto; }
 }
 </style>

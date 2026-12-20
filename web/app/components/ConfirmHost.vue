@@ -100,7 +100,10 @@ const TypedContent = AlertDialogContent<ConfirmRequest>
 .confirm-btn.primary.danger {
   border-color: var(--bad);
   background: var(--bad);
-  color: #ffffff;
+  color: var(--bg);
+}
+@media (pointer: coarse) {
+  .confirm-btn { min-height: 44px; padding: 10px 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .confirm-backdrop, .confirm-dialog { animation: none; }

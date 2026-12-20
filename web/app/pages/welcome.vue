@@ -119,7 +119,7 @@ const askCommands = computed(() => app.info?.settings.provider === 'claude' && !
 .lang-arrow { color: var(--muted); transition: transform var(--t-fast) var(--ease), color var(--t-fast); }
 .lang-btn:hover .lang-arrow { color: var(--primary); transform: translateX(3px); }
 .back { margin-top: 18px; }
-.ready { display: flex; align-items: center; gap: 8px; margin: 0 0 18px; }
+.ready { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 18px; }
 .ready .ok { color: var(--ok); width: 18px; height: 18px; }
 .finish { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
 </style>

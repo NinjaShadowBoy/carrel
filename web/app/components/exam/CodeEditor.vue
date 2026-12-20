@@ -333,6 +333,8 @@ onBeforeUnmount(() => {
   border-radius: var(--radius);
   background: var(--surface);
   overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
   margin-bottom: 12px;
 }
 .code-editor.readonly { border-color: var(--rule); }
@@ -350,7 +352,7 @@ onBeforeUnmount(() => {
   background: var(--surface); color: var(--ink); font-size: var(--fs-xs); font-weight: 600;
 }
 .ce-lang { color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
-.ce-cm { min-height: 36px; }
+.ce-cm { min-height: 36px; min-width: 0; overflow-x: auto; }
 .ce-plain :deep(textarea) {
   border: 0; border-radius: 0; box-shadow: none; background: var(--surface);
   color: var(--ink); font-family: var(--mono); font-size: 0.875rem; line-height: 1.6;
@@ -369,6 +371,7 @@ onBeforeUnmount(() => {
   .ce-cm :deep(.cm-content),
   .ce-plain :deep(textarea) { font-size: 16px; }
   .ce-symbar { display: flex; }
+  .ce-sym { min-width: 44px; min-height: 44px; }
 }
 @media print {
   .ce-head, .ce-symbar { display: none; }

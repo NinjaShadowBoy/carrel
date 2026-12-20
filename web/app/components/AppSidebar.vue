@@ -182,6 +182,7 @@ async function toggleTheme() {
     position: sticky;
     top: 0;
     height: 100vh;
+    height: 100dvh;
     width: 220px;
     flex: 0 0 220px;
     display: flex;

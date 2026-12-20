@@ -45,7 +45,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(target))
                 .title("Carrel")
                 .inner_size(1280.0, 860.0)
-                .min_inner_size(900.0, 600.0)
+                .min_inner_size(320.0, 480.0)
+                .resizable(true)
                 .build()?;
             if let Some(mut stopped) = stopped.take() {
                 let app = app.handle().clone();

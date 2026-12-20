@@ -204,9 +204,9 @@ const rows = computed<Row[]>(() => {
       </div>
       <div v-if="range === 'custom'" class="f-row">
         <label class="label" for="a-from">{{ t('analytics.from') }}</label>
-        <UInput id="a-from" v-model="from" type="date" size="sm" class="w-40" :max="to" />
+        <UInput id="a-from" v-model="from" type="date" size="sm" class="min-w-0 flex-1 sm:flex-none sm:w-40" :max="to" />
         <label class="label" for="a-to">{{ t('analytics.to') }}</label>
-        <UInput id="a-to" v-model="to" type="date" size="sm" class="w-40" :min="from" :max="todayValue" />
+        <UInput id="a-to" v-model="to" type="date" size="sm" class="min-w-0 flex-1 sm:flex-none sm:w-40" :min="from" :max="todayValue" />
       </div>
       <div class="f-row">
         <span id="a-metric" class="label">{{ t('analytics.metric') }}</span>
@@ -263,11 +263,11 @@ const rows = computed<Row[]>(() => {
 </template>
 
 <style scoped>
-.a-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin: 18px 0 20px; }
+.a-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px; margin: 18px 0 20px; }
 .a-head h1 { margin: 0 0 2px; font-size: var(--fs-h1); font-weight: 650; }
 .a-head p { margin: 0; }
 .filters { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 13px 16px; margin-bottom: 18px; border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-xs); }
-.f-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
+.f-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; min-width: 0; max-width: 100%; }
 .f-row .label { margin: 0; color: var(--muted); font-size: var(--fs-sm); min-width: 58px; }
 .card { min-width: 0; margin-bottom: 20px; padding: 18px 20px; border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-xs); }
 .card-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }

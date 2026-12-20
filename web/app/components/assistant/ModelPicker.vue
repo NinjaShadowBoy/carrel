@@ -168,7 +168,8 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 195px;
+  min-width: 0;
+  max-width: min(195px, 46vw);
   height: 26px;
   padding: 0 7px;
   border-radius: 6px;
@@ -273,4 +274,8 @@ defineExpose({
   cursor: pointer;
 }
 .mp-settings-btn:hover { background: var(--surface-2); color: var(--ink); }
+@media (pointer: coarse) {
+  .mp-trigger { height: 40px; padding: 0 10px; }
+  .mp-item, .mp-settings-btn { min-height: 40px; }
+}
 </style>

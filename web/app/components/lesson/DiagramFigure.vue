@@ -300,10 +300,11 @@ async function onSvgPointerOver(ev: MouseEvent) {
   if (!container) return
   const cr = container.getBoundingClientRect()
   const tr = target.getBoundingClientRect()
+  const tipW = Math.min(230, Math.max(0, cr.width - 16))
   hoveredTerm.value = {
     term: resolveText(entry.term, activeLang.value, primaryLang.value).text,
     def: resolveText(entry.definition, activeLang.value, primaryLang.value).text,
-    x: Math.max(8, Math.min(cr.width - 240, tr.left - cr.left + tr.width / 2 - 110)),
+    x: Math.max(8, Math.min(Math.max(8, cr.width - tipW - 8), tr.left - cr.left + tr.width / 2 - tipW / 2)),
     y: Math.max(8, tr.top - cr.top - 8),
   }
 }
@@ -687,16 +688,8 @@ onBeforeUnmount(() => {
   cursor: help;
 }
 .glossary-tip {
-  position: absolute;
-  transform: translateY(-100%);
-  width: 230px;
-  padding: 8px 10px;
-  border-radius: var(--radius);
-  background: var(--surface);
-  border: 1px solid var(--rule-strong);
-  box-shadow: var(--shadow-pop);
-  z-index: 10;
-  pointer-events: none;
+  position: absolute; transform: translateY(-100%); width: 230px; max-width: calc(100% - 16px); padding: 8px 10px;
+  border-radius: var(--radius); background: var(--surface); border: 1px solid var(--rule-strong); box-shadow: var(--shadow-pop); z-index: 10; pointer-events: none;
 }
 .gt-term {
   display: block;
@@ -723,10 +716,8 @@ onBeforeUnmount(() => {
   opacity: 0;
   transition: opacity var(--t-fast);
 }
-.plate:hover .plate-actions,
-.plate:focus-within .plate-actions {
-  opacity: 1;
-}
+.plate:hover .plate-actions, .plate:focus-within .plate-actions { opacity: 1; }
+@media (hover: none) { .plate-actions { opacity: 1; } }
 .act-btn {
   display: inline-flex;
   align-items: center;

@@ -32,7 +32,7 @@ watch(
             : x.kind === 'ok'
               ? 'i-lucide-circle-check'
               : 'i-lucide-info',
-        duration: 0,
+        duration: x.kind === 'error' ? 0 : 4500,
         actions: x.link
           ? [{ label: x.link.label, color: 'neutral', variant: 'outline', size: 'xs', onClick: () => follow(x) }]
           : undefined,

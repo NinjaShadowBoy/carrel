@@ -54,7 +54,7 @@ async function finish() {
 <template>
   <div class="paper">
     <ExamTimer :started="attempt.started!" :limit-min="attempt.limit_min" />
-    <UAlert color="info" icon="i-lucide-info" class="noprint my-3.5" :description="$t('exam.paperHelp')" :ui="{ actions: 'w-full' }">
+    <UAlert color="info" icon="i-lucide-info" class="noprint my-3.5" :description="$t('exam.paperHelp')" :ui="{ actions: 'w-full flex-wrap' }">
       <template #actions>
         <UButton icon="i-lucide-printer" @click="print">{{ $t('exam.print') }}</UButton>
         <span class="spacer"></span>
@@ -143,6 +143,7 @@ async function finish() {
 </template>
 
 <style scoped>
+.paper { min-width: 0; }
 .subject { max-width: 920px; margin: 18px auto 0; padding: clamp(20px, 4vw, 40px) clamp(16px, 4vw, 44px); }
 .subject-head { padding-bottom: 16px; border-bottom: 2px solid var(--ink); }
 .kicker { margin: 0; font: 600 0.72rem/1 var(--sans); letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }

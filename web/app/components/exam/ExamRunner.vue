@@ -230,20 +230,23 @@ async function submit(auto: boolean) {
         </span>
       </div>
 
-      <nav class="qnav" :aria-label="$t('exam.questions')">
-        <button
-          v-for="(o, i) in items"
-          :key="o.n"
-          type="button"
-          class="num"
-          :class="{ done: isAnswered(o, draft.answers[o.n]), cur: i === cur }"
-          :aria-current="i === cur ? 'step' : undefined"
-          :aria-label="$t('exam.goTo', { n: o.n }) + (isAnswered(o, draft.answers[o.n]) ? ` (${$t('ux.answered')})` : '')"
-          @click="go(i)"
-        >
-          {{ o.n }}
-        </button>
-      </nav>
+      <div class="qnav-row">
+        <nav class="qnav" :aria-label="$t('exam.questions')">
+          <button
+            v-for="(o, i) in items"
+            :key="o.n"
+            type="button"
+            class="num"
+            :class="{ done: isAnswered(o, draft.answers[o.n]), cur: i === cur }"
+            :aria-current="i === cur ? 'step' : undefined"
+            :aria-label="$t('exam.goTo', { n: o.n }) + (isAnswered(o, draft.answers[o.n]) ? ` (${$t('ux.answered')})` : '')"
+            @click="go(i)"
+          >
+            {{ o.n }}
+          </button>
+        </nav>
+        <span class="qnav-count small muted num" :aria-label="$t('ux.answeredOf', { done: answeredCount, total: items.length })">{{ answeredCount }}/{{ items.length }}</span>
+      </div>
 
       <Transition name="fade" mode="out-in">
       <article :key="it.n" class="q sheet" :aria-labelledby="`qh-${it.n}`">
@@ -287,8 +290,9 @@ async function submit(auto: boolean) {
       </Transition>
 
       <div class="nav row">
-        <UButton icon="i-lucide-arrow-left" :disabled="cur === 0" @click="go(cur - 1)">{{ $t('common.previous') }}</UButton>
-        <UButton trailing-icon="i-lucide-arrow-right" :disabled="cur === items.length - 1" @click="go(cur + 1)">{{ $t('common.next') }}</UButton>
+        <UButton class="nav-step" icon="i-lucide-arrow-left" :disabled="cur === 0" :aria-label="$t('common.previous')" @click="go(cur - 1)"><span class="nav-lbl">{{ $t('common.previous') }}</span></UButton>
+        <span class="nav-progress small muted num" aria-live="polite">{{ answeredCount }}/{{ items.length }}</span>
+        <UButton class="nav-step" trailing-icon="i-lucide-arrow-right" :disabled="cur === items.length - 1" :aria-label="$t('common.next')" @click="go(cur + 1)"><span class="nav-lbl">{{ $t('common.next') }}</span></UButton>
         <span class="nav-hint small muted">
           <kbd>←</kbd><kbd>→</kbd> {{ $t('exam.kbdMove') }}
           <span class="sep">·</span>
@@ -297,7 +301,7 @@ async function submit(auto: boolean) {
           <kbd>Ctrl</kbd>+<kbd>↵</kbd> {{ $t('exam.kbdSubmit') }}
         </span>
         <span class="spacer"></span>
-        <UButton color="primary" variant="solid" :loading="submitting" data-agent-confirm @click="submit(false)">
+        <UButton class="nav-submit" color="primary" variant="solid" :loading="submitting" data-agent-confirm @click="submit(false)">
           {{ $t('exam.submit') }}
         </UButton>
       </div>
@@ -310,7 +314,9 @@ async function submit(auto: boolean) {
 .runner.wide { max-width: 960px; }
 .runner-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
 .draft-status { display: inline-flex; align-items: center; gap: 4px; min-height: 20px; }
-.qnav { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 18px; }
+.qnav-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin: 4px 0 18px; }
+.qnav { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
+.qnav-count { flex: none; padding-top: 8px; white-space: nowrap; }
 .qnav button {
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 36px; height: 34px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--rule);
@@ -321,16 +327,35 @@ async function submit(auto: boolean) {
 .qnav button:hover { border-color: var(--rule-strong); background: var(--surface-2); color: var(--ink); }
 .qnav button.done { background: var(--primary-soft); border-color: var(--primary-line); color: var(--primary); font-weight: 600; }
 .qnav button.cur { border-color: var(--ink); background: var(--ink); color: var(--bg); font-weight: 600; }
-@media (pointer: coarse) { .qnav { gap: 8px; } .qnav button { min-width: 44px; height: 44px; } }
-.q { padding: 24px clamp(16px, 3.5vw, 32px); border-radius: 12px; width: 100%; }
+@media (pointer: coarse) { .qnav { gap: 8px; } .qnav button { min-width: 44px; height: 44px; } .qnav-count { padding-top: 13px; } }
+.q { padding: 24px clamp(16px, 3.5vw, 32px); border-radius: 12px; width: 100%; min-width: 0; }
 .qhead { display: flex; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; font-size: var(--fs-sm); color: var(--muted); margin-bottom: 16px; padding-bottom: 11px; border-bottom: 1px solid var(--rule); font-variant-numeric: tabular-nums; }
 .qhead:focus { outline: none; }
 .prompt { font: 400 clamp(1.06rem, 1rem + 0.35vw, 1.2rem)/1.6 var(--serif); white-space: pre-wrap; margin: 0 0 20px; color: var(--ink); }
 .conf { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--rule); }
 .conf .label { margin: 0; }
 .nav { margin-top: 18px; }
+.nav-progress { display: none; white-space: nowrap; }
 .nav-hint { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-left: 6px; font-size: var(--fs-xs); }
 .nav-hint .sep { color: var(--faint); margin: 0 2px; }
 @media (max-width: 720px) { .nav-hint { display: none; } }
-@media (max-width: 480px) { .q { padding: 16px 14px; } .nav { flex-wrap: wrap; gap: 8px; } .nav .spacer { display: none; } .nav > :last-child { margin-left: auto; } }
+@media (max-width: 640px) {
+  .q { padding: 16px 14px; }
+  .nav {
+    position: sticky; bottom: 0; z-index: 25; flex-wrap: nowrap; align-items: center; gap: 8px;
+    margin: 18px calc(-1 * var(--gutter)) 0;
+    padding: 10px var(--gutter) max(10px, env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--bg) 94%, transparent);
+    backdrop-filter: blur(8px);
+    border-top: 1px solid var(--rule);
+  }
+  .nav-progress { display: inline-block; min-width: 34px; text-align: center; }
+  .nav-step, .nav-submit { min-height: 44px; flex: none; }
+  .nav-submit { margin-left: auto; }
+  .nav .spacer { display: none; }
+}
+@media (max-width: 480px) {
+  .nav-step { min-width: 44px; justify-content: center; }
+  .nav-lbl { display: none; }
+}
 </style>

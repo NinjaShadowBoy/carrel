@@ -319,10 +319,11 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
 .task-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   min-height: 36px;
-  height: 36px;
-  padding: 0 var(--gutter);
+  height: auto;
+  padding: 4px var(--gutter);
   font-size: var(--fs-xs);
   line-height: 1;
 }
@@ -344,6 +345,7 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
   max-width: 22ch;
   flex: 0 1 auto;
 }
@@ -456,10 +458,16 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
   from { opacity: 0.35; transform: translateY(2px); }
   to { opacity: 1; transform: translateY(0); }
 }
-@media (max-width: 720px) {
+@media (max-width: 860px) {
   .tb-prov,
   .tb-step { display: none; }
-  .tb-title { max-width: 18ch; }
+  .tb-title { max-width: 24ch; }
+}
+@media (max-width: 560px) {
+  .task-bar { gap: 4px 6px; padding-inline: 10px; }
+  .tb-metrics { display: none; }
+  .tb-title { flex: 1 1 100px; max-width: none; }
+  .tb-right { gap: 4px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .tb-step { animation: none; }

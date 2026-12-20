@@ -276,7 +276,7 @@ const sourceHref = (s: string) => {
                 <span v-else-if="item.source" class="src">{{ item.source }}</span>
               </span>
             </td>
-            <td v-if="!onDevice()" class="whitespace-nowrap text-right">
+            <td v-if="!onDevice()" class="g-acts whitespace-nowrap text-right">
               <UButton variant="ghost" color="neutral" size="xs" square icon="i-lucide-pencil" :aria-label="$t('lifecycle.edit')" :title="$t('lifecycle.edit')" @click="openEditTerm(item)" />
               <UButton variant="ghost" color="neutral" size="xs" square icon="i-lucide-trash-2" :aria-label="$t('lifecycle.delete')" :title="$t('lifecycle.delete')" @click="removeTerm(item)" />
             </td>
@@ -288,8 +288,10 @@ const sourceHref = (s: string) => {
 </template>
 
 <style scoped>
-.g-head { display: flex; align-items: center; gap: 16px; justify-content: space-between; flex-wrap: wrap; margin-bottom: 14px; }
-.search { position: relative; flex: 1; max-width: 420px; min-width: 200px; }
+.glossary { min-width: 0; }
+.g-head { display: flex; align-items: center; gap: 12px 16px; justify-content: space-between; flex-wrap: wrap; margin-bottom: 14px; }
+.g-head .row { flex-wrap: wrap; }
+.search { position: relative; flex: 1; max-width: 420px; min-width: min(100%, 200px); }
 .gl th { padding: 0 10px 8px; }
 .gl tbody tr { transition: background-color var(--t-fast); }
 .gl tbody tr:hover { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
@@ -316,6 +318,10 @@ tr.highlighted { background: var(--primary-soft); }
   .term { white-space: normal; }
   .term::before { content: attr(data-lang); display: block; font: 500 11px/1.4 var(--sans); color: var(--muted); }
   .def { flex-basis: 100%; min-width: 0; margin-top: 6px; }
+  .g-acts { flex-basis: 100%; display: flex; justify-content: flex-end; gap: 4px; margin-top: 6px; }
   .refs a { padding: 6px 0; }
+}
+@media (pointer: coarse) {
+  .g-acts :deep(button) { min-width: 44px; min-height: 44px; }
 }
 </style>

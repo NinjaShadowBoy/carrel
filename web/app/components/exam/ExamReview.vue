@@ -405,7 +405,7 @@ const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'pract
 .pick:has(input:focus-visible), .pick:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 /* Touch screens keep the native camera input as the only camera fallback. */
 @media (pointer: coarse) { .drop { display: none; } }
-.pages { list-style: none; padding: 0; margin: 4px 0 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+.pages { list-style: none; padding: 0; margin: 4px 0 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 104px), 1fr)); gap: 10px; }
 .pages li { position: relative; border: 1px solid var(--rule); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
 .pages img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; }
 .pages .pdf { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; aspect-ratio: 3 / 4; color: var(--muted); font: 600 12px var(--sans); }
@@ -423,4 +423,9 @@ const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'pract
   flex-wrap: wrap;
 }
 .finish-note { font: 500 var(--fs-sm)/1.4 var(--sans); color: var(--muted); }
+@media (max-width: 480px) {
+  .scans { padding: 14px; }
+  .relearn > :first-child { flex: 1 1 100%; justify-content: center; }
+  .finish-bar > :last-child { width: 100%; justify-content: center; }
+}
 </style>

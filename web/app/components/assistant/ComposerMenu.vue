@@ -77,7 +77,7 @@ const emit = defineEmits<{
 .cm-item:hover { background: var(--surface-2); }
 .cm-item.is-active .cm-ico { color: var(--primary); }
 .cm-ico { color: var(--muted); }
-.cm-label { font-weight: 500; flex: none; max-width: 150px; }
+.cm-label { font-weight: 500; flex: 0 1 auto; min-width: 0; max-width: min(150px, 45%); }
 .cm-hint { flex: 1; min-width: 0; font-size: 11.5px; color: var(--muted); }
 .cm-badge {
   flex: none;
@@ -86,5 +86,8 @@ const emit = defineEmits<{
   border: 1px solid var(--rule);
   color: var(--muted);
   font: 500 10px/1.2 var(--sans);
+}
+@media (pointer: coarse) {
+  .cm-item { min-height: 44px; padding: 8px 10px; }
 }
 </style>

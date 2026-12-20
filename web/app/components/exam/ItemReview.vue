@@ -307,7 +307,7 @@ function send() {
 .ih { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; color: var(--muted); margin-bottom: 10px; }
 .qn { color: var(--ink); }
 .ih-tags { display: flex; gap: 5px; flex-wrap: wrap; }
-.prompt { font: 400 1.1rem/1.55 var(--serif); white-space: pre-wrap; margin: 0 0 14px; }
+.prompt { font: 400 1.1rem/1.55 var(--serif); white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 14px; }
 .opts { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 6px; }
 .opt { display: flex; gap: 10px; align-items: flex-start; padding: 8px 12px; border: 1px solid var(--rule); border-radius: var(--radius); font: 400 1rem/1.45 var(--serif); flex-wrap: wrap; }
 .opt.key { border-color: var(--ok); background: var(--ok-soft); }
@@ -315,7 +315,7 @@ function send() {
 .l { font: 600 var(--fs-sm)/1.6 var(--sans); color: var(--muted); }
 .o { flex: 1; min-width: 160px; white-space: pre-wrap; }
 .olist { margin: 0 0 12px; }
-.answer-text { white-space: pre-wrap; background: var(--surface-2); padding: 12px 14px; border-radius: var(--radius-s); font: italic 1rem/1.55 var(--serif); margin: 0 0 12px; }
+.answer-text { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-2); padding: 12px 14px; border-radius: var(--radius-s); font: italic 1rem/1.55 var(--serif); margin: 0 0 12px; }
 .feedback { margin: 0 0 10px; font: 400 1rem/1.55 var(--serif); }
 .err { color: var(--bad); }
 details { margin-top: 8px; }
@@ -326,10 +326,10 @@ details { margin-top: 8px; }
 .rub li.got .aw { color: var(--ok); }
 .rub li.half .aw { color: var(--warn); }
 .rub li.miss .aw { color: var(--bad); }
-.pt { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.pt { flex: 1; min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 3px; }
 .ev { font: italic .95rem/1.45 var(--serif); color: var(--ink-2); }
 .cm { color: var(--muted); }
-.model { font: 400 1rem/1.55 var(--serif); white-space: pre-wrap; }
+.model { font: 400 1rem/1.55 var(--serif); white-space: pre-wrap; overflow-wrap: anywhere; }
 .srcs { color: var(--muted); }
 .contest { background: var(--warn-soft); padding: 8px 12px; border-radius: var(--radius-s); margin-top: 12px; }
 .contest-form { display: grid; gap: 8px; margin-top: 8px; }

@@ -135,7 +135,7 @@ onBeforeUnmount(stop)
   gap: 12px; padding: 18px; text-align: center; background: var(--surface); color: var(--ink);
 }
 .pick {
-  display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px;
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px;
   border-radius: var(--radius); background: var(--primary); color: var(--primary-ink); font-weight: 500; cursor: pointer;
 }
 .pick:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }

@@ -64,7 +64,8 @@ onBeforeUnmount(() => {
 .timer.up {
   border-color: var(--bad);
   background: var(--bad);
-  color: #ffffff;
+  color: var(--surface);
 }
+@media (max-width: 480px) { .timer { padding: 5px 8px; font-size: .85rem; } }
 @media print { .timer { display: none; } }
 </style>
