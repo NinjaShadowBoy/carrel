@@ -7,7 +7,7 @@ import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
 import { confirmDependents, confirmDialog } from '~/stores/confirm'
 import JobButton from '~/components/JobButton.vue'
 import MaterialsBrowser from '~/components/MaterialsBrowser.vue'
-import { api, ApiError } from '~/api/client'
+import { api, ApiError, downloadNotebookExport, downloadUrl, exportUrl, type NotebookExportFormat } from '~/api/client'
 import type { Course, Lang } from '~/api/types'
 import { onDevice } from '~/stores/app'
 import { useCourse } from '~/stores/course'
@@ -42,6 +42,7 @@ const f = reactive({
 })
 const saving = ref(false)
 const deleting = ref(false)
+const exportingNotebook = ref<NotebookExportFormat | null>(null)
 const deleteFolderAlso = ref(false)
 const instructions = ref('')
 const showBrowser = ref(false)
@@ -192,6 +193,18 @@ async function replan() {
   if (instructions.value.trim()) p.instructions = instructions.value.trim()
   if (await startJob('course.plan', id.value, ctx.withAttach(p))) instructions.value = ''
 }
+async function exportNotebook(format: NotebookExportFormat) {
+  if (exportingNotebook.value) return
+  exportingNotebook.value = format
+  try {
+    const file = await downloadNotebookExport(id.value, format)
+    toast({ kind: 'ok', title: t('share.notebook.done', { file }) })
+  } catch (e) {
+    reportError(e, t('share.notebook.failed'))
+  } finally {
+    exportingNotebook.value = null
+  }
+}
 </script>
 
 <template>
@@ -299,6 +312,30 @@ async function replan() {
       <JobButton :job="planJob" :label="$t('courseSettings.replanBtn')" :running-label="$t('learn.planning')" icon="refresh" @start="replan" />
     </section>
 
+    <section v-if="!onDevice()" class="grp">
+      <h2 class="h">{{ $t('share.notebook.section') }}</h2>
+      <div class="export-card">
+        <div class="export-head">
+          <img src="/icons/notebooklm.svg" alt="" aria-hidden="true" class="nb-logo" width="18" height="18" />
+          <strong>{{ $t('share.notebook.export') }}</strong>
+        </div>
+        <p class="small muted">{{ $t('share.notebook.sectionHint') }} {{ $t('share.notebook.hint') }}</p>
+        <p v-if="ctx.course.value?.restricted" class="small muted">{{ $t('share.notebook.restricted') }}</p>
+        <div v-else class="export-actions">
+          <UButton type="button" color="primary" variant="soft" size="sm" icon="i-lucide-download" :loading="exportingNotebook === 'txt'" :disabled="!!exportingNotebook" @click="exportNotebook('txt')">{{ $t('share.notebook.btnTxt') }}</UButton>
+          <UButton type="button" variant="ghost" size="sm" icon="i-lucide-file-text" :loading="exportingNotebook === 'md'" :disabled="!!exportingNotebook" @click="exportNotebook('md')">{{ $t('share.notebook.btnMd') }}</UButton>
+        </div>
+      </div>
+      <div class="export-card">
+        <strong>{{ $t('share.notebook.carrelTitle') }}</strong>
+        <p class="small muted">{{ $t('share.hint') }}</p>
+        <div class="export-actions">
+          <UButton type="button" variant="outline" size="sm" icon="i-lucide-package" @click="downloadUrl(exportUrl(id, 'course'))">{{ $t('share.notebook.carrelCourse') }}</UButton>
+          <UButton type="button" variant="ghost" size="sm" icon="i-lucide-graduation-cap" @click="downloadUrl(exportUrl(id, 'exam'))">{{ $t('share.notebook.carrelExam') }}</UButton>
+        </div>
+      </div>
+    </section>
+
     <section v-if="!onDevice()" class="grp danger-zone">
       <h2 class="h text-error">{{ $t('lifecycle.deleteCourse') }}</h2>
       <p class="small muted">{{ $t('lifecycle.deleteCourseHint') }}</p>
@@ -334,5 +371,11 @@ fieldset.field { border: 0; padding: 0; }
   background: var(--bg); border-top: 1px solid var(--rule);
 }
 .savebar.dirty { border-top-color: var(--primary-line); }
+.export-card { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 10px; background: var(--surface); }
+.export-card + .export-card { margin-top: 12px; }
+.export-card p { margin: 0; line-height: 1.45; }
+.export-head { display: flex; align-items: center; gap: 8px; }
+.nb-logo { width: 18px; height: 18px; flex: none; display: block; }
+.export-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; }
 .danger-zone { border-bottom: 0; }
 </style>

@@ -12,6 +12,7 @@ import TechIcon from '~/components/TechIcon.vue'
 import { api } from '~/api/client'
 import type { Settings, Tier, UsageReport } from '~/api/types'
 import { app, loadApp, saveSettings, useAppStore } from '~/stores/app'
+import { useQuitApp } from '~/composables/useQuitApp'
 import { useTrackedJob } from '~/composables/useTrackedJob'
 import { confirmDialog } from '~/stores/confirm'
 import { reportError, toast } from '~/stores/toasts'
@@ -21,20 +22,7 @@ import { whatsNewOpen } from '~/stores/whatsnew'
 
 const { t } = useI18n()
 const appStore = useAppStore()
-const quitting = ref(false)
-const quitRequested = ref(false)
-async function quitApp() {
-  if (!(await confirmDialog({ title: t('settings.confirmQuit'), confirmLabel: t('settings.quit') }))) return
-  quitting.value = true
-  try {
-    await api.shutdownApp()
-    quitRequested.value = true
-  } catch (e) {
-    reportError(e)
-  } finally {
-    quitting.value = false
-  }
-}
+const { quitting, quitRequested, quitApp } = useQuitApp()
 applyAccent(null)
 onMounted(() => {
   void refreshProviders()

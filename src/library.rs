@@ -2,6 +2,7 @@
 
 pub mod exam_bank;
 pub mod merge;
+pub mod notebook_export;
 pub mod validate;
 
 use crate::fsutil::{self, FsError};

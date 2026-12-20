@@ -8,6 +8,7 @@ use super::{
 };
 use crate::app::AppState;
 use crate::fsutil;
+use crate::library::notebook_export::{self, ExportFormat, NotebookExportError};
 use axum::{
     Json, Router,
     body::{Body, Bytes},
@@ -38,6 +39,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/courses/{id}/offline", get(offline))
         .route("/courses/{id}/export", get(export))
+        .route("/courses/{id}/export/notebook", get(export_notebook))
         .route("/imports/pending", get(pending).delete(delete_pending))
         .route("/imports/pending/import", post(import_pending))
         .merge(imports)
@@ -88,6 +90,49 @@ pub async fn export(
             (header::CONTENT_DISPOSITION, disposition.as_str()),
         ],
         Body::from_stream(ReceiverStream::new(rx)),
+    )
+        .into_response())
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct NotebookExportQuery {
+    #[serde(default)]
+    format: Option<String>,
+}
+
+/// Export a single UTF-8 context dump ready for Gemini Notebook / NotebookLM.
+pub async fn export_notebook(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<NotebookExportQuery>,
+) -> Result<Response, ApiError> {
+    let format = ExportFormat::parse(query.format.as_deref()).map_err(|err| match err {
+        NotebookExportError::InvalidFormat(msg) => ApiError::BadRequest(msg),
+        other => ApiError::BadRequest(other.to_string()),
+    })?;
+    let result = tokio::task::spawn_blocking(move || {
+        let root = PathBuf::from(state.library_root_display());
+        notebook_export::export_course_notebook(&state.library(), &root, &id, format)
+    })
+    .await
+    .map_err(|err| ApiError::BadRequest(format!("notebook export failed: {err}")))?
+    .map_err(|err| match err {
+        NotebookExportError::NotFound => ApiError::NotFound("unknown course"),
+        NotebookExportError::Restricted => ApiError::ForbiddenWithHint {
+            message: err.to_string(),
+            hint: "Restricted courses cannot be exported automatically.".to_owned(),
+        },
+        NotebookExportError::InvalidFormat(msg) => ApiError::BadRequest(msg),
+        NotebookExportError::Fs(fs_err) => ApiError::Fs(fs_err),
+    })?;
+    let disposition = format!("attachment; filename=\"{}\"", result.filename);
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, result.content_type),
+            (header::CONTENT_DISPOSITION, disposition.as_str()),
+        ],
+        result.content,
     )
         .into_response())
 }
@@ -322,4 +367,108 @@ pub async fn delete_pending(
     })?;
     hub.publish(json!({ "type": "changed", "what": "course" }));
     Ok(Json(DeleteResponse::permanent(None)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::app_with_events;
+    use tower::ServiceExt;
+
+    fn write_course(root: &std::path::Path, id: &str, restricted: bool) {
+        let study = root.join(id).join("study");
+        std::fs::create_dir_all(study.join("digest")).unwrap();
+        std::fs::write(
+            study.join("course.json"),
+            serde_json::json!({
+                "title": "Test Course",
+                "short": "TST",
+                "languages": ["fr", "en"],
+                "primary_language": "en",
+                "mode": "materials",
+                "restricted": restricted
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    async fn get_export(router: &Router, uri: &str) -> (StatusCode, axum::http::HeaderMap, String) {
+        let req = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header(header::HOST, "127.0.0.1:4517")
+            .body(Body::empty())
+            .unwrap();
+        let resp = router.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let headers = resp.headers().clone();
+        let body = axum::body::to_bytes(resp.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap();
+        (status, headers, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[tokio::test]
+    async fn notebook_export_route_serves_txt_md_and_enforces_gates() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_course(tmp.path(), "Cloud Fundamentals", false);
+        write_course(tmp.path(), "SEC", true);
+
+        let state = AppState::new(tmp.path(), "0.0.0-test").unwrap();
+        let router = app_with_events(state, tmp.path().join("web"), Arc::new(EventHub::default()));
+
+        let (status, headers, body) =
+            get_export(&router, "/api/courses/Cloud%20Fundamentals/export/notebook").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            headers
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("text/plain; charset=utf-8")
+        );
+        assert_eq!(
+            headers
+                .get(header::CONTENT_DISPOSITION)
+                .and_then(|v| v.to_str().ok()),
+            Some("attachment; filename=\"cloud-fundamentals-notebooklm.txt\"")
+        );
+        assert!(body.contains("PROVENANCE CONTRACT"));
+        assert!(body.contains("TIER 1 — SOURCE OF TRUTH"));
+
+        let (status, headers, _) = get_export(
+            &router,
+            "/api/courses/Cloud%20Fundamentals/export/notebook?format=md",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            headers
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("text/markdown; charset=utf-8")
+        );
+        assert_eq!(
+            headers
+                .get(header::CONTENT_DISPOSITION)
+                .and_then(|v| v.to_str().ok()),
+            Some("attachment; filename=\"cloud-fundamentals-notebooklm.md\"")
+        );
+
+        let (status, _, _) = get_export(
+            &router,
+            "/api/courses/Cloud%20Fundamentals/export/notebook?format=pdf",
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (status, _, _) = get_export(&router, "/api/courses/SEC/export/notebook").await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, _, _) = get_export(&router, "/api/courses/Missing/export/notebook").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, _, _) = get_export(&router, "/api/courses/%2e%2e/export/notebook").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
 }

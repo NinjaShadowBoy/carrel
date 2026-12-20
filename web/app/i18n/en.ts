@@ -2,16 +2,16 @@
 // Do not use the characters at-sign, dollar or pipe as text.
 export default {
   analytics: {
-    title: 'Analytics', subtitle: 'Time, tokens, and cost across AI tasks', refresh: 'Refresh',
-    range: 'Period', r7: '7 days', r30: '30 days', r90: '90 days', custom: 'Custom', all: 'All',
-    from: 'From', to: 'To',
-    metric: 'Measure', chartCost: 'Cost over time', chartTime: 'Minutes over time', chartTokens: 'Tokens over time',
-    measureCost: 'Cost', measureTime: 'Minutes', measureTokens: 'Tokens',
-    perTask: 'Average per task',
-    catQuestion: 'Question', catLesson: 'Lesson', catCourse: 'Course', catExam: 'Exam', catDigest: 'Digest', catOther: 'Other',
-    breakdown: 'Breakdown', name: 'Task', runCount: 'Runs', avgCost: 'Avg cost', avgMin: 'Avg min',
-    avgTokens: 'Avg tokens', totalCost: 'Total cost',
-    noData: 'No runs in this period', noDataHint: 'Widen the period to see usage.', loadFailed: 'Could not load analytics.',
+    title: 'Analytics', subtitle: 'Spend, tokens, cache efficiency, and reliability across AI tasks', subtitleLearning: 'Spaced repetition health, review forecast, and exam trajectory', refresh: 'Refresh', tabUsage: 'AI Usage', tabLearning: 'Learning & FSRS', range: 'Period', r7: '7d', r30: '30d', r90: '90d', custom: 'Custom', all: 'All', from: 'From', to: 'To', resetFilters: 'Reset',
+    metric: 'Measure', stackBy: 'Stack by', cumulative: 'Cumulative', chartCost: 'Spend over time', chartTime: 'Compute time over time', chartTokens: 'Tokens over time', chartRuns: 'Runs over time', chartTokenSplit: 'Token split over time', dailyTotals: 'Daily totals (zero baseline)', cumulativeTotals: 'Cumulative window totals',
+    measureCost: 'Cost', measureTime: 'Time', measureTokens: 'Tokens', measureRuns: 'Runs', groupCategory: 'Category', groupProvider: 'Provider', groupModel: 'Model', groupCourse: 'Course', groupToken: 'Token split',
+    catQuestion: 'Question', catLesson: 'Lesson', catCourse: 'Course', catExam: 'Exam', catDigest: 'Digest', catOther: 'Other', tierUnset: 'Default',
+    tokInput: 'Input (uncached)', tokCacheRead: 'Cache read', tokCacheWrite: 'Cache write', tokOutput: 'Output', tokCachedOut: 'Cached output', tokOutShort: 'out', tokUnit: 'tokens',
+    allCourses: 'All courses', allProviders: 'All providers', allModels: 'All models', allCategories: 'All categories', kpiSummary: 'Summary metrics', kpiSpend: 'Total spend', kpiTokens: 'Total tokens', kpiRuns: 'Jobs & success', kpiTime: 'Compute time', estBadge: 'est.', cacheBadge: 'cache', okShort: 'ok', allHealthy: 'No failures in window', runUnit: 'run', runsUnit: 'runs',
+    dailyActivity: 'Daily activity', jobHealth: 'Job health', healthOk: 'All done', healthDegraded: 'Partial failures', healthFailed: 'Failed', healthEmpty: 'No runs', statusDone: 'Done', statusFailed: 'Failed', statusCancelled: 'Cancelled',
+    realityCheck: 'Cost vs tokens', realityCheckHint: 'Cached volume inflates tokens while output drives spend', dimModels: 'Models', dimProviders: 'Providers', dimCourses: 'Courses', costShare: 'By spend (USD)', tokenShare: 'By tokens', byCategoryCost: 'Spend by category', byTierRuns: 'Runs by tier', noCostData: 'No priced runs in this window',
+    breakdown: 'Breakdown', tabByCategory: 'Category', tabByTask: 'Task', tabByTier: 'Tier', tabRecentRuns: 'Recent runs', name: 'Name', runCount: 'Runs', avgCost: 'Avg cost', avgMin: 'Avg min', avgTime: 'Avg time', avgTokens: 'Avg tokens', cacheHit: 'Cache hit', totalCost: 'Total cost', failRate: 'Fail rate', colDate: 'Date', colCourse: 'Course', colModel: 'Model', colStatus: 'Status', colDuration: 'Duration', noData: 'No runs in this period', noDataHint: 'Widen the period or clear filters to see usage.', loadFailed: 'Could not load analytics.',
+    activityWindow: 'Window', kpiDueToday: 'Due today', overdueBadge: 'overdue', conceptsUnit: 'concepts', kpiMeanR: 'Mean retention (R)', onTarget: 'On target', belowTarget: 'Below 90%', target90: 'Target: 90% FSRS-5', kpiMedianS: 'Median stability (S)', matureLabel: 'mature', newLabel: 'new', kpiStreak: 'Active streak', lessonsUnit: 'lessons', kpiMeanScore: 'Mean exam score', finishedUnit: 'finished', forecastTitle: '30-day review forecast', forecastHint: 'Scheduled FSRS due load and overdue backlog', dueSeries: 'Due', noDueCards: 'No reviews scheduled in the next 30 days', trajectoryTitle: 'Exam score trajectory', trajectoryHint: 'Graded attempts out of 20 (dashed pass line at 10)', scoreLabel: 'Score', noAttemptsYet: 'No graded attempts yet', studyHeatmapTitle: 'Study consistency', studyHeatmapHint: 'Reviews, lessons opened/completed, and inline quizzes', actionsUnit: 'actions', reviewsUnit: 'reviews', quizzesUnit: 'quizzes', stabilityDist: 'Stability distribution', stabilityDistHint: 'Memory interval strength (days)', difficultyDist: 'Difficulty distribution', difficultyDistHint: 'FSRS-5 difficulty scale (1 to 10)', cardsUnit: 'cards', noCardsYet: 'No reviewed cards yet', calibrationTitle: 'Confidence calibration', calibrationHint: 'Actual accuracy vs stated confidence', calGuess: 'Guess', calUnsure: 'Unsure', calSure: 'Sure', accuracyLabel: 'Accuracy', overconfident: 'Overconfident', underconfident: 'Underconfident', noCalibration: 'Need more rated answers', weakConceptsTitle: 'Weak concepts triage', weakConceptsHint: 'Sorted by confident errors, lowest retention, and lapses', colConcept: 'Concept', colLapses: 'Lapses', colFlag: 'Signal', colRetention: 'Retention', colStability: 'Stability', colDue: 'Due', confidentError: 'Confident error', openLesson: 'Review lesson', practiceNow: 'Practice', noWeakConcepts: 'No weak concepts flagged right now', loadLearningFailed: 'Could not load learning analytics.',
   },
   ux: {
     copy: 'Copy',
@@ -258,9 +258,9 @@ export default {
   share: {
     menu: 'Share',
     hint: 'Shares lessons, questions and transcriptions, not your progress or the course PDFs.',
-    course: 'Share this course',
-    exam: 'Share the exam questions',
+    course: 'Share this course', exam: 'Share the exam questions',
     lesson: 'Share this lesson',
+    notebook: { title: 'Gemini Notebook', export: 'Export for Gemini Notebook', section: 'Export', carrelTitle: 'Carrel package', carrelCourse: 'Export course (.carrel)', carrelExam: 'Export exam bank (.carrel)', btnTxt: 'Download .txt', btnMd: 'Download .md', hint: 'Slides and exercises are source of truth, notes are hints, your work and completed exam attempts are tagged NOT source of truth, and active exam secrets are stripped.', sectionHint: 'One self-contained context file ready to upload to Google NotebookLM / Gemini Notebook.', done: 'Downloaded {file}', failed: 'Could not export for Gemini Notebook', restricted: 'Restricted courses cannot be exported automatically.' },
   },
   pkg: {
     title: 'Import a shared course',

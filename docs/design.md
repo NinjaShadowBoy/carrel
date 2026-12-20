@@ -365,7 +365,24 @@ first, then new round-robin across topics, then weakest.
   17-tool registry, `proactiveContext.ts`, and streaming `POST /api/chat/turn`
   with `sessionStorage`-only history). Layout uses `100dvh` and `overflow-x: clip`;
   `ToastHost.vue` keeps `error` toasts persistent (`duration: 0`) and
-  auto-dismisses `ok`/`info` after `4500 ms`.
+  auto-dismisses `ok`/`info` after `4500 ms`. Owner-only **Quit Carrel** is
+  exposed via `useQuitApp.ts` in the `AppSidebar.vue` footer, the `<960px`
+  `AppHeader.vue` mobile menu, and `settings.vue` (`!onDevice()`).
+- **Analytics (`/analytics`)**: Two-tab `vccs` dashboard (`web/app/components/analytics/`,
+  lazy route only) sharing `.v-charts-theme` tokens: **AI Usage** (`GET /api/analytics`
+  with `group_by`, KPI deltas/`Sparkline`, stacked `BarChart`/`AreaChart` with
+  cumulative toggle, `CalendarHeatmap`, `Tracker`, Cost vs Tokens `BarList`s,
+  and breakdowns table) and **Learning & FSRS** (`GET /api/learning-analytics`:
+  due/overdue/R/S/streak KPIs, 30d review forecast, exam score trajectory with
+  `10/20` target, study `CalendarHeatmap`, stability/difficulty histograms,
+  confidence calibration, and weak-concept triage).
+- **NotebookLM context export**: Owner-only single-file dump
+  (`GET /api/courses/:id/export/notebook?format=txt|md`, UI in course header
+  popover and course settings with `web/public/icons/notebooklm.svg`) tagging
+  every section with provenance tiers (`TIER 1` sources/lessons/glossary,
+  `TIER 1B` exam bank, `TIER 2` notes/records, `TIER 3` learner work/attempts/threads).
+  Refuses restricted courses (`403`) and redacts `in_progress` attempts plus
+  exam bank prompts/secrets while any attempt is in progress.
 - **Typography**: serif for reading (lessons, questions), sans for UI chrome.
   Reading column about 68ch.
 - **Language**: UI strings in `fr` and `en` (vue-i18n). Content language

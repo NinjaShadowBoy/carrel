@@ -10,6 +10,7 @@ import { useLibraryStore } from '~/stores/library'
 import { useUiStore } from '~/stores/ui'
 import { fmtNumber } from '~/lib/format'
 import { reportError } from '~/stores/toasts'
+import { useQuitApp } from '~/composables/useQuitApp'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -17,6 +18,7 @@ const router = useRouter()
 const appStore = useAppStore()
 const libStore = useLibraryStore()
 const uiStore = useUiStore()
+const { quitting, quitApp } = useQuitApp()
 
 const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent)
 const assistantKbd = isMac ? '⌘J' : 'Ctrl J'
@@ -167,6 +169,19 @@ async function toggleTheme() {
           :title="appStore.dark ? t('settings.themes.toLight') : t('settings.themes.toDark')"
           @click="toggleTheme"
         />
+        <UButton
+          v-if="appStore.info && !appStore.onDevice"
+          class="sb-quit"
+          variant="ghost"
+          color="neutral"
+          size="xs"
+          square
+          icon="i-lucide-power"
+          :loading="quitting"
+          :aria-label="t('settings.quit')"
+          :title="t('settings.quit')"
+          @click="quitApp"
+        />
       </div>
     </div>
   </aside>
@@ -314,8 +329,13 @@ async function toggleTheme() {
   padding-top: 8px;
   border-top: 1px solid var(--rule);
 }
-.app-sidebar.collapsed .sb-foot { justify-content: center; }
+.app-sidebar.collapsed .sb-foot { flex-direction: column; justify-content: center; gap: 4px; }
 .sb-scope { margin-right: auto; }
+.sb-quit:hover,
+.sb-quit:focus-visible {
+  color: var(--bad);
+  background: var(--bad-soft);
+}
 @media (prefers-reduced-motion: reduce) {
   .app-sidebar { transition: none; }
 }

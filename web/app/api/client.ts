@@ -281,18 +281,45 @@ export function exportUrl(course: string, kind: PackageKind, lesson?: string): s
   return `${API_BASE}/${c(course)}/export?kind=${kind}${lesson ? `&lesson=${enc(lesson)}` : ''}`
 }
 
+export type NotebookExportFormat = 'txt' | 'md'
+/** URL of a Gemini Notebook (NotebookLM) single-file course export. */
+export function notebookExportUrl(course: string, format: NotebookExportFormat = 'txt'): string {
+  return `${API_BASE}/${c(course)}/export/notebook?format=${format}`
+}
+
+/** Downloads a Gemini Notebook dump via fetch so HTTP errors throw ApiError instead of saving JSON. */
+export async function downloadNotebookExport(course: string, format: NotebookExportFormat = 'txt'): Promise<string> {
+  if (net.offline || net.browserOffline) {
+    throw new ApiError(0, 'You are currently offline; export requires a connection.', undefined, { code: 'OFFLINE' })
+  }
+  const accept = format === 'md' ? 'text/markdown, application/json' : 'text/plain, application/json'
+  const res = await fetch(notebookExportUrl(course, format), { headers: { Accept: accept } })
+  if (!res.ok) {
+    const reqId = res.headers.get('X-Request-Id') ?? undefined
+    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null
+    const msg = (typeof body?.message === 'string' && body.message) || (typeof body?.error === 'string' && body.error) || res.statusText || `HTTP ${res.status}`
+    throw new ApiError(res.status, msg, reqId, { code: typeof body?.code === 'string' ? body.code : undefined, hint: typeof body?.hint === 'string' ? body.hint : undefined })
+  }
+  const disp = res.headers.get('Content-Disposition') ?? ''
+  const filename = /filename="([^"]+)"/i.exec(disp)?.[1] ?? `${course}-notebooklm.${format}`
+  const blobUrl = URL.createObjectURL(await res.blob())
+  try {
+    const link = document.createElement('a')
+    link.href = blobUrl
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000)
+  }
+  return filename
+}
+
 /** Starts a download. A plain navigation keeps the server's file name. */
-export function downloadUrl(url: string) {
-  window.location.href = url
-}
-
-export function lessonAssetUrl(course: string, lesson: string, path: string): string {
-  return `${API_BASE}/${l(course, lesson)}/asset?path=${enc(path)}`
-}
-
-export function examAssetUrl(course: string, path: string): string {
-  return `${API_BASE}/${c(course)}/exam/asset?path=${enc(path)}`
-}
+export function downloadUrl(url: string) { window.location.href = url }
+export const lessonAssetUrl = (course: string, lesson: string, path: string) => `${API_BASE}/${l(course, lesson)}/asset?path=${enc(path)}`
+export const examAssetUrl = (course: string, path: string) => `${API_BASE}/${c(course)}/exam/asset?path=${enc(path)}`
 
 export const api = {
   polishText: (req: { text: string; kind?: string; lang?: string; course_id?: string }) =>
@@ -302,34 +329,25 @@ export const api = {
   app: (refresh = false) => get<AppInfo>(refresh ? 'app?refresh=1' : 'app'),
   saveSettings: (s: Partial<Settings>) => put<AppInfo>('app/settings', s),
   resetSettings: () => del<DeleteResponse & { settings: Settings }>('app/settings'),
-  openLibrary: (path: string, create = false, force = false) =>
-    post<AppInfo>('app/library', { path, create, force }),
-  closeLibrary: (force = false) =>
-    del<{ ok: boolean }>(`app/library${force ? '?force=true' : ''}`),
+  openLibrary: (path: string, create = false, force = false) => post<AppInfo>('app/library', { path, create, force }),
+  closeLibrary: (force = false) => del<{ ok: boolean }>(`app/library${force ? '?force=true' : ''}`),
   shutdownApp: () => post<{ ok: boolean }>('app/shutdown'),
-  removeRecentLibrary: (path: string) =>
-    del<{ ok: boolean; removed: boolean; recent_libraries: string[] }>(
-      `app/library/recent?path=${enc(path)}`,
-    ),
+  removeRecentLibrary: (path: string) => del<{ ok: boolean; removed: boolean; recent_libraries: string[] }>(`app/library/recent?path=${enc(path)}`),
   dirs: (path = '') => get<DirListing>(`fs/dirs?path=${enc(path)}`),
   installD2: () => post<Job>('tools/d2/install'),
   installPdf: () => post<Job>('tools/pdf/install'),
   installOpenCode: () => post<Job>('tools/opencode/install'),
-  pullSandboxPreset: (preset: string) =>
-    post<{ ok: boolean; preset: string; image?: string }>('tools/sandbox/pull', { preset }),
-  uninstallTool: (name: string) =>
-    del<{ ok: boolean; tool: string; removed: boolean }>(`tools/${enc(name)}`),
+  pullSandboxPreset: (preset: string) => post<{ ok: boolean; preset: string; image?: string }>('tools/sandbox/pull', { preset }),
+  uninstallTool: (name: string) => del<{ ok: boolean; tool: string; removed: boolean }>(`tools/${enc(name)}`),
   testProvider: (id: string) => post<ProviderTest>(`providers/${enc(id)}/test`),
   signIn: (id: string) => post<null>(`providers/${enc(id)}/signin`),
 
   // phone access (docs/api.md, "Phone access")
   remote: (refresh = false) => get<RemoteStatus>(refresh ? 'remote?refresh=1' : 'remote'),
-  saveRemote: (b: { enabled?: boolean; port?: number; hosts?: string[]; local_only?: boolean }) =>
-    put<RemoteStatus>('remote', b),
+  saveRemote: (b: { enabled?: boolean; port?: number; hosts?: string[]; local_only?: boolean }) => put<RemoteStatus>('remote', b),
   newPairing: (scope: DeviceScope) => post<Pairing>('remote/pairing', { scope }),
   cancelPairing: () => del<null>('remote/pairing'),
-  renameDevice: (id: string, name: string) =>
-    put<RemoteStatus>(`remote/devices/${enc(id)}`, { name }),
+  renameDevice: (id: string, name: string) => put<RemoteStatus>(`remote/devices/${enc(id)}`, { name }),
   revokeDevice: (id: string) => del<RemoteStatus>(`remote/devices/${enc(id)}`),
   pair: (code: string, name: string) => post<DeviceInfo>('remote/pair', { code, name }),
   unpair: () => del<null>('remote/session'),
@@ -340,8 +358,7 @@ export const api = {
   createCourse: (body: NewCourse) => post<CourseDetail>('courses', body),
   course: (id: string) => get<CourseDetail>(studyPaths.course(id)),
   prefetchCourse: (id: string) => prefetchPath(studyPaths.course(id)),
-  updateCourse: (id: string, body: Partial<Course> & { mission?: string; folder?: string }) =>
-    put<CourseDetail>(c(id), body),
+  updateCourse: (id: string, body: Partial<Course> & { mission?: string; folder?: string }) => put<CourseDetail>(c(id), body),
   deleteCourse: (id: string, opts?: { force?: boolean; delete_folder?: boolean }) => {
     const q: string[] = []
     if (opts?.force) q.push('force=true')
@@ -357,15 +374,11 @@ export const api = {
   },
   materials: (id: string, path = '') => get<MaterialsListing>(`${c(id)}/materials?path=${enc(path)}`),
   glossary: (id: string) => get<Glossary>(studyPaths.glossary(id)),
-  createGlossaryTerm: (id: string, body: GlossaryTermInput) =>
-    post<GlossaryTerm>(`${c(id)}/glossary/terms`, body),
-  updateGlossaryTerm: (id: string, tid: string, body: Partial<GlossaryTermInput>) =>
-    put<GlossaryTerm>(`${c(id)}/glossary/terms/${enc(tid)}`, body),
-  deleteGlossaryTerm: (id: string, tid: string) =>
-    del<DeleteResponse>(`${c(id)}/glossary/terms/${enc(tid)}`),
+  createGlossaryTerm: (id: string, body: GlossaryTermInput) => post<GlossaryTerm>(`${c(id)}/glossary/terms`, body),
+  updateGlossaryTerm: (id: string, tid: string, body: Partial<GlossaryTermInput>) => put<GlossaryTerm>(`${c(id)}/glossary/terms/${enc(tid)}`, body),
+  deleteGlossaryTerm: (id: string, tid: string) => del<DeleteResponse>(`${c(id)}/glossary/terms/${enc(tid)}`),
   digests: (id: string) => get<DigestFile[]>(`${c(id)}/digests`),
-  deleteDigest: (id: string, path: string) =>
-    del<DeleteResponse>(`${c(id)}/digests?path=${enc(path)}`),
+  deleteDigest: (id: string, path: string) => del<DeleteResponse>(`${c(id)}/digests?path=${enc(path)}`),
   files: (id: string) => get<MaterialsOverview>(`${c(id)}/files`),
   uploadCourseFiles: (id: string, files: File[], opts?: { role?: MaterialRole | ''; folder?: string }) => {
     const fd = new FormData()
@@ -374,25 +387,20 @@ export const api = {
     for (const f of files) fd.append('files[]', f, f.name)
     return post<{ files: { path: string; size: number }[] }>(`${c(id)}/files`, fd)
   },
-  setFileRole: (id: string, path: string, role: MaterialRole | '') =>
-    put<MaterialsOverview>(`${c(id)}/files/role`, { path, role }),
+  setFileRole: (id: string, path: string, role: MaterialRole | '') => put<MaterialsOverview>(`${c(id)}/files/role`, { path, role }),
   prepareDigests: (id: string) => post<{ jobs: string[] }>(`${c(id)}/digests`),
   resources: (id: string) => get<{ markdown: string }>(`${c(id)}/resources`),
-  updateResources: (id: string, markdown: string) =>
-    put<{ markdown: string }>(`${c(id)}/resources`, { markdown }),
+  updateResources: (id: string, markdown: string) => put<{ markdown: string }>(`${c(id)}/resources`, { markdown }),
   deleteResources: (id: string) => del<DeleteResponse>(`${c(id)}/resources`),
   records: (id: string) => get<LearningRecord[]>(`${c(id)}/records`),
   createRecord: (id: string, body: RecordInput) => post<LearningRecord>(`${c(id)}/records`, body),
-  updateRecord: (id: string, rid: string, body: Partial<RecordInput>) =>
-    put<LearningRecord>(`${c(id)}/records/${enc(rid)}`, body),
+  updateRecord: (id: string, rid: string, body: Partial<RecordInput>) => put<LearningRecord>(`${c(id)}/records/${enc(rid)}`, body),
   deleteRecord: (id: string, rid: string) => del<DeleteResponse>(`${c(id)}/records/${enc(rid)}`),
   references: (id: string) => get<ReferenceEntry[]>(studyPaths.references(id)),
   reference: (id: string, slug: string, lang?: Lang) => get<ReferenceSheet>(studyPaths.reference(id, slug, lang)),
   createReference: (id: string, body: ReferenceInput) => post<ReferenceSheet>(`${c(id)}/reference`, body),
-  updateReference: (id: string, slug: string, body: ReferenceInput) =>
-    put<ReferenceSheet>(`${c(id)}/reference/${enc(slug)}`, body),
-  deleteReference: (id: string, slug: string, lang?: Lang) =>
-    del<DeleteResponse>(`${c(id)}/reference/${enc(slug)}${lang ? `?lang=${lang}` : ''}`),
+  updateReference: (id: string, slug: string, body: ReferenceInput) => put<ReferenceSheet>(`${c(id)}/reference/${enc(slug)}`, body),
+  deleteReference: (id: string, slug: string, lang?: Lang) => del<DeleteResponse>(`${c(id)}/reference/${enc(slug)}${lang ? `?lang=${lang}` : ''}`),
   /** what a phone saves to read the course offline */
   offlineManifest: (id: string) => get<OfflineManifest>(studyPaths.offline(id)),
 
@@ -466,42 +474,29 @@ export const api = {
 
   // packages (.carrel): owner only, a paired device gets 403
   inspectPackage: (file: File) => request<Inspected>('POST', 'import/inspect', file),
-  importPackage: (file: File, o: { target: string; name?: string; overwrite?: boolean }) =>
-    request<ImportResult>('POST', `import?${importQuery(o)}`, file),
+  importPackage: (file: File, o: { target: string; name?: string; overwrite?: boolean }) => request<ImportResult>('POST', `import?${importQuery(o)}`, file),
   pendingImports: () => get<PendingPackage[]>('imports/pending'),
-  importPending: (o: { path: string; target?: string; name?: string; overwrite?: boolean }) =>
-    post<ImportResult>('imports/pending/import', o),
-  deletePendingImport: (path: string) =>
-    del<DeleteResponse>(`imports/pending?path=${enc(path)}`),
+  importPending: (o: { path: string; target?: string; name?: string; overwrite?: boolean }) => post<ImportResult>('imports/pending/import', o),
+  deletePendingImport: (path: string) => del<DeleteResponse>(`imports/pending?path=${enc(path)}`),
 
   // jobs
   startJob: (body: NewJob) => post<Job>('jobs', body),
   jobs: (course?: string) => get<Job[]>(`jobs${course ? `?course=${enc(course)}` : ''}`),
   job: (jid: string) => get<Job>(`jobs/${enc(jid)}`),
   cancelJob: (jid: string) => post<Job>(`jobs/${enc(jid)}/cancel`),
-  deleteJob: (jid: string, force = false) =>
-    del<DeleteResponse>(`jobs/${enc(jid)}${force ? '?force=true' : ''}`),
+  deleteJob: (jid: string, force = false) => del<DeleteResponse>(`jobs/${enc(jid)}${force ? '?force=true' : ''}`),
   clearFinishedJobs: () => del<{ ok: boolean; removed: number }>('jobs'),
-  /** runs a failed or cancelled AI task again, with a hand-off of the failed run;
-   * provider/model "" = the settings */
   changelog: () => get<{ version: string; markdown: string }>('changelog'),
-  /** token usage summed per course, provider and task type */
   usage: () => get<UsageReport>('usage'),
-  /** cost, time and tokens over time, sliced by course, category, task, provider or model */
   analytics: (params: AnalyticsQuery = {}) => {
-    const q: string[] = []
-    for (const [key, value] of Object.entries(params)) if (value) q.push(`${key}=${enc(value)}`)
+    const q = Object.entries(params).filter(([, v]) => Boolean(v)).map(([k, v]) => `${k}=${enc(String(v))}`)
     return get<AnalyticsReport>(`analytics${q.length ? `?${q.join('&')}` : ''}`)
   },
-  /** technical details for a problem report or idea email (?job= adds a task) */
   report: (job?: string) => get<{ to: string; tag: string; details: string }>(`report${job ? `?job=${enc(job)}` : ''}`),
+  /** Runs a failed or cancelled AI task again; empty provider/model uses settings. */
   resumeJob: (jid: string, body: { provider?: string; model?: string } = {}) => post<Job>(`jobs/${enc(jid)}/resume`, body),
-  /** recent structured server & client logs (owner only) */
   debugLogs: (params?: { level?: string; component?: string; limit?: number }) => {
-    const q: string[] = []
-    if (params?.level) q.push(`level=${enc(params.level)}`)
-    if (params?.component) q.push(`component=${enc(params.component)}`)
-    if (params?.limit != null) q.push(`limit=${enc(String(params.limit))}`)
+    const q = Object.entries(params ?? {}).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}=${enc(String(v))}`)
     return get<DebugLogsResponse>(`debug/logs${q.length ? `?${q.join('&')}` : ''}`)
   },
 }

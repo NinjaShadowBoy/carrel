@@ -8,12 +8,13 @@ import LangToggle from '~/components/LangToggle.vue'
 import OfflineKeep from '~/components/OfflineKeep.vue'
 import CourseIcon from '~/components/CourseIcon.vue'
 import PackageImportDialog from '~/components/PackageImportDialog.vue'
-import { api, downloadUrl, exportUrl } from '~/api/client'
+import { api, downloadNotebookExport, downloadUrl, exportUrl, type NotebookExportFormat } from '~/api/client'
 import type { CourseDetail } from '~/api/types'
 import { provideCourse, useCourseStore } from '~/stores/course'
 import { activeJobs, onChanged, onJob } from '~/stores/jobs'
 import { applyAccent } from '~/lib/color'
 import { onDevice } from '~/stores/app'
+import { reportError, toast } from '~/stores/toasts'
 import { daysUntil, fmtDate } from '~/lib/format'
 
 const { t } = useI18n()
@@ -98,10 +99,25 @@ const examDays = computed(() => (course.value?.exam_date ? daysUntil(course.valu
 
 // ---------------------------------------------------------------- sharing
 const shareOpen = ref(false)
+const notebookOpen = ref(false)
+const exportingNotebook = ref<NotebookExportFormat | null>(null)
 /** Download the course, or only its exam questions, as a .carrel file. */
 function share(kind: 'course' | 'exam') {
   shareOpen.value = false
   downloadUrl(exportUrl(id.value, kind))
+}
+async function exportNotebook(format: NotebookExportFormat) {
+  if (exportingNotebook.value) return
+  exportingNotebook.value = format
+  try {
+    const file = await downloadNotebookExport(id.value, format)
+    notebookOpen.value = false
+    toast({ kind: 'ok', title: t('share.notebook.done', { file }) })
+  } catch (e) {
+    reportError(e, t('share.notebook.failed'))
+  } finally {
+    exportingNotebook.value = null
+  }
 }
 
 // A .carrel file dropped on the course page goes into this course by default.
@@ -161,6 +177,25 @@ function drop(ev: DragEvent) {
               <div><dt>{{ $t('home.lessons') }}</dt><dd class="num">{{ course.stats.lessons_done }}<span class="muted">/{{ course.stats.lessons_planned }}</span></dd></div>
             </dl>
             <LangToggle />
+            <UPopover v-if="!onDevice() && !course.restricted" v-model:open="notebookOpen">
+              <UButton variant="ghost" size="sm">
+                <template #leading>
+                  <img src="/icons/notebooklm.svg" alt="" aria-hidden="true" class="nb-logo" width="16" height="16" />
+                </template>
+                {{ $t('share.notebook.title') }}
+              </UButton>
+              <template #content>
+                <div class="share-menu">
+                  <p class="nb-head">
+                    <img src="/icons/notebooklm.svg" alt="" aria-hidden="true" class="nb-logo" width="16" height="16" />
+                    <span>{{ $t('share.notebook.export') }}</span>
+                  </p>
+                  <UButton block variant="soft" color="primary" icon="i-lucide-download" :loading="exportingNotebook === 'txt'" :disabled="!!exportingNotebook" @click="exportNotebook('txt')">{{ $t('share.notebook.btnTxt') }}</UButton>
+                  <UButton block variant="ghost" icon="i-lucide-file-text" :loading="exportingNotebook === 'md'" :disabled="!!exportingNotebook" @click="exportNotebook('md')">{{ $t('share.notebook.btnMd') }}</UButton>
+                  <p class="small muted hint">{{ $t('share.notebook.hint') }}</p>
+                </div>
+              </template>
+            </UPopover>
             <UPopover v-if="!onDevice()" v-model:open="shareOpen">
               <UButton variant="ghost" size="sm" icon="i-lucide-share">{{ $t('share.menu') }}</UButton>
               <template #content>
@@ -224,6 +259,8 @@ function drop(ev: DragEvent) {
 .c-stats dd.hot { color: var(--primary); }
 .share-menu { display: grid; gap: 4px; padding: 8px; width: min(280px, 84vw); }
 .share-menu .hint { margin: 6px 6px 0; line-height: 1.4; }
+.nb-logo { width: 16px; height: 16px; flex: none; display: block; }
+.nb-head { display: flex; align-items: center; gap: 8px; margin: 2px 6px 6px; font-weight: 600; font-size: var(--fs-ui); color: var(--ink); }
 .tabs { position: relative; max-width: 1080px; margin: 0 auto; padding: 0 var(--gutter); display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; scroll-behavior: smooth; }
 .tabs::before, .tabs::after { content: ''; position: sticky; z-index: 2; top: 0; width: 18px; height: 100%; flex: 0 0 18px; pointer-events: none; opacity: 0; transition: opacity 160ms ease-out; }
 .tabs::before { left: 0; margin-right: -18px; background: linear-gradient(90deg, var(--bg), transparent); }

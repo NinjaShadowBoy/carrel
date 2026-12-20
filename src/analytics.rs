@@ -3,7 +3,7 @@
 
 use crate::model::JobUsage;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AnalyticsEvent {
     pub id: String,
@@ -45,6 +45,9 @@ pub struct AnalyticsEvent {
     pub cache_read: i64,
     pub cache_write: i64,
     pub cached_output: i64,
+    /// `input + output + cache_read + cached_output`. `cache_write` is tracked
+    /// separately to avoid double-counting cache creation tokens in legacy totals;
+    /// prompt-cache denominators use `input + cache_read + cache_write`.
     pub total_tokens: i64,
     pub cost_usd: f64,
     #[serde(skip_serializing_if = "is_false")]
@@ -52,6 +55,10 @@ pub struct AnalyticsEvent {
     pub diagrams_rendered: i64,
     pub diagrams_redrawn: i64,
     pub lessons_in_syllabus: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage_by_provider: Option<BTreeMap<String, JobUsage>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage_by_model: Option<BTreeMap<String, JobUsage>>,
 }
 
 /// USD per 1M tokens; `cached_output` overrides the output rate when positive.

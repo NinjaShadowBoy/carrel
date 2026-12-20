@@ -93,6 +93,8 @@ pub fn event_from_job(job: &Job) -> AnalyticsEvent {
         cache_read: usage_number(usage, |u| u.cache_read_tokens),
         cache_write: usage_number(usage, |u| u.cache_write_tokens),
         cached_output: usage_number(usage, |u| u.cached_output),
+        // Excludes `cache_write` so legacy totals do not double-count cache writes.
+        // `cache_write` is recorded explicitly for prompt-cache metrics.
         total_tokens: usage.map_or(0, |u| {
             u.input_tokens
                 + u.output_tokens
@@ -104,6 +106,8 @@ pub fn event_from_job(job: &Job) -> AnalyticsEvent {
         diagrams_rendered: usage_number(usage, |u| u.diagrams_rendered),
         diagrams_redrawn: usage_number(usage, |u| u.diagrams_redrawn),
         lessons_in_syllabus: usage_number(usage, |u| u.lessons_in_syllabus),
+        usage_by_provider: job.usage_by_provider.clone().filter(|m| !m.is_empty()),
+        usage_by_model: job.usage_by_model.clone().filter(|m| !m.is_empty()),
     }
 }
 

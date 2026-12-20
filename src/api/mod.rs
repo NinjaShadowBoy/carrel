@@ -154,6 +154,7 @@ pub fn app_with_shared_parts(
         .route("/jobs/{id}/resume", post(jobs::resume))
         .route("/usage", get(usage::summary))
         .route("/analytics", get(analytics::report))
+        .route("/learning-analytics", get(analytics::learning_analytics))
         .route("/changelog", get(changelog::get))
         .route("/events", get(events::stream))
         .merge(content_routes::router())

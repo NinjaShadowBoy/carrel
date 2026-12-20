@@ -4,6 +4,7 @@
 use super::fsrs;
 use super::grading;
 use super::types::{Attempt, AttemptStatus, Score};
+use crate::timeutil;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -91,14 +92,22 @@ struct ConceptSummary {
     confident_error: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     due: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stability: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    difficulty: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reps: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retrievability: Option<f64>,
     last_r: Option<f64>,
     lessons: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
-struct Calibration {
-    n: i64,
-    mean: f64,
+#[derive(Debug, Clone, Serialize)]
+pub struct Calibration {
+    pub n: i64,
+    pub mean: f64,
 }
 
 #[derive(Debug, Serialize)]
@@ -132,6 +141,42 @@ pub struct ExamSummary {
 fn round(value: f64, digits: i32) -> f64 {
     let scale = 10.0_f64.powi(digits);
     (value * scale).round() / scale
+}
+
+/// Normalize string or numeric confidence values via FSRS into `"guess"`, `"unsure"`, or `"sure"`.
+pub fn confidence_label(value: &Value) -> Option<&'static str> {
+    match fsrs::parse_confidence(value) {
+        1 => Some("guess"),
+        2 => Some("unsure"),
+        3 => Some("sure"),
+        _ => None,
+    }
+}
+
+/// Compute live FSRS-5 retrievability `R(t, S)` on `today` (`YYYY-MM-DD`).
+/// Uses the last dated review in `history`, falling back to `due - interval_days(S, 0.9)`
+/// when history has no parseable date. Returns `None` if stability is unset or no date anchor exists.
+pub fn concept_retrievability(state: &ConceptState, today: &str) -> Option<f64> {
+    if state.stability <= 0.0 {
+        return None;
+    }
+    let today_days = timeutil::parse_date(today).map(timeutil::days_from_date)?;
+    let last_review_days = state
+        .history
+        .iter()
+        .rev()
+        .find_map(|entry| {
+            let day = entry.date.get(..10)?;
+            timeutil::parse_date(day).map(timeutil::days_from_date)
+        })
+        .or_else(|| {
+            let due_day = state.due.get(..10)?;
+            let due_days = timeutil::parse_date(due_day).map(timeutil::days_from_date)?;
+            let interval = fsrs::interval_days(state.stability, fsrs::TARGET_RETENTION);
+            Some(due_days - interval)
+        })?;
+    let elapsed = (today_days - last_review_days).max(0) as f64;
+    Some(round(fsrs::retrievability(elapsed, state.stability), 3))
 }
 
 pub(crate) fn states(progress: Option<&Value>) -> HashMap<String, ConceptState> {
@@ -298,6 +343,10 @@ pub fn build_summary(
             seen: None,
             confident_error: None,
             due: None,
+            stability: None,
+            difficulty: None,
+            reps: None,
+            retrievability: None,
             last_r: None,
             lessons: Vec::new(),
         };
@@ -307,6 +356,10 @@ pub fn build_summary(
             summary.seen = Some(state.seen);
             summary.confident_error = Some(state.confident_error);
             summary.due = Some(state.due.clone());
+            summary.stability = (state.stability > 0.0).then(|| round(state.stability, 3));
+            summary.difficulty = (state.difficulty > 0.0).then(|| round(state.difficulty, 3));
+            summary.reps = Some(state.reps);
+            summary.retrievability = concept_retrievability(state, today);
             summary.last_r = state.history.last().map(|entry| entry.r);
         } else {
             out.new += 1;
@@ -323,12 +376,9 @@ pub fn build_summary(
     let mut sums: HashMap<String, (i64, f64)> = HashMap::new();
     for state in states.values() {
         for entry in &state.history {
-            let Some(confidence) = entry.confidence.as_str() else {
+            let Some(confidence) = confidence_label(&entry.confidence) else {
                 continue;
             };
-            if confidence.is_empty() {
-                continue;
-            }
             let sum = sums.entry(confidence.to_owned()).or_default();
             sum.0 += 1;
             sum.1 += entry.r;
@@ -364,4 +414,99 @@ pub fn build_summary(
 /// The Go handler's empty summary when the course has no exam bank.
 pub fn empty_summary(course: &str, today: &str) -> ExamSummary {
     build_summary(course, &json!({}), None, &[], &HashMap::new(), today)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summary_exposes_fsrs_fields_and_normalizes_numeric_confidence() {
+        let bank = json!({
+            "topics": [{"id": "t1", "title": "Topic 1"}],
+            "concepts": [
+                {"id": "c1", "topic": "t1", "title": "Concept 1", "variants": []},
+                {"id": "c2", "topic": "t1", "title": "Concept 2", "variants": []}
+            ]
+        });
+        let progress = json!({
+            "course": "GDGE",
+            "concepts": {
+                "c1": {
+                    "box": 2,
+                    "lapses": 1,
+                    "seen": 3,
+                    "confident_error": true,
+                    "due": "2026-05-11",
+                    "stability": 10.0,
+                    "difficulty": 5.5,
+                    "reps": 3,
+                    "history": [
+                        {"date": "2026-05-01T10:00:00Z", "r": 1.0, "confidence": 3},
+                        {"date": "2026-05-01T12:00:00Z", "r": 0.0, "confidence": "2"},
+                        {"date": "2026-05-01T14:00:00Z", "r": 1.0, "confidence": "guess"},
+                        {"date": "2026-05-01T15:00:00Z", "r": 0.5, "confidence": 3.0},
+                        {"date": "2026-05-01T16:00:00Z", "r": 1.0, "confidence": 99}
+                    ]
+                }
+            }
+        });
+        let summary = build_summary(
+            "GDGE",
+            &bank,
+            Some(&progress),
+            &[],
+            &HashMap::new(),
+            "2026-05-11",
+        );
+        assert_eq!(summary.total, 2);
+        assert_eq!(summary.new, 1);
+        assert_eq!(summary.due, 1);
+
+        let c1 = &summary.concepts[0];
+        assert_eq!(c1.stability, Some(10.0));
+        assert_eq!(c1.difficulty, Some(5.5));
+        assert_eq!(c1.reps, Some(3));
+        // 10 days elapsed with S=10.0 => R = 0.90 exactly
+        assert_eq!(c1.retrievability, Some(0.9));
+
+        let c2 = &summary.concepts[1];
+        assert_eq!(c2.stability, None);
+        assert_eq!(c2.difficulty, None);
+        assert_eq!(c2.reps, None);
+        assert_eq!(c2.retrievability, None);
+
+        let sure = summary.calibration.get("sure").expect("sure bucket");
+        assert_eq!(sure.n, 2);
+        assert_eq!(sure.mean, 0.75);
+        let unsure = summary.calibration.get("unsure").expect("unsure bucket");
+        assert_eq!(unsure.n, 1);
+        assert_eq!(unsure.mean, 0.0);
+        let guess = summary.calibration.get("guess").expect("guess bucket");
+        assert_eq!(guess.n, 1);
+        assert_eq!(guess.mean, 1.0);
+        assert_eq!(summary.calibration.len(), 3);
+    }
+
+    #[test]
+    fn concept_retrievability_falls_back_to_due_and_handles_missing_dates() {
+        let with_due = ConceptState {
+            stability: 10.0,
+            due: "2026-05-11".to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(concept_retrievability(&with_due, "2026-05-11"), Some(0.9));
+
+        let no_dates = ConceptState {
+            stability: 10.0,
+            ..Default::default()
+        };
+        assert_eq!(concept_retrievability(&no_dates, "2026-05-11"), None);
+
+        let no_stability = ConceptState {
+            due: "2026-05-11".to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(concept_retrievability(&no_stability, "2026-05-11"), None);
+    }
 }

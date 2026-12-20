@@ -4,16 +4,16 @@ import type en from './en'
 
 const fr: typeof en = {
   analytics: {
-    title: 'Analytique', subtitle: 'Temps, jetons et coût de vos tâches IA', refresh: 'Actualiser',
-    range: 'Période', r7: '7 jours', r30: '30 jours', r90: '90 jours', custom: 'Personnalisé', all: 'Tout',
-    from: 'Du', to: 'Au',
-    metric: 'Mesure', chartCost: 'Coût au fil du temps', chartTime: 'Minutes au fil du temps', chartTokens: 'Jetons au fil du temps',
-    measureCost: 'Coût', measureTime: 'Minutes', measureTokens: 'Jetons',
-    perTask: 'Moyenne par tâche',
-    catQuestion: 'Question', catLesson: 'Leçon', catCourse: 'Planification', catExam: 'Examen', catDigest: 'Digestion', catOther: 'Autre',
-    breakdown: 'Répartition', name: 'Tâche', runCount: 'Tâches', avgCost: 'Coût moy.', avgMin: 'Min. moy.',
-    avgTokens: 'Jetons moy.', totalCost: 'Coût total',
-    noData: 'Aucune tâche sur cette période', noDataHint: 'Élargissez la période pour voir l’activité.', loadFailed: 'Impossible de charger les statistiques.',
+    title: 'Analytique', subtitle: 'Dépenses, jetons, efficacité du cache et fiabilité des tâches IA', subtitleLearning: 'Santé de la répétition espacée, prévision des révisions et trajectoire aux examens', refresh: 'Actualiser', tabUsage: 'Usage IA', tabLearning: 'Apprentissage & FSRS', range: 'Période', r7: '7 j', r30: '30 j', r90: '90 j', custom: 'Personnalisé', all: 'Tout', from: 'Du', to: 'Au', resetFilters: 'Réinitialiser',
+    metric: 'Mesure', stackBy: 'Empiler par', cumulative: 'Cumulé', chartCost: 'Dépenses au fil du temps', chartTime: 'Temps de calcul au fil du temps', chartTokens: 'Jetons au fil du temps', chartRuns: 'Exécutions au fil du temps', chartTokenSplit: 'Répartition des jetons', dailyTotals: 'Totaux quotidiens (base zéro)', cumulativeTotals: 'Cumul sur la période',
+    measureCost: 'Coût', measureTime: 'Temps', measureTokens: 'Jetons', measureRuns: 'Tâches', groupCategory: 'Catégorie', groupProvider: 'Fournisseur', groupModel: 'Modèle', groupCourse: 'Cours', groupToken: 'Jetons',
+    catQuestion: 'Question', catLesson: 'Leçon', catCourse: 'Cours', catExam: 'Examen', catDigest: 'Digestion', catOther: 'Autre', tierUnset: 'Défaut',
+    tokInput: 'Entrée (hors cache)', tokCacheRead: 'Lecture cache', tokCacheWrite: 'Écriture cache', tokOutput: 'Sortie', tokCachedOut: 'Sortie cachée', tokOutShort: 'sortie', tokUnit: 'jetons',
+    allCourses: 'Tous les cours', allProviders: 'Tous les fournisseurs', allModels: 'Tous les modèles', allCategories: 'Toutes les catégories', kpiSummary: 'Indicateurs clés', kpiSpend: 'Dépense totale', kpiTokens: 'Jetons totaux', kpiRuns: 'Tâches & réussite', kpiTime: 'Temps de calcul', estBadge: 'est.', cacheBadge: 'cache', okShort: 'ok', allHealthy: 'Aucun échec sur la période', runUnit: 'tâche', runsUnit: 'tâches',
+    dailyActivity: 'Activité quotidienne', jobHealth: 'Santé des tâches', healthOk: 'Réussies', healthDegraded: 'Échecs partiels', healthFailed: 'Échouées', healthEmpty: 'Aucune tâche', statusDone: 'Terminée', statusFailed: 'Échouée', statusCancelled: 'Annulée',
+    realityCheck: 'Coût vs jetons', realityCheckHint: 'Le cache gonfle les jetons tandis que la sortie pèse sur le coût', dimModels: 'Modèles', dimProviders: 'Fournisseurs', dimCourses: 'Cours', costShare: 'Par dépense (USD)', tokenShare: 'Par jetons', byCategoryCost: 'Dépenses par catégorie', byTierRuns: 'Tâches par palier', noCostData: 'Aucune tâche chiffrée sur cette période',
+    breakdown: 'Répartition', tabByCategory: 'Catégorie', tabByTask: 'Tâche', tabByTier: 'Palier', tabRecentRuns: 'Tâches récentes', name: 'Nom', runCount: 'Tâches', avgCost: 'Coût moy.', avgMin: 'Min. moy.', avgTime: 'Temps moy.', avgTokens: 'Jetons moy.', cacheHit: 'Taux cache', totalCost: 'Coût total', failRate: 'Taux d’échec', colDate: 'Date', colCourse: 'Cours', colModel: 'Modèle', colStatus: 'Statut', colDuration: 'Durée', noData: 'Aucune tâche sur cette période', noDataHint: 'Élargissez la période ou effacez les filtres pour voir l’activité.', loadFailed: 'Impossible de charger les statistiques.',
+    activityWindow: 'Fenêtre', kpiDueToday: 'À réviser', overdueBadge: 'en retard', conceptsUnit: 'concepts', kpiMeanR: 'Rétention moy. (R)', onTarget: 'Dans la cible', belowTarget: 'Sous 90 %', target90: 'Cible : 90 % FSRS-5', kpiMedianS: 'Stabilité méd. (S)', matureLabel: 'matures', newLabel: 'nouveaux', kpiStreak: 'Série active', lessonsUnit: 'leçons', kpiMeanScore: 'Moyenne examen', finishedUnit: 'terminés', forecastTitle: 'Prévision des révisions (30 j)', forecastHint: 'Charge FSRS planifiée et retard accumulé', dueSeries: 'À réviser', noDueCards: 'Aucune révision prévue dans les 30 prochains jours', trajectoryTitle: 'Trajectoire des examens', trajectoryHint: 'Tentatives notées sur 20 (seuil à 10 en pointillés)', scoreLabel: 'Note', noAttemptsYet: 'Aucune tentative notée pour l’instant', studyHeatmapTitle: 'Régularité d’étude', studyHeatmapHint: 'Révisions, leçons ouvertes/terminées et quiz', actionsUnit: 'actions', reviewsUnit: 'révisions', quizzesUnit: 'quiz', stabilityDist: 'Distribution de stabilité', stabilityDistHint: 'Solidité des intervalles mémoire (jours)', difficultyDist: 'Distribution de difficulté', difficultyDistHint: 'Échelle FSRS-5 (de 1 à 10)', cardsUnit: 'cartes', noCardsYet: 'Aucune carte révisée pour l’instant', calibrationTitle: 'Calibration de confiance', calibrationHint: 'Précision réelle selon la confiance déclarée', calGuess: 'Au hasard', calUnsure: 'Hésitant', calSure: 'Sûr', accuracyLabel: 'Précision', overconfident: 'Surconfiance', underconfident: 'Sous-confiance', noCalibration: 'Pas assez de réponses évaluées', weakConceptsTitle: 'Concepts fragiles', weakConceptsHint: 'Triés par erreurs sûres, faible rétention et oublis', colConcept: 'Concept', colLapses: 'Oublis', colFlag: 'Signal', colRetention: 'Rétention', colStability: 'Stabilité', colDue: 'Échéance', confidentError: 'Erreur sûre', openLesson: 'Revoir la leçon', practiceNow: 'S’entraîner', noWeakConcepts: 'Aucun concept fragile signalé actuellement', loadLearningFailed: 'Impossible de charger les statistiques d’apprentissage.',
   },
   ux: {
     copy: 'Copier',
@@ -260,9 +260,9 @@ const fr: typeof en = {
   share: {
     menu: 'Partager',
     hint: 'Partage les leçons, les questions et les transcriptions, pas votre progression ni les PDF du cours.',
-    course: 'Partager ce cours',
-    exam: 'Partager les questions d’examen',
+    course: 'Partager ce cours', exam: 'Partager les questions d’examen',
     lesson: 'Partager cette leçon',
+    notebook: { title: 'Gemini Notebook', export: 'Exporter pour Gemini Notebook', section: 'Export', carrelTitle: 'Paquet Carrel', carrelCourse: 'Exporter le cours (.carrel)', carrelExam: 'Exporter les questions (.carrel)', btnTxt: 'Télécharger .txt', btnMd: 'Télécharger .md', hint: 'Diapos et exercices font foi, les notes sont des indices, vos travaux et examens terminés sont marqués hors source de vérité, et les secrets d’examen actif sont retirés.', sectionHint: 'Un seul fichier de contexte autonome prêt à importer dans Google NotebookLM / Gemini Notebook.', done: '{file} téléchargé', failed: 'Impossible d’exporter pour Gemini Notebook', restricted: 'Les cours restreints ne peuvent pas être exportés automatiquement.' },
   },
   pkg: {
     title: 'Importer un cours partagé',

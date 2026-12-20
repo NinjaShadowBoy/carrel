@@ -18,7 +18,7 @@ metadata:
 
 ## Top-Level Layout
 
-- `src/` — Rust crate with acyclic layering: `cli/` (CLI/server entry, `serve`, `sandbox`, `doctor`) -> `api/` (HTTP routes, SSE, `chat.rs`, `listener.rs`, `static_files.rs`, `packages/`) -> `app.rs` & `jobs/` (orchestration, `LiveJobBuffer`, `queue.rs`, `store.rs`, `failover.rs`, `digest.rs`, `handlers.rs`, `installer.rs`, `provider.rs`) -> domain modules (`library`, `exam` [with pure-Rust `fsrs.rs`], `remote`, `agent` [`claude`/`codex`/`opencode` + `http.rs`], `sandbox` [hardened OCI presets], `visual` [D2, `crop`, `structure`], `pdf`, `search`, `tutor`, `materials`, `digest`, `icons`, `analytics`, `telemetry`, `doctor`) -> foundation (`model`, `config`, `event_hub`, `fsutil`, `lock`, `schema`, `procutil`, `timeutil`) [docs/engineering-guide.md:L7-L60].
+- `src/` — Rust crate with acyclic layering: `cli/` (CLI/server entry, `serve`, `sandbox`, `doctor`) -> `api/` (HTTP routes, SSE, `chat.rs`, `listener.rs`, `static_files.rs`, `packages/`) -> `app.rs` & `jobs/` (orchestration, `LiveJobBuffer`, `queue.rs`, `store.rs`, `failover.rs`, `digest.rs`, `handlers.rs`, `installer.rs`, `provider.rs`) -> domain modules (`library` [incl. `notebook_export.rs`], `exam` [with pure-Rust `fsrs.rs`], `remote`, `agent` [`claude`/`codex`/`opencode` + `http.rs`], `sandbox` [hardened OCI presets], `visual` [D2, `crop`, `structure`], `pdf`, `search`, `tutor`, `materials`, `digest`, `icons`, `analytics`, `telemetry`, `doctor`) -> foundation (`model`, `config`, `event_hub`, `fsutil`, `lock`, `schema`, `procutil`, `timeutil`) [docs/engineering-guide.md:L7-L60].
 - `tests/` — Rust integration contract tests including `sandbox_contract.rs`, `chat_contract.rs`, `jobs_live_contract.rs`, `sse_contract.rs`, and `robustness_contract.rs` (581 total Rust tests across unit + integration suites) [docs/roadmap.md:L1-L20].
 - `src-tauri/` — Tauri 2.13 desktop shell calling `carrel_rs::server::start` on an ephemeral loopback port (`min_inner_size(320.0, 480.0)`, `resizable(true)`).
 - `web/` — Nuxt 4 SPA source (`web/app/`) and built static output (`web/dist/`), plus 9 Vitest suites (`53` tests) under `web/tests/` including `app-chat.test.ts`, `code-editor.test.ts`, `jobs-store.test.ts`, `diagram-figure.test.ts`, and `sandbox-ui.test.ts`.
@@ -61,7 +61,7 @@ On Linux/macOS, `./scripts/check.sh` runs the same gate. On Windows PowerShell, 
 
 - `AGENTS.md` — Contributor rules, non-negotiable invariants, Change -> Doc update matrix.
 - `docs/README.md` — Master index of living docs vs frozen Go-era `docs/archive/` and `docs/diagrams/`.
-- `docs/api.md` — HTTP routes (incl. `/chat/turn`, `/search`, `/syllabus/order`, `/exam/attempts/{aid}/run`, `/tools/sandbox/pull`), headers, error codes, SSE `ping`/`resync`/`job.usage`, LAN scopes.
+- `docs/api.md` — HTTP routes (incl. `/chat/turn`, `/search`, `/syllabus/order`, `/learning-analytics`, `/courses/:id/export/notebook`, `/exam/attempts/{aid}/run`, `/tools/sandbox/pull`), headers, error codes, SSE `ping`/`resync`/`job.usage`, LAN scopes.
 - `docs/formats.md` — On-disk library/`<config>` JSON schemas, FSRS-5 progress, `code_write` & `matcher`, `schema_version`, lock/backup/cache files.
 - `docs/engineering-guide.md` — Module DAG, locking/concurrency, `LiveJobBuffer`/`CancelToken`, observability, streaming uploads, CM6 lazy guard, sandbox boundary, check gates.
 - `docs/DECISIONS.md` — Architecture and default tradeoffs.
@@ -72,6 +72,7 @@ On Linux/macOS, `./scripts/check.sh` runs the same gate. On Windows PowerShell, 
 
 - Read trap and build notes before modifying core or build paths: see .memory/gotchas.md.
 - Read Tauri desktop shell sizing, loopback rationale, and persistent Linux WebKitGTK sysroot setup: see .memory/tauri-desktop-shell.md.
+- Read data visualization principles, `vccs` 1.1.0 capabilities, real data audit, and analytics dashboard blueprint: see .memory/data-viz-design.md.
 - Read provider/roadmap guardrails before planning AI transport or learning/programming features: see .memory/roadmap-decisions.md.
 - Read the backend/frontend lifecycle map before changing job, exam, remote, digest, sandbox, chat, or SSE states: see .memory/state-machines.md.
 - Read the resolved `2026-12-18` audit ledger (all Phase 0–4 fixes shipped in `ed1eb4c`..`8fcb7bb`): see .memory/architecture-audit.md.

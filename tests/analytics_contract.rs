@@ -372,3 +372,91 @@ fn backfill_dedupes_seeded_jobs_by_event_id() {
     assert_eq!(events[1].job_id, "j-new");
     assert_eq!(events[1].input, 12);
 }
+
+#[tokio::test]
+async fn learning_analytics_route_skips_restricted_courses_and_forbids_direct_query() {
+    let (dir, _) = build_library();
+    let sec_study = dir.path().join("SEC").join("study");
+    std::fs::create_dir_all(sec_study.join("exam")).unwrap();
+    std::fs::write(
+        sec_study.join("course.json"),
+        serde_json::to_vec(&json!({
+            "id": "SEC",
+            "title": "Restricted Course",
+            "primary_language": "en",
+            "restricted": true
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        sec_study.join("exam").join("bank.json"),
+        serde_json::to_vec(&json!({
+            "concepts": [{"id": "secret-c", "topic": "t1", "title": "Secret Concept"}]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let state = app_state(dir.path());
+    let events = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let executor: Arc<dyn JobExecutor> = Arc::new(JobRuntime::new(
+        state.clone(),
+        store.clone(),
+        events.clone(),
+        Arc::new(OfflineProvider),
+    ));
+    let web_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("web/dist");
+    let router = api::app_with_shared_parts(
+        state,
+        web_dir,
+        events,
+        store,
+        executor,
+        Arc::new(remote::RemoteState::default()),
+    );
+
+    let (status, body, _) = request(&router, "GET", "/api/learning-analytics", &[], "").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let report = value(&body);
+    let course_ids: Vec<&str> = report["courses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["id"].as_str())
+        .collect();
+    assert!(course_ids.contains(&"C"));
+    assert!(!course_ids.contains(&"SEC"));
+    let all_concepts = report["overview"]["total_concepts"].as_i64().unwrap();
+    assert_eq!(report["forecast"].as_array().unwrap().len(), 30);
+    assert_eq!(report["activity"].as_array().unwrap().len(), 90);
+
+    let (status, body, _) = request(
+        &router,
+        "GET",
+        "/api/learning-analytics?course=C&days=30",
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let filtered = value(&body);
+    assert_eq!(filtered["days"], 30);
+    assert_eq!(filtered["activity"].as_array().unwrap().len(), 30);
+    assert_eq!(
+        all_concepts,
+        filtered["overview"]["total_concepts"].as_i64().unwrap(),
+        "restricted course SEC concepts must not contribute to aggregate total"
+    );
+
+    let (status, _, _) = request(
+        &router,
+        "GET",
+        "/api/learning-analytics?course=SEC",
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}

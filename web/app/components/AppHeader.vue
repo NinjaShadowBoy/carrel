@@ -33,11 +33,13 @@ import { activeJobs, drawerOpen, sse } from '../stores/jobs'
 import { library } from '../stores/library'
 import { openReport, reportOpen } from '../stores/report'
 import { useUiStore } from '../stores/ui'
+import { useQuitApp } from '../composables/useQuitApp'
 
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const uiStore = useUiStore()
+const { quitting, quitApp } = useQuitApp()
 const menuOpen = ref(false)
 const courseId = computed(() => (typeof route.params.id === 'string' ? route.params.id : null))
 const course = computed(() => library.cards.find((c) => c.id === courseId.value))
@@ -245,6 +247,13 @@ async function toggleTheme() {
               <span class="mob-label">{{ m.l }}</span>
               <span v-if="m.b" class="mob-badge num">{{ m.b }}</span>
             </button>
+            <template v-if="app.info && !onDevice()">
+              <div class="mob-sep" aria-hidden="true"></div>
+              <button type="button" class="mob-item mob-quit" :disabled="quitting" @click="runMob(quitApp)">
+                <UIcon name="i-lucide-power" class="size-4 shrink-0" aria-hidden="true" />
+                <span class="mob-label">{{ $t('settings.quit') }}</span>
+              </button>
+            </template>
           </nav>
         </template>
       </UPopover>
@@ -378,6 +387,9 @@ async function toggleTheme() {
   font-weight: 600;
   line-height: 18px;
 }
+.mob-sep { height: 1px; background: var(--rule); margin: 3px 4px; }
+.mob-quit:hover, .mob-quit:focus-visible { background: var(--bad-soft); color: var(--bad); }
+.mob-quit:disabled { opacity: 0.6; cursor: not-allowed; }
 @media (pointer: coarse) {
   .mob-item { min-height: 44px; }
 }

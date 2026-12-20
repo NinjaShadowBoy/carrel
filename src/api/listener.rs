@@ -264,8 +264,15 @@ fn required_scope(method: &Method, path: &str) -> Scope {
 
     if method == Method::GET {
         return match path {
-            "/api/app" | "/api/courses" | "/api/changelog" | "/api/events" | "/api/jobs"
-            | "/api/usage" | "/api/analytics" | "/api/report" => Scope::Read,
+            "/api/app"
+            | "/api/courses"
+            | "/api/changelog"
+            | "/api/events"
+            | "/api/jobs"
+            | "/api/usage"
+            | "/api/analytics"
+            | "/api/learning-analytics"
+            | "/api/report" => Scope::Read,
             _ => course_scope(method, path),
         };
     }
@@ -294,6 +301,7 @@ fn course_scope(method: &Method, path: &str) -> Scope {
         ("GET", [_, "reference", _]) => Scope::Read,
         ("GET", [_, "lessons", _] | [_, "lessons", _, "asset"]) => Scope::Read,
         ("GET", [_, "lessons", _, "diagrams", _, "variants"]) => Scope::Read,
+        ("GET", [_, "export", "notebook"]) => Scope::Owner,
         ("GET", [_, "exam", "summary" | "asset"]) => Scope::Read,
         ("GET", [_, "exam", "attempts", _] | [_, "exam", "attempts", _, "scans"]) => Scope::Read,
         ("POST", [_, "exam", "attempts"]) => Scope::Study,

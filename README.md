@@ -43,7 +43,7 @@ On Linux the Tauri crate needs the WebKitGTK 4.1 development packages (`libwebki
 - **Proactive in-app chat & dashboard:** streaming `POST /api/chat/turn` (HTTP streaming + isolated empty-tempdir CLI fallback, static 17-tool allowlist), unified frontend action registry (`web/app/lib/actions.ts`), zero-token proactive chips (`proactiveContext.ts`), lazy `AssistantPanel.vue` and `CommandPalette.vue`, collapsible `AppSidebar.vue` (`<960px` `AppHeader.vue` mobile nav menu) with static `Carrel Assistant` card, and dashboard KPI/filter/sort controls.
 - **Diagrams and PDFs:** managed D2 rendering, PDF `crop`, and pure-Rust `structure` diagrams (legacy `.svg` files still display), SVG sanitization (`icons::sanitize_course_svg`), and native PDFium (with Poppler/mutool fallback).
 - **Single-owner phone access:** optional paired-device LAN/Tailscale-Serve listener (`--lan`) with `read`/`study` scopes and persistent hashed device storage (`devices.json`).
-- **Diagnostics and search:** `carrel doctor` (including `Sandbox:` status), rotating JSONL logs (`logs/carrel.jsonl`), job analytics (`jobs/analytics.jsonl`), and local BM25 search (`GET /api/courses/:id/search`, `search`, `pages`, refusing restricted courses).
+- **Diagnostics, analytics and search:** `carrel doctor` (including `Sandbox:` status), rotating JSONL logs (`logs/carrel.jsonl`), two-tab `/analytics` dashboard (**AI Usage** from `jobs/analytics.jsonl` + **Learning & FSRS** from `GET /api/learning-analytics`), single-file Gemini Notebook / NotebookLM course context export (`GET /api/courses/:id/export/notebook?format=txt|md`, trust-tiered, owner-only, active-exam safe), and local BM25 search (`GET /api/courses/:id/search`, `search`, `pages`, refusing restricted courses).
 
 ## CLI commands
 
