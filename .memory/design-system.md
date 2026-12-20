@@ -121,7 +121,9 @@ All readable tokens meet **WCAG AA+ (≥ 4.5:1)** on `--bg`, `--surface`, and `-
   - `web/app/stores/ui.ts` defaults error toasts to `ms = 0` (persistent until dismissed, never yanked while scrolling/reading).
   - `web/app/app.config.ts` caps `toast.slots.description` at `max-h-[min(32vh,240px)] overflow-y-auto overscroll-contain select-text` so titles, action buttons, and close buttons stay pinned.
   - `web/app/app.vue` binds `<UApp :locale="uiLocale">` (`@nuxt/ui/locale` `en`/`fr`) to vue-i18n.
-- **Curated motion & View Transitions (`web/app/assets/css/motion.css`):**
-  - Crisp ease-out deceleration (`--ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1)`) for origin-aware popovers, selects, dropdowns, and submenus (keyed on `[data-side="top|bottom|left|right"]`).
-  - Shared-element View Transition (`web/app/composables/useCourseMorph.ts` + `web/app/plugins/03.view-transitions.client.ts`) morphs the clicked library course card (`shell`, `icon`, `title`) into the course header and shrinks it back into its exact grid/list slot on return; respects `prefers-reduced-motion: reduce`.
+- **Curated motion & non-blocking FLIP morph (`web/app/assets/css/motion.css`):**
+  - `motion.css` is imported **unlayered** in `main.css` so origin-aware Reka popper animations (`cubic-bezier(0.22, 1, 0.36, 1)`, keyed on `[data-side="top|bottom|left|right"]`) override Nuxt UI's utility defaults across Firefox, Chromium, Safari, and WebKitGTK.
+  - Course card ↔ course header morphing (`web/app/composables/useCourseMorph.ts` + `web/app/plugins/03.view-transitions.client.ts`) uses **non-blocking Web Animations API FLIP** (`data-morph-shell`, `data-morph-icon`, `data-morph-title`) instead of blocking `router.beforeResolve` on `document.startViewTransition` (which froze navigation in Firefox). Respects `prefers-reduced-motion: reduce`; covered by `web/tests/course-morph.test.ts`.
+- **Release build scripts (`scripts/build.sh`, `scripts/build.ps1`):**
+  - Support `--tauri` / `-Tauri` (Tauri desktop shell only) and `--all` / `-All` (both `carrel-rs` and `carrel-tauri` release binaries embedding `web/dist/`).
 - **i18n parity contract test (`web/tests/i18n-parity.test.ts`):** Guards identical EN/FR key sets, placeholders, plural branch counts, static `t(...)` references, `aiSetup.about.*` coverage for every provider icon + `http`, and `settings.jobType.*` task coverage.

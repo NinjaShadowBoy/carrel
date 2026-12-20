@@ -16,7 +16,6 @@ import { applyAccent } from '~/lib/color'
 import { onDevice } from '~/stores/app'
 import { reportError, toast } from '~/stores/toasts'
 import { daysUntil, fmtDate } from '~/lib/format'
-import { morphPartStyle } from '~/composables/useCourseMorph'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -149,13 +148,13 @@ function drop(ev: DragEvent) {
     </template>
 
     <template v-else>
-      <header class="c-head" :style="morphPartStyle(id, 'shell')">
+      <header class="c-head" :data-morph-shell="id">
         <div class="c-head-inner">
-          <span class="c-icon-wrap" :style="morphPartStyle(id, 'icon')">
+          <span class="c-icon-wrap" :data-morph-icon="id">
             <CourseIcon :course="course ?? { title: id }" :size="44" />
           </span>
           <div class="c-title">
-            <h1 :style="morphPartStyle(id, 'title')">{{ course?.title ?? id }}</h1>
+            <h1 :data-morph-title="id">{{ course?.title ?? id }}</h1>
             <p v-if="course" class="c-meta">
               <span>{{ $t(`mode.${course.mode}`) }}</span>
               <template v-if="course.level && course.level.length <= 40">

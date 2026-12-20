@@ -409,7 +409,7 @@ first, then new round-robin across topics, then weakest.
 
 ## Packaging
 
-- `scripts/build.ps1 [-SkipWeb] [-ForceWeb]` hashes `web/` inputs into
+- `scripts/build.ps1 [-SkipWeb] [-ForceWeb] [-Tauri] [-All]` / `scripts/build.sh [--skip-web] [--force-web] [--tauri] [--all]` hashes `web/` inputs into
   `web/dist/.build-stamp`, runs `bun install --frozen-lockfile && bun run build`
   only when changed, compiles `cargo build --release` (GNU target), copies the
   binary to `dist/carrel-windows-amd64.exe`, and sets Windows Medium integrity

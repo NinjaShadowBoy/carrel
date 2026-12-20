@@ -1,5 +1,7 @@
-/* Curated motion system: crisp deceleration, origin-aware overlays, and
-   shared-element View Transitions between library cards and course pages.
+/* Curated motion system: crisp deceleration and origin-aware overlays.
+   Course card <-> course header morphing is handled by non-blocking FLIP
+   (composables/useCourseMorph.ts) using the Web Animations API so navigation
+   never blocks in Firefox, Chromium, Safari, or WebKitGTK.
    All motion respects prefers-reduced-motion: reduce. */
 
 :root {
@@ -7,34 +9,7 @@
   --ease-in-soft: cubic-bezier(0.4, 0, 1, 1);
   --t-pop-in: 170ms;
   --t-pop-out: 100ms;
-  --t-morph: 340ms;
-}
-
-/* ------------------------------------------- Shared-element course morph */
-::view-transition-group(course-morph-shell),
-::view-transition-group(course-morph-icon),
-::view-transition-group(course-morph-title) {
-  animation-duration: var(--t-morph);
-  animation-timing-function: var(--ease-out-quint);
-}
-
-::view-transition-old(course-morph-shell),
-::view-transition-new(course-morph-shell) {
-  height: 100%;
-  border-radius: var(--radius-xl);
-  overflow: clip;
-}
-
-::view-transition-old(course-morph-title),
-::view-transition-new(course-morph-title) {
-  animation-duration: 240ms;
-  animation-timing-function: var(--ease-out-quint);
-}
-
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: 220ms;
-  animation-timing-function: var(--ease-out-quint);
+  --t-morph: 360ms;
 }
 
 /* ------------------------------------------- Origin-aware menu/popover motion */
@@ -116,7 +91,7 @@
   animation: crl-pop-out var(--t-pop-out) var(--ease-in-soft) both;
 }
 
-/* Soft press/settle for disclosure & collapsible panels */
+/* Soft settle for disclosure & collapsible panels */
 @keyframes crl-panel-in {
   from {
     opacity: 0;
@@ -133,28 +108,7 @@
   animation: crl-panel-in 180ms var(--ease-out-quint) both;
 }
 
-@keyframes crl-toast-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-[data-slot="root"][data-swipe="move"] {
-  transition: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation-duration: 1ms !important;
-  }
-
   [data-reka-popper-content-wrapper] > [data-state],
   [data-slot="panel"][data-open],
   .adv-panel[data-open] {

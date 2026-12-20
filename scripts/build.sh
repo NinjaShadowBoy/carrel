@@ -1,21 +1,50 @@
 #!/usr/bin/env bash
-# Build the Nuxt web UI (unless --skip-web) and compile the release binary into dist/carrel-linux-<arch>.
-# Usage: scripts/build.sh [--skip-web] [--force-web]
+# Build the Nuxt web UI (unless --skip-web) and compile release binary/binaries into dist/.
+# Usage: scripts/build.sh [--skip-web] [--force-web] [--tauri] [--all]
 set -euo pipefail
 
 skip_web=0
 force_web=0
+build_headless=1
+build_tauri=0
+selected_target=0
+
+usage() {
+    cat <<'EOF'
+Usage: scripts/build.sh [--skip-web] [--force-web] [--tauri] [--all]
+
+Options:
+  --skip-web   Reuse existing web/dist/ without rebuilding the Nuxt SPA.
+  --force-web  Rebuild web/dist/ even if the input hash is unchanged.
+  --tauri      Build only the Tauri desktop shell (dist/carrel-desktop-linux-<arch>).
+  --all        Build both the headless server (carrel-rs) and Tauri desktop shell (carrel-tauri).
+  -h, --help   Show this help message.
+EOF
+}
+
 for arg in "$@"; do
     case "$arg" in
         --skip-web) skip_web=1 ;;
         --force-web) force_web=1 ;;
+        --tauri)
+            if [[ "$selected_target" -eq 0 ]]; then
+                build_headless=0
+                selected_target=1
+            fi
+            build_tauri=1
+            ;;
+        --all)
+            build_headless=1
+            build_tauri=1
+            selected_target=1
+            ;;
         -h|--help)
-            echo "Usage: scripts/build.sh [--skip-web] [--force-web]"
+            usage
             exit 0
             ;;
         *)
             echo "ERROR: unknown argument: $arg" >&2
-            echo "Usage: scripts/build.sh [--skip-web] [--force-web]" >&2
+            usage >&2
             exit 1
             ;;
     esac
@@ -83,14 +112,16 @@ else
 fi
 
 cd "$root"
-echo "Building carrel-rs release binary..."
-cargo build --release
-
-built="$root/target/release/carrel-rs"
-if [[ ! -f "$built" ]]; then
-    echo "ERROR: Release binary not found at $built" >&2
-    exit 1
+cargo_pkgs=()
+if [[ "$build_headless" -eq 1 ]]; then
+    cargo_pkgs+=(-p carrel-rs)
 fi
+if [[ "$build_tauri" -eq 1 ]]; then
+    cargo_pkgs+=(-p carrel-tauri)
+fi
+
+echo "Building release target(s): ${cargo_pkgs[*]}"
+cargo build --release "${cargo_pkgs[@]}"
 
 case "$(uname -m)" in
     x86_64|amd64) arch="amd64" ;;
@@ -100,9 +131,26 @@ esac
 
 dist_dir="$root/dist"
 mkdir -p "$dist_dir"
-out_path="$dist_dir/carrel-linux-$arch"
-cp -f "$built" "$out_path"
-chmod +x "$out_path"
 
-size_mb="$(awk -v bytes="$(stat -c%s "$out_path")" 'BEGIN { printf "%.2f", bytes / 1048576 }')"
-echo "Built $out_path ($size_mb MB)"
+copy_bin() {
+    local bin_name="$1"
+    local out_name="$2"
+    local built="$root/target/release/$bin_name"
+    if [[ ! -f "$built" ]]; then
+        echo "ERROR: Release binary not found at $built" >&2
+        exit 1
+    fi
+    local out_path="$dist_dir/$out_name"
+    cp -f "$built" "$out_path"
+    chmod +x "$out_path"
+    local size_mb
+    size_mb="$(awk -v bytes="$(stat -c%s "$out_path")" 'BEGIN { printf "%.2f", bytes / 1048576 }')"
+    echo "Built $out_path ($size_mb MB)"
+}
+
+if [[ "$build_headless" -eq 1 ]]; then
+    copy_bin "carrel-rs" "carrel-linux-$arch"
+fi
+if [[ "$build_tauri" -eq 1 ]]; then
+    copy_bin "carrel-tauri" "carrel-desktop-linux-$arch"
+fi

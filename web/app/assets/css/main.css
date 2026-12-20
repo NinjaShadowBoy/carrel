@@ -9,7 +9,8 @@
 @import "./tokens.css" layer(carrel);
 @import "./base.css" layer(carrel);
 @import "./prose.css" layer(carrel);
-@import "./motion.css" layer(carrel);
+/* Unlayered so origin-aware Reka popper animations beat Nuxt UI's utility defaults. */
+@import "./motion.css";
 
 @layer ui-sdk {
   :where([data-slot][hidden]:not([hidden="until-found"])) {

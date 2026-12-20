@@ -29,8 +29,9 @@ Requires Rust 1.95+ (`edition = "2024"`) and Bun. `.cargo/config.toml` sets `lin
 ./scripts/check.ps1            # add -SkipTauri for headless-only checks
 ./scripts/check.sh             # auto-skips the Tauri check when WebKitGTK dev packages are absent
 
-# Build standalone release binary into dist/carrel-windows-amd64.exe (builds web/ when changed)
-./scripts/build.ps1 [-SkipWeb] [-ForceWeb]
+# Build standalone release binary/binaries into dist/ (builds web/ when changed; --tauri / --all on Linux)
+./scripts/build.ps1 [-SkipWeb] [-ForceWeb] [-Tauri] [-All]
+./scripts/build.sh [--skip-web] [--force-web] [--tauri] [--all]
 
 # Run locally
 cargo run -- serve --library <DIR> [--port 4517] [--web-dir DIR]

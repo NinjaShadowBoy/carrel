@@ -1,10 +1,14 @@
-# Build the Vue web UI (unless -SkipWeb) and compile the release binary into dist/carrel-windows-amd64.exe.
-# Usage: scripts/build.ps1 [-SkipWeb] [-ForceWeb]
+# Build the Vue web UI (unless -SkipWeb) and compile release binary/binaries into dist/.
+# Usage: scripts/build.ps1 [-SkipWeb] [-ForceWeb] [-Tauri] [-All]
 param(
     [switch]$SkipWeb,
-    [switch]$ForceWeb
+    [switch]$ForceWeb,
+    [switch]$Tauri,
+    [switch]$All
 )
 $ErrorActionPreference = "Stop"
+$buildHeadless = (-not $Tauri) -or $All
+$buildTauri = $Tauri -or $All
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $webRoot = (Resolve-Path (Join-Path $root "web")).Path
 
@@ -51,27 +55,36 @@ if ($SkipWeb) {
 }
 
 Set-Location $root
-Write-Host "Building carrel-rs release binary..."
-cargo build --release
-if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
-
-$candidates = @(
-    (Join-Path $root "target\x86_64-pc-windows-gnu\release\carrel-rs.exe"),
-    (Join-Path $root "target\release\carrel-rs.exe")
-)
-$built = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $built) {
-    throw "Release binary not found in: $($candidates -join ', ')"
-}
+$cargoArgs = @("build", "--release")
+if ($buildHeadless) { $cargoArgs += @("-p", "carrel-rs") }
+if ($buildTauri) { $cargoArgs += @("-p", "carrel-tauri") }
+Write-Host "Building release target(s): $($cargoArgs -join ' ')"
+& cargo @cargoArgs
+if ($LASTEXITCODE -ne 0) { throw "cargo $($cargoArgs -join ' ') failed" }
 
 $distDir = Join-Path $root "dist"
 New-Item -ItemType Directory -Force $distDir | Out-Null
-$outPath = Join-Path $distDir "carrel-windows-amd64.exe"
-Copy-Item -Path $built -Destination $outPath -Force
-# Ensure the release binary does not inherit Low Mandatory Level from a
-# sandboxed ancestor folder, which would block browser launch and %APPDATA% writes.
-if (Get-Command icacls -ErrorAction SilentlyContinue) {
-    icacls $outPath /setintegritylevel Medium | Out-Null
+
+function Copy-ReleaseBinary {
+    param([string]$BinName, [string]$OutName)
+    $candidates = @(
+        (Join-Path $root "target\x86_64-pc-windows-gnu\release\$BinName"),
+        (Join-Path $root "target\release\$BinName")
+    )
+    $built = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $built) {
+        throw "Release binary not found in: $($candidates -join ', ')"
+    }
+    $outPath = Join-Path $distDir $OutName
+    Copy-Item -Path $built -Destination $outPath -Force
+    # Ensure the release binary does not inherit Low Mandatory Level from a
+    # sandboxed ancestor folder, which would block browser launch and %APPDATA% writes.
+    if (Get-Command icacls -ErrorAction SilentlyContinue) {
+        icacls $outPath /setintegritylevel Medium | Out-Null
+    }
+    $sizeMb = [math]::Round((Get-Item $outPath).Length / 1MB, 2)
+    Write-Host "Built $outPath ($sizeMb MB)"
 }
-$sizeMb = [math]::Round((Get-Item $outPath).Length / 1MB, 2)
-Write-Host "Built $outPath ($sizeMb MB)"
+
+if ($buildHeadless) { Copy-ReleaseBinary -BinName "carrel-rs.exe" -OutName "carrel-windows-amd64.exe" }
+if ($buildTauri) { Copy-ReleaseBinary -BinName "carrel-tauri.exe" -OutName "carrel-desktop-windows-amd64.exe" }

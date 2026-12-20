@@ -19,7 +19,6 @@ import { daysUntil, fmtDate, fmtNumber, fmtPct } from '~/lib/format'
 import { confirmDialog } from '~/stores/confirm'
 import { reportError } from '~/stores/toasts'
 import { useUiStore, type DashboardFilter, type DashboardSort } from '~/stores/ui'
-import { morphPartStyle } from '~/composables/useCourseMorph'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -395,18 +394,19 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
         class="course-card accent-scope"
         :class="{ 'is-draggable': !c.restricted }"
         :draggable="!c.restricted"
-        :style="[accentStyle(c.color), morphPartStyle(c.id, 'shell')]"
+        :style="accentStyle(c.color)"
+        :data-morph-shell="c.id"
         @dragstart="onCourseDragStart($event, c)"
         @mouseenter="api.prefetchCourse(c.id)"
         @focusin="api.prefetchCourse(c.id)"
       >
         <div class="card-main">
           <div class="top">
-            <span class="card-icon-wrap" :style="morphPartStyle(c.id, 'icon')">
+            <span class="card-icon-wrap" :data-morph-icon="c.id">
               <CourseIcon :course="c" :size="32" />
             </span>
             <div class="titles">
-              <h2 class="title" :style="morphPartStyle(c.id, 'title')">
+              <h2 class="title" :data-morph-title="c.id">
                 <RouterLink :to="{ name: 'learn', params: { id: c.id } }" class="stretched">{{ c.title }}</RouterLink>
               </h2>
               <p class="subline">
