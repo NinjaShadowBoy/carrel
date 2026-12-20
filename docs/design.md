@@ -355,8 +355,13 @@ first, then new round-robin across topics, then weakest.
 
 ## UI
 
-- **Theme**: CSS custom properties (`tokens.css`). Neutral paper and ink tokens
-  for light and dark, plus `--diag-*` and `--code-*` tokens.
+- **Theme & Brand**: CSS custom properties (`tokens.css`) using a porcelain
+  light (`#f7f8fa` canvas / `#ffffff` surface) and obsidian-zinc dark
+  (`#09090b` / `#111113`) neutral system, plus `--diag-*` and `--code-*`
+  tokens (see `.memory/design-system.md`). Both `AppSidebar.vue` and
+  `AppHeader.vue` render the canonical `CarrelLogo` desk mark from
+  `web/app/components/icons.ts` (matching `web/public/favicon.svg` and
+  `src-tauri/icons/icon.png`).
 - **Shell & Assistant**: Collapsible `AppSidebar.vue` (auto-hidden on focus
   views; `<960px` `AppHeader.vue` mobile nav `UPopover` with due badge) with
   dashboard KPI/filter/sort controls, lazy-mounted `CommandPalette.vue`
@@ -372,7 +377,7 @@ first, then new round-robin across topics, then weakest.
   lazy route only) sharing `.v-charts-theme` tokens: **AI Usage** (`GET /api/analytics`
   with `group_by`, KPI deltas/`Sparkline`, stacked `BarChart`/`AreaChart` with
   cumulative toggle, `CalendarHeatmap`, `Tracker`, Cost vs Tokens `BarList`s,
-  and breakdowns table) and **Learning & FSRS** (`GET /api/learning-analytics`:
+  and breakdowns table) and **Learning** (`GET /api/learning-analytics`:
   due/overdue/R/S/streak KPIs, 30d review forecast, exam score trajectory with
   `10/20` target, study `CalendarHeatmap`, stability/difficulty histograms,
   confidence calibration, and weak-concept triage).

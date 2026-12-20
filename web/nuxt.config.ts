@@ -93,8 +93,8 @@ export default defineNuxtConfig({
         { name: 'viewport', content: 'width=device-width, initial-scale=1.0' },
         { name: 'color-scheme', content: 'light dark' },
         { name: 'apple-mobile-web-app-title', content: 'Carrel' },
-        { name: 'theme-color', content: '#faf9f7', media: '(prefers-color-scheme: light)' },
-        { name: 'theme-color', content: '#0e0e10', media: '(prefers-color-scheme: dark)' },
+        { name: 'theme-color', content: '#f7f8fa', media: '(prefers-color-scheme: light)' },
+        { name: 'theme-color', content: '#09090b', media: '(prefers-color-scheme: dark)' },
       ],
       link: [
         { rel: 'icon', type: 'image/svg+xml', href: './favicon.svg' },

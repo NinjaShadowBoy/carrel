@@ -1,5 +1,7 @@
-// Icon roles used by the app, mapped to Lucide components. Only the icons
-// listed here end up in the bundle.
+// Icon roles used by the app, mapped to Lucide components (plus the canonical
+// Carrel desk mark for `logo`, matching web/public/favicon.svg). Only the
+// icons listed here end up in the bundle.
+import { defineComponent, h } from 'vue'
 import {
   Activity,
   ArrowRight,
@@ -29,7 +31,6 @@ import {
   Folder,
   FolderUp,
   Globe,
-  GraduationCap,
   House,
   Info,
   Languages,
@@ -66,9 +67,34 @@ import {
   ZoomIn,
 } from '@lucide/vue'
 
+const CarrelLogo = defineComponent({
+  name: 'CarrelLogo',
+  setup() {
+    return () =>
+      h(
+        'svg',
+        {
+          xmlns: 'http://www.w3.org/2000/svg',
+          viewBox: '0 1 32 32',
+          fill: 'none',
+        },
+        [
+          h('path', {
+            d: 'M8 23V11h16v12M6 23h20M12 15h8',
+            fill: 'none',
+            stroke: 'currentColor',
+            'stroke-width': '2.4',
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'miter',
+          }),
+        ],
+      )
+  },
+})
+
 export const ICONS = {
   // app
-  logo: GraduationCap,
+  logo: CarrelLogo,
   home: House,
   jobs: Activity,
   settings: Settings,

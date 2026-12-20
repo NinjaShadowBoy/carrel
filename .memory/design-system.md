@@ -1,0 +1,108 @@
+---
+name: design-system
+description: "Canonical Carrel desk logo, crisp porcelain/obsidian-zinc color tokens in tokens.css, rationale vs Linear/Vercel/Stripe/shadcn, and verified WCAG AA+ contrast ratios."
+metadata:
+  type: decision
+  status: active
+  updated: 2026-12-20
+---
+
+# Design System — Logo & Surface Palette
+
+Date: 2026-12-20. Scope: `web/app/assets/css/tokens.css`, `web/app/components/icons.ts`, `AppSidebar.vue`, `AppHeader.vue`.
+
+## Canonical Carrel Logo
+
+- **Canonical mark:** the minimalist study carrel desk glyph (`M8 23V11h16v12M6 23h20M12 15h8`), published in:
+  - `web/public/favicon.svg` (vector source, `viewBox="0 0 32 32"`)
+  - `src-tauri/icons/icon.png` (desktop app icon)
+  - `web/public/icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png` (PWA icons)
+- **In-app usage:** `web/app/components/icons.ts` exports `logo: CarrelLogo` (an inline Vue `h()` SVG component with `viewBox="0 1 32 32"`, `stroke="currentColor"`, `stroke-width="2.4"` directly on `<path>`, `stroke-linecap="round"`, `stroke-linejoin="miter"`).
+  - Setting `stroke-width="2.4"` on `<path>` prevents `Icon.vue`'s `:stroke-width="1.75"` prop from thinning the mark.
+  - Both `.sb-mark` (`AppSidebar.vue`) and `.mark` (`AppHeader.vue`) render the SVG at `26×26px` inside a `26×26px` rounded-square badge (`border-radius: 7px; background: var(--ink); color: var(--bg)`), matching `src-tauri/icons/icon.png` proportions (~69% desk span) and adapting automatically to light and dark mode with zero external network refs.
+- **What was wrong:** `icons.ts` previously mapped `logo` to Lucide's generic `GraduationCap`, rendered at `15×15px` inside the `26×26px` badge.
+
+## Surface & Neutral Palette Rationale
+
+The previous warm-paper palette (`#faf9f6` / `#f3f1ec` / `#e5e2db` light, `#111110` / `#181816` / `#2a2926` dark) had a yellow-beige/olive undertone (R−B up to +14 on `--rule-strong`) that looked muddy on hover fills, tracks, and hairline borders.
+
+Inspired by modern developer & study tools:
+- **Stripe (`#f6f9fc` canvas) & shadcn/ui Zinc (`#f4f4f5` / `#e4e4e7`):** restrained cool-neutral porcelain canvas so pure `#ffffff` cards lift cleanly with minimal shadow weight.
+- **Vercel Geist (`#fafafa` / `#ebebeb`) & Apple HIG:** crisp hairline separation instead of heavy drop shadows, high-contrast neutral ink, zero chromatic bleed in chrome.
+- **Linear & Raycast dark mode (`#09090b` → `#111113` → `#18181b` → `#222226`):** obsidian-zinc depth ladder with `1px` hairlines (`#27272c`) and subtle `inset 0 1px 0 rgb(255 255 255 / 4%)` top-edge highlights.
+
+Both dark blocks in `tokens.css` (`@media (prefers-color-scheme: dark)` and `:root[data-theme="dark"]`) must stay 100% identical.
+
+### Light Mode Tokens (`:root`)
+
+| Token | Before | After | Role |
+|---|---|---|---|
+| `--bg` | `#faf9f6` | `#f7f8fa` | Airy porcelain canvas |
+| `--surface` | `#ffffff` | `#ffffff` | Pure white cards, panels, dialogs |
+| `--surface-2` | `#f3f1ec` | `#f2f3f5` | Hover fills, code wells, segmented tracks |
+| `--surface-3` | `#e9e6df` | `#e6e8ec` | Active/pressed controls, badges |
+| `--ink` | `#181715` | `#111113` | Primary text |
+| `--ink-2` | `#3e3c38` | `#3f3f46` | Secondary prose / UI text |
+| `--muted` | `#62605b` | `#5c6069` | Captions, metadata |
+| `--faint` | `#96938c` | `#8b909a` | Decorative glyphs / rules only |
+| `--rule` | `#e5e2db` | `#e3e5ea` | Standard 1px hairline border |
+| `--rule-strong` | `#d0ccc2` | `#cdd1d8` | Hover / emphasized hairline |
+| `--ok` / `--ok-soft` | `#15803d` / `#ecf8f0` | `#15803d` / `#ecfdf3` | Success |
+| `--warn` / `--warn-soft` | `#a15c07` / `#fdf6e3` | `#a15c07` / `#fef8e7` | Warning |
+| `--bad` / `--bad-soft` | `#b91c1c` / `#fdf0f0` | `#b91c1c` / `#fef2f2` | Error / destructive |
+| `--info` / `--info-soft` | `#1d4ed8` / `#eef3fe` | `#1d4ed8` / `#eff6ff` | Informational |
+| `--primary-l` / `--primary-ink-l` | `#3f4c5b` / `#ffffff` | `#334155` / `#ffffff` | Default neutral accent |
+| `--code-str` / `--code-num` | `#a15c07` / `#7c3aed` | `#9a5406` / `#6d28d9` | Higher-contrast syntax tokens |
+
+Shadows use cool-neutral `rgb(9 9 11 / ...)` instead of warm `rgb(24 23 21 / ...)`.
+
+### Dark Mode Tokens (`prefers-color-scheme: dark` & `data-theme="dark"`)
+
+| Token | Before | After | Role |
+|---|---|---|---|
+| `--bg` | `#111110` | `#09090b` | Obsidian Zinc-950 floor |
+| `--surface` | `#181816` | `#111113` | Elevated cards, panels |
+| `--surface-2` | `#201f1d` | `#18181b` | Inset wells, hover states |
+| `--surface-3` | `#2a2926` | `#222226` | Active/pressed controls, badges |
+| `--ink` | `#efeeea` | `#f4f4f5` | Primary text |
+| `--ink-2` | `#cbcac4` | `#c4c4cc` | Secondary prose / UI text |
+| `--muted` | `#9e9c95` | `#9696a3` | Captions, metadata |
+| `--faint` | `#6a6862` | `#63636e` | Decorative glyphs / rules only |
+| `--rule` | `#2a2926` | `#27272c` | Crisp 1px hairline border |
+| `--rule-strong` | `#3d3b36` | `#393941` | Hover / emphasized hairline |
+| `--ok` / `--ok-soft` | `#5fcf86` / `#12261a` | `#5fcf86` / `#0f2217` | Success |
+| `--warn` / `--warn-soft` | `#e8b64c` / `#2a2312` | `#e8b64c` / `#241d0f` | Warning |
+| `--bad` / `--bad-soft` | `#f47c7c` / `#2d1515` | `#f87171` / `#2a1215` | Error / destructive |
+| `--info` / `--info-soft` | `#8fb4ff` / `#141f36` | `#8ab4f8` / `#111c30` | Informational |
+| `--primary-d` / `--primary-ink-d` | `#aebccc` / `#141312` | `#b4c2d4` / `#09090b` | Default neutral accent |
+
+`@media print` explicitly resets `--bg`, `--surface`, `--surface-2`, `--surface-3`, `--ink`, `--ink-2`, `--muted`, `--rule`, `--rule-strong`, `--figure-*`, `--code-*`, and `--diag-*` so exam papers print crisp white even from dark mode.
+
+## Verified WCAG 2.1 Contrast Ratios
+
+All readable tokens meet **WCAG AA+ (≥ 4.5:1)** on `--bg`, `--surface`, and `--surface-2`:
+
+- **Light mode:**
+  - `--ink` `#111113`: `17.75:1` on `--bg`, `18.86:1` on `--surface`, `16.99:1` on `--surface-2`
+  - `--ink-2` `#3f3f46`: `9.83:1` on `--bg`, `10.44:1` on `--surface`, `9.41:1` on `--surface-2`
+  - `--muted` `#5c6069`: `5.93:1` on `--bg`, `6.30:1` on `--surface`, `5.68:1` on `--surface-2`
+  - `--primary-l` `#334155`: `9.74:1` on `--bg`, `10.35:1` on `--surface`, `10.35:1` with `--primary-ink-l` `#ffffff`, `9.20:1` on `--primary-soft-l`
+  - Status on soft fills: `--ok` `4.76:1`, `--warn` `4.89:1`, `--bad` `5.91:1`, `--info` `6.16:1`
+  - Status on `--surface-2`: `--ok` `4.52:1`, `--warn` `4.67:1`, `--bad` `5.83:1`, `--info` `6.04:1`
+  - Card separation: `--surface` vs `--bg` relative luminance delta `0.0619`
+- **Dark mode:**
+  - `--ink` `#f4f4f5`: `18.10:1` on `--bg`, `17.16:1` on `--surface`, `16.12:1` on `--surface-2`
+  - `--ink-2` `#c4c4cc`: `11.48:1` on `--bg`, `10.88:1` on `--surface`, `10.22:1` on `--surface-2`
+  - `--muted` `#9696a3`: `6.81:1` on `--bg`, `6.46:1` on `--surface`, `6.06:1` on `--surface-2`
+  - `--primary-d` `#b4c2d4`: `11.00:1` on `--bg`, `10.43:1` on `--surface`, `11.00:1` with `--primary-ink-d` `#09090b`, `8.95:1` on `--primary-soft-d`
+  - Status on soft fills: `--ok` `8.53:1`, `--warn` `8.93:1`, `--bad` `6.35:1`, `--info` `8.08:1`
+
+## Synced Browser Chrome & Remaining Follow-Up
+
+- Synced on 2026-12-20:
+  - `web/app/lib/color.ts` (`THEME_BG`: `#f7f8fa`/`#ffffff`/`#111113` light, `#09090b`/`#111113`/`#f4f4f5` dark; `inkOn` dark ink `#09090b`)
+  - `web/nuxt.config.ts` (`theme-color`: `#f7f8fa` light, `#09090b` dark)
+  - `web/public/manifest.webmanifest` (`background_color: #f7f8fa`, `theme_color: #111113`)
+  - `web/public/favicon.svg` (`#18181b` bg, `#f4f4f5` stroke)
+- Minor cleanup remaining:
+  - `web/app/shims/lucide-vue.d.ts` line 34: unused `GraduationCap` shim declaration.

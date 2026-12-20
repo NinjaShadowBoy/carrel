@@ -73,6 +73,7 @@ On Linux/macOS, `./scripts/check.sh` runs the same gate. On Windows PowerShell, 
 - Read trap and build notes before modifying core or build paths: see .memory/gotchas.md.
 - Read Tauri desktop shell sizing, loopback rationale, and persistent Linux WebKitGTK sysroot setup: see .memory/tauri-desktop-shell.md.
 - Read data visualization principles, `vccs` 1.1.0 capabilities, real data audit, and analytics dashboard blueprint: see .memory/data-viz-design.md.
+- Read canonical `CarrelLogo` desk mark, porcelain/obsidian-zinc `tokens.css` palette, and WCAG AA+ contrast ratios: see .memory/design-system.md.
 - Read provider/roadmap guardrails before planning AI transport or learning/programming features: see .memory/roadmap-decisions.md.
 - Read the backend/frontend lifecycle map before changing job, exam, remote, digest, sandbox, chat, or SSE states: see .memory/state-machines.md.
 - Read the resolved `2026-12-18` audit ledger (all Phase 0–4 fixes shipped in `ed1eb4c`..`8fcb7bb`): see .memory/architecture-audit.md.

@@ -235,6 +235,7 @@ async function toggleTheme() {
   text-decoration: none;
   padding: 2px;
 }
+.sb-brand:hover .sb-mark { transform: scale(1.04); }
 .sb-mark {
   display: grid;
   place-items: center;
@@ -243,8 +244,10 @@ async function toggleTheme() {
   border-radius: 7px;
   background: var(--ink);
   color: var(--bg);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 1px 2px rgb(9 9 11 / 12%);
+  transition: transform var(--t-fast) var(--ease);
 }
-.sb-mark .ico { width: 15px; height: 15px; }
+.sb-mark .ico { width: 26px; height: 26px; }
 .sb-word { font: 700 1.05rem/1 var(--sans); letter-spacing: -0.025em; }
 
 .sb-lib {

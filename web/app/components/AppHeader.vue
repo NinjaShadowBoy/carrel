@@ -291,10 +291,10 @@ async function toggleTheme() {
 .mark {
   display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px;
   background: var(--ink); color: var(--bg);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%), 0 1px 2px rgb(0 0 0 / 12%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 1px 2px rgb(9 9 11 / 12%);
   transition: transform var(--t-fast) var(--ease);
 }
-.mark .ico { width: 15px; height: 15px; }
+.mark .ico { width: 26px; height: 26px; }
 .word { font: 700 1.0625rem/1 var(--sans); letter-spacing: -0.025em; }
 @media (pointer: coarse) { .brand { min-height: 44px; padding-right: 4px; } }
 .crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; font-size: var(--fs-sm); }

@@ -12,8 +12,8 @@ export const NEUTRAL_ACCENT = '#4f5d6e'
 
 /** Page and surface colours of each theme (keep in sync with styles/tokens.css). */
 export const THEME_BG = {
-  light: { bg: '#faf9f6', surface: '#ffffff', ink: '#181715' },
-  dark: { bg: '#111110', surface: '#181816', ink: '#efeeea' },
+  light: { bg: '#f7f8fa', surface: '#ffffff', ink: '#111113' },
+  dark: { bg: '#09090b', surface: '#111113', ink: '#f4f4f5' },
 } as const
 
 export const PALETTE = [
@@ -96,7 +96,7 @@ export function courseTheme(hex: string): CourseTheme {
   const dp = textSafeShare(base, WHITE, dbg)
   const lightPrimary = mix(base, BLACK, lp / 100)
   const darkPrimary = mix(base, WHITE, dp / 100)
-  const inkOn = (c: RGB) => (contrast(c, WHITE) >= contrast(c, parseHex('#141312')!) ? '#ffffff' : '#141312')
+  const inkOn = (c: RGB) => (contrast(c, WHITE) >= contrast(c, parseHex('#09090b')!) ? '#ffffff' : '#09090b')
 
   const b = toHex(base)
   const vars: Record<string, string> = {
