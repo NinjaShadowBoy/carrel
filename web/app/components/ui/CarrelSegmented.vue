@@ -71,8 +71,8 @@ function onValueChange(next: string | null) {
   display: inline-flex;
   align-items: stretch;
   isolation: isolate;
-  padding: 3px;
-  border-radius: 10px;
+  padding: var(--r-seg-pad);
+  border-radius: var(--r-seg);
   background: var(--surface-2);
   box-shadow: inset 0 0 0 1px var(--rule);
   max-width: 100%;
@@ -96,7 +96,7 @@ function onValueChange(next: string | null) {
   left: var(--segmented-control-indicator-left);
   width: var(--segmented-control-indicator-width);
   height: var(--segmented-control-indicator-height);
-  border-radius: 7px;
+  border-radius: var(--r-seg-item);
   background: var(--seg-pill);
   box-shadow: var(--shadow-m);
   transition-property: top, left, width, height;
@@ -115,7 +115,7 @@ function onValueChange(next: string | null) {
   min-width: 0;
   border: 0;
   background: transparent;
-  border-radius: 7px;
+  border-radius: var(--r-seg-item);
   color: var(--muted);
   font: 500 var(--fs-sm)/1.2 var(--sans);
   letter-spacing: -0.01em;

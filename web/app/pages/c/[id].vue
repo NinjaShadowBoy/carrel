@@ -16,6 +16,7 @@ import { applyAccent } from '~/lib/color'
 import { onDevice } from '~/stores/app'
 import { reportError, toast } from '~/stores/toasts'
 import { daysUntil, fmtDate } from '~/lib/format'
+import { morphPartStyle } from '~/composables/useCourseMorph'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -148,11 +149,13 @@ function drop(ev: DragEvent) {
     </template>
 
     <template v-else>
-      <header class="c-head">
+      <header class="c-head" :style="morphPartStyle(id, 'shell')">
         <div class="c-head-inner">
-          <CourseIcon :course="course ?? { title: id }" :size="44" />
+          <span class="c-icon-wrap" :style="morphPartStyle(id, 'icon')">
+            <CourseIcon :course="course ?? { title: id }" :size="44" />
+          </span>
           <div class="c-title">
-            <h1>{{ course?.title ?? id }}</h1>
+            <h1 :style="morphPartStyle(id, 'title')">{{ course?.title ?? id }}</h1>
             <p v-if="course" class="c-meta">
               <span>{{ $t(`mode.${course.mode}`) }}</span>
               <template v-if="course.level && course.level.length <= 40">
@@ -244,6 +247,7 @@ function drop(ev: DragEvent) {
   background: var(--bg);
 }
 .c-head-inner { max-width: 1080px; margin: 0 auto; padding: 24px var(--gutter) 16px; display: flex; gap: 14px 18px; align-items: center; flex-wrap: wrap; }
+.c-icon-wrap { display: inline-flex; flex: none; }
 .c-title { min-width: 0; flex: 1 1 200px; }
 .c-title h1 { margin: 0 0 4px; font-size: clamp(1.3rem, 1.12rem + .75vw, 1.68rem); overflow-wrap: anywhere; }
 .c-meta { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: var(--fs-sm); color: var(--muted); }

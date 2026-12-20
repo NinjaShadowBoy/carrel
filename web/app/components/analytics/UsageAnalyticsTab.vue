@@ -8,8 +8,10 @@ import type {
   AnalyticsQuery,
   AnalyticsReport,
 } from '~/api/analytics'
+import ProviderIcon from '~/components/ProviderIcon.vue'
 import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
 import { fmtNumber } from '~/lib/format'
+import { useAppStore } from '~/stores/app'
 import { reportError } from '~/stores/toasts'
 import AnalyticsKpiCard from './AnalyticsKpiCard.vue'
 import UsageActivityRow from './UsageActivityRow.vue'
@@ -23,6 +25,7 @@ import {
   fmtPercent,
   fmtTokensShort,
   fmtUsd,
+  humanizeCategory,
   todayIso,
 } from './analyticsFormat'
 
@@ -30,6 +33,7 @@ type Range = '7d' | '30d' | '90d' | 'custom' | 'all'
 const SENTINEL_ALL = '__all__'
 
 const { t } = useI18n()
+const appStore = useAppStore()
 
 const report = ref<AnalyticsReport | null>(null)
 const loading = ref(true)
@@ -70,18 +74,22 @@ const facetOptions = (values: string[] | undefined, allLabel: string) => [
   ...(values ?? []).map((v) => ({ label: v, value: v })),
 ]
 
+const provLabel = (id: string) => appStore.info?.providers.find((p) => p.id === id)?.name ?? id
+
 const courseOptions = computed(() =>
   facetOptions(report.value?.facets.courses, t('analytics.allCourses')),
 )
-const providerOptions = computed(() =>
-  facetOptions(report.value?.facets.providers, t('analytics.allProviders')),
-)
+const providerOptions = computed(() => [
+  { label: t('analytics.allProviders'), value: SENTINEL_ALL },
+  ...(report.value?.facets.providers ?? []).map((v) => ({ label: provLabel(v), value: v })),
+])
 const modelOptions = computed(() =>
   facetOptions(report.value?.facets.models, t('analytics.allModels')),
 )
-const categoryOptions = computed(() =>
-  facetOptions(report.value?.facets.categories, t('analytics.allCategories')),
-)
+const categoryOptions = computed(() => [
+  { label: t('analytics.allCategories'), value: SENTINEL_ALL },
+  ...(report.value?.facets.categories ?? []).map((v) => ({ label: humanizeCategory(v, t), value: v })),
+])
 
 const hasActiveFilters = computed(
   () =>
@@ -248,7 +256,14 @@ const timeDelta = computed(() =>
           size="xs"
           class="f-select"
           :aria-label="t('analytics.dimProviders')"
-        />
+        >
+          <template v-if="provider !== SENTINEL_ALL" #leading>
+            <ProviderIcon :provider="provider" :size="13" />
+          </template>
+          <template #item-leading="{ item }">
+            <ProviderIcon v-if="item.value !== SENTINEL_ALL" :provider="String(item.value)" :size="14" />
+          </template>
+        </USelect>
         <USelect
           v-model="model"
           :items="modelOptions"
@@ -377,7 +392,7 @@ const timeDelta = computed(() =>
   gap: 10px 14px;
   padding: 12px 14px;
   border: 1px solid var(--rule);
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   background: var(--surface);
   box-shadow: var(--shadow-xs);
 }
@@ -406,8 +421,8 @@ const timeDelta = computed(() =>
   min-width: 0;
 }
 .f-select {
-  min-width: 118px;
-  max-width: 180px;
+  min-width: 132px;
+  max-width: 240px;
 }
 .kpi-grid {
   display: grid;

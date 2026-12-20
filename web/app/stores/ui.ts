@@ -52,7 +52,7 @@ export const useUiStore = defineStore('ui', () => {
     reportOpen.value = true
   }
 
-  function pushToast(t: Omit<Toast, 'id'>, ms = t.kind === 'error' ? 12000 : 7000) {
+  function pushToast(t: Omit<Toast, 'id'>, ms = t.kind === 'error' ? 0 : 4500) {
     const id = ++toastSeq
     toasts.push({ ...t, id })
     if (toasts.length > 4) toasts.shift()

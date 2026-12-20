@@ -111,3 +111,54 @@ export function fmtDays(days: number | null | undefined): string {
   if (days < 1) return `${fmtNumber(days * 24, 0)}h`
   return `${fmtNumber(days, days < 10 ? 1 : 0)}d`
 }
+
+const KNOWN_CATEGORIES = new Set(['question', 'lesson', 'course', 'exam', 'digest', 'other'])
+const KNOWN_TIERS = new Set(['fast', 'balanced', 'deep'])
+
+/** Human-readable localized label for a backend job/action code (e.g. `exam.grade`). */
+export function humanizeTask(
+  code: string | null | undefined,
+  t: (k: string) => string,
+  te: (k: string) => boolean,
+): string {
+  const raw = (code ?? '').trim()
+  if (!raw) return '—'
+  const key = `settings.jobType.${raw.replace(/\./g, '_')}`
+  if (te(key)) return t(key)
+  // Friendly fallback for any future backend code: `foo.bar_baz` -> `Foo · Bar baz`
+  const parts = raw
+    .split('.')
+    .filter(Boolean)
+    .map((p) => {
+      const words = p.replace(/[_-]+/g, ' ').trim()
+      return words ? words[0]!.toUpperCase() + words.slice(1) : ''
+    })
+    .filter(Boolean)
+  return parts.length ? parts.join(' · ') : raw
+}
+
+/** Human-readable localized label for an analytics category code. */
+export function humanizeCategory(
+  code: string | null | undefined,
+  t: (k: string) => string,
+): string {
+  const raw = (code ?? '').trim()
+  if (KNOWN_CATEGORIES.has(raw)) {
+    return t(`analytics.cat${raw[0]!.toUpperCase()}${raw.slice(1)}`)
+  }
+  return raw || t('analytics.catOther')
+}
+
+/** Human-readable localized label for a routing model tier code. */
+export function humanizeTier(
+  code: string | null | undefined,
+  t: (k: string) => string,
+  te: (k: string) => boolean,
+): string {
+  const raw = (code ?? '').trim()
+  if (!raw || raw === 'other') return t('analytics.tierUnset')
+  if (KNOWN_TIERS.has(raw) && te(`settings.tier.${raw}`)) {
+    return t(`settings.tier.${raw}`)
+  }
+  return raw[0]!.toUpperCase() + raw.slice(1)
+}

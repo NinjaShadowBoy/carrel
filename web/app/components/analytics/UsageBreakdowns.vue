@@ -4,16 +4,15 @@ import { useI18n } from 'vue-i18n'
 import type { TableColumn } from '@nuxt/ui'
 import { BarList } from 'vccs'
 import type { AnalyticsEvent, AnalyticsReport, AnalyticsUsage } from '~/api/analytics'
-import { ANALYTICS_CATEGORIES } from '~/api/analytics'
 import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
 import { fmtNumber } from '~/lib/format'
-import { fmtDurationMs, fmtPercent, fmtTokensShort, fmtUsd, shortDateLabel } from './analyticsFormat'
+import { fmtDurationMs, fmtPercent, fmtTokensShort, fmtUsd, humanizeCategory, humanizeTask, humanizeTier, shortDateLabel } from './analyticsFormat'
 
 const props = defineProps<{
   report: AnalyticsReport
 }>()
 
-const { t, locale } = useI18n()
+const { t, te, locale } = useI18n()
 
 type CompareDim = 'model' | 'provider' | 'course'
 type TableMode = 'category' | 'task' | 'tier' | 'events'
@@ -76,9 +75,9 @@ const tokenBars = computed<BarItem[]>(() =>
     .slice(0, 8),
 )
 
-const CAT_ORDER: string[] = [...ANALYTICS_CATEGORIES, 'other']
-const catLabel = (c: string) =>
-  CAT_ORDER.includes(c) ? t(`analytics.cat${c[0]!.toUpperCase()}${c.slice(1)}`) : c || t('analytics.catOther')
+const catLabel = (c: string) => humanizeCategory(c, t)
+const taskLabel = (k: string) => humanizeTask(k, t, te)
+const tierLabel = (k: string) => humanizeTier(k, t, te)
 
 const categoryBars = computed<BarItem[]>(() =>
   Object.entries(props.report.by_category ?? {})
@@ -89,7 +88,7 @@ const categoryBars = computed<BarItem[]>(() =>
 
 const tierBars = computed<BarItem[]>(() =>
   Object.entries(props.report.by_tier ?? {})
-    .map(([name, u]) => ({ name: name === 'other' ? t('analytics.tierUnset') : name, value: u.jobs ?? 0 }))
+    .map(([name, u]) => ({ name: tierLabel(name), value: u.jobs ?? 0 }))
     .filter((r) => r.value > 0)
     .sort((a, b) => b.value - a.value),
 )
@@ -184,12 +183,8 @@ function toSummaryRows(map: Record<string, AnalyticsUsage>, labelFn: (k: string)
 }
 
 const summaryRows = computed<SummaryRow[]>(() => {
-  if (tableMode.value === 'task') return toSummaryRows(props.report.by_task ?? {}, (k) => k)
-  if (tableMode.value === 'tier') {
-    return toSummaryRows(props.report.by_tier ?? {}, (k) =>
-      k === 'other' ? t('analytics.tierUnset') : k,
-    )
-  }
+  if (tableMode.value === 'task') return toSummaryRows(props.report.by_task ?? {}, taskLabel)
+  if (tableMode.value === 'tier') return toSummaryRows(props.report.by_tier ?? {}, tierLabel)
   return toSummaryRows(props.report.by_category ?? {}, catLabel)
 })
 
@@ -203,7 +198,11 @@ const eventColumns = computed<TableColumn<AnalyticsEvent>[]>(() => [
     header: t('analytics.colDate'),
     cell: ({ row }) => shortDateLabel(row.original.timestamp, locale.value),
   },
-  { accessorKey: 'task', header: t('analytics.name') },
+  {
+    accessorKey: 'task',
+    header: t('analytics.name'),
+    cell: ({ row }) => taskLabel(row.original.task),
+  },
   {
     accessorKey: 'course',
     header: t('analytics.colCourse'),
@@ -398,9 +397,9 @@ function statusLabel(s: string): string {
 }
 .panel-card {
   min-width: 0;
-  padding: 18px 20px;
+  padding: 16px 18px;
   border: 1px solid var(--rule);
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   background: var(--surface);
   box-shadow: var(--shadow-xs);
 }
@@ -439,7 +438,7 @@ function statusLabel(s: string): string {
   min-width: 0;
   padding: 12px 14px;
   border: 1px solid var(--rule);
-  border-radius: 10px;
+  border-radius: var(--radius-m);
   background: var(--bg);
 }
 .sub-label {

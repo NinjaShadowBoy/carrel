@@ -15,7 +15,7 @@ import { app, loadApp } from '../stores/app'
 import { reportError, toast } from '../stores/toasts'
 import { installErrorFor, installFree, installStepFor, installingFor, signIn, testProvider, testing, tests, type FreeProvider } from '../stores/aiSetup'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const props = defineProps<{ modelValue?: ProviderId }>()
 const emit = defineEmits<{ 'update:modelValue': [ProviderId] }>()
 const pick = computed(() => props.modelValue !== undefined)
@@ -75,7 +75,7 @@ async function uninstallManaged(p: ProviderInfo) {
             · {{ $t('ux.modelsAvailable', { n: p.models.length }, p.models.length) }}
           </span>
         </p>
-        <p class="small muted">{{ $t(`aiSetup.about.${p.id}`) }}</p>
+        <p v-if="te(`aiSetup.about.${p.id}`)" class="small muted">{{ $t(`aiSetup.about.${p.id}`) }}</p>
         <p v-if="p.managed" class="small muted">{{ $t('aiSetup.managed') }}</p>
         <details v-if="!p.available && p.install_cmd && hasAvailable" class="cmd-fold">
           <summary class="small muted">{{ $t('aiSetup.installCmd') }}</summary>
@@ -151,7 +151,7 @@ async function uninstallManaged(p: ProviderInfo) {
 .prov { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-start; justify-content: space-between; padding: 12px 0; border-top: 1px solid var(--rule); }
 .prov:last-child { border-bottom: 1px solid var(--rule); }
 /* picker rows: radio, then the text; the chosen one is tinted */
-.prov.pick { flex-wrap: nowrap; gap: 12px; padding: 13px 14px; margin: 0 -14px; border-radius: 10px; transition: background-color var(--t-fast) var(--ease); }
+.prov.pick { flex-wrap: nowrap; gap: 12px; padding: 13px 14px; margin: 0 -14px; border-radius: var(--radius-l); transition: background-color var(--t-fast) var(--ease); }
 .prov.pick:hover:not(.on) { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
 .prov.pick + .prov.pick { border-top-color: var(--rule); }
 .prov.on { background: var(--surface-2); border-top-color: transparent; }

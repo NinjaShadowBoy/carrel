@@ -6,21 +6,58 @@ export default defineAppConfig({
     },
     select: {
       slots: {
-        base: 'rounded-[8px] shadow-xs',
-        content: 'rounded-[10px] shadow-lg/5',
+        base: 'min-w-0 rounded-[8px] shadow-xs',
+        value: 'truncate pointer-events-none',
+        content: 'w-auto min-w-(--reka-select-trigger-width) max-w-[min(440px,calc(100vw-24px))] max-h-[min(22rem,var(--reka-select-content-available-height,22rem))] rounded-[14px] shadow-lg/10',
         viewport: 'divide-y-0',
-        group: 'p-1',
-        item: 'relative rounded-[6px] before:rounded-[6px]',
+        group: 'p-1.5',
+        label: 'px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted',
+        item: 'relative rounded-[8px] before:rounded-[8px] items-center gap-2',
+        itemLabel: 'whitespace-nowrap',
         itemTrailing: 'absolute start-2 top-1/2 -translate-y-1/2 ms-0',
       },
       variants: {
         size: {
-          xs: { item: 'ps-6 pe-2 py-1 text-xs', itemTrailingIcon: 'size-3.5' },
-          sm: { item: 'ps-7 pe-2 py-1 text-sm', itemTrailingIcon: 'size-4' },
-          md: { item: 'ps-7 pe-2 py-1.5 text-sm', itemTrailingIcon: 'size-4' },
+          xs: { item: 'ps-6 pe-2.5 py-1.5 text-xs', itemTrailingIcon: 'size-3.5' },
+          sm: { item: 'ps-7 pe-2.5 py-1.5 text-sm', itemTrailingIcon: 'size-4' },
+          md: { item: 'ps-7 pe-3 py-1.5 text-sm', itemTrailingIcon: 'size-4' },
         },
       },
       defaultVariants: { color: 'neutral', variant: 'outline' },
+    },
+    selectMenu: {
+      slots: {
+        base: 'min-w-0 rounded-[8px] shadow-xs',
+        value: 'truncate pointer-events-none',
+        content: 'w-auto min-w-(--reka-combobox-trigger-width) max-w-[min(520px,calc(100vw-24px))] max-h-[min(24rem,var(--reka-combobox-content-available-height,24rem))] rounded-[14px] shadow-lg/10',
+        input: 'border-b border-default',
+        viewport: 'scroll-py-1.5',
+        group: 'p-1.5',
+        label: 'px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted',
+        item: 'relative rounded-[8px] before:rounded-[8px] items-center gap-2',
+        itemLabel: 'whitespace-normal [overflow-wrap:anywhere]',
+      },
+      variants: {
+        size: {
+          xs: { item: 'px-2.5 py-1.5 text-xs' },
+          sm: { item: 'px-2.5 py-1.5 text-sm' },
+          md: { item: 'px-2.5 py-1.5 text-sm' },
+        },
+      },
+      defaultVariants: { color: 'neutral', variant: 'outline' },
+    },
+    dropdownMenu: {
+      slots: {
+        content: 'min-w-44 max-w-[min(360px,calc(100vw-24px))] rounded-[14px] shadow-lg/10',
+        group: 'p-1.5',
+        label: 'px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted',
+        item: 'rounded-[8px] before:rounded-[8px] items-center gap-2',
+      },
+    },
+    popover: {
+      slots: {
+        content: 'rounded-[14px] shadow-lg/10',
+      },
     },
     button: {
       slots: {
@@ -84,7 +121,14 @@ export default defineAppConfig({
       slots: { overlay: 'bg-black/28 backdrop-blur-[2px]', content: 'shadow-xl/10 ring ring-default divide-y-0' },
     },
     toast: {
-      slots: { root: 'rounded-[10px] shadow-lg/10 ring ring-default', title: 'font-medium' },
+      slots: {
+        root: 'rounded-[14px] shadow-lg/10 ring ring-default items-start p-3.5 max-h-[min(48vh,380px)]',
+        wrapper: 'min-w-0 flex-1 flex flex-col',
+        title: 'font-medium text-highlighted break-words [overflow-wrap:anywhere]',
+        description: 'mt-1 text-sm text-muted max-h-[min(32vh,240px)] overflow-y-auto overscroll-contain pr-1.5 break-words [overflow-wrap:anywhere] whitespace-pre-wrap select-text',
+        actions: 'mt-2.5 flex flex-wrap gap-1.5 shrink-0',
+        close: 'shrink-0',
+      },
     },
     table: {
       slots: {

@@ -19,6 +19,7 @@ import { daysUntil, fmtDate, fmtNumber, fmtPct } from '~/lib/format'
 import { confirmDialog } from '~/stores/confirm'
 import { reportError } from '~/stores/toasts'
 import { useUiStore, type DashboardFilter, type DashboardSort } from '~/stores/ui'
+import { morphPartStyle } from '~/composables/useCourseMorph'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -394,16 +395,18 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
         class="course-card accent-scope"
         :class="{ 'is-draggable': !c.restricted }"
         :draggable="!c.restricted"
-        :style="accentStyle(c.color)"
+        :style="[accentStyle(c.color), morphPartStyle(c.id, 'shell')]"
         @dragstart="onCourseDragStart($event, c)"
         @mouseenter="api.prefetchCourse(c.id)"
         @focusin="api.prefetchCourse(c.id)"
       >
         <div class="card-main">
           <div class="top">
-            <CourseIcon :course="c" :size="32" />
+            <span class="card-icon-wrap" :style="morphPartStyle(c.id, 'icon')">
+              <CourseIcon :course="c" :size="32" />
+            </span>
             <div class="titles">
-              <h2 class="title">
+              <h2 class="title" :style="morphPartStyle(c.id, 'title')">
                 <RouterLink :to="{ name: 'learn', params: { id: c.id } }" class="stretched">{{ c.title }}</RouterLink>
               </h2>
               <p class="subline">
@@ -534,11 +537,20 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
   overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--rule);
-  border-radius: 10px;
-  transition: border-color var(--t-fast) var(--ease);
+  border-radius: var(--radius-xl);
+  transition: border-color 160ms var(--ease-out-quint), transform 180ms var(--ease-out-quint), box-shadow 180ms var(--ease-out-quint);
 }
 .course-card:hover {
   border-color: var(--rule-strong);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-s);
+}
+.course-card:active {
+  transform: translateY(0) scale(0.99);
+}
+.card-icon-wrap {
+  display: inline-flex;
+  flex: none;
 }
 .course-card.is-draggable { cursor: grab; }
 .course-card.is-draggable:active { cursor: grabbing; }
@@ -670,7 +682,7 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
 .dash-tab.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
 .tab-cnt { font-weight: 400; color: var(--muted); }
 .dash-controls { display: inline-flex; align-items: center; gap: 8px; padding-bottom: 6px; }
-.dash-sort { width: 132px; }
+.dash-sort { min-width: 140px; width: auto; }
 .view-toggle { display: inline-flex; align-items: center; gap: 2px; }
 .vt-btn { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
 .vt-btn:hover { color: var(--ink); }

@@ -451,7 +451,7 @@ const flatRadius: [number, number, number, number] = [0, 0, 0, 0]
   gap: 10px 16px;
   padding: 12px 14px;
   border: 1px solid var(--rule);
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   background: var(--surface);
   box-shadow: var(--shadow-xs);
 }
@@ -487,7 +487,7 @@ const flatRadius: [number, number, number, number] = [0, 0, 0, 0]
   min-width: 0;
   padding: 18px 20px;
   border: 1px solid var(--rule);
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   background: var(--surface);
   box-shadow: var(--shadow-xs);
 }

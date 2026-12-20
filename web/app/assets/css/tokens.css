@@ -110,10 +110,20 @@
 
   --measure: 68ch;
   --gutter: 16px;
+  /* Concentric border-radius system: outer = inner + padding (+ border).
+     For nested chrome with padding <= 10px, pair --r-item with --r-pop,
+     and --r-seg-item with --r-seg so curves stay optically parallel. */
   --radius-s: 4px;
   --radius: 6px;
   --radius-m: 8px;
-  --radius-l: 10px;
+  --radius-l: 12px;
+  --radius-xl: 14px;
+  --r-item: 8px;
+  --r-pop-pad: 6px;
+  --r-pop: calc(var(--r-item) + var(--r-pop-pad)); /* 14px concentric */
+  --r-seg-item: 7px;
+  --r-seg-pad: 3px;
+  --r-seg: calc(var(--r-seg-item) + var(--r-seg-pad)); /* 10px concentric */
   --r: var(--radius);
   --header-h: 52px;
 

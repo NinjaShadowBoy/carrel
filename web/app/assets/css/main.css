@@ -9,6 +9,7 @@
 @import "./tokens.css" layer(carrel);
 @import "./base.css" layer(carrel);
 @import "./prose.css" layer(carrel);
+@import "./motion.css" layer(carrel);
 
 @layer ui-sdk {
   :where([data-slot][hidden]:not([hidden="until-found"])) {
@@ -69,8 +70,8 @@
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    padding: 2px;
-    border-radius: 9px;
+    padding: 3px;
+    border-radius: calc(var(--r-seg) + 1px); /* 7 + 3 + 1px border = 11px concentric */
     background: var(--surface-2);
     border: 1px solid var(--rule);
     max-width: 100%;
@@ -82,7 +83,7 @@
     justify-content: center;
     gap: 6px;
     padding: 4px 10px;
-    border-radius: 7px;
+    border-radius: var(--r-seg-item);
     border: 1px solid transparent;
     background: transparent;
     color: var(--muted);

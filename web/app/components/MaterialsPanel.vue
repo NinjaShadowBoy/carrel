@@ -208,7 +208,7 @@ const defaultOpenRoles = ROLES.filter((r) => r !== 'ignore')
                   <span class="name mono">{{ fd.dir }}</span>
                   <span class="small muted num">{{ t('files.nFiles', fd.files.length) }}</span>
                 </button>
-                <USelect :model-value="g.role" :items="roleItems" size="sm" class="w-36" :disabled="saving === fd.dir" :aria-label="t('files.roleOf', { path: fd.dir })" @update:model-value="(v: unknown) => setRole(fd.dir, v as MaterialRole)" />
+                <USelect :model-value="g.role" :items="roleItems" size="sm" class="min-w-40 w-auto shrink-0" :disabled="saving === fd.dir" :aria-label="t('files.roleOf', { path: fd.dir })" @update:model-value="(v: unknown) => setRole(fd.dir, v as MaterialRole)" />
               </div>
               <Collapsible :open="!!openDirs[fd.dir]" @open-change="(v) => (openDirs[fd.dir] = v)">
                 <CollapsiblePanel hidden-until-found>
@@ -217,7 +217,7 @@ const defaultOpenRoles = ROLES.filter((r) => r !== 'ignore')
                       <span class="st"></span>
                       <span class="name mono" :title="f.path">{{ f.path.slice(fd.dir.length) }}</span>
                       <span class="small muted by" :title="f.why">{{ byLabel(f) }}</span>
-                      <USelect :model-value="f.role" :items="roleItems" size="sm" class="w-36" :disabled="saving === f.path" :aria-label="t('files.roleOf', { path: f.path })" @update:model-value="(v: unknown) => setRole(f.path, v as MaterialRole)" />
+                      <USelect :model-value="f.role" :items="roleItems" size="sm" class="min-w-40 w-auto shrink-0" :disabled="saving === f.path" :aria-label="t('files.roleOf', { path: f.path })" @update:model-value="(v: unknown) => setRole(f.path, v as MaterialRole)" />
                     </li>
                   </ul>
                 </CollapsiblePanel>
@@ -246,7 +246,7 @@ const defaultOpenRoles = ROLES.filter((r) => r !== 'ignore')
                   :title="t('lifecycle.deleteDigest')"
                   @click="removeDigest(f)"
                 />
-                <USelect :model-value="f.role" :items="roleItems" size="sm" class="w-36" :disabled="saving === f.path" :aria-label="t('files.roleOf', { path: f.path })" @update:model-value="(v: unknown) => setRole(f.path, v as MaterialRole)" />
+                <USelect :model-value="f.role" :items="roleItems" size="sm" class="min-w-40 w-auto shrink-0" :disabled="saving === f.path" :aria-label="t('files.roleOf', { path: f.path })" @update:model-value="(v: unknown) => setRole(f.path, v as MaterialRole)" />
               </div>
             </li>
           </ul>

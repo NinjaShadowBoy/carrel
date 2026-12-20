@@ -106,3 +106,22 @@ All readable tokens meet **WCAG AA+ (≥ 4.5:1)** on `--bg`, `--surface`, and `-
   - `web/public/favicon.svg` (`#18181b` bg, `#f4f4f5` stroke)
 - Minor cleanup remaining:
   - `web/app/shims/lucide-vue.d.ts` line 34: unused `GraduationCap` shim declaration.
+
+## Concentric Border Radius, Overlays & Motion System (2026-12-20)
+
+- **Concentric border radius:** For nested rounded containers, keep curves optically parallel with `outer = inner + padding + border`. Never invert radii (e.g. a `10px` inner box inside a `12px` card with `18px` padding pinches the corner).
+  - Tokens in `web/app/assets/css/tokens.css`: `--r-item: 8px`, `--r-pop-pad: 6px`, `--r-pop: calc(var(--r-item) + var(--r-pop-pad))` (`14px`), `--r-seg-item: 7px`, `--r-seg-pad: 3px`, `--r-seg: calc(var(--r-seg-item) + var(--r-seg-pad))` (`10px`), `--radius-xl: 14px`.
+  - `.carrel-seg` (`web/app/assets/css/main.css`) uses `calc(var(--r-seg) + 1px)` (`11px`) to account for its `1px` border.
+  - Large cards (`UsageBreakdowns.vue`, analytics tabs, `settings.vue`) use `--radius-xl` (`14px`) outer with `--radius-m` (`8px`) inner sub-panes.
+- **Dropdowns & T3 Code-inspired model picker:**
+  - `web/app/app.config.ts` overrides Reka's trigger-width lock (`w-(--reka-select-trigger-width)` / `w-(--reka-combobox-trigger-width)`) with `w-auto min-w-(--reka-...-trigger-width) max-w-[min(440px..520px,calc(100vw-24px))]` so options never clip inside narrow triggers.
+  - `<ProviderIcon>` is rendered in `#leading` and `#item-leading` across `settings.vue`, `FallbackChain.vue`, `ResumeJob.vue`, and `UsageAnalyticsTab.vue`.
+  - `web/app/components/assistant/ModelPicker.vue` offers instant search, provider filter pills with logos, persisted pinned favorites (`carrel.model_favorites`) and recents (`carrel.model_recents`), keyboard navigation (`↑↓`, `↵`, `Esc`), and collapsible unavailable providers.
+- **Scrollable toasts & Nuxt UI locale parity:**
+  - `web/app/stores/ui.ts` defaults error toasts to `ms = 0` (persistent until dismissed, never yanked while scrolling/reading).
+  - `web/app/app.config.ts` caps `toast.slots.description` at `max-h-[min(32vh,240px)] overflow-y-auto overscroll-contain select-text` so titles, action buttons, and close buttons stay pinned.
+  - `web/app/app.vue` binds `<UApp :locale="uiLocale">` (`@nuxt/ui/locale` `en`/`fr`) to vue-i18n.
+- **Curated motion & View Transitions (`web/app/assets/css/motion.css`):**
+  - Crisp ease-out deceleration (`--ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1)`) for origin-aware popovers, selects, dropdowns, and submenus (keyed on `[data-side="top|bottom|left|right"]`).
+  - Shared-element View Transition (`web/app/composables/useCourseMorph.ts` + `web/app/plugins/03.view-transitions.client.ts`) morphs the clicked library course card (`shell`, `icon`, `title`) into the course header and shrinks it back into its exact grid/list slot on return; respects `prefers-reduced-motion: reduce`.
+- **i18n parity contract test (`web/tests/i18n-parity.test.ts`):** Guards identical EN/FR key sets, placeholders, plural branch counts, static `t(...)` references, `aiSetup.about.*` coverage for every provider icon + `http`, and `settings.jobType.*` task coverage.

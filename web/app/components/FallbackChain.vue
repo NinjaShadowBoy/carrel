@@ -133,7 +133,8 @@ function add() {
         :placeholder="$t('settings.fallback.addModel')"
         @create="addModel = $event"
       >
-        <template v-if="addProvider" #leading><ProviderIcon :provider="addProvider" /></template>
+        <template v-if="addProvider" #leading><ProviderIcon :provider="addProvider" :size="15" /></template>
+        <template v-if="addProvider" #item-leading><ProviderIcon :provider="addProvider" :size="14" /></template>
       </USelectMenu>
       <UButton size="sm" icon="i-lucide-plus" :disabled="!addProvider" @click="add">{{ $t('settings.fallback.add') }}</UButton>
     </div>
@@ -154,7 +155,7 @@ function add() {
 .fb-ico { align-self: center; }
 .fb-act { display: flex; gap: 2px; flex: none; }
 .fb-add { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.fb-prov { width: 180px; max-width: 100%; }
+.fb-prov { min-width: 190px; width: auto; max-width: 100%; }
 .fb-model { flex: 1 1 200px; min-width: 0; }
 @media (max-width: 480px) {
   .fb-row { flex-wrap: wrap; }

@@ -1,0 +1,164 @@
+/* Curated motion system: crisp deceleration, origin-aware overlays, and
+   shared-element View Transitions between library cards and course pages.
+   All motion respects prefers-reduced-motion: reduce. */
+
+:root {
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-soft: cubic-bezier(0.4, 0, 1, 1);
+  --t-pop-in: 170ms;
+  --t-pop-out: 100ms;
+  --t-morph: 340ms;
+}
+
+/* ------------------------------------------- Shared-element course morph */
+::view-transition-group(course-morph-shell),
+::view-transition-group(course-morph-icon),
+::view-transition-group(course-morph-title) {
+  animation-duration: var(--t-morph);
+  animation-timing-function: var(--ease-out-quint);
+}
+
+::view-transition-old(course-morph-shell),
+::view-transition-new(course-morph-shell) {
+  height: 100%;
+  border-radius: var(--radius-xl);
+  overflow: clip;
+}
+
+::view-transition-old(course-morph-title),
+::view-transition-new(course-morph-title) {
+  animation-duration: 240ms;
+  animation-timing-function: var(--ease-out-quint);
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 220ms;
+  animation-timing-function: var(--ease-out-quint);
+}
+
+/* ------------------------------------------- Origin-aware menu/popover motion */
+@keyframes crl-pop-in-down {
+  from {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes crl-pop-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes crl-pop-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(5px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes crl-pop-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(-5px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes crl-pop-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+/* Target Reka / Nuxt UI floating surfaces so every select, select-menu,
+   dropdown menu, submenu, and popover expands from its trigger point. */
+[data-reka-popper-content-wrapper] > [data-state="open"] {
+  will-change: transform, opacity;
+  animation: crl-pop-in-down var(--t-pop-in) var(--ease-out-quint) both;
+}
+
+[data-reka-popper-content-wrapper] > [data-state="open"][data-side="top"] {
+  animation-name: crl-pop-in-up;
+}
+
+[data-reka-popper-content-wrapper] > [data-state="open"][data-side="left"] {
+  animation-name: crl-pop-in-left;
+}
+
+[data-reka-popper-content-wrapper] > [data-state="open"][data-side="right"] {
+  animation-name: crl-pop-in-right;
+}
+
+[data-reka-popper-content-wrapper] > [data-state="closed"] {
+  animation: crl-pop-out var(--t-pop-out) var(--ease-in-soft) both;
+}
+
+/* Soft press/settle for disclosure & collapsible panels */
+@keyframes crl-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+[data-slot="panel"][data-open],
+.adv-panel[data-open] {
+  animation: crl-panel-in 180ms var(--ease-out-quint) both;
+}
+
+@keyframes crl-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+[data-slot="root"][data-swipe="move"] {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 1ms !important;
+  }
+
+  [data-reka-popper-content-wrapper] > [data-state],
+  [data-slot="panel"][data-open],
+  .adv-panel[data-open] {
+    animation: none !important;
+    transition: none !important;
+  }
+}

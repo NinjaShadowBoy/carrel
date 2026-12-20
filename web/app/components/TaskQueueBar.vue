@@ -300,7 +300,7 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
         :aria-valuenow="dockResize.size.value"
         :aria-valuemin="110"
         tabindex="0"
-        aria-label="Resize task log dock"
+        :aria-label="t('jobs.resizeLog')"
         @pointerdown="dockResize.onPointerDown"
         @dblclick="dockResize.reset"
         @keydown="dockResize.onKeydown"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { en as uiEn, fr as uiFr } from '@nuxt/ui/locale'
 import AppHeader from '~/components/AppHeader.vue'
 import AppSidebar from '~/components/AppSidebar.vue'
 import TaskQueueBar from '~/components/TaskQueueBar.vue'
@@ -19,7 +20,8 @@ import { installApp, pwa, wasPairedDevice } from '~/lib/pwa'
 const AssistantPanel = defineAsyncComponent(() => import('~/components/AssistantPanel.vue'))
 const CommandPalette = defineAsyncComponent(() => import('~/components/CommandPalette.vue'))
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const uiLocale = computed(() => (locale.value === 'fr' ? uiFr : uiEn))
 const route = useRoute()
 const appStore = useAppStore()
 const libraryStore = useLibraryStore()
@@ -99,7 +101,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <UApp :toaster="{ position: 'bottom-right', duration: 4500, ui: { viewport: 'max-sm:inset-x-3 max-sm:w-auto max-sm:max-w-none max-sm:bottom-[max(12px,env(safe-area-inset-bottom))]' } }">
+  <UApp :locale="uiLocale" :toaster="{ position: 'bottom-right', duration: 4500, ui: { viewport: 'w-[min(420px,calc(100vw-24px))] max-w-[min(420px,calc(100vw-24px))] max-sm:inset-x-3 max-sm:w-auto max-sm:max-w-none max-sm:bottom-[max(12px,env(safe-area-inset-bottom))]' } }">
     <a href="#main" class="skip-link">{{ t('app.skip') }}</a>
     <div class="app-shell" :class="{ 'has-sidebar': showSidebar }">
       <AppSidebar v-if="showSidebar" />
@@ -121,7 +123,7 @@ onBeforeUnmount(() => {
           <UIcon name="i-lucide-smartphone" class="size-4 flex-none" />
           <span class="install-text">{{ pwa.prompt ? t('phone.installHint') : t('phone.installIos') }}</span>
           <UButton v-if="pwa.prompt" size="xs" color="primary" variant="solid" @click="installApp">
-            {{ t('phone.installBtn') }}
+            {{ t('phone.install') }}
           </UButton>
           <UButton
             size="xs"
@@ -139,8 +141,8 @@ onBeforeUnmount(() => {
               v-if="pairedBefore"
               color="warning"
               icon="i-lucide-wifi-off"
-              :title="t('phone.pcOfflineTitle')"
-              :description="t('phone.pcOfflineBody')"
+              :title="t('phone.unreachableTitle')"
+              :description="t('phone.unreachableBody')"
             >
               <template #actions>
                 <UButton size="xs" color="primary" variant="solid" :loading="retrying" @click="retry">
@@ -148,7 +150,7 @@ onBeforeUnmount(() => {
                 </UButton>
               </template>
             </UAlert>
-            <UAlert v-else color="error" icon="i-lucide-circle-alert" :title="t('app.unreachable')" :description="appStore.error" />
+            <UAlert v-else color="error" icon="i-lucide-circle-alert" :title="t('app.backendDown')" :description="appStore.error" />
           </div>
           <NuxtPage v-else />
         </main>

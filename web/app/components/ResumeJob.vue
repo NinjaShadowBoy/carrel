@@ -49,7 +49,8 @@ async function go() {
         <label class="field">
           <span class="label">{{ $t('jobs.resumeModel') }}</span>
           <USelectMenu v-model="model" :items="modelItems" create-item class="w-full" @create="model = $event">
-            <template v-if="provider" #leading><ProviderIcon :provider="provider" /></template>
+            <template v-if="provider" #leading><ProviderIcon :provider="provider" :size="15" /></template>
+            <template v-if="provider" #item-leading><ProviderIcon :provider="provider" :size="14" /></template>
           </USelectMenu>
         </label>
         <UButton color="primary" size="sm" block :loading="busy" :disabled="!provider" @click="go">{{ $t('jobs.resumeGo') }}</UButton>

@@ -20,7 +20,7 @@ import { applyAccent } from '~/lib/color'
 import { fmtUsage } from '~/lib/format'
 import { whatsNewOpen } from '~/stores/whatsnew'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const appStore = useAppStore()
 const { quitting, quitRequested, quitApp } = useQuitApp()
 applyAccent(null)
@@ -237,7 +237,19 @@ const jobTypes = computed(() =>
     (a, b) => (JOB_ORDER.indexOf(a) + 1 || 99) - (JOB_ORDER.indexOf(b) + 1 || 99),
   ),
 )
-const jobLabel = (job: string) => t(`settings.jobType.${job.replace('.', '_')}`)
+const jobLabel = (job: string) => {
+  const k = `settings.jobType.${job.replace(/\./g, '_')}`
+  if (te(k)) return t(k)
+  return job
+    .split('.')
+    .filter(Boolean)
+    .map((p) => {
+      const w = p.replace(/[_-]+/g, ' ').trim()
+      return w ? w[0]!.toUpperCase() + w.slice(1) : ''
+    })
+    .filter(Boolean)
+    .join(' · ')
+}
 const tierOf = (job: string): Tier => s.value?.tiers?.[job] ?? routing.value!.job_tiers[job]
 const tierItems = computed(() => (routing.value?.tiers ?? []).map((tr) => ({ label: t(`settings.tier.${tr}`), value: tr })))
 function setTier(job: string, tier: Tier) {
@@ -439,7 +451,8 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
             @update:model-value="pickModel(String($event ?? ''))"
             @create="pickModel"
           >
-            <template #leading><ProviderIcon :provider="s.provider" /></template>
+            <template #leading><ProviderIcon :provider="s.provider" :size="15" /></template>
+            <template #item-leading><ProviderIcon :provider="s.provider" :size="14" /></template>
           </USelectMenu>
           <span class="hint">{{ $t('settings.modelHint') }}</span>
         </label>
@@ -500,7 +513,10 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
                       :aria-label="`${$t('settings.runWith.label')} · ${$t(`settings.tier.${tr}`)}`"
                       @update:model-value="setTierProvider(tr, String($event ?? ''))"
                     >
-                      <template #leading><ProviderIcon :provider="tierProvider(tr)" /></template>
+                      <template #leading><ProviderIcon :provider="tierProvider(tr)" :size="15" /></template>
+                      <template #item-leading="{ item }">
+                        <ProviderIcon :provider="item.value === MAIN_PROVIDER ? prov : String(item.value)" :size="14" />
+                      </template>
                     </USelect>
                   </label>
                   <label class="field">
@@ -516,7 +532,8 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
                       @update:model-value="setTierModel(tr, String($event ?? ''))"
                       @create="setTierModel(tr, $event)"
                     >
-                      <template #leading><ProviderIcon :provider="tierProvider(tr)" /></template>
+                      <template #leading><ProviderIcon :provider="tierProvider(tr)" :size="15" /></template>
+                      <template #item-leading><ProviderIcon :provider="tierProvider(tr)" :size="14" /></template>
                     </USelectMenu>
                   </label>
                 </div>
@@ -698,10 +715,10 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
 .route-model { display: inline-flex; align-items: center; gap: 6px; }
 .sub { font-size: var(--fs-ui); margin: 20px 0 10px; }
 .tier-cards { display: grid; gap: 10px; }
-.tier-card { padding: 12px 14px; border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); }
+.tier-card { padding: 12px 14px; border: 1px solid var(--rule); border-radius: var(--radius-xl); background: var(--surface); }
 .tier-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .tier-name { font-weight: 600; font-size: var(--fs-ui); }
-.tier-card-grid { display: grid; gap: 10px 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+.tier-card-grid { display: grid; gap: 10px 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
 .tier-card-grid .field { margin-bottom: 0; }
 .h-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 8px; }
 .h-row .h { margin-bottom: 0; }
@@ -712,7 +729,7 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
 .http-key { grid-column: 1 / -1; }
 .http-key-label { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .http-key-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.adv-collapse { border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-xs); overflow: hidden; }
+.adv-collapse { border: 1px solid var(--rule); border-radius: var(--radius-xl); background: var(--surface); box-shadow: var(--shadow-xs); overflow: hidden; }
 .adv-trigger {
   width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 13px 16px; border: 0; background: transparent; color: var(--ink);
@@ -725,7 +742,7 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
 .adv-panel { padding: 0 16px 16px; border-top: 1px solid var(--rule); }
 .usage-link {
   margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  padding: 12px 16px; border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-xs);
+  padding: 12px 16px; border: 1px solid var(--rule); border-radius: var(--radius-xl); background: var(--surface); box-shadow: var(--shadow-xs);
 }
 @media (pointer: coarse) { .sec-nav button { min-height: 44px; padding: 8px 14px; } }
 @media (max-width: 640px) {
