@@ -13,7 +13,7 @@
     "app/components/lesson/DiagramFigure.vue": 790,
     "app/components/AssistantPanel.vue": 1366,
     "app/stores/chat.ts": 899,
-    "app/stores/jobs.ts": 608
+    "app/stores/jobs.ts": 616
   },
   "props": {},
   "any": {

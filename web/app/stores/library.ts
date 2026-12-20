@@ -1,10 +1,10 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { ref, shallowRef } from 'vue'
 import { api } from '~/api/client'
 import type { CourseCard, CourseDetail } from '~/api/types'
 
 export const useLibraryStore = defineStore('library', () => {
-  const cards = ref<CourseCard[]>([])
+  const cards = shallowRef<CourseCard[]>([])
   const loaded = ref(false)
   const error = ref<string | null>(null)
 
@@ -23,8 +23,13 @@ export const useLibraryStore = defineStore('library', () => {
   function rememberCourse(c: CourseDetail) {
     const i = cards.value.findIndex((x) => x.id === c.id)
     const card = { ...c } as CourseCard
-    if (i >= 0) cards.value[i] = card
-    else cards.value.push(card)
+    if (i >= 0) {
+      const next = cards.value.slice()
+      next[i] = card
+      cards.value = next
+    } else {
+      cards.value = [...cards.value, card]
+    }
   }
 
   function courseColor(id: string): string | undefined {

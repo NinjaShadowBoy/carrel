@@ -24,6 +24,7 @@ import type { Lang } from '~/api/types'
 import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
 import { fmtNumber } from '~/lib/format'
 import { tx } from '~/lib/text'
+import { useDataCacheStore } from '~/stores/cache'
 import { reportError } from '~/stores/toasts'
 import AnalyticsKpiCard from './AnalyticsKpiCard.vue'
 import LearningMemoryRow from './LearningMemoryRow.vue'
@@ -40,6 +41,7 @@ const SENTINEL_ALL = '__all__'
 const WINDOW_OPTIONS = [30, 90, 180, 365] as const
 
 const { t, locale } = useI18n()
+const cache = useDataCacheStore()
 const uiLang = computed<Lang>(() => (locale.value === 'fr' ? 'fr' : 'en'))
 const dateLoc = computed(() => (locale.value === 'fr' ? 'fr-FR' : 'en-GB'))
 
@@ -59,27 +61,41 @@ const courseOptions = computed(() => [
   ...(report.value?.courses ?? []).map((c) => ({ label: c.title || c.id, value: c.id })),
 ])
 
-async function load() {
-  loading.value = true
+function learningKey(): string {
+  return `analytics:learning:${course.value}|${windowDays.value}`
+}
+
+async function load(force = false) {
+  const key = learningKey()
+  const c = course.value === SENTINEL_ALL ? undefined : course.value
+  const d = Number(windowDays.value) || 90
+  const cached = cache.peek<LearningAnalyticsReport>(key)
+  if (cached) {
+    report.value = cached
+    loading.value = false
+  } else {
+    loading.value = true
+  }
   failed.value = false
   try {
-    report.value = await getLearningAnalytics({
-      course: course.value === SENTINEL_ALL ? undefined : course.value,
-      days: Number(windowDays.value) || 90,
+    report.value = await cache.swr(key, () => getLearningAnalytics({ course: c, days: d }), { ttlMs: 60_000, force }, (next) => {
+      if (learningKey() === key) report.value = next
     })
   } catch (e) {
-    report.value = null
-    failed.value = true
-    reportError(e, t('analytics.loadLearningFailed'))
+    if (!cached) {
+      report.value = null
+      failed.value = true
+      reportError(e, t('analytics.loadLearningFailed'))
+    }
   } finally {
     loading.value = false
   }
 }
 
-onMounted(() => void load())
-watch([course, windowDays], () => void load())
+onMounted(() => void load(false))
+watch([course, windowDays], () => void load(false))
 
-defineExpose({ reload: load, loading })
+defineExpose({ reload: () => load(true), loading })
 
 const ov = computed(() => report.value?.overview)
 const courseTitleMap = computed(

@@ -14,6 +14,7 @@ import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
 import { api, ApiError } from '~/api/client'
 import type { AttemptLang, AttemptSummary, Confidence, ExamSummary, Job } from '~/api/types'
 import { useCourse } from '~/stores/course'
+import { useDataCacheStore } from '~/stores/cache'
 import { findActiveJob, findJob, onChanged, startJob, trackJob } from '~/stores/jobs'
 import { reportError, toast } from '~/stores/toasts'
 import { confirmDependents, confirmDialog } from '~/stores/confirm'
@@ -23,25 +24,29 @@ import { fmtDate, fmtNumber, fmtPct } from '~/lib/format'
 const { t } = useI18n()
 const router = useRouter()
 const ctx = useCourse()
+const cache = useDataCacheStore()
 const id = computed(() => ctx.id.value)
 const course = computed(() => ctx.course.value!)
 
-const s = ref<ExamSummary | null>(null)
+const s = ref<ExamSummary | null>(cache.peek<ExamSummary>(`course:${id.value}:examSummary`))
 const error = ref<string | null>(null)
 const creating = ref(false)
 const sprinting = ref(false)
 
-async function load() {
+async function load(force = false) {
+  const key = `course:${id.value}:examSummary`
   try {
-    s.value = await api.examSummary(id.value)
+    s.value = await cache.swr(key, () => api.examSummary(id.value), { force }, (next) => {
+      s.value = next
+    })
     error.value = null
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    if (!s.value) error.value = e instanceof Error ? e.message : String(e)
   }
 }
-onMounted(load)
+onMounted(() => void load(false))
 onChanged((e) => {
-  if (e.course === id.value && (e.what === 'exam' || e.what === 'course')) void load()
+  if (e.course === id.value && (e.what === 'exam' || e.what === 'course')) void load(true)
 })
 
 const form = reactive({
@@ -67,7 +72,7 @@ async function abandonOpen(aid: string) {
   abandoning.value = true
   try {
     await api.abandonAttempt(id.value, aid)
-    await load()
+    await load(true)
   } catch (e) {
     reportError(e)
   } finally {

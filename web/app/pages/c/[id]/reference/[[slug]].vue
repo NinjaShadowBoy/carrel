@@ -9,17 +9,20 @@ import { canStart, onDevice } from '~/stores/app'
 import { api } from '~/api/client'
 import type { Lang, ReferenceEntry, ReferenceSheet } from '~/api/types'
 import { useCourse } from '~/stores/course'
+import { useDataCacheStore } from '~/stores/cache'
 import { isActive, jobList, onChanged, onJob, startJob } from '~/stores/jobs'
 import { reportError, toast } from '~/stores/toasts'
 import { confirmDialog } from '~/stores/confirm'
 
 const { t } = useI18n()
 const ctx = useCourse()
+const cache = useDataCacheStore()
 const route = useRoute()
 const router = useRouter()
 const id = computed(() => ctx.id.value)
-const list = ref<ReferenceEntry[]>([])
-const loaded = ref(false)
+const initialList = cache.peek<ReferenceEntry[]>(`course:${id.value}:references`)
+const list = ref<ReferenceEntry[]>(initialList ?? [])
+const loaded = ref(!!initialList)
 const sheet = ref<ReferenceSheet | null>(null)
 const topic = ref('')
 const slug = computed(() => (typeof route.params.slug === 'string' ? route.params.slug : ''))
@@ -31,36 +34,46 @@ const lang = computed<Lang | undefined>(() => {
 })
 const job = computed(() => jobList.value.find((j) => j.type === 'reference.create' && j.course === id.value && isActive(j)))
 
-async function loadList() {
+async function loadList(force = false) {
+  const key = `course:${id.value}:references`
   try {
-    list.value = await api.references(id.value)
+    list.value = await cache.swr(key, () => api.references(id.value), { force }, (next) => {
+      list.value = next
+    })
   } catch {
-    list.value = []
+    if (!list.value.length) list.value = []
   } finally {
     loaded.value = true
   }
 }
-async function loadSheet() {
-  sheet.value = null
-  if (!slug.value) return
-  try {
-    sheet.value = await api.reference(id.value, slug.value, lang.value)
-  } catch {
+async function loadSheet(force = false) {
+  if (!slug.value) {
     sheet.value = null
+    return
+  }
+  const key = `course:${id.value}:reference:${slug.value}:${lang.value ?? ''}`
+  const cached = cache.peek<ReferenceSheet>(key)
+  sheet.value = cached
+  try {
+    sheet.value = await cache.swr(key, () => api.reference(id.value, slug.value, lang.value), { force }, (next) => {
+      sheet.value = next
+    })
+  } catch {
+    if (!cached) sheet.value = null
   }
 }
 onMounted(async () => {
-  await loadList()
+  await loadList(false)
   if (!slug.value && list.value.length && window.matchMedia('(min-width: 860px)').matches) {
     void router.replace({ name: 'reference', params: { id: id.value, slug: list.value[0].slug } })
   }
 })
-watch([slug, lang], loadSheet, { immediate: true })
+watch([slug, lang], () => void loadSheet(false), { immediate: true })
 onChanged((e) => {
-  if (e.course === id.value && e.what === 'course') void loadList()
+  if (e.course === id.value && e.what === 'course') void loadList(true)
 })
 onJob((j, prev) => {
-  if (j.type === 'reference.create' && j.course === id.value && prev && isActive(prev) && !isActive(j)) void loadList()
+  if (j.type === 'reference.create' && j.course === id.value && prev && isActive(prev) && !isActive(j)) void loadList(true)
 })
 
 async function create() {

@@ -19,6 +19,7 @@ import LoadingState from './ui/LoadingState.vue'
 import { api } from '../api/client'
 import type { MaterialFile, MaterialRole, MaterialsOverview } from '../api/types'
 import { onDevice } from '../stores/app'
+import { useDataCacheStore } from '../stores/cache'
 import { findJob, isActive, jobList, onChanged, onJob, startJob, trackJob } from '../stores/jobs'
 import { reportError, toast } from '../stores/toasts'
 import { confirmDialog } from '../stores/confirm'
@@ -28,20 +29,24 @@ const { t } = useI18n()
 const ROLES: MaterialRole[] = ['course', 'exercise', 'notes', 'work', 'ignore']
 const FOLD = 6
 
-const ov = ref<MaterialsOverview | null>(null)
-async function load() {
+const cache = useDataCacheStore()
+const ov = ref<MaterialsOverview | null>(cache.peek<MaterialsOverview>(`course:${props.course}:files`))
+async function load(force = false) {
+  const key = `course:${props.course}:files`
   try {
-    ov.value = await api.files(props.course)
+    ov.value = await cache.swr(key, () => api.files(props.course), { force }, (next) => {
+      ov.value = next
+    })
   } catch (e) {
-    reportError(e)
+    if (!ov.value) reportError(e)
   }
 }
-onMounted(load)
+onMounted(() => void load(false))
 onChanged((e) => {
-  if (e.course === props.course && (e.what === 'materials' || e.what === 'syllabus')) void load()
+  if (e.course === props.course && (e.what === 'materials' || e.what === 'syllabus')) void load(true)
 })
 onJob((j, prev) => {
-  if (j.course === props.course && j.type.startsWith('materials.') && prev && isActive(prev) && !isActive(j)) void load()
+  if (j.course === props.course && j.type.startsWith('materials.') && prev && isActive(prev) && !isActive(j)) void load(true)
 })
 
 const active = (type: string) => jobList.value.filter((j) => j.course === props.course && j.type === type && isActive(j))

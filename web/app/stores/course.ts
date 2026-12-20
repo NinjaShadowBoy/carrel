@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, inject, provide, ref, watch, type ComputedRef, type InjectionKey, type Ref } from 'vue'
+import { computed, inject, provide, ref, shallowRef, watch, type ComputedRef, type InjectionKey, type Ref } from 'vue'
 import { api } from '~/api/client'
 import type { CourseDetail, Lang } from '~/api/types'
 import { store } from '~/lib/storage'
@@ -21,9 +21,9 @@ export interface CourseCtx {
 }
 
 export const useCourseStore = defineStore('course', () => {
-  const byId = ref<Record<string, CourseDetail>>({})
+  const byId = shallowRef<Record<string, CourseDetail>>({})
   const loadingId = ref<string | null>(null)
-  const errorById = ref<Record<string, string | null>>({})
+  const errorById = shallowRef<Record<string, string | null>>({})
 
   function cached(id: string): CourseDetail | null {
     return byId.value[id] ?? null
@@ -34,12 +34,12 @@ export const useCourseStore = defineStore('course', () => {
     loadingId.value = id
     try {
       const detail = await api.course(id)
-      byId.value[id] = detail
-      errorById.value[id] = null
+      byId.value = { ...byId.value, [id]: detail }
+      errorById.value = { ...errorById.value, [id]: null }
       useLibraryStore().rememberCourse(detail)
       return detail
     } catch (e) {
-      errorById.value[id] = e instanceof Error ? e.message : String(e)
+      errorById.value = { ...errorById.value, [id]: e instanceof Error ? e.message : String(e) }
       return byId.value[id] ?? null
     } finally {
       if (loadingId.value === id) loadingId.value = null
@@ -47,7 +47,7 @@ export const useCourseStore = defineStore('course', () => {
   }
 
   function setCourse(c: CourseDetail) {
-    byId.value[c.id] = c
+    byId.value = { ...byId.value, [c.id]: c }
     useLibraryStore().rememberCourse(c)
   }
 

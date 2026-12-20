@@ -9,6 +9,7 @@ import { api, courseFileUrl } from '~/api/client'
 import type { Glossary, GlossaryTerm, Lang } from '~/api/types'
 import { onDevice } from '~/stores/app'
 import { useCourse } from '~/stores/course'
+import { useDataCacheStore } from '~/stores/cache'
 import { onChanged } from '~/stores/jobs'
 import { reportError, toast } from '~/stores/toasts'
 import { confirmDialog } from '~/stores/confirm'
@@ -17,9 +18,10 @@ import { searchable, tx } from '~/lib/text'
 
 const { t } = useI18n()
 const ctx = useCourse()
+const cache = useDataCacheStore()
 const route = useRoute()
 const id = computed(() => ctx.id.value)
-const g = ref<Glossary | null>(null)
+const g = ref<Glossary | null>(cache.peek<Glossary>(`course:${id.value}:glossary`))
 const qInput = ref('')
 const q = ref('')
 let searchTimer: ReturnType<typeof setTimeout> | null = null
@@ -140,17 +142,20 @@ async function removeTerm(item: GlossaryTerm) {
   }
 }
 
-async function load() {
+async function load(force = false) {
+  const key = `course:${id.value}:glossary`
   try {
-    g.value = await api.glossary(id.value)
+    g.value = await cache.swr(key, () => api.glossary(id.value), { force }, (next) => {
+      g.value = next
+    })
     error.value = null
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    if (!g.value) error.value = e instanceof Error ? e.message : String(e)
   }
 }
-onMounted(load)
+onMounted(() => void load(false))
 onChanged((e) => {
-  if (e.course === id.value && e.what === 'glossary') void load()
+  if (e.course === id.value && e.what === 'glossary') void load(true)
 })
 
 const langs = computed<Lang[]>(() => {

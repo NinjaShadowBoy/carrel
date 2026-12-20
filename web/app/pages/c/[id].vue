@@ -11,6 +11,7 @@ import PackageImportDialog from '~/components/PackageImportDialog.vue'
 import { api, downloadNotebookExport, downloadUrl, exportUrl, type NotebookExportFormat } from '~/api/client'
 import type { CourseDetail } from '~/api/types'
 import { provideCourse, useCourseStore } from '~/stores/course'
+import { useDataCacheStore } from '~/stores/cache'
 import { activeJobs, onChanged, onJob } from '~/stores/jobs'
 import { applyAccent } from '~/lib/color'
 import { onDevice } from '~/stores/app'
@@ -20,6 +21,25 @@ import { daysUntil, fmtDate } from '~/lib/format'
 const { t } = useI18n()
 const route = useRoute()
 const courseStore = useCourseStore()
+const cache = useDataCacheStore()
+
+function prefetchTab(tabName: string) {
+  const cid = id.value
+  if (!cid) return
+  if (tabName === 'learn') {
+    void cache.swr(`course:${cid}:examSummary`, () => api.examSummary(cid)).catch(() => {})
+    void cache.swr(`course:${cid}:records`, () => api.records(cid)).catch(() => {})
+  } else if (tabName === 'practice') {
+    void cache.swr(`course:${cid}:examSummary`, () => api.examSummary(cid)).catch(() => {})
+  } else if (tabName === 'glossary') {
+    void cache.swr(`course:${cid}:glossary`, () => api.glossary(cid)).catch(() => {})
+  } else if (tabName === 'sources') {
+    void cache.swr(`course:${cid}:resources`, () => api.resources(cid)).catch(() => {})
+    void cache.swr(`course:${cid}:files`, () => api.files(cid)).catch(() => {})
+  } else if (tabName === 'reference') {
+    void cache.swr(`course:${cid}:references`, () => api.references(cid)).catch(() => {})
+  }
+}
 
 const id = computed(() => String(route.params.id ?? ''))
 const course = computed<CourseDetail | null>({
@@ -218,6 +238,8 @@ function drop(ev: DragEvent) {
             :to="{ name: tb.name, params: { id } }"
             class="tab"
             :aria-current="route.name === tb.name ? 'page' : undefined"
+            @mouseenter="prefetchTab(tb.name)"
+            @focusin="prefetchTab(tb.name)"
           >
             <Icon :name="tb.icon" />
             {{ tb.label }}
@@ -227,7 +249,7 @@ function drop(ev: DragEvent) {
         </nav>
       </header>
       <div class="page tab-page">
-        <NuxtPage v-if="course" :key="id" />
+        <NuxtPage v-if="course" :key="id" :keepalive="{ max: 8 }" />
         <div v-else class="space-y-4">
           <USkeleton class="h-24 w-full rounded-[10px]" />
           <USkeleton class="h-48 w-full rounded-[10px]" />

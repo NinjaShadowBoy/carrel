@@ -7,6 +7,7 @@ import { i18n } from '~/i18n'
 import { useAppStore } from './app'
 import { useLibraryStore } from './library'
 import { useCourseStore } from './course'
+import { useDataCacheStore } from './cache'
 import { reportError, toast } from './toasts'
 
 const ACTIVE = new Set(['queued', 'running'])
@@ -163,6 +164,7 @@ export const useJobsStore = defineStore('jobs', () => {
     } else if (ev.type === 'changed') {
       clearPrefetchCache()
       if (ev.what === 'library') {
+        useDataCacheStore().clear()
         useLibraryStore().reset()
         useCourseStore().clearCache()
         reset()
@@ -173,10 +175,15 @@ export const useJobsStore = defineStore('jobs', () => {
       } else if (ev.what === 'settings') {
         void useAppStore().loadApp()
       } else if (ev.what === 'jobs') {
+        useDataCacheStore().invalidatePrefix('analytics:usage:')
         void loadJobs()
       } else {
-        if (ev.course) useCourseStore().invalidate(ev.course)
+        if (ev.course) {
+          useCourseStore().invalidate(ev.course)
+          useDataCacheStore().invalidatePrefix(`course:${ev.course}:`)
+        }
         if (ev.what === 'course' || ev.what === 'syllabus' || ev.what === 'lesson' || ev.what === 'exam') {
+          useDataCacheStore().invalidatePrefix('analytics:learning:')
           void useLibraryStore().loadCourses()
         }
       }
@@ -190,6 +197,7 @@ export const useJobsStore = defineStore('jobs', () => {
     const courseStore = useCourseStore()
     const openCourseIds = Object.keys(courseStore.byId)
     clearPrefetchCache()
+    useDataCacheStore().clear()
     courseStore.clearCache()
     await useAppStore().loadApp()
     if (useAppStore().info?.library) {

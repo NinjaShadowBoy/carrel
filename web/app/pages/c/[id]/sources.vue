@@ -9,32 +9,39 @@ import MaterialsPanel from '~/components/MaterialsPanel.vue'
 import { api } from '~/api/client'
 import { onDevice } from '~/stores/app'
 import { useCourse } from '~/stores/course'
+import { useDataCacheStore } from '~/stores/cache'
 import { findJob, isActive, onChanged, onJob, startJob } from '~/stores/jobs'
 import { reportError, toast } from '~/stores/toasts'
 import { confirmDialog } from '~/stores/confirm'
 
 const { t } = useI18n()
 const ctx = useCourse()
+const cache = useDataCacheStore()
 const id = computed(() => ctx.id.value)
-const md = ref<string | null>(null)
+const cachedRes = cache.peek<{ markdown: string }>(`course:${id.value}:resources`)
+const md = ref<string | null>(cachedRes ? cachedRes.markdown : null)
 const editing = ref(false)
 const draft = ref('')
 const saving = ref(false)
 const job = findJob('resources.find', id.value)
 
-async function load() {
+async function load(force = false) {
+  const key = `course:${id.value}:resources`
   try {
-    md.value = (await api.resources(id.value)).markdown
+    const res = await cache.swr(key, () => api.resources(id.value), { force }, (next) => {
+      md.value = next.markdown
+    })
+    md.value = res.markdown
   } catch {
-    md.value = ''
+    if (md.value === null) md.value = ''
   }
 }
-onMounted(load)
+onMounted(() => void load(false))
 onChanged((e) => {
-  if (e.course === id.value && e.what === 'course') void load()
+  if (e.course === id.value && e.what === 'course') void load(true)
 })
 onJob((j, prev) => {
-  if (j.course === id.value && (j.type === 'resources.find' || j.type === 'course.plan') && prev && isActive(prev) && !isActive(j)) void load()
+  if (j.course === id.value && (j.type === 'resources.find' || j.type === 'course.plan') && prev && isActive(prev) && !isActive(j)) void load(true)
 })
 
 function openEdit() {
@@ -48,6 +55,7 @@ async function saveResources() {
   try {
     const r = await api.updateResources(id.value, draft.value)
     md.value = r.markdown
+    cache.set(`course:${id.value}:resources`, r)
     editing.value = false
     toast({ kind: 'ok', title: t('lifecycle.resourcesSaved') })
   } catch (e) {
@@ -65,6 +73,7 @@ async function clearResources() {
   editing.value = false
   try {
     const res = await api.deleteResources(id.value)
+    cache.set(`course:${id.value}:resources`, { markdown: '' })
     if (!res.already_deleted) toast({ kind: 'ok', title: t('lifecycle.deletedToast', { label: t('tabs.sources') }) })
   } catch (e) {
     md.value = prev

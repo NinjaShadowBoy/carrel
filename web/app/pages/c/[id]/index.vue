@@ -17,6 +17,7 @@ import type { ExamSummary, LearningRecord, LessonStatus, SyllabusLesson } from '
 import { reportError, toast } from '~/stores/toasts'
 import { confirmDependents, confirmDialog } from '~/stores/confirm'
 import { useCourse } from '~/stores/course'
+import { useDataCacheStore } from '~/stores/cache'
 import { findActiveJob, findJob, isActive, jobList, onChanged, startJob } from '~/stores/jobs'
 import { fmtDate } from '~/lib/format'
 import { tx } from '~/lib/text'
@@ -24,6 +25,7 @@ import { tx } from '~/lib/text'
 const { t } = useI18n()
 const router = useRouter()
 const ctx = useCourse()
+const cache = useDataCacheStore()
 const course = computed(() => ctx.course.value!)
 const id = computed(() => ctx.id.value)
 
@@ -33,7 +35,7 @@ const lastPlanJob = findJob('course.plan', id.value, {}, false)
 const replanOpen = ref(false)
 const replanReason = ref('')
 const topic = ref('')
-const records = ref<LearningRecord[]>([])
+const records = ref<LearningRecord[]>(cache.peek<LearningRecord[]>(`course:${id.value}:records`) ?? [])
 const toggledMods = reactive<Record<string, boolean>>({})
 const defaultOpenModId = computed(() => {
   const nid = next.value?.id
@@ -154,17 +156,20 @@ async function startSprint() {
   }
 }
 
-const summary = ref<ExamSummary | null>(null)
-async function loadSummary() {
+const summary = ref<ExamSummary | null>(cache.peek<ExamSummary>(`course:${id.value}:examSummary`))
+async function loadSummary(force = false) {
+  const key = `course:${id.value}:examSummary`
   try {
-    summary.value = await api.examSummary(id.value)
+    summary.value = await cache.swr(key, () => api.examSummary(id.value), { force }, (next) => {
+      summary.value = next
+    })
   } catch {
-    summary.value = null
+    if (!summary.value) summary.value = null
   }
 }
-onMounted(loadSummary)
+onMounted(() => void loadSummary(false))
 onChanged((e) => {
-  if (e.course === id.value && (e.what === 'exam' || e.what === 'syllabus')) void loadSummary()
+  if (e.course === id.value && (e.what === 'exam' || e.what === 'syllabus')) void loadSummary(true)
 })
 /** The module's concepts that the exam bank has no questions for yet. */
 function missingConcepts(m: Mod) {
@@ -200,16 +205,19 @@ async function takeTest(m: Mod) {
 const statusLabel = (s: LessonStatus) => t(`lessonStatus.${s}`)
 const doneCount = (ls: SyllabusLesson[]) => ls.filter((l) => l.status === 'done').length
 
-async function loadRecords() {
+async function loadRecords(force = false) {
+  const key = `course:${id.value}:records`
   try {
-    records.value = await api.records(id.value)
+    records.value = await cache.swr(key, () => api.records(id.value), { force }, (next) => {
+      records.value = next
+    })
   } catch {
-    records.value = []
+    if (!records.value.length) records.value = []
   }
 }
-onMounted(loadRecords)
+onMounted(() => void loadRecords(false))
 onChanged((e) => {
-  if (e.course === id.value && e.what === 'course') void loadRecords()
+  if (e.course === id.value && e.what === 'course') void loadRecords(true)
 })
 const recordTitle = (title: string) => title.replace(/^\d{4}\s+/, '')
 const numbered = computed(() => {

@@ -7,6 +7,7 @@ import { onPairedDevice } from '~/lib/pwa'
 import { refreshKept } from './offline'
 import { useLibraryStore } from './library'
 import { useCourseStore } from './course'
+import { useDataCacheStore } from './cache'
 import { useJobsStore } from './jobs'
 
 const DEVICE_JOBS = new Set(['lesson.create', 'lesson.translate', 'bank.extend', 'exam.grade'])
@@ -114,6 +115,7 @@ export const useAppStore = defineStore('app', () => {
     syncLocaleAndTheme()
     if (prevLib && next.library?.path !== prevLib.path) {
       clearPrefetchCache()
+      useDataCacheStore().clear()
       useLibraryStore().reset()
       useCourseStore().clearCache()
       useJobsStore().reset()
@@ -123,6 +125,7 @@ export const useAppStore = defineStore('app', () => {
   async function switchLibrary(path: string, create = false) {
     const next = await api.openLibrary(path, create)
     clearPrefetchCache()
+    useDataCacheStore().clear()
     useLibraryStore().reset()
     useCourseStore().clearCache()
     useJobsStore().reset()

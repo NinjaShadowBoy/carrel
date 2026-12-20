@@ -83,8 +83,10 @@ function refreshActive() {
       </div>
     </header>
 
-    <UsageAnalyticsTab v-if="tab === 'usage'" ref="usageRef" />
-    <LearningAnalyticsTab v-else ref="learningRef" />
+    <KeepAlive>
+      <UsageAnalyticsTab v-if="tab === 'usage'" key="usage" ref="usageRef" />
+      <LearningAnalyticsTab v-else key="learning" ref="learningRef" />
+    </KeepAlive>
   </div>
 </template>
 

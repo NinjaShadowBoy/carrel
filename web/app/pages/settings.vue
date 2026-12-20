@@ -12,6 +12,7 @@ import TechIcon from '~/components/TechIcon.vue'
 import { api } from '~/api/client'
 import type { Settings, Tier, UsageReport } from '~/api/types'
 import { app, loadApp, saveSettings, useAppStore } from '~/stores/app'
+import { useDataCacheStore } from '~/stores/cache'
 import { useQuitApp } from '~/composables/useQuitApp'
 import { useTrackedJob } from '~/composables/useTrackedJob'
 import { confirmDialog } from '~/stores/confirm'
@@ -22,10 +23,12 @@ import { whatsNewOpen } from '~/stores/whatsnew'
 
 const { t, te } = useI18n()
 const appStore = useAppStore()
+const cache = useDataCacheStore()
 const { quitting, quitRequested, quitApp } = useQuitApp()
 applyAccent(null)
 onMounted(() => {
-  void refreshProviders()
+  // Render instantly from Pinia state; only probe CLI providers automatically when app info is missing.
+  if (!app.info) void refreshProviders()
   void loadUsage()
 })
 // POST /tools/*/install return Jobs tracked by id.
@@ -293,13 +296,15 @@ function setTierProvider(tier: Tier, v: string) {
   void set('tier_providers', cur)
 }
 
-// Token usage (GET /api/usage); hidden when there is none or the call fails.
-const usageReport = ref<UsageReport | null>(null)
+// Token usage (GET /api/usage); SWR-cached so revisiting Settings is instant.
+const usageReport = ref<UsageReport | null>(cache.peek<UsageReport>('analytics:settings-usage'))
 async function loadUsage() {
   try {
-    usageReport.value = await api.usage()
+    usageReport.value = await cache.swr('analytics:settings-usage', () => api.usage(), { ttlMs: 60_000 }, (next) => {
+      usageReport.value = next
+    })
   } catch {
-    usageReport.value = null
+    if (!usageReport.value) usageReport.value = null
   }
 }
 const usageRows = computed(() => {

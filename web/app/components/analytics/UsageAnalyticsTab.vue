@@ -12,6 +12,7 @@ import ProviderIcon from '~/components/ProviderIcon.vue'
 import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
 import { fmtNumber } from '~/lib/format'
 import { useAppStore } from '~/stores/app'
+import { useDataCacheStore } from '~/stores/cache'
 import { reportError } from '~/stores/toasts'
 import AnalyticsKpiCard from './AnalyticsKpiCard.vue'
 import UsageActivityRow from './UsageActivityRow.vue'
@@ -34,6 +35,7 @@ const SENTINEL_ALL = '__all__'
 
 const { t } = useI18n()
 const appStore = useAppStore()
+const cache = useDataCacheStore()
 
 const report = ref<AnalyticsReport | null>(null)
 const loading = ref(true)
@@ -149,24 +151,40 @@ const queryParams = computed<AnalyticsQuery>(() => {
   return q
 })
 
-async function load() {
-  loading.value = true
+function usageKey(q: AnalyticsQuery): string {
+  return `analytics:usage:${q.group_by ?? ''}|${q.course ?? ''}|${q.provider ?? ''}|${q.model ?? ''}|${q.category ?? ''}|${q.from ?? ''}|${q.to ?? ''}|${q.bucket ?? ''}`
+}
+
+async function load(force = false) {
+  const q = queryParams.value
+  const key = usageKey(q)
+  const cached = cache.peek<AnalyticsReport>(key)
+  if (cached) {
+    report.value = cached
+    loading.value = false
+  } else {
+    loading.value = true
+  }
   failed.value = false
   try {
-    report.value = await api.analytics(queryParams.value)
+    report.value = await cache.swr(key, () => api.analytics(q), { ttlMs: 60_000, force }, (next) => {
+      if (usageKey(queryParams.value) === key) report.value = next
+    })
   } catch (e) {
-    report.value = null
-    failed.value = true
-    reportError(e, t('analytics.loadFailed'))
+    if (!cached) {
+      report.value = null
+      failed.value = true
+      reportError(e, t('analytics.loadFailed'))
+    }
   } finally {
     loading.value = false
   }
 }
 
-onMounted(() => void load())
-watch(queryParams, () => void load())
+onMounted(() => void load(false))
+watch(queryParams, () => void load(false))
 
-defineExpose({ reload: load, loading })
+defineExpose({ reload: () => load(true), loading })
 
 const dailyList = computed<AnalyticsDailyActivity[]>(() => report.value?.daily_activity ?? [])
 const totals = computed(() => report.value?.totals)
