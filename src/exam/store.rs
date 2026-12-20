@@ -1460,6 +1460,7 @@ mod tests {
             "env": "python3",
             "sample_tests": ["assert add(1, 2) == 3"],
             "tests": ["assert add(-1, 5) == 4"],
+            "oracle": "def add(a, b):\n    return a + b\n",
             "matcher": {"kind": "exact_output", "expected": "4", "trim": true, "ignore_case": false},
             "choice_points": 2
         });
@@ -1468,7 +1469,9 @@ mod tests {
         assert_eq!(q.language.as_deref(), Some("python"));
         assert_eq!(q.filename.as_deref(), Some("add.py"));
         assert!(q.matcher.is_some());
+        assert!(q.oracle.is_some());
         assert!(SECRET_FIELDS.contains(&"tests"));
+        assert!(SECRET_FIELDS.contains(&"oracle"));
         assert!(SECRET_FIELDS.contains(&"matcher"));
 
         let attempt = Attempt {
@@ -1486,6 +1489,7 @@ mod tests {
         let pub_view = public_attempt(&attempt);
         let pub_q = &pub_view["items"][0]["q"];
         assert!(pub_q.get("tests").is_none(), "tests must be stripped");
+        assert!(pub_q.get("oracle").is_none(), "oracle must be stripped");
         assert!(pub_q.get("matcher").is_none(), "matcher must be stripped");
         assert_eq!(
             pub_q["has_text"], true,

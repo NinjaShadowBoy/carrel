@@ -83,6 +83,7 @@ pub const SECRET_FIELDS: &[&str] = &[
     "key",
     "rubric",
     "model_answer",
+    "oracle",
     "explanation",
     "solution_diagram",
     "tests",
@@ -253,6 +254,8 @@ pub struct Question {
     pub sample_tests: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tests: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oracle: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub matcher: Option<Matcher>,
     #[serde(flatten)]

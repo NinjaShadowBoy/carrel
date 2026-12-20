@@ -447,6 +447,7 @@ these changes:
   - `env` *(optional)*: compiled OCI preset ID only (`"python"`, `"sql"`, `"c-gcc"`, `"rust"`, `"java-jdk"`, `"elixir"`). Unknown presets fail bank validation.
   - `sample_tests` *(optional)*: public test cases runnable during `in_progress` via `POST /api/courses/:id/exam/attempts/:aid/run` when `settings.practical_runner_enabled` is `true` on localhost owner.
   - `tests` *(optional, stripped while `in_progress`)*: hidden test cases executed post-submit into `item.auto` + `item.exec` (0-token pure auto if `rubric` is empty, or hybrid passing real `exec` output into `exam.grade` if `rubric` is present).
+  - `oracle` *(optional, stripped while `in_progress`)*: standalone executable reference implementation used to verify solvability against both `sample_tests` and `tests` inside the OCI sandbox (post-generation during `bank.build`/`bank.extend` when `practical_runner_enabled` is `true`, degrading gracefully to `skipped` when the runtime/image is unavailable). Bank validation warns when `env` + tests are present without `oracle`.
   - `rubric`, `model_answer`, `choice_points`: standard grading fields. `public_attempt()` sets `has_text: has_rubric || format == "code_write"`.
 
 ## Diagrams

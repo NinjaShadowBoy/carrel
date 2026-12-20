@@ -62,10 +62,15 @@ Rules:
   and `sample_tests` (public cases shown to and runnable by the learner during
   the attempt via the local sandbox runner), plus at least one of `rubric`,
   `matcher`, or `tests` (hidden grading cases executed post-submit when the
-  sandbox runner is enabled; `tests` and `matcher` are stripped while the
-  attempt is in progress). Test entries may be assertion strings or objects
+  sandbox runner is enabled; `tests`, `oracle`, and `matcher` are stripped while
+  the attempt is in progress). Test entries may be assertion strings or objects
   with `{name, code|stdin, expected, weight}` (plus `schema`, `seed`,
-  `ordered` for `sql`). Keep the reference solution in `model_answer`.
+  `ordered` for `sql`). Whenever `env` and tests are set, provide **`oracle`**:
+  a clean, standalone, executable reference solution matching `filename` /
+  `starter_code` that compiles and passes every case in both `sample_tests` and
+  `tests` (Carrel executes `oracle` inside the sandbox to verify solvability
+  when the practical runner is enabled). Keep the learner-facing explanation and
+  solution in `model_answer`.
 - Distractors are plausible: real misconceptions (see the concept's
   `misconceptions`), near-miss rules, confusion with a neighbouring concept.
   Options have the same length and grammar. No "all of the above".

@@ -777,6 +777,52 @@ impl JobRuntime {
                         answer = summary.clone();
                     }
                 }
+                "bank.build" | "bank.extend" => {
+                    let enabled = crate::config::Config::load()
+                        .settings
+                        .get("practical_runner_enabled")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let bank_path = study_dir.join("exam").join("bank.json");
+                    if enabled && bank_path.is_file() {
+                        let report = crate::library::exam_bank::verify_bank_oracles(
+                            &bank_path,
+                            self.state.sandbox().as_ref(),
+                        );
+                        if report.checked > 0 || report.skipped > 0 {
+                            self.push_log(
+                                job,
+                                if report.failures.is_empty() {
+                                    "info"
+                                } else {
+                                    "error"
+                                },
+                                &format!(
+                                    "Oracle verification: {}/{} passed, {} skipped",
+                                    report.passed, report.checked, report.skipped
+                                ),
+                            );
+                        }
+                        if !report.failures.is_empty() {
+                            for f in &report.failures {
+                                self.push_log(
+                                    job,
+                                    "error",
+                                    &format!("{} ({}): {}", f.variant_id, f.scope, f.reason),
+                                );
+                            }
+                            let names: Vec<String> = report
+                                .failures
+                                .iter()
+                                .map(|f| format!("{} ({})", f.variant_id, f.scope))
+                                .collect();
+                            return Err(format!(
+                                "oracle verification failed for: {}",
+                                names.join(", ")
+                            ));
+                        }
+                    }
+                }
                 _ => {}
             }
         }

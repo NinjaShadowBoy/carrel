@@ -139,6 +139,7 @@ struct Variant {
     env: String,
     sample_tests: Value,
     tests: Value,
+    oracle: String,
     matcher: Option<Value>,
     #[serde(rename = "match")]
     match_mode: String,
@@ -769,16 +770,19 @@ pub(super) fn validate(
                 if variant.language.trim().is_empty() {
                     errors.push(format!("{vid}: code_write requires language"));
                 }
-                let has_tests = match &variant.tests {
-                    Value::Null => false,
-                    Value::Array(list) => !list.is_empty(),
-                    Value::String(s) => !s.trim().is_empty(),
-                    Value::Object(map) => !map.is_empty(),
-                    _ => true,
-                };
+                let has_sample_tests = value_has_tests(&variant.sample_tests);
+                let has_tests = value_has_tests(&variant.tests);
                 if variant.rubric.is_empty() && !has_matcher && !has_tests {
                     errors.push(format!(
                         "{vid}: code_write requires at least one of rubric, matcher, or tests"
+                    ));
+                }
+                if !variant.env.trim().is_empty()
+                    && (has_sample_tests || has_tests)
+                    && variant.oracle.trim().is_empty()
+                {
+                    warnings.push(format!(
+                        "{vid}: code_write with env and tests should provide oracle for solvability verification"
                     ));
                 }
             } else if variant.rubric.is_empty() && !has_matcher {
@@ -879,6 +883,157 @@ pub(super) fn validate(
         }
     }
     (errors, warnings)
+}
+
+fn value_has_tests(val: &Value) -> bool {
+    match val {
+        Value::Null => false,
+        Value::Array(list) => !list.is_empty(),
+        Value::String(s) => !s.trim().is_empty(),
+        Value::Object(map) => !map.is_empty(),
+        _ => true,
+    }
+}
+
+/// One failed oracle verification for a `code_write` variant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OracleFailure {
+    pub variant_id: String,
+    pub scope: &'static str,
+    pub reason: String,
+}
+
+/// Summary returned by [`verify_bank_oracles`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OracleReport {
+    pub checked: usize,
+    pub passed: usize,
+    pub skipped: usize,
+    pub failures: Vec<OracleFailure>,
+}
+
+/// Execute every `code_write` variant's `oracle` implementation against its
+/// `sample_tests` and `tests` inside the hardened OCI sandbox.
+///
+/// Missing runtimes or uncached preset images are recorded in `skipped` so
+/// offline machines without containers degrade cleanly.
+pub fn verify_bank_oracles(
+    bank_path: &Path,
+    sandbox: &dyn crate::sandbox::SandboxRuntime,
+) -> OracleReport {
+    let mut report = OracleReport::default();
+    let Ok(raw) = std::fs::read(bank_path) else {
+        return report;
+    };
+    let Ok(bank) = serde_json::from_slice::<Bank>(&raw) else {
+        return report;
+    };
+
+    for concept in bank.concepts {
+        for (i, raw_variant) in concept.variants.iter().enumerate() {
+            let Ok(variant) = serde_json::from_value::<Variant>(raw_variant.clone()) else {
+                continue;
+            };
+            if variant.format != "code_write" {
+                continue;
+            }
+            let env = variant.env.trim();
+            let oracle = variant.oracle.trim();
+            if env.is_empty() || oracle.is_empty() || !crate::sandbox::is_valid_preset(env) {
+                continue;
+            }
+            let vid = if variant.id.trim().is_empty() {
+                format!("{}/v{}", concept.id, i + 1)
+            } else {
+                variant.id.clone()
+            };
+            let suites: &[(&'static str, &Value)] = &[
+                ("sample_tests", &variant.sample_tests),
+                ("tests", &variant.tests),
+            ];
+            let mut ran_any = false;
+            let mut failed = false;
+            let mut unavailable = false;
+            for &(scope, tests) in suites {
+                if !value_has_tests(tests) {
+                    continue;
+                }
+                ran_any = true;
+                let req = crate::sandbox::ExecRequest {
+                    preset: env.to_owned(),
+                    code: variant.oracle.clone(),
+                    tests: tests.clone(),
+                };
+                match sandbox.run(&req) {
+                    Ok(res) if res.status == "unavailable" => {
+                        unavailable = true;
+                        break;
+                    }
+                    Ok(res) if res.status != "ok" => {
+                        failed = true;
+                        let detail = res
+                            .compile_stderr
+                            .as_deref()
+                            .filter(|s| !s.trim().is_empty())
+                            .map(|s| s.trim().chars().take(240).collect::<String>())
+                            .unwrap_or_else(|| res.status.clone());
+                        report.failures.push(OracleFailure {
+                            variant_id: vid.clone(),
+                            scope,
+                            reason: format!("{}: {detail}", res.status),
+                        });
+                    }
+                    Ok(res) => {
+                        let bad: Vec<String> = res
+                            .cases
+                            .iter()
+                            .filter(|c| !c.passed)
+                            .map(|c| c.name.clone())
+                            .collect();
+                        if !bad.is_empty() {
+                            failed = true;
+                            report.failures.push(OracleFailure {
+                                variant_id: vid.clone(),
+                                scope,
+                                reason: format!("failed cases: {}", bad.join(", ")),
+                            });
+                        } else if res.cases.is_empty() {
+                            failed = true;
+                            report.failures.push(OracleFailure {
+                                variant_id: vid.clone(),
+                                scope,
+                                reason: "no test cases executed".to_owned(),
+                            });
+                        }
+                    }
+                    Err(crate::sandbox::SandboxError::Unavailable(_)) => {
+                        unavailable = true;
+                        break;
+                    }
+                    Err(err) => {
+                        failed = true;
+                        report.failures.push(OracleFailure {
+                            variant_id: vid.clone(),
+                            scope,
+                            reason: err.to_string(),
+                        });
+                    }
+                }
+            }
+            if !ran_any {
+                continue;
+            }
+            if unavailable {
+                report.skipped += 1;
+            } else {
+                report.checked += 1;
+                if !failed {
+                    report.passed += 1;
+                }
+            }
+        }
+    }
+    report
 }
 
 #[cfg(test)]
@@ -986,5 +1141,120 @@ mod tests {
                 .any(|e| e.contains("matcher without rubric requires choice_points")),
             "expected choice_points error in {errors:?}"
         );
+    }
+
+    #[test]
+    fn verify_bank_oracles_passes_fails_and_skips_unavailable() {
+        use crate::sandbox::{
+            ExecRequest, ExecResult, PullResult, SandboxError, SandboxRuntime, SandboxStatus,
+            TestCaseResult,
+        };
+
+        struct StubSandbox {
+            unavailable: bool,
+        }
+
+        impl SandboxRuntime for StubSandbox {
+            fn detect(&self, _force: bool) -> SandboxStatus {
+                SandboxStatus::unavailable()
+            }
+            fn run(&self, req: &ExecRequest) -> Result<ExecResult, SandboxError> {
+                if self.unavailable {
+                    return Err(SandboxError::Unavailable("no docker".to_owned()));
+                }
+                let ok = req.code.contains("return a + b");
+                Ok(ExecResult {
+                    preset: req.preset.clone(),
+                    status: "ok".to_owned(),
+                    duration_ms: 5,
+                    compile_stderr: None,
+                    cases: vec![TestCaseResult {
+                        name: "case_1".to_owned(),
+                        passed: ok,
+                        weight: 1.0,
+                        ..TestCaseResult::default()
+                    }],
+                })
+            }
+            fn pull_preset(&self, _preset: &str) -> Result<PullResult, SandboxError> {
+                Err(SandboxError::Unavailable("no docker".to_owned()))
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let bank_path = dir.path().join("bank.json");
+        let bank = json!({
+            "topics": [{"id": "m1", "title": "M1"}],
+            "concepts": [{
+                "id": "c1",
+                "topic": "m1",
+                "title": "Add",
+                "sources": ["notes.md"],
+                "variants": [
+                    {
+                        "id": "c1.ok",
+                        "format": "code_write",
+                        "prompt": "Write add(a, b)",
+                        "model_answer": "return a + b",
+                        "oracle": "def add(a, b):\n    return a + b\n",
+                        "language": "python",
+                        "env": "python",
+                        "sample_tests": ["assert add(1, 2) == 3"],
+                        "tests": ["assert add(2, 3) == 5"]
+                    },
+                    {
+                        "id": "c1.bad",
+                        "format": "code_write",
+                        "prompt": "Broken oracle",
+                        "model_answer": "return a - b",
+                        "oracle": "def add(a, b):\n    return a - b\n",
+                        "language": "python",
+                        "env": "python",
+                        "tests": ["assert add(2, 3) == 5"]
+                    },
+                    {
+                        "id": "c1.missing_oracle",
+                        "format": "code_write",
+                        "prompt": "Missing oracle",
+                        "model_answer": "return 0",
+                        "language": "python",
+                        "env": "python",
+                        "tests": ["assert add(2, 3) == 5"]
+                    },
+                    {
+                        "id": "c1.short",
+                        "format": "short",
+                        "prompt": "Explain add",
+                        "model_answer": "Adds two numbers",
+                        "rubric": [{"id": "r1", "point": "Sums inputs", "pts": 1}]
+                    }
+                ]
+            }]
+        });
+        let raw = serde_json::to_vec(&bank).unwrap();
+        std::fs::write(&bank_path, &raw).unwrap();
+
+        // Static validator warns on missing oracle without breaking existing banks.
+        let (errors, warnings) = validate(&raw, &base_info(), &["m1".to_owned()], dir.path());
+        assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("c1.missing_oracle") && w.contains("oracle")),
+            "expected missing oracle warning in {warnings:?}"
+        );
+
+        let report = verify_bank_oracles(&bank_path, &StubSandbox { unavailable: false });
+        assert_eq!(report.checked, 2);
+        assert_eq!(report.passed, 1);
+        assert_eq!(report.skipped, 0);
+        assert_eq!(report.failures.len(), 1);
+        assert_eq!(report.failures[0].variant_id, "c1.bad");
+        assert_eq!(report.failures[0].scope, "tests");
+
+        let skipped = verify_bank_oracles(&bank_path, &StubSandbox { unavailable: true });
+        assert_eq!(skipped.checked, 0);
+        assert_eq!(skipped.skipped, 2);
+        assert!(skipped.failures.is_empty());
     }
 }
