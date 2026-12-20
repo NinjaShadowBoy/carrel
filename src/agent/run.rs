@@ -675,12 +675,40 @@ fn model_note(model: &str, effort: &str) -> String {
     }
 }
 
+fn looks_like_usage_help(cleaned: &str) -> bool {
+    let has_options = cleaned.contains("\nOptions:") || cleaned.starts_with("Options:");
+    let has_help_flag = cleaned.contains("--help") && cleaned.contains("--version");
+    let has_type_cols = cleaned.contains("[boolean]")
+        || cleaned.contains("[string]")
+        || cleaned.contains("[array]");
+    has_options && (has_help_flag || has_type_cols)
+}
+
 fn stderr_tail(text: &str) -> String {
     let cleaned = strip_ansi(text);
-    let lines: Vec<&str> = cleaned.trim().lines().rev().take(5).collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if looks_like_usage_help(trimmed) {
+        if let Some(err_line) = trimmed.lines().rev().map(str::trim).find(|line| {
+            let lower = line.to_ascii_lowercase();
+            lower.starts_with("error:")
+                || lower.starts_with("unknown argument")
+                || lower.starts_with("unknown option")
+                || lower.starts_with("invalid value")
+                || lower.starts_with("missing required")
+        }) {
+            return format!("{err_line} (CLI printed usage help)");
+        }
+        return "CLI rejected its command-line flags (printed usage help; update the CLI or Carrel)"
+            .to_owned();
+    }
+    let lines: Vec<&str> = trimmed.lines().rev().take(5).collect();
     let tail: String = lines.into_iter().rev().collect::<Vec<_>>().join("\n");
-    if tail.chars().count() > ERROR_TAIL {
-        tail.chars().take(ERROR_TAIL).collect()
+    let count = tail.chars().count();
+    if count > ERROR_TAIL {
+        tail.chars().skip(count - ERROR_TAIL).collect()
     } else {
         tail
     }
@@ -931,11 +959,18 @@ impl Runner for RealRunner {
                 ));
             }
             if let Some(error) = error {
-                return Err(with_stderr(error, &stderr_text));
+                let is_generic_empty =
+                    !status.success() && error.ends_with("ended without an answer");
+                let msg = if is_generic_empty {
+                    format!("{} exited ({status})", spec.provider)
+                } else {
+                    error
+                };
+                return Err(with_stderr(msg, &stderr_text));
             }
             if !status.success() {
                 return Err(with_stderr(
-                    format!("{} exited: {status}", spec.provider),
+                    format!("{} exited ({status})", spec.provider),
                     &stderr_text,
                 ));
             }
@@ -1208,5 +1243,22 @@ mod tests {
                 .to_string_lossy()
                 .starts_with("carrel-job-")
         );
+    }
+
+    #[test]
+    fn stderr_tail_summarizes_yargs_usage_dumps_and_keeps_tail() {
+        let usage = "opencode run [message..]\n\nOptions:\n  -h, --help      show help  [boolean]\n  -v, --version   show version [boolean]\n      --thinking  show thinking blocks [boolean]\n  -i, --interactive run interactive [boolean] [default: false]";
+        let msg = super::stderr_tail(usage);
+        assert!(msg.contains("rejected its command-line flags"), "{msg}");
+        assert!(!msg.contains("--thinking"), "{msg}");
+
+        let usage_with_err = format!("{usage}\n\nUnknown argument: --standalone");
+        let msg2 = super::stderr_tail(&usage_with_err);
+        assert!(msg2.contains("Unknown argument: --standalone"), "{msg2}");
+
+        let long = format!("{}FINAL_ERROR_TOKEN", "x".repeat(super::ERROR_TAIL + 120));
+        let tail = super::stderr_tail(&long);
+        assert!(tail.ends_with("FINAL_ERROR_TOKEN"), "{tail}");
+        assert_eq!(tail.chars().count(), super::ERROR_TAIL);
     }
 }
