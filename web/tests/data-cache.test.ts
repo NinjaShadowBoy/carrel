@@ -76,4 +76,22 @@ describe('useDataCacheStore (SWR Pinia cache)', () => {
     expect(cache.peek('course:gdge:records')).toBeNull()
     expect(cache.peek('course:ar:glossary')).toEqual([3])
   })
+
+  it('applies optimistic updates immediately and rolls back on failure', async () => {
+    const cache = useDataCacheStore()
+    cache.set('course:gdge:resources', { markdown: 'old' })
+
+    await expect(
+      cache.optimistic(
+        'course:gdge:resources',
+        (prev: { markdown: string }) => ({ markdown: prev.markdown + ' + draft' }),
+        async () => {
+          expect(cache.peek('course:gdge:resources')).toEqual({ markdown: 'old + draft' })
+          throw new Error('network error')
+        },
+      ),
+    ).rejects.toThrow('network error')
+
+    expect(cache.peek('course:gdge:resources')).toEqual({ markdown: 'old' })
+  })
 })

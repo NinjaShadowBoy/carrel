@@ -58,6 +58,16 @@ export default defineNuxtConfig({
   ssr: false,
   devtools: { enabled: false },
 
+  experimental: {
+    defaults: {
+      nuxtLink: {
+        prefetchOn: {
+          interaction: true,
+        },
+      },
+    },
+  },
+
   modules: ['@nuxt/ui', '@pinia/nuxt', '@ui-sdk/vue/nuxt'],
 
   ui: {

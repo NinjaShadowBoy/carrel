@@ -194,9 +194,7 @@ function run(value: string) {
   inset: 0;
   z-index: 950;
   background: var(--scrim);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  animation: cmd-fade 160ms var(--ease);
+  animation: cmd-fade 120ms var(--ease-out-quint);
 }
 .cmd-content {
   position: fixed;

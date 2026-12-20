@@ -27,7 +27,7 @@ export interface MorphSnapshot {
 }
 
 const EASE_OUT_QUINT = 'cubic-bezier(0.22, 1, 0.36, 1)'
-const MORPH_MS = 360
+const MORPH_MS = 220
 const SNAPSHOT_TTL_MS = 1800
 
 let pendingSnapshot: MorphSnapshot | null = null
@@ -113,7 +113,7 @@ function animateFlip(
   }
 }
 
-function spawnShellGhost(snap: MorphSnapshot, to: MorphRect, toRadius: string): void {
+function spawnShellGhost(snap: MorphSnapshot, to: MorphRect): void {
   if (typeof document === 'undefined') return
   const ghost = document.createElement('div')
   ghost.setAttribute('aria-hidden', 'true')
@@ -153,12 +153,10 @@ function spawnShellGhost(snap: MorphSnapshot, to: MorphRect, toRadius: string): 
       [
         {
           transform: 'translate3d(0, 0, 0) scale(1, 1)',
-          borderRadius: snap.radius,
-          opacity: '0.96',
+          opacity: '0.92',
         },
         {
           transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
-          borderRadius: toRadius,
           opacity: '0',
         },
       ],
@@ -198,13 +196,14 @@ export function playCourseMorph(courseId: string): void {
 
     const cs = window.getComputedStyle(shellEl)
     const toRadius = snap.direction === 'enter' ? '0px' : cs.borderRadius || '14px'
+    void toRadius
 
     // Expand/shrink floating shell ghost from source rect to destination rect.
-    spawnShellGhost(snap, shellRect, toRadius)
+    spawnShellGhost(snap, shellRect)
 
     // Glide icon and title seamlessly into their destination coordinates.
     animateFlip(findPart(courseId, 'icon'), snap.icon)
-    animateFlip(findPart(courseId, 'title'), snap.title, 300)
+    animateFlip(findPart(courseId, 'title'), snap.title, 200)
 
     // Subtle lift-in on destination page body or target card so the morph feels grounded.
     const bodyEl =
@@ -215,10 +214,10 @@ export function playCourseMorph(courseId: string): void {
       try {
         bodyEl.animate(
           [
-            { opacity: 0.25, transform: 'translate3d(0, 10px, 0)' },
+            { opacity: 0.4, transform: 'translate3d(0, 6px, 0)' },
             { opacity: 1, transform: 'translate3d(0, 0, 0)' },
           ],
-          { duration: 300, easing: EASE_OUT_QUINT },
+          { duration: 180, easing: EASE_OUT_QUINT },
         )
       } catch {
         // Ignore animation errors.
@@ -228,10 +227,10 @@ export function playCourseMorph(courseId: string): void {
         shellEl.scrollIntoView({ block: 'nearest', behavior: 'instant' as ScrollBehavior })
         shellEl.animate(
           [
-            { opacity: 0.4, transform: 'scale(0.985)' },
+            { opacity: 0.55, transform: 'scale(0.985)' },
             { opacity: 1, transform: 'scale(1)' },
           ],
-          { duration: 280, easing: EASE_OUT_QUINT },
+          { duration: 170, easing: EASE_OUT_QUINT },
         )
       } catch {
         // Ignore animation errors.

@@ -135,6 +135,34 @@ export const useDataCacheStore = defineStore('dataCache', () => {
     return revalidate(key, fetcher, onUpdate)
   }
 
+  /**
+   * Optimistically mutates a cached entry immediately, then commits to the
+   * server. Rolls back to the previous cached value if `commit` rejects.
+   */
+  async function optimistic<T, R = T>(
+    key: string,
+    updater: (prev: T) => T,
+    commit: () => Promise<R>,
+    onResult?: (res: R) => T,
+  ): Promise<R> {
+    const prevEntry = entries.value[key]
+    if (prevEntry) {
+      set(key, updater(prevEntry.data as T))
+    }
+    try {
+      const res = await commit()
+      if (onResult) set(key, onResult(res))
+      return res
+    } catch (e) {
+      if (prevEntry) {
+        set(key, prevEntry.data)
+      } else {
+        invalidate(key)
+      }
+      throw e
+    }
+  }
+
   return {
     entries,
     peek,
@@ -144,5 +172,6 @@ export const useDataCacheStore = defineStore('dataCache', () => {
     invalidatePrefix,
     clear,
     swr,
+    optimistic,
   }
 })

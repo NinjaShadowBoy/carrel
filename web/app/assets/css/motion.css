@@ -1,59 +1,101 @@
-/* Curated motion system: crisp deceleration and origin-aware overlays.
-   Course card <-> course header morphing is handled by non-blocking FLIP
-   (composables/useCourseMorph.ts) using the Web Animations API so navigation
-   never blocks in Firefox, Chromium, Safari, or WebKitGTK.
+/* Curated GPU-only motion system (transform + opacity only; zero backdrop-blur
+   or layout thrashing so animations stay crisp at 60fps on WebKitGTK/Tauri,
+   Firefox, Chromium, and Safari).
    All motion respects prefers-reduced-motion: reduce. */
 
 :root {
   --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in-soft: cubic-bezier(0.4, 0, 1, 1);
-  --t-pop-in: 170ms;
-  --t-pop-out: 100ms;
-  --t-morph: 360ms;
+  --t-pop-in: 145ms;
+  --t-pop-out: 85ms;
+  --t-page: 165ms;
+  --t-tab: 140ms;
+  --t-morph: 220ms;
+}
+
+/* ------------------------------------------- App-wide page & tab transitions
+   Instant-swap exit (display: none) avoids out-in lag and vertical stacking,
+   so every page and tab renders on frame 0 and settles smoothly via GPU. */
+@keyframes crl-page-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes crl-tab-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.crl-page-enter-active {
+  animation: crl-page-in var(--t-page) var(--ease-out-quint) both;
+}
+
+.crl-page-leave-active {
+  display: none;
+}
+
+.crl-tab-enter-active {
+  animation: crl-tab-in var(--t-tab) var(--ease-out-quint) both;
+}
+
+.crl-tab-leave-active {
+  display: none;
 }
 
 /* ------------------------------------------- Origin-aware menu/popover motion */
 @keyframes crl-pop-in-down {
   from {
     opacity: 0;
-    transform: translateY(-5px) scale(0.96);
+    transform: translate3d(0, -4px, 0) scale(0.97);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 @keyframes crl-pop-in-up {
   from {
     opacity: 0;
-    transform: translateY(5px) scale(0.96);
+    transform: translate3d(0, 4px, 0) scale(0.97);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 @keyframes crl-pop-in-left {
   from {
     opacity: 0;
-    transform: translateX(5px) scale(0.96);
+    transform: translate3d(4px, 0, 0) scale(0.97);
   }
   to {
     opacity: 1;
-    transform: translateX(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 @keyframes crl-pop-in-right {
   from {
     opacity: 0;
-    transform: translateX(-5px) scale(0.96);
+    transform: translate3d(-4px, 0, 0) scale(0.97);
   }
   to {
     opacity: 1;
-    transform: translateX(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -71,7 +113,6 @@
 /* Target Reka / Nuxt UI floating surfaces so every select, select-menu,
    dropdown menu, submenu, and popover expands from its trigger point. */
 [data-reka-popper-content-wrapper] > [data-state="open"] {
-  will-change: transform, opacity;
   animation: crl-pop-in-down var(--t-pop-in) var(--ease-out-quint) both;
 }
 
@@ -95,20 +136,22 @@
 @keyframes crl-panel-in {
   from {
     opacity: 0;
-    transform: translateY(-4px);
+    transform: translate3d(0, -3px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 [data-slot="panel"][data-open],
 .adv-panel[data-open] {
-  animation: crl-panel-in 180ms var(--ease-out-quint) both;
+  animation: crl-panel-in 140ms var(--ease-out-quint) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .crl-page-enter-active,
+  .crl-tab-enter-active,
   [data-reka-popper-content-wrapper] > [data-state],
   [data-slot="panel"][data-open],
   .adv-panel[data-open] {

@@ -490,9 +490,7 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
   display: grid;
   place-items: center;
   padding: 24px;
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
   pointer-events: none;
 }
 .drop-card {
@@ -538,7 +536,7 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
   background: var(--surface);
   border: 1px solid var(--rule);
   border-radius: var(--radius-xl);
-  transition: border-color 160ms var(--ease-out-quint), transform 180ms var(--ease-out-quint), box-shadow 180ms var(--ease-out-quint);
+  transition: border-color 140ms var(--ease-out-quint), transform 150ms var(--ease-out-quint);
 }
 .course-card:hover {
   border-color: var(--rule-strong);

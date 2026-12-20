@@ -111,14 +111,14 @@ export default defineAppConfig({
     radioGroup: { slots: { item: 'rounded-[10px]' } },
     modal: {
       slots: {
-        overlay: 'bg-black/38 backdrop-blur-[3px]',
-        content: 'rounded-[12px] shadow-xl/10 ring ring-default divide-y-0',
+        overlay: 'bg-black/42',
+        content: 'rounded-[14px] shadow-xl/10 ring ring-default divide-y-0',
         header: 'pb-0',
         footer: 'justify-end gap-2',
       },
     },
     slideover: {
-      slots: { overlay: 'bg-black/28 backdrop-blur-[2px]', content: 'shadow-xl/10 ring ring-default divide-y-0' },
+      slots: { overlay: 'bg-black/34', content: 'shadow-xl/10 ring ring-default divide-y-0' },
     },
     toast: {
       slots: {

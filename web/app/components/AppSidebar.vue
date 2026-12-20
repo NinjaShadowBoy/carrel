@@ -6,8 +6,10 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import Icon from './Icon.vue'
 import { useAppStore } from '~/stores/app'
+import { useDataCacheStore } from '~/stores/cache'
 import { useLibraryStore } from '~/stores/library'
 import { useUiStore } from '~/stores/ui'
+import { api } from '~/api/client'
 import { fmtNumber } from '~/lib/format'
 import { reportError } from '~/stores/toasts'
 import { useQuitApp } from '~/composables/useQuitApp'
@@ -16,7 +18,12 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
+const cache = useDataCacheStore()
 const libStore = useLibraryStore()
+
+function prefetchAnalytics() {
+  void cache.swr('analytics:settings-usage', () => api.usage(), { ttlMs: 60_000 }).catch(() => {})
+}
 const uiStore = useUiStore()
 const { quitting, quitApp } = useQuitApp()
 
@@ -117,6 +124,9 @@ async function toggleTheme() {
         class="sb-item"
         :class="{ active: route.name === 'analytics' }"
         :title="collapsed ? t('sidebar.analytics') : undefined"
+        @pointerdown="prefetchAnalytics"
+        @mouseenter="prefetchAnalytics"
+        @focusin="prefetchAnalytics"
       >
         <UIcon name="i-lucide-bar-chart-2" class="size-4 shrink-0" aria-hidden="true" />
         <span v-if="!collapsed" class="sb-item-label">{{ t('sidebar.analytics') }}</span>

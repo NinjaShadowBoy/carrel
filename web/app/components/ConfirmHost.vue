@@ -45,9 +45,7 @@ const TypedContent = AlertDialogContent<ConfirmRequest>
   inset: 0;
   z-index: 980;
   background: var(--scrim);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  animation: confirm-fade 150ms var(--ease);
+  animation: confirm-fade 120ms var(--ease-out-quint);
 }
 .confirm-dialog {
   position: fixed;

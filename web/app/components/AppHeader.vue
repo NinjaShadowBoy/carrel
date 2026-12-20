@@ -267,11 +267,9 @@ async function toggleTheme() {
 <style scoped>
 .app-header {
   position: sticky; top: 0; z-index: 30;
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: saturate(140%) blur(12px);
-  -webkit-backdrop-filter: saturate(140%) blur(12px);
+  background: color-mix(in srgb, var(--bg) 96%, transparent);
   border-bottom: 1px solid var(--rule);
-  transition: box-shadow 200ms var(--ease), border-color 200ms var(--ease);
+  transition: border-color 140ms var(--ease-out-quint);
 }
 .app-header.scrolled {
   box-shadow: 0 1px 10px -4px rgb(0 0 0 / 8%);

@@ -1009,7 +1009,7 @@ const canDeleteCurrentThread = computed(
 
 .asst-backdrop { display: none; }
 @media (max-width: 1200px) {
-  .asst-backdrop { display: block; position: fixed; inset: 0; z-index: 870; background: rgb(0 0 0 / 32%); backdrop-filter: blur(2px); }
+  .asst-backdrop { display: block; position: fixed; inset: 0; z-index: 870; background: rgb(0 0 0 / 36%); }
   .asst-pane { position: fixed; top: 0; bottom: 0; right: 0; width: min(100vw, var(--asst-w, 420px)); z-index: 880; box-shadow: var(--shadow-pop); }
   .asst-resize { display: none; }
 }
