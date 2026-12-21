@@ -19,6 +19,7 @@ import { app } from '~/stores/app'
 import { reportError, toast } from '~/stores/toasts'
 import { fmtDate, fmtNumber } from '~/lib/format'
 import { shrinkImage } from '~/lib/image'
+import { arrayMove, usePointerSort } from '~/composables/usePointerSort'
 
 const props = defineProps<{ attempt: Attempt }>()
 const emit = defineEmits<{ update: [a: Attempt]; reload: [] }>()
@@ -123,8 +124,26 @@ function removePage(i: number) {
 function movePage(i: number, d: number) {
   const j = i + d
   if (j < 0 || j >= pages.value.length) return
-  const list = pages.value
-  ;[list[i], list[j]] = [list[j], list[i]]
+  pages.value = arrayMove(pages.value, i, j)
+}
+const pagesGridEl = ref<HTMLElement | null>(null)
+const { startDrag: startPageDrag } = usePointerSort({
+  getContainer: () => pagesGridEl.value,
+  mode: 'grid',
+  disabled: () => pages.value.length <= 1,
+  onDrop: ({ from, to }) => {
+    pages.value = arrayMove(pages.value, from, to)
+  },
+})
+function onPageKeydown(ev: KeyboardEvent, i: number) {
+  if (!ev.altKey) return
+  if (ev.key === 'ArrowLeft' || ev.key === 'ArrowUp') {
+    ev.preventDefault()
+    movePage(i, -1)
+  } else if (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') {
+    ev.preventDefault()
+    movePage(i, 1)
+  }
 }
 onBeforeUnmount(() => pages.value.forEach((p) => p.thumb && URL.revokeObjectURL(p.thumb)))
 
@@ -257,12 +276,27 @@ const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'pract
         <input type="file" accept="image/*,application/pdf" multiple class="sr-only" @change="pick" />
       </label>
       <p v-if="preparing" class="small muted" role="status">{{ $t('exam.preparingPages', preparing) }}</p>
-      <ol v-if="pages.length" class="pages" :aria-label="$t('exam.pagesToSend')">
-        <li v-for="(p, i) in pages" :key="p.key">
-          <img v-if="p.thumb" :src="p.thumb" :alt="$t('exam.pageN', { n: i + 1 })" />
+      <ol v-if="pages.length" ref="pagesGridEl" class="pages" :aria-label="$t('exam.pagesToSend')">
+        <li
+          v-for="(p, i) in pages"
+          :key="p.key"
+          data-sort-item
+          class="page-card"
+          tabindex="0"
+          @pointerdown="startPageDrag($event, i, false)"
+          @keydown="onPageKeydown($event, i)"
+        >
+          <img v-if="p.thumb" :src="p.thumb" :alt="$t('exam.pageN', { n: i + 1 })" draggable="false" />
           <span v-else class="pdf"><UIcon name="i-lucide-file-text" />PDF</span>
           <span class="pno num">{{ i + 1 }}</span>
-          <span class="pact">
+          <span
+            class="pgrip"
+            :aria-label="$t('exam.dragHint')"
+            @pointerdown.stop="startPageDrag($event, i, true)"
+          >
+            <UIcon name="i-lucide-grip-vertical" class="size-3.5" aria-hidden="true" />
+          </span>
+          <span class="pact" data-no-drag>
             <UButton color="neutral" variant="ghost" square size="xs" icon="i-lucide-chevron-left" :disabled="i === 0" :aria-label="$t('exam.moveUp')" @click="movePage(i, -1)" />
             <UButton color="neutral" variant="ghost" square size="xs" icon="i-lucide-x" :aria-label="$t('common.remove')" @click="removePage(i)" />
             <UButton color="neutral" variant="ghost" square size="xs" icon="i-lucide-chevron-right" :disabled="i === pages.length - 1" :aria-label="$t('exam.moveDown')" @click="movePage(i, 1)" />
@@ -406,10 +440,15 @@ const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'pract
 /* Touch screens keep the native camera input as the only camera fallback. */
 @media (pointer: coarse) { .drop { display: none; } }
 .pages { list-style: none; padding: 0; margin: 4px 0 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 104px), 1fr)); gap: 10px; }
-.pages li { position: relative; border: 1px solid var(--rule); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
-.pages img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; }
-.pages .pdf { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; aspect-ratio: 3 / 4; color: var(--muted); font: 600 12px var(--sans); }
+/* Standalone card class styles so body-mounted drag ghosts match 1:1. */
+.page-card { position: relative; border: 1px solid var(--rule); border-radius: var(--radius); overflow: hidden; background: var(--surface); cursor: grab; transition: border-color var(--t-fast) var(--ease); }
+.page-card:hover { border-color: var(--primary-line); }
+.page-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.page-card:active { cursor: grabbing; }
+.page-card img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; user-select: none; -webkit-user-drag: none; }
+.page-card .pdf { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; aspect-ratio: 3 / 4; color: var(--muted); font: 600 12px var(--sans); }
 .pno { position: absolute; top: 6px; left: 6px; min-width: 22px; padding: 0 6px; border-radius: 999px; background: var(--ink); color: var(--bg); font: 600 12px/22px var(--sans); text-align: center; }
+.pgrip { position: absolute; top: 6px; right: 6px; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: color-mix(in srgb, var(--surface) 88%, transparent); color: var(--ink-2); border: 1px solid var(--rule); cursor: grab; touch-action: none; }
 .pact { display: flex; justify-content: space-between; border-top: 1px solid var(--rule); }
 .ok-line { display: flex; align-items: center; gap: 6px; color: var(--ok); }
 .finish-bar {

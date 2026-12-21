@@ -580,19 +580,26 @@ const canDeleteCurrentThread = computed(
 </script>
 
 <template>
-  <div v-if="open" class="asst-backdrop noprint" aria-hidden="true" @click="open = false" />
-  <aside
-    v-if="open"
-    class="asst-pane noprint"
-    :class="{ 'is-dragover': draggingFiles || draggingCourse }"
-    :style="{ '--asst-w': `${panelResize.size.value}px` }"
-    role="complementary"
-    :aria-label="t('assistant.title')"
-    @dragenter="onPaneDragEnter"
-    @dragover.prevent="onPaneDragOver"
-    @dragleave="onPaneDragLeave"
-    @drop.prevent="onDropPane"
-  >
+  <Transition name="crl-asst-fade" appear>
+    <div v-if="open" class="asst-backdrop noprint" aria-hidden="true" @click="open = false" />
+  </Transition>
+  <Transition name="crl-asst-pane" appear>
+    <div
+      v-if="open"
+      class="asst-dock noprint"
+      :class="{ 'is-resizing': panelResize.dragging.value }"
+      :style="{ '--asst-w': `${panelResize.size.value}px` }"
+    >
+      <aside
+        class="asst-pane"
+        :class="{ 'is-dragover': draggingFiles || draggingCourse }"
+        role="complementary"
+        :aria-label="t('assistant.title')"
+        @dragenter="onPaneDragEnter"
+        @dragover.prevent="onPaneDragOver"
+        @dragleave="onPaneDragLeave"
+        @drop.prevent="onDropPane"
+      >
     <div v-if="draggingCourse" class="asst-drop-veil" aria-hidden="true">
       <UIcon name="i-lucide-at-sign" class="size-6" />
       <span>{{ t('assistant.dropCourse') }}</span>
@@ -964,56 +971,27 @@ const canDeleteCurrentThread = computed(
         </form>
       </div>
     </footer>
-  </aside>
+      </aside>
+    </div>
+  </Transition>
 </template>
 
 <style scoped>
-.asst-pane {
-  position: sticky;
-  top: 0;
-  flex: none;
-  width: var(--asst-w, 420px);
-  height: 100vh;
-  height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg);
-  color: var(--ink);
-  border-left: 1px solid var(--rule);
-  z-index: 40;
-}
-.asst-resize {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -4px;
-  width: 8px;
-  cursor: col-resize;
-  z-index: 50;
-  touch-action: none;
-}
-.asst-resize::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 4px;
-  width: 2px;
-  background: transparent;
-  transition: background-color 120ms ease;
-}
-.asst-resize:hover::after,
-.asst-resize:focus-visible::after,
-.asst-resize.is-dragging::after { background: var(--primary); }
+.asst-dock { position: sticky; top: 0; flex: 0 0 var(--asst-w, 420px); width: var(--asst-w, 420px); height: 100vh; height: 100dvh; z-index: 40; }
+.asst-dock.is-resizing, .asst-dock.is-resizing .asst-pane { transition: none !important; }
+.asst-pane { position: relative; width: var(--asst-w, 420px); height: 100%; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); border-left: 1px solid var(--rule); }
+.asst-resize { position: absolute; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; z-index: 50; touch-action: none; }
+.asst-resize::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; background: transparent; transition: background-color 120ms ease; }
+.asst-resize:hover::after, .asst-resize:focus-visible::after, .asst-resize.is-dragging::after { background: var(--primary); }
 .asst-resize:focus-visible { outline: none; }
-
 .asst-backdrop { display: none; }
 @media (max-width: 1200px) {
   .asst-backdrop { display: block; position: fixed; inset: 0; z-index: 870; background: rgb(0 0 0 / 36%); }
-  .asst-pane { position: fixed; top: 0; bottom: 0; right: 0; width: min(100vw, var(--asst-w, 420px)); z-index: 880; box-shadow: var(--shadow-pop); }
+  .asst-dock { position: fixed; top: 0; bottom: 0; right: 0; width: min(100vw, var(--asst-w, 420px)); height: 100vh; height: 100dvh; z-index: 880; }
+  .asst-pane { width: 100%; box-shadow: var(--shadow-pop); }
   .asst-resize { display: none; }
 }
-@media (max-width: 640px) { .asst-pane { width: 100vw; border-left: 0; } }
+@media (max-width: 640px) { .asst-dock { width: 100vw; } .asst-pane { width: 100%; border-left: 0; } }
 
 .asst-head {
   display: flex;

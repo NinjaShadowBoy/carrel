@@ -174,9 +174,80 @@ html.crl-morphing .crl-tab-enter-active {
   animation: crl-panel-in 125ms var(--ease-out-quint);
 }
 
+/* Drag-and-drop sorting surfaces (usePointerSort + ParsonsInput). */
+html.crl-sorting,
+html.crl-sorting * {
+  cursor: grabbing !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+.crl-drag-ghost {
+  border-color: var(--primary) !important;
+  background: var(--surface) !important;
+  box-shadow: var(--shadow-pop) !important;
+  opacity: 0.98;
+}
+
+.is-drag-source {
+  opacity: 0.28 !important;
+  border-style: dashed !important;
+  border-color: var(--primary-line) !important;
+  background: var(--primary-soft) !important;
+}
+
+/* Assistant right panel open/close (mirrors AppSidebar width transition on desktop). */
+.crl-asst-pane-enter-active,
+.crl-asst-pane-leave-active {
+  overflow: hidden;
+  transition: width var(--t) var(--ease), flex-basis var(--t) var(--ease), opacity var(--t) var(--ease);
+}
+
+.crl-asst-pane-enter-from,
+.crl-asst-pane-leave-to {
+  width: 0 !important;
+  flex-basis: 0 !important;
+  opacity: 0.72;
+}
+
+.crl-asst-fade-enter-active,
+.crl-asst-fade-leave-active {
+  transition: opacity var(--t) var(--ease);
+}
+
+.crl-asst-fade-enter-from,
+.crl-asst-fade-leave-to {
+  opacity: 0;
+}
+
+@media (max-width: 1200px) {
+  .crl-asst-pane-enter-active,
+  .crl-asst-pane-leave-active {
+    overflow: visible;
+    transition: transform var(--t) var(--ease), opacity var(--t) var(--ease);
+  }
+  .crl-asst-pane-enter-from,
+  .crl-asst-pane-leave-to {
+    width: min(100vw, var(--asst-w, 420px)) !important;
+    transform: translate3d(100%, 0, 0);
+    opacity: 0.92;
+  }
+}
+
+@media (max-width: 640px) {
+  .crl-asst-pane-enter-from,
+  .crl-asst-pane-leave-to {
+    width: 100vw !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .crl-page-enter-active,
   .crl-tab-enter-active,
+  .crl-asst-pane-enter-active,
+  .crl-asst-pane-leave-active,
+  .crl-asst-fade-enter-active,
+  .crl-asst-fade-leave-active,
   [data-reka-popper-content-wrapper] > [data-state],
   [data-slot="panel"][data-open],
   .adv-panel[data-open] {

@@ -8,6 +8,8 @@ import Tx from '../Tx.vue'
 import CarrelSegmented from '../ui/CarrelSegmented.vue'
 import CodeEditor from './CodeEditor.vue'
 import ExecResultsPanel from './ExecResultsPanel.vue'
+import OrderInput from './OrderInput.vue'
+import ParsonsInput from './ParsonsInput.vue'
 import { api, ApiError } from '../../api/client'
 import type { AttemptLang, ExecResult, ItemAnswer, ParsonsLine, Question } from '../../api/types'
 import { useAppStore } from '../../stores/app'
@@ -53,32 +55,8 @@ const placed = computed<ParsonsLine[]>(() => {
   }
   return out
 })
-const available = computed(() =>
-  opts.value.map((_, i) => i).filter((i) => !placed.value.some((e) => e.line === i)),
-)
 function setPlaced(list: ParsonsLine[]) {
   setChoice(props.q.indent ? list.map((e) => ({ line: e.line, indent: e.indent })) : list.map((e) => e.line))
-}
-function addLine(line: number) {
-  setPlaced([...placed.value, { line, indent: 0 }])
-}
-function removeLine(pos: number) {
-  setPlaced(placed.value.filter((_, i) => i !== pos))
-}
-function moveLine(pos: number, d: number) {
-  const next = [...placed.value]
-  const tgt = pos + d
-  if (tgt < 0 || tgt >= next.length) return
-  ;[next[pos], next[tgt]] = [next[tgt], next[pos]]
-  setPlaced(next)
-}
-function indentLine(pos: number, d: number) {
-  if (!props.q.indent) return
-  const next = placed.value.map((e) => ({ ...e }))
-  const v = next[pos].indent + d
-  if (v < 0 || v > 6) return
-  next[pos].indent = v
-  setPlaced(next)
 }
 
 function toggleMulti(i: number) {
@@ -112,12 +90,8 @@ const order = computed<number[]>(() =>
     ? (props.answer.choice as number[])
     : opts.value.map((_, i) => i),
 )
-function move(pos: number, d: number) {
-  const o = [...order.value]
-  const tgt = pos + d
-  if (tgt < 0 || tgt >= o.length) return
-  ;[o[pos], o[tgt]] = [o[tgt], o[pos]]
-  setChoice(o)
+function setOrder(next: number[]) {
+  setChoice(next)
 }
 const maskPins = computed(() => props.q.diagram?.mask ?? [])
 const labelMatches = computed<(number | null)[]>(() => {
@@ -284,15 +258,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcutKey))
       </li>
     </ul>
 
-    <ol v-else-if="q.format === 'order'" class="opts order">
-      <li v-for="(oi, pos) in order" :key="oi">
-        <span class="mvs">
-          <UButton color="neutral" variant="ghost" square size="xs" icon="i-lucide-chevron-up" :disabled="pos === 0" :aria-label="$t('exam.moveUp')" @click="move(pos, -1)" />
-          <UButton color="neutral" variant="ghost" square size="xs" icon="i-lucide-chevron-down" :disabled="pos === order.length - 1" :aria-label="$t('exam.moveDown')" @click="move(pos, 1)" />
-        </span>
-        <span class="opt static"><span class="l">{{ pos + 1 }}</span><span class="o"><Tx :t="opts[oi]" v-bind="tp" /></span></span>
-      </li>
-    </ol>
+    <OrderInput
+      v-else-if="q.format === 'order'"
+      :q="q"
+      :order="order"
+      :lang="lang"
+      @update:order="setOrder"
+    />
 
     <div v-else-if="q.format === 'label_diagram'" class="label-diag">
       <ol v-if="opts.length" type="A" class="word-bank">
@@ -365,49 +337,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcutKey))
       />
     </div>
 
-    <div v-else-if="q.format === 'parsons'" class="parsons">
-      <p class="p-label">{{ $t('exam.parsons.solution') }}</p>
-      <p v-if="!placed.length" class="p-empty">{{ $t('exam.parsons.emptySolution') }}</p>
-      <ol v-else class="p-list">
-        <li
-          v-for="(entry, pos) in placed"
-          :key="`${entry.line}-${pos}`"
-          class="p-line"
-          :style="{ paddingLeft: `${q.indent ? entry.indent * 20 : 0}px` }"
-        >
-          <span class="p-n num">{{ pos + 1 }}</span>
-          <code class="p-code"><Tx :t="opts[entry.line]" v-bind="tp" /></code>
-          <span class="p-acts">
-            <UButton color="neutral" variant="ghost" square size="xs" icon="i-lucide-chevron-up" :disabled="pos === 0" :aria-label="$t('exam.moveUp')" @click="moveLine(pos, -1)" />
-            <UButton color="neutral" variant="ghost" square size="xs" icon="i-lucide-chevron-down" :disabled="pos === placed.length - 1" :aria-label="$t('exam.moveDown')" @click="moveLine(pos, 1)" />
-            <template v-if="q.indent">
-              <UButton color="neutral" variant="ghost" square size="xs" icon="i-lucide-indent-decrease" :disabled="entry.indent <= 0" :aria-label="$t('exam.parsons.dedent')" @click="indentLine(pos, -1)" />
-              <UButton color="neutral" variant="ghost" square size="xs" icon="i-lucide-indent-increase" :disabled="entry.indent >= 6" :aria-label="$t('exam.parsons.indent')" @click="indentLine(pos, 1)" />
-            </template>
-            <UButton color="neutral" variant="ghost" square size="xs" icon="i-lucide-x" :aria-label="$t('exam.parsons.removeLine')" @click="removeLine(pos)" />
-          </span>
-        </li>
-      </ol>
-      <p class="p-label p-pool-label">{{ $t('exam.parsons.pool') }}</p>
-      <p v-if="!available.length" class="p-empty">{{ $t('exam.parsons.poolDone') }}</p>
-      <div v-else class="p-pool">
-        <button
-          v-for="oi in available"
-          :key="oi"
-          type="button"
-          class="p-pool-line"
-          :aria-label="$t('exam.parsons.addLine')"
-          @click="addLine(oi)"
-        >
-          <UIcon name="i-lucide-plus" class="p-plus" />
-          <code class="p-code"><Tx :t="opts[oi]" v-bind="tp" /></code>
-        </button>
-      </div>
-      <p class="p-hints">
-        <template v-if="q.indent">{{ $t('exam.parsons.indentHint') }} </template>
-        {{ $t('exam.parsons.distractorHint') }}
-      </p>
-    </div>
+    <ParsonsInput
+      v-else-if="q.format === 'parsons'"
+      :q="q"
+      :placed="placed"
+      :lang="lang"
+      @update:placed="setPlaced"
+    />
 
     <div v-else-if="q.format === 'code_write'" class="code-write">
       <div v-if="q.env || canRunSampleTests" class="code-write-bar">
@@ -556,25 +492,4 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcutKey))
 .code-write { display: grid; gap: 6px; margin-bottom: 14px; }
 .code-write-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .code-env { justify-self: start; padding: 2px 8px; border-radius: var(--radius-s); border: 1px solid var(--rule); background: var(--surface-2); color: var(--muted); font-size: var(--fs-xs); }
-.parsons { display: grid; gap: 8px; margin-bottom: 14px; min-width: 0; }
-.p-label { margin: 0; font: 600 var(--fs-sm) var(--sans); color: var(--muted); }
-.p-empty { margin: 0; padding: 10px 12px; border: 1px dashed var(--rule-strong); border-radius: var(--radius); background: var(--surface-2); color: var(--muted); font: 400 var(--fs-sm)/1.5 var(--sans); }
-.p-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.p-line { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border: 1px solid var(--rule-strong); border-radius: var(--radius); background: var(--surface); }
-.p-n { flex: none; min-width: 18px; padding-top: 2px; color: var(--muted); font: 600 var(--fs-xs) var(--mono); }
-.p-code { flex: 1; min-width: 0; white-space: pre; overflow-x: auto; scrollbar-width: thin; font: 400 .875rem/1.6 var(--mono); color: var(--ink); }
-.p-acts { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; max-width: 168px; }
-.p-pool { display: grid; gap: 6px; }
-.p-pool-line { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--rule-strong); border-radius: var(--radius); background: var(--surface); color: var(--ink); text-align: left; cursor: pointer; }
-.p-pool-line:hover { border-color: var(--primary-line); }
-.p-plus { flex: none; color: var(--primary); }
-.p-hints { margin: 0; color: var(--muted); font: 400 var(--fs-xs)/1.5 var(--sans); }
-@media (pointer: coarse), (max-width: 640px) {
-  .p-line { flex-wrap: wrap; padding: 8px; }
-  .p-line .p-code { flex: 1 1 calc(100% - 28px); }
-  .p-acts { flex: 1 0 100%; max-width: none; justify-content: flex-end; padding-top: 6px; border-top: 1px dashed var(--rule); gap: 4px; }
-  .p-acts :deep(button) { min-width: 44px; min-height: 44px; }
-  .mvs :deep(button) { min-width: 44px; min-height: 44px; }
-  .p-pool-line { min-height: 44px; }
-}
 </style>

@@ -11,6 +11,7 @@ import { app, saveSettings } from '../stores/app'
 import ProviderIcon from './ProviderIcon.vue'
 import CarrelSegmented from './ui/CarrelSegmented.vue'
 import { reportError } from '../stores/toasts'
+import { arrayMove, usePointerSort } from '../composables/usePointerSort'
 
 const { t } = useI18n()
 const s = computed(() => app.info?.settings)
@@ -48,11 +49,27 @@ async function save(list: FallbackStep[]) {
   }
 }
 function move(i: number, d: -1 | 1) {
-  const list = [...steps.value]
   const j = i + d
-  if (j < 0 || j >= list.length) return
-  ;[list[i], list[j]] = [list[j], list[i]]
-  void save(list)
+  if (j < 0 || j >= steps.value.length) return
+  void save(arrayMove(steps.value, i, j))
+}
+const sortListEl = ref<HTMLElement | null>(null)
+const { startDrag } = usePointerSort({
+  getContainer: () => sortListEl.value,
+  disabled: () => steps.value.length <= 1,
+  onDrop: ({ from, to }) => {
+    void save(arrayMove(steps.value, from, to))
+  },
+})
+function onRowKeydown(ev: KeyboardEvent, i: number) {
+  if (!ev.altKey) return
+  if (ev.key === 'ArrowUp') {
+    ev.preventDefault()
+    move(i, -1)
+  } else if (ev.key === 'ArrowDown') {
+    ev.preventDefault()
+    move(i, 1)
+  }
 }
 function remove(i: number) {
   const list = steps.value.filter((_, k) => k !== i)
@@ -89,30 +106,49 @@ function add() {
       <UBadge v-if="!custom" color="neutral" variant="soft" size="sm">{{ $t('settings.fallback.automatic') }}</UBadge>
       <UButton v-else size="xs" variant="ghost" icon="i-lucide-rotate-ccw" @click="reset">{{ $t('settings.fallback.reset') }}</UButton>
     </div>
-    <ol class="fb-list">
-      <li class="fb-row first">
+    <div class="fb-list">
+      <div class="fb-row first">
+        <span class="fb-grip-spacer" aria-hidden="true" />
         <span class="fb-n num">1</span>
         <span class="fb-main">
           <ProviderIcon :provider="s!.provider" class="fb-ico" />
           <b>{{ $t('settings.fallback.chosen', { name: nameOf(s!.provider) }) }}</b>
         </span>
-      </li>
-      <li v-for="(st, i) in steps" :key="st.provider + '|' + st.model" class="fb-row" :class="{ off: !info(st.provider)?.available }">
-        <span class="fb-n num">{{ i + 2 }}</span>
-        <span class="fb-main">
-          <ProviderIcon :provider="st.provider" class="fb-ico" />
-          <b>{{ nameOf(st.provider) }}</b>
-          <span class="mono small muted">{{ modelOf(st) }}</span>
-          <span v-if="!info(st.provider)?.available" class="small muted">· {{ $t('settings.fallback.notInstalled') }}</span>
-          <span v-else-if="st.provider === s!.provider" class="small muted">· {{ $t('settings.fallback.same') }}</span>
-        </span>
-        <span class="fb-act">
-          <UButton size="xs" variant="ghost" icon="i-lucide-arrow-up" :disabled="i === 0" :aria-label="$t('settings.fallback.up')" @click="move(i, -1)" />
-          <UButton size="xs" variant="ghost" icon="i-lucide-arrow-down" :disabled="i === steps.length - 1" :aria-label="$t('settings.fallback.down')" @click="move(i, 1)" />
-          <UButton size="xs" variant="ghost" icon="i-lucide-x" :disabled="steps.length === 1" :aria-label="$t('settings.fallback.remove')" @click="remove(i)" />
-        </span>
-      </li>
-    </ol>
+      </div>
+      <ol ref="sortListEl" class="fb-sort-list">
+        <li
+          v-for="(st, i) in steps"
+          :key="st.provider + '|' + st.model"
+          data-sort-item
+          class="fb-row is-sortable"
+          :class="{ off: !info(st.provider)?.available }"
+          tabindex="0"
+          @pointerdown="startDrag($event, i, false)"
+          @keydown="onRowKeydown($event, i)"
+        >
+          <span
+            class="fb-grip"
+            :aria-label="$t('exam.dragHint')"
+            @pointerdown.stop="startDrag($event, i, true)"
+          >
+            <UIcon name="i-lucide-grip-vertical" class="size-3.5" aria-hidden="true" />
+          </span>
+          <span class="fb-n num">{{ i + 2 }}</span>
+          <span class="fb-main">
+            <ProviderIcon :provider="st.provider" class="fb-ico" />
+            <b>{{ nameOf(st.provider) }}</b>
+            <span class="mono small muted">{{ modelOf(st) }}</span>
+            <span v-if="!info(st.provider)?.available" class="small muted">· {{ $t('settings.fallback.notInstalled') }}</span>
+            <span v-else-if="st.provider === s!.provider" class="small muted">· {{ $t('settings.fallback.same') }}</span>
+          </span>
+          <span class="fb-act" data-no-drag>
+            <UButton size="xs" variant="ghost" icon="i-lucide-arrow-up" :disabled="i === 0" :aria-label="$t('settings.fallback.up')" @click="move(i, -1)" />
+            <UButton size="xs" variant="ghost" icon="i-lucide-arrow-down" :disabled="i === steps.length - 1" :aria-label="$t('settings.fallback.down')" @click="move(i, 1)" />
+            <UButton size="xs" variant="ghost" icon="i-lucide-x" :disabled="steps.length === 1" :aria-label="$t('settings.fallback.remove')" @click="remove(i)" />
+          </span>
+        </li>
+      </ol>
+    </div>
     <div class="fb-add">
       <USelect
         v-model="addProvider"
@@ -146,8 +182,18 @@ function add() {
 .fb { margin-top: 12px; }
 .fb-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
 .fb-list { list-style: none; margin: 0; padding: 0; }
-.fb-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--rule); min-height: 40px; }
-.fb-row:last-child { border-bottom: 1px solid var(--rule); }
+.fb-sort-list { list-style: none; margin: 0; padding: 0; }
+/* Standalone row class styles so body-mounted drag ghosts match 1:1. */
+.fb-row { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 4px; border-top: 1px solid var(--rule); min-height: 40px; background: var(--surface); }
+.fb-row.is-sortable { cursor: grab; border-radius: 6px; border: 1px solid transparent; border-top-color: var(--rule); transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
+.fb-row.is-sortable:hover { background: color-mix(in srgb, var(--surface-2) 65%, var(--surface)); }
+.fb-row.is-sortable:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.fb-row.is-sortable:active { cursor: grabbing; }
+.fb-sort-list .fb-row:last-child { border-bottom: 1px solid var(--rule); }
+.fb-grip, .fb-grip-spacer { display: inline-grid; place-items: center; width: 20px; height: 24px; flex: none; color: var(--faint); }
+.fb-grip { cursor: grab; touch-action: none; border-radius: 4px; transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
+.fb-row:hover .fb-grip { color: var(--muted); }
+.fb-grip:hover { background: var(--surface-2); color: var(--ink-2); }
 .fb-row.off .fb-main { opacity: 0.6; }
 .fb-n { width: 1.5em; text-align: right; color: var(--muted); flex: none; }
 .fb-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
@@ -162,6 +208,7 @@ function add() {
   .fb-act { margin-left: auto; }
 }
 @media (pointer: coarse) {
+  .fb-grip { min-width: 32px; min-height: 32px; }
   .fb-act :deep(button) { min-width: 44px; min-height: 44px; }
 }
 </style>
