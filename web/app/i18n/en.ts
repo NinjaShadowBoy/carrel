@@ -430,6 +430,7 @@ export default {
     eyebrow: 'New course',
     title: 'Set up a course',
     progress: 'Steps',
+    progressReady: '{done} of {total} ready',
     createFailed: 'Could not create the course',
     quick: {
       create: 'Create the course',
@@ -461,6 +462,7 @@ export default {
       name: 'Folder name',
       namePh: 'e.g. Contract law',
       nameHint: 'Avoid characters like \\ / : * ? " < >.',
+      invalidChars: 'Remove forbidden characters (\\ / : * ? " < > |) from the folder name.',
     },
     identity: {
       title: 'Name it and give it a colour',
@@ -508,6 +510,24 @@ export default {
       examDate: 'Exam date (optional)',
       examDateHint: 'Reviews are spaced to fit before it.',
       optional: 'Optional: leave it empty and Carrel drafts it from your course files when it plans.',
+      presetsLabel: 'Quick start templates',
+      presets: {
+        exam: {
+          label: 'Pass the exam',
+          why: 'This is a graded course and I want to perform strongly on the final exam.',
+          goal: 'Master the core concepts, recognize common exam traps, and solve past-paper style problems confidently.',
+        },
+        mastery: {
+          label: 'Deep mastery',
+          why: 'I want a lasting, intuitive understanding of this subject beyond memorizing slides.',
+          goal: 'Explain the key ideas in my own words, connect concepts together, and apply them to new problems.',
+        },
+        project: {
+          label: 'Lab & project prep',
+          why: 'I need to apply this material directly in labs, code, or practical projects.',
+          goal: 'Build and debug practical solutions accurately while understanding the tradeoffs behind each choice.',
+        },
+      },
     },
     levels: {
       school: 'Secondary school',
@@ -723,6 +743,14 @@ export default {
     questions: 'Questions',
     minutes: 'Minutes',
     auto: 'auto',
+    autoEst: 'Auto (~{min} min)',
+    minShort: '{n} min',
+    dueOnly: 'Due only ({n})',
+    topicDue: '{n} due',
+    pickTopicHint: 'Pick at least one topic to start.',
+    sprintDue: '{n} due now',
+    createTimed: 'Start {n}-question exam · {min} min',
+    createAuto: 'Start {n}-question exam · ~{min} min',
     where: 'Where',
     onScreen: 'On screen',
     onPaper: 'On paper',
@@ -1107,6 +1135,12 @@ export default {
     mission: 'Course goal',
     missionHint: 'Tell Carrel why you take this course, your goal, and your exam constraints. Lessons follow it.',
     unsaved: 'Unsaved changes',
+    unsavedCount: 'One unsaved change | {n} unsaved changes',
+    examCountdown: {
+      today: 'Exam is today',
+      inDays: 'In one day | In {n} days',
+      past: 'One day past | {n} days past',
+    },
     upToDate: 'All changes saved',
     saved: 'Course saved',
     saveFailed: 'Could not save the course',
@@ -1353,6 +1387,12 @@ export default {
   },
   welcome: {
     progress: 'Setup steps',
+    stepOf: 'Step {n} of {total}',
+    steps: {
+      lang: 'Language',
+      library: 'Library',
+      ai: 'AI',
+    },
     aiTitle: 'Set up the AI',
     aiLead: 'Carrel uses AI to write lessons, answer questions, and grade exams. Free models work with no account.',
     aiReady: '{name} is ready.',

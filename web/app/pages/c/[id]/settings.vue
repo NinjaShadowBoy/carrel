@@ -16,7 +16,7 @@ import { loadCourses, rememberCourse } from '~/stores/library'
 import { reportError, toast } from '~/stores/toasts'
 import { applyAccent, parseHex } from '~/lib/color'
 import ColorSwatchPicker from '~/components/ColorSwatchPicker.vue'
-import { buildLangItems, buildModeItems, langChoiceFromList, parseMaterialGlobs, resolveLanguages, type LangChoice } from '~/lib/courseForm'
+import { buildLangItems, buildModeItems, daysUntilDate, langChoiceFromList, parseMaterialGlobs, resolveLanguages, type LangChoice } from '~/lib/courseForm'
 import IconGlyph from '~/components/IconGlyph.vue'
 import { ICON_CHOICES, isCustomSvgIcon, suggestIcon } from '~/lib/courseIcon'
 import PolishButton from '~/components/ui/PolishButton.vue'
@@ -120,7 +120,15 @@ const patch = computed(() => {
   if (f.mission !== c.mission) p.mission = f.mission
   return p
 })
-const dirty = computed(() => Object.keys(patch.value).length > 0)
+const dirtyCount = computed(() => Object.keys(patch.value).length)
+const dirty = computed(() => dirtyCount.value > 0)
+const examCountdownText = computed(() => {
+  const days = daysUntilDate(f.exam_date)
+  if (days === null) return ''
+  if (days === 0) return t('courseSettings.examCountdown.today')
+  if (days > 0) return t('courseSettings.examCountdown.inDays', days)
+  return t('courseSettings.examCountdown.past', Math.abs(days))
+})
 
 onBeforeRouteLeave(async () => {
   if (!dirty.value || saving.value || deleting.value) return true
@@ -237,7 +245,11 @@ async function exportNotebook(format: NotebookExportFormat) {
       </label>
       <div class="two-col">
         <label class="field"><span class="label">{{ $t('wizard.mission.level') }}</span><UInput v-model="f.level" class="w-full" /></label>
-        <label class="field"><span class="label">{{ $t('wizard.mission.examDate') }}</span><UInput v-model="f.exam_date" type="date" class="w-full" /></label>
+        <label class="field">
+          <span class="label">{{ $t('wizard.mission.examDate') }}</span>
+          <UInput v-model="f.exam_date" type="date" class="w-full" />
+          <span v-if="examCountdownText" class="hint" :class="(daysUntilDate(f.exam_date) ?? 0) >= 0 ? 'text-primary' : ''">{{ examCountdownText }}</span>
+        </label>
       </div>
     </section>
 
@@ -296,7 +308,7 @@ async function exportNotebook(format: NotebookExportFormat) {
     </section>
 
     <div class="savebar" :class="{ dirty }">
-      <span class="small muted">{{ dirty ? $t('courseSettings.unsaved') : $t('courseSettings.upToDate') }}</span>
+      <span class="small" :class="dirty ? 'text-ink font-medium' : 'muted'">{{ dirty ? $t('courseSettings.unsavedCount', dirtyCount) : $t('courseSettings.upToDate') }}</span>
       <span class="spacer"></span>
       <UButton type="button" variant="ghost" :disabled="!dirty" @click="fill">{{ $t('common.reset') }}</UButton>
       <UButton type="submit" color="primary" :disabled="!dirty || saving" :loading="saving">{{ $t('common.save') }}</UButton>

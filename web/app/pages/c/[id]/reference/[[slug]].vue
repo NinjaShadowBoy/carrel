@@ -187,7 +187,7 @@ async function removeSheet() {
       <form v-if="creatingManual" class="sheet mb-4 p-3 space-y-2.5" @submit.prevent="submitManualCreate">
         <label class="field">
           <span class="label">{{ $t('lifecycle.sheetTitle') }}</span>
-          <UInput v-model="sheetForm.title" size="sm" class="w-full" required />
+          <UInput v-model="sheetForm.title" size="sm" class="w-full" autofocus required />
         </label>
         <label class="field">
           <span class="label">{{ $t('lifecycle.sheetSlug') }}</span>

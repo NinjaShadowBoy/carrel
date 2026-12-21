@@ -2,15 +2,15 @@
 definePageMeta({ name: 'practice', tab: true })
 // Port of the v1 exam dashboard (_exam/app/app.js courseView) plus weak
 // concepts with re-teach / more questions, live grading state and language choice.
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import JobButton from '~/components/JobButton.vue'
 import { canStart, canStudy } from '~/stores/app'
+import NewExamForm from '~/components/exam/NewExamForm.vue'
 import ReviewInsight from '~/components/exam/ReviewInsight.vue'
 import Tx from '~/components/Tx.vue'
 import Disclosure from '~/components/ui/Disclosure.vue'
-import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
 import { api, ApiError } from '~/api/client'
 import type { AttemptLang, AttemptSummary, Confidence, ExamSummary, Job } from '~/api/types'
 import { useCourse } from '~/stores/course'
@@ -49,21 +49,8 @@ onChanged((e) => {
   if (e.course === id.value && (e.what === 'exam' || e.what === 'course')) void load(true)
 })
 
-const form = reactive({
-  count: 8,
-  minutes: null as number | null,
-  mode: 'screen' as 'screen' | 'paper',
-  topics: [] as string[],
-  lang: (ctx.contentLang.value as AttemptLang) ?? 'en',
-  init: false,
-})
-const topicsSel = computed({
-  get: () => (form.init ? form.topics : (s.value?.topics.map((x) => x.id) ?? [])),
-  set: (v: string[]) => {
-    form.topics = v
-    form.init = true
-  },
-})
+const totalDueCount = computed(() => (s.value?.topics ?? []).reduce((acc, tp) => acc + tp.due, 0))
+const sprintLang = computed(() => (ctx.bilingual.value ? ((ctx.contentLang.value as AttemptLang) ?? 'en') : undefined))
 
 const pending = computed(() => s.value?.attempts.filter((a) => a.status === 'submitted') ?? [])
 const open = computed(() => s.value?.attempts.find((a) => a.status === 'in_progress'))
@@ -93,16 +80,16 @@ async function grade(aid: string) {
   }
 }
 
-async function createExam() {
+async function createExam(payload: { count: number; minutes?: number; mode: 'screen' | 'paper'; topics: string[]; lang?: AttemptLang }) {
   creating.value = true
   try {
     const a = await api.createAttempt(id.value, {
-      count: Number(form.count) || 8,
-      minutes: Number(form.minutes) || undefined,
-      mode: form.mode,
-      topics: topicsSel.value,
+      count: payload.count,
+      minutes: payload.minutes,
+      mode: payload.mode,
+      topics: payload.topics,
       kind: 'exam',
-      lang: ctx.bilingual.value ? form.lang : undefined,
+      lang: payload.lang,
     })
     await router.push({ name: 'attempt', params: { id: id.value, aid: a.id } })
   } catch (e) {
@@ -120,7 +107,7 @@ async function startSprint() {
       count: 5,
       minutes: 5,
       mode: 'screen',
-      lang: ctx.bilingual.value ? form.lang : undefined,
+      lang: sprintLang.value,
     })
     await router.push({ name: 'attempt', params: { id: id.value, aid: a.id } })
   } catch (e) {
@@ -150,28 +137,6 @@ const statusTag = (a: AttemptSummary): [BadgeColor, string] =>
     : a.status === 'submitted'
       ? ['warning', t('practice.status.submitted')]
       : ['neutral', t('practice.status.in_progress')]
-
-const modeTab = computed<string | number>({
-  get: () => form.mode,
-  set: (v) => (form.mode = v as typeof form.mode),
-})
-const modeItems = computed(() => [
-  { label: t('practice.onScreen'), value: 'screen' },
-  { label: t('practice.onPaper'), value: 'paper', icon: 'i-lucide-printer' },
-])
-const langItems = computed(() =>
-  (['fr', 'en', 'both'] as const).map((l) => ({ label: l === 'both' ? t('lang.both') : l.toUpperCase(), value: l })),
-)
-const langTab = computed<string | number>({
-  get: () => form.lang,
-  set: (v) => (form.lang = v as AttemptLang),
-})
-function toggleTopic(id: string, on: boolean | 'indeterminate') {
-  const cur = new Set(topicsSel.value)
-  if (on === true) cur.add(id)
-  else cur.delete(id)
-  topicsSel.value = [...cur]
-}
 
 async function exportData() {
   try {
@@ -264,6 +229,9 @@ async function removeAttempt(a: AttemptSummary) {
           <div v-if="(s.closed_concepts ?? 0) > 0" class="sprint">
             <div class="sprint-top">
               <b>{{ $t('practice.sprint.title') }}</b>
+              <UBadge v-if="totalDueCount > 0" color="warning" variant="soft" size="xs" class="num">
+                {{ $t('practice.sprintDue', { n: totalDueCount }) }}
+              </UBadge>
             </div>
             <p class="small muted">{{ $t('practice.sprint.hint') }}</p>
             <div class="row">
@@ -280,78 +248,13 @@ async function removeAttempt(a: AttemptSummary) {
               </UButton>
             </div>
           </div>
-          <form class="sheet form" @submit.prevent="createExam">
-            <div class="row fields">
-              <label class="field">
-                <span class="label">{{ $t('practice.questions') }}</span>
-                <UInputNumber v-model="form.count" :min="1" :max="40" class="w-full" />
-              </label>
-              <label class="field">
-                <span class="label">{{ $t('practice.minutes') }}</span>
-                <UInputNumber v-model="form.minutes" :min="1" :max="240" class="w-full" :placeholder="$t('practice.auto')" />
-              </label>
-            </div>
-            <fieldset class="field">
-              <legend class="label">{{ $t('practice.where') }}</legend>
-              <CarrelSegmented
-                :model-value="String(modeTab)"
-                :items="modeItems"
-                size="xs"
-                :aria-label="$t('practice.where')"
-                @update:model-value="modeTab = $event"
-              />
-            </fieldset>
-            <fieldset v-if="ctx.bilingual.value" class="field">
-              <legend class="label">{{ $t('practice.language') }}</legend>
-              <CarrelSegmented
-                :model-value="String(langTab)"
-                :items="langItems"
-                size="xs"
-                :aria-label="$t('practice.language')"
-                @update:model-value="langTab = $event"
-              />
-            </fieldset>
-            <fieldset class="field">
-              <div class="topic-head">
-                <legend class="label">{{ $t('practice.topics') }}</legend>
-                <div v-if="s.topics.length > 1" class="topic-acts">
-                  <UButton
-                    type="button"
-                    size="xs"
-                    variant="link"
-                    class="px-0"
-                    @click="topicsSel = s.topics.map((x) => x.id)"
-                  >
-                    {{ $t('ux.selectAll') }}
-                  </UButton>
-                  <span class="muted">·</span>
-                  <UButton
-                    type="button"
-                    size="xs"
-                    variant="link"
-                    class="px-0"
-                    @click="topicsSel = []"
-                  >
-                    {{ $t('ux.selectNone') }}
-                  </UButton>
-                </div>
-              </div>
-              <div class="checks col">
-                <UCheckbox
-                  v-for="tp in s.topics"
-                  :key="tp.id"
-                  :model-value="topicsSel.includes(tp.id)"
-                  @update:model-value="toggleTopic(tp.id, $event)"
-                >
-                  <template #label><Tx :t="tp.title" /></template>
-                </UCheckbox>
-              </div>
-            </fieldset>
-            <p class="small muted">{{ $t('practice.selectionNote') }}</p>
-            <UButton type="submit" size="md" color="primary" variant="solid" :loading="creating" :disabled="!topicsSel.length">
-              {{ $t('practice.create') }}
-            </UButton>
-          </form>
+          <NewExamForm
+            :summary="s"
+            :bilingual="ctx.bilingual.value"
+            :default-lang="(ctx.contentLang.value as AttemptLang) ?? 'en'"
+            :creating="creating"
+            @submit="createExam"
+          />
         </section>
 
         <!-- weak concepts -->
@@ -525,17 +428,9 @@ async function removeAttempt(a: AttemptSummary) {
 @media (max-width: 860px) { .cols { grid-template-columns: 1fr; } }
 .h { font-size: 1.3rem; margin: 10px 0 12px; }
 .sprint { display: grid; gap: 6px; padding: 16px 18px; margin-bottom: 14px; border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--rule)); border-radius: 12px; background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 3%, var(--surface)) 0%, var(--surface) 60%); box-shadow: var(--shadow-xs); }
-.topic-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
-.topic-head .label { margin: 0; }
-.topic-acts { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); }
 .sprint-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sprint p { margin: 0; }
 .sprint .row { flex-wrap: wrap; gap: 8px; }
-.form { padding: 20px 22px; border-radius: 12px; }
-.fields { flex-wrap: wrap; gap: 12px 18px; align-items: flex-start; }
-.fields .field { flex: 1 1 130px; min-width: 0; margin-bottom: 14px; }
-fieldset.field { border: 0; padding: 0; margin: 0 0 16px; }
-.checks.col { flex-direction: column; gap: 8px; }
 .weak-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
 .weak-list li { padding: 13px 10px; border-bottom: 1px solid var(--rule); border-radius: 8px; transition: background-color var(--t-fast) var(--ease); }
 .weak-list li:hover { background: color-mix(in srgb, var(--surface-2) 65%, transparent); }
@@ -551,6 +446,6 @@ fieldset.field { border: 0; padding: 0; margin: 0 0 16px; }
 .cal-bar i { display: block; height: 100%; background: var(--course-deco); border-radius: 3px; }
 .cal-bar b { position: absolute; top: -3px; width: 1.5px; height: 12px; background: var(--ink-2); }
 .cal p { margin-bottom: 4px; }
-@media (max-width: 480px) { .form { padding: 16px; } .w-top { align-items: flex-start; flex-direction: column; } .fields { gap: 8px 12px; } }
+@media (max-width: 480px) { .w-top { align-items: flex-start; flex-direction: column; } }
 @media (prefers-reduced-motion: reduce) { .weak-list li { transition: none; } }
 </style>

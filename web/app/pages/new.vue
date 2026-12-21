@@ -13,7 +13,7 @@ import { ICON_CHOICES, pickColor, suggestIcon } from '~/lib/courseIcon'
 import { api } from '~/api/client'
 import type { CourseCandidate, Lang, NewCourse } from '~/api/types'
 import { accentStyle, applyAccent, parseHex } from '~/lib/color'
-import { buildLangItems, buildModeItems, parseMaterialGlobs, resolveLanguages, type LangChoice } from '~/lib/courseForm'
+import { buildLangItems, buildModeItems, parseMaterialGlobs, resolveLanguages, suggestShortCode, type LangChoice } from '~/lib/courseForm'
 import { library, loadCourses, rememberCourse } from '~/stores/library'
 import { loadJobs } from '~/stores/jobs'
 import { reportError } from '~/stores/toasts'
@@ -58,7 +58,15 @@ onMounted(async () => {
   }
   try {
     candidates.value = await api.candidates()
-    if (!candidates.value.length) f.folderKind = 'new'
+    if (!candidates.value.length) {
+      f.folderKind = 'new'
+    } else if (!f.folder) {
+      // Smart default: pre-select the first available non-restricted folder.
+      const preferred = candidates.value.find((c) => !c.restricted && c.has_files)
+        ?? candidates.value.find((c) => !c.restricted)
+        ?? candidates.value[0]
+      if (preferred) f.folder = preferred.folder
+    }
   } catch (e) {
     reportError(e)
     f.folderKind = 'new'
@@ -68,6 +76,8 @@ onMounted(async () => {
 })
 
 const folderName = computed(() => (f.folderKind === 'existing' ? f.folder : f.newFolder.trim()))
+const folderInvalid = computed(() => Boolean(folderName.value) && /[\\/:*?"<>|]/.test(folderName.value))
+const shortPlaceholder = computed(() => suggestShortCode(f.title || folderName.value) || t('wizard.identity.shortPh'))
 const candidate = computed(() => candidates.value.find((c) => c.folder === f.folder))
 const restricted = computed(() => f.folderKind === 'existing' && !!candidate.value?.restricted)
 const isNewEmpty = computed(() => f.folderKind === 'new' || (candidate.value && !candidate.value.has_files))
@@ -119,7 +129,7 @@ const iconItems = computed(() => {
 })
 
 const steps = computed(() => [
-  { k: 'folder', label: t('wizard.steps.folder'), ok: !!folderName.value && !/[\\/:*?"<>|]/.test(folderName.value) },
+  { k: 'folder', label: t('wizard.steps.folder'), ok: !!folderName.value && !folderInvalid.value },
   { k: 'identity', label: t('wizard.steps.identity'), ok: !!f.title.trim() && !!parseHex(f.color) },
   { k: 'language', label: t('wizard.steps.language'), ok: true },
   { k: 'sources', label: t('wizard.steps.sources'), ok: true },
@@ -127,6 +137,20 @@ const steps = computed(() => [
   { k: 'mission', label: t('wizard.steps.mission'), ok: true },
   { k: 'review', label: t('wizard.steps.review'), ok: true },
 ])
+// Goal gradient / endowed progress: count pre-configured defaults (colour, language, sources) immediately.
+const readyCount = computed(() => {
+  let done = 3 // colour, language, and source mode start with valid smart defaults
+  if (folderName.value && !folderInvalid.value) done++
+  if (f.title.trim() && parseHex(f.color)) done++
+  if (f.why.trim() || f.goal.trim()) done++
+  return done
+})
+const readyPct = computed(() => Math.round((readyCount.value / 6) * 100))
+const MISSION_PRESETS = ['exam', 'mastery', 'project'] as const
+function applyMissionPreset(key: (typeof MISSION_PRESETS)[number]) {
+  f.why = t(`wizard.mission.presets.${key}.why`)
+  f.goal = t(`wizard.mission.presets.${key}.goal`)
+}
 const canNext = computed(() => steps.value[step.value].ok)
 // UStepper items: a later step opens once every step before it is valid
 const stepItems = computed(() =>
@@ -177,7 +201,13 @@ async function create() {
   <div class="page mid wizard">
     <header class="w-head">
       <UButton to="/" variant="ghost" size="xs" icon="i-lucide-arrow-left" class="back">{{ $t('common.back') }}</UButton>
-      <h1>{{ $t('wizard.title') }}</h1>
+      <div class="w-head-row">
+        <h1>{{ $t('wizard.title') }}</h1>
+        <span class="ready-pill num">{{ $t('wizard.progressReady', { done: readyCount, total: 6 }) }}</span>
+      </div>
+      <div class="ready-track" aria-hidden="true">
+        <span class="ready-fill" :style="{ width: `${readyPct}%` }" />
+      </div>
     </header>
 
     <UStepper
@@ -213,10 +243,18 @@ async function create() {
           </div>
           <label v-else class="field mt-5 block">
             <span class="label">{{ $t('wizard.folder.name') }}</span>
-            <UInput v-model="f.newFolder" class="w-full" :placeholder="$t('wizard.folder.namePh')" autocomplete="off" />
-            <span class="hint">{{ $t('wizard.folder.nameHint') }}</span>
+            <UInput v-model="f.newFolder" class="w-full" :color="folderInvalid ? 'error' : undefined" :placeholder="$t('wizard.folder.namePh')" autocomplete="off" />
+            <span v-if="folderInvalid" class="hint text-error" role="alert">{{ $t('wizard.folder.invalidChars') }}</span>
+            <span v-else class="hint">{{ $t('wizard.folder.nameHint') }}</span>
           </label>
           <UAlert v-if="restricted" color="warning" icon="i-lucide-lock" class="my-3.5" :description="$t('wizard.folder.restrictedNote')" />
+          <div v-if="canNext" class="preview preview-mini accent-scope" :style="accentStyle(f.color)" aria-hidden="true">
+            <CourseIcon :course="{ title: f.title || folderName, short: f.short || suggestShortCode(f.title || folderName), icon: f.icon }" :size="32" />
+            <div class="min-w-0">
+              <p class="pv-title">{{ f.title || folderName }}</p>
+              <p class="pv-short m-0">{{ f.short || suggestShortCode(f.title || folderName) || 'NEW' }} · {{ $t(`lang.${f.primary}`) }}</p>
+            </div>
+          </div>
           <p v-if="canNext" class="small muted quick-hint">
             {{ isNewEmpty ? $t('wizard.quick.hintSources', { title: f.title || folderName }) : $t('wizard.quick.hint') }}
           </p>
@@ -232,7 +270,7 @@ async function create() {
             </label>
             <label class="field">
               <span class="label">{{ $t('wizard.identity.short') }}</span>
-              <UInput v-model="f.short" class="w-full" maxlength="12" :placeholder="$t('wizard.identity.shortPh')" />
+              <UInput v-model="f.short" class="w-full" maxlength="12" :placeholder="shortPlaceholder" />
               <span class="hint">{{ $t('wizard.identity.shortHint') }}</span>
             </label>
           </div>
@@ -296,6 +334,20 @@ async function create() {
         <template v-else-if="step === 4">
           <h2>{{ $t('wizard.mission.title') }}</h2>
           <p class="muted">{{ $t('wizard.mission.intro') }} {{ $t('wizard.mission.optional') }}</p>
+          <div class="preset-row" role="group" :aria-label="$t('wizard.mission.presetsLabel')">
+            <span class="small muted">{{ $t('wizard.mission.presetsLabel') }}</span>
+            <UButton
+              v-for="pk in MISSION_PRESETS"
+              :key="pk"
+              type="button"
+              size="xs"
+              variant="soft"
+              color="neutral"
+              @click="applyMissionPreset(pk)"
+            >
+              {{ $t(`wizard.mission.presets.${pk}.label`) }}
+            </UButton>
+          </div>
           <div class="field">
             <div class="label-row"><label class="label" for="mission-why">{{ $t('wizard.mission.why') }}</label><PolishButton v-model="f.why" kind="mission_why" size="xs" /></div>
             <UTextarea id="mission-why" v-model="f.why" autoresize :rows="3" class="w-full" :placeholder="$t('wizard.mission.whyPh')" />
@@ -374,6 +426,13 @@ async function create() {
 
 <style scoped>
 .w-head { margin: 8px 0 22px; }
+.w-head-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ready-pill { padding: 2px 9px; border-radius: 999px; background: var(--primary-soft); border: 1px solid var(--primary-line); color: var(--primary); font: 600 var(--fs-xs)/1.3 var(--sans); }
+.ready-track { height: 4px; border-radius: 999px; background: var(--surface-3); overflow: hidden; margin-top: 10px; }
+.ready-fill { display: block; height: 100%; border-radius: 999px; background: var(--primary); transition: width 220ms var(--ease); }
+.preview-mini { margin-top: 16px; padding: 12px 14px; align-items: center; }
+.quick-hint { margin: 10px 0 0; }
+.preset-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 16px; }
 .back { margin-left: -8px; margin-bottom: 10px; }
 .stepper { margin: 0 0 18px; }
 .panel { padding: 26px clamp(16px, 4vw, 36px) 20px; }

@@ -105,7 +105,7 @@ async function unpair() {
       <form class="pair-form" @submit.prevent="pair">
         <label v-if="!fromQr" class="field">
           <span class="label">{{ $t('phone.code') }}</span>
-          <UInput v-model="code" size="lg" autocomplete="off" autocapitalize="off" spellcheck="false" class="mono" />
+          <UInput v-model="code" size="lg" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus class="mono" />
         </label>
         <label class="field">
           <span class="label">{{ $t('phone.deviceName') }}</span>

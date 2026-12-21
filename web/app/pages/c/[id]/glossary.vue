@@ -229,7 +229,7 @@ const sourceHref = (s: string) => {
       <div class="grid gap-3 sm:grid-cols-2">
         <label v-for="l in langs" :key="`term-${l}`" class="field">
           <span class="label">{{ t('lifecycle.termLabel', { lang: t(`lang.${l}`) }) }}</span>
-          <UInput v-model="termForm.term[l]" class="w-full" :required="l === ctx.primary.value" />
+          <UInput v-model="termForm.term[l]" class="w-full" :autofocus="l === ctx.primary.value" :required="l === ctx.primary.value" />
         </label>
       </div>
       <div class="grid gap-3 sm:grid-cols-2">

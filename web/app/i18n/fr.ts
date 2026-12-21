@@ -432,6 +432,7 @@ const fr: typeof en = {
     eyebrow: 'Nouveau cours',
     title: 'Préparer un cours',
     progress: 'Étapes',
+    progressReady: '{done} sur {total} prêts',
     createFailed: 'Impossible de créer le cours',
     quick: {
       create: 'Créer le cours',
@@ -463,6 +464,7 @@ const fr: typeof en = {
       name: 'Nom du dossier',
       namePh: 'ex. Droit des contrats',
       nameHint: 'Évitez les caractères \\ / : * ? " < >.',
+      invalidChars: 'Retirez les caractères interdits (\\ / : * ? " < > |) du nom du dossier.',
     },
     identity: {
       title: 'Nommez-le et donnez-lui une couleur',
@@ -510,6 +512,24 @@ const fr: typeof en = {
       examDate: 'Date de l’examen (facultatif)',
       examDateHint: 'Les révisions sont espacées pour tenir avant.',
       optional: 'Facultatif : laissez vide et Carrel le rédige à partir de vos fichiers de cours en planifiant.',
+      presetsLabel: 'Modèles de départ rapide',
+      presets: {
+        exam: {
+          label: 'Réussir l’examen',
+          why: 'C’est un cours évalué et je veux obtenir un excellent résultat à l’examen final.',
+          goal: 'Maîtriser les notions clés, repérer les pièges fréquents et résoudre les exercices types sereinement.',
+        },
+        mastery: {
+          label: 'Maîtrise en profondeur',
+          why: 'Je veux comprendre durablement le sujet au-delà du simple par-cœur.',
+          goal: 'Expliquer les concepts avec mes propres mots, les relier entre eux et les appliquer à de nouveaux cas.',
+        },
+        project: {
+          label: 'Préparation TP et projet',
+          why: 'Je dois appliquer ce cours directement en TP, en code ou sur un projet pratique.',
+          goal: 'Construire et déboguer des solutions concrètes tout en comprenant les compromis de chaque choix.',
+        },
+      },
     },
     levels: {
       school: 'Lycée',
@@ -725,6 +745,14 @@ const fr: typeof en = {
     questions: 'Questions',
     minutes: 'Minutes',
     auto: 'auto',
+    autoEst: 'Auto (~{min} min)',
+    minShort: '{n} min',
+    dueOnly: 'À revoir ({n})',
+    topicDue: '{n} à revoir',
+    pickTopicHint: 'Choisissez au moins un thème pour démarrer.',
+    sprintDue: '{n} à revoir maintenant',
+    createTimed: 'Lancer {n} questions · {min} min',
+    createAuto: 'Lancer {n} questions · ~{min} min',
     where: 'Support',
     onScreen: 'À l’écran',
     onPaper: 'Sur papier',
@@ -1109,6 +1137,12 @@ const fr: typeof en = {
     mission: 'Objectif du cours',
     missionHint: 'Expliquez votre objectif et vos contraintes d’examen. Les leçons s’y adaptent.',
     unsaved: 'Modifications non enregistrées',
+    unsavedCount: 'Une modification non enregistrée | {n} modifications non enregistrées',
+    examCountdown: {
+      today: 'L’examen est aujourd’hui',
+      inDays: 'Dans un jour | Dans {n} jours',
+      past: 'Passé d’un jour | Passé de {n} jours',
+    },
     upToDate: 'Tout est enregistré',
     saved: 'Cours enregistré',
     saveFailed: 'Impossible d’enregistrer le cours',
@@ -1355,6 +1389,12 @@ const fr: typeof en = {
   },
   welcome: {
     progress: 'Étapes de la configuration',
+    stepOf: 'Étape {n} sur {total}',
+    steps: {
+      lang: 'Langue',
+      library: 'Bibliothèque',
+      ai: 'IA',
+    },
     aiTitle: 'Configurer l’IA',
     aiLead: 'Carrel utilise l’IA pour écrire les leçons, répondre et corriger. Les modèles gratuits fonctionnent sans compte.',
     aiReady: '{name} est prêt.',

@@ -21,6 +21,8 @@ applyAccent(null)
 type Step = 'lang' | 'library' | 'ai'
 const step = ref<Step>('lang')
 const steps: Step[] = ['lang', 'library', 'ai']
+const stepIdx = computed(() => steps.indexOf(step.value))
+const progressPct = computed(() => Math.round(((stepIdx.value + 1) / steps.length) * 100))
 
 async function pickLang(l: UiLang) {
   try {
@@ -38,11 +40,20 @@ const askCommands = computed(() => app.info?.settings.provider === 'claude' && !
 
 <template>
   <div class="page mid welcome">
-    <ol class="dots" :aria-label="$t('welcome.progress')">
-      <li v-for="(s, i) in steps" :key="s" :class="{ on: s === step, done: steps.indexOf(step) > i }" :aria-current="s === step ? 'step' : undefined">
-        <span class="sr-only">{{ i + 1 }}</span>
-      </li>
-    </ol>
+    <div class="w-progress" :aria-label="$t('welcome.progress')">
+      <div class="w-progress-meta">
+        <span class="w-step-count num">{{ $t('welcome.stepOf', { n: stepIdx + 1, total: steps.length }) }}</span>
+        <span class="small muted">{{ $t(`welcome.steps.${step}`) }}</span>
+      </div>
+      <ol class="dots">
+        <li v-for="(s, i) in steps" :key="s" :class="{ on: s === step, done: stepIdx > i }" :aria-current="s === step ? 'step' : undefined">
+          <span class="sr-only">{{ i + 1 }}. {{ $t(`welcome.steps.${s}`) }}</span>
+        </li>
+      </ol>
+      <div class="w-bar" aria-hidden="true">
+        <span class="w-bar-fill" :style="{ width: `${progressPct}%` }" />
+      </div>
+    </div>
 
     <!-- 1. language, shown in both: nothing else is readable before it -->
     <Transition name="fade" mode="out-in">
@@ -96,10 +107,13 @@ const askCommands = computed(() => app.info?.settings.provider === 'claude' && !
 <style scoped>
 .welcome h1 { margin: 10px 0 8px; }
 .lede { margin: 0 0 24px; }
-.dots { display: flex; gap: 8px; list-style: none; padding: 0; margin: 18px 0 10px; }
-.dots li { width: 32px; height: 4px; border-radius: 999px; background: var(--rule-strong); transition: background-color 220ms var(--ease), width 220ms var(--ease); }
+.w-progress { display: grid; gap: 6px; margin: 16px 0 12px; }
+.w-progress-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.w-step-count { font: 600 var(--fs-xs)/1.3 var(--sans); color: var(--primary); }
+.dots { display: flex; gap: 8px; list-style: none; padding: 0; margin: 0; }
+.dots li { flex: 1; height: 4px; border-radius: 999px; background: var(--rule-strong); transition: background-color 220ms var(--ease); }
 .dots li.done { background: var(--primary-line); }
-.dots li.on { width: 44px; background: var(--primary); }
+.dots li.on { background: var(--primary); }
 .langs { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); margin: 0 0 18px; }
 .lang-btn {
   display: grid; gap: 6px; padding: 22px 22px; text-align: left; cursor: pointer;
