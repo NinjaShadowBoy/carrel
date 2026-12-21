@@ -272,7 +272,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sha256sum carrel-* > SHA256SUMS.txt
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' ! -name '*.sig' -printf '%f\n' | sort | xargs -r sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Build release notes from CHANGELOG.md
@@ -283,7 +283,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY' > release-notes.md
-          import os, re
+          import os, re, textwrap
           tag = os.environ["TAG"]
           version = os.environ["VERSION"]
           with open("CHANGELOG.md", encoding="utf-8") as f:
@@ -291,34 +291,34 @@ jobs:
           pattern = rf"^## {re.escape(version)}\b.*?\n(.*?)(?=^## |\Z)"
           m = re.search(pattern, text, flags=re.M | re.S)
           notes = m.group(1).strip() if m else f"Release {tag}."
-          print(f"""## Desktop Installers (Recommended)
+          template = textwrap.dedent(f"""\
+              ## Desktop Installers (Recommended)
 
-          | Platform | Format | Notes |
-          |---|---|---|
-          | **Windows** | `.exe` (NSIS) / `.msi` | Per-user installer, no admin required |
-          | **Linux** | `.AppImage` / `.deb` | AppImage is portable and supports signed auto-updates |
-          | **macOS** | `.dmg` | Universal/Apple Silicon desktop app |
+              | Platform | Format | Notes |
+              |---|---|---|
+              | **Windows** | `.exe` (NSIS) / `.msi` | Per-user installer, no admin required |
+              | **Linux** | `.AppImage` / `.deb` | AppImage is portable and supports signed auto-updates |
+              | **macOS** | `.dmg` | Universal/Apple Silicon desktop app |
 
-          ## Standalone CLI / Server Archives
+              ## Standalone CLI / Server Archives
 
-          | Platform | Architecture | Archive |
-          |---|---|---|
-          | **Windows** | x86_64 | `carrel-{tag}-windows-x86_64.zip` |
-          | **macOS** | Apple Silicon (M1–M4) | `carrel-{tag}-macos-aarch64.tar.gz` |
-          | **macOS** | Intel (x86_64) | `carrel-{tag}-macos-x86_64.tar.gz` |
-          | **Linux** | x86_64 | `carrel-{tag}-linux-x86_64.tar.gz` |
-          | **Linux** | ARM64 (aarch64) | `carrel-{tag}-linux-aarch64.tar.gz` |
+              | Platform | Architecture | Archive |
+              |---|---|---|
+              | **Windows** | x86_64 | `carrel-{tag}-windows-x86_64.zip` |
+              | **macOS** | Apple Silicon (M1–M4) | `carrel-{tag}-macos-aarch64.tar.gz` |
+              | **macOS** | Intel (x86_64) | `carrel-{tag}-macos-x86_64.tar.gz` |
+              | **Linux** | x86_64 | `carrel-{tag}-linux-x86_64.tar.gz` |
+              | **Linux** | ARM64 (aarch64) | `carrel-{tag}-linux-aarch64.tar.gz` |
 
-          Checksums are provided in `SHA256SUMS.txt`.""")
+              Checksums are provided in `SHA256SUMS.txt`.
 
-          > **macOS note:** Prebuilt binaries are currently unsigned. On first launch, run `xattr -d com.apple.quarantine ./carrel` before running `./carrel`.
+              > **macOS note:** Prebuilt binaries are currently unsigned. On first launch, run `xattr -d com.apple.quarantine ./carrel` before running `./carrel`.
 
-          ---
+              ---
 
-          ## What's Changed
-
-          {notes}
-          """)
+              ## What's Changed
+              """)
+          print(f"{template}\n{notes}\n")
           PY
 
       - name: Create or update GitHub Release

@@ -1,6 +1,6 @@
 ---
 name: roadmap-decisions
-description: "Shipped Phase 0-4 decisions (2026-12-19) and enduring guardrails: native CLI adapters + ureq HTTP (no ACP), live agent queue, FSRS-5 + CM6, unified app chat, and hardened OCI presets."
+description: "Shipped Phase 0-4 decisions (2026-12-19) and guardrails: native CLIs + ureq HTTP (no ACP), live queue, FSRS-5 + CM6, unified chat, and hardened OCI presets."
 metadata:
   type: decision
   status: active
