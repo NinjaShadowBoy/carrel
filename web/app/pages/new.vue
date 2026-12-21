@@ -130,16 +130,26 @@ const iconItems = computed(() => {
   ]
 })
 
-const steps = computed(() => [
-  { k: 'folder', label: t('wizard.steps.folder'), ok: !!folderName.value && !folderInvalid.value, prefilled: false },
-  { k: 'identity', label: t('wizard.steps.identity'), ok: !!f.title.trim() && !!parseHex(f.color), prefilled: !!f.title.trim() && !!parseHex(f.color) },
-  // Smart defaults already pre-fill language and source mode.
-  { k: 'language', label: t('wizard.steps.language'), ok: true, prefilled: true },
-  { k: 'sources', label: t('wizard.steps.sources'), ok: true, prefilled: true },
-  // Optional: only highlight as prefilled once the learner picks or writes a goal.
-  { k: 'mission', label: t('wizard.steps.mission'), ok: true, prefilled: !!(f.why.trim() || f.goal.trim()) },
-  { k: 'review', label: t('wizard.steps.review'), ok: true, prefilled: false },
-])
+const steps = computed(() => {
+  const folderOk = !!folderName.value && !folderInvalid.value
+  const identityOk = !!f.title.trim() && !!parseHex(f.color)
+  const identityFill = (f.title.trim() ? 0.6 : 0) + (parseHex(f.color) ? 0.4 : 0)
+  const missionFill =
+    (f.why.trim() ? 0.35 : 0)
+    + (f.goal.trim() ? 0.35 : 0)
+    + (f.constraints.trim() ? 0.15 : 0)
+    + (f.level.trim() || f.examDate ? 0.15 : 0)
+  return [
+    { k: 'folder', label: t('wizard.steps.folder'), ok: folderOk, fill: folderOk ? 1 : 0 },
+    { k: 'identity', label: t('wizard.steps.identity'), ok: identityOk, fill: identityFill },
+    // Smart defaults already pre-fill language and source mode.
+    { k: 'language', label: t('wizard.steps.language'), ok: true, fill: 1 },
+    { k: 'sources', label: t('wizard.steps.sources'), ok: true, fill: 1 },
+    // Optional: fills smoothly as the learner types or picks a quick-start preset.
+    { k: 'mission', label: t('wizard.steps.mission'), ok: true, fill: Math.min(1, missionFill) },
+    { k: 'review', label: t('wizard.steps.review'), ok: true, fill: step.value === 5 ? 1 : 0 },
+  ]
+})
 const MISSION_PRESETS = ['exam', 'mastery', 'project'] as const
 function applyMissionPreset(key: (typeof MISSION_PRESETS)[number]) {
   f.why = t(`wizard.mission.presets.${key}.why`)
@@ -151,7 +161,7 @@ const stepItems = computed<StepTrackItem[]>(() =>
   steps.value.map((s, i) => ({
     label: s.label,
     ok: s.ok,
-    prefilled: s.prefilled,
+    fill: s.fill,
     disabled: i > step.value && !steps.value.slice(0, i).every((x) => x.ok),
   })),
 )
