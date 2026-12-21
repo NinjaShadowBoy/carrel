@@ -27,10 +27,10 @@ vi.mock('~/api/client', async (importOriginal) => {
 
 const stubs = {
   UButton: defineComponent({
-    props: ['disabled', 'loading', 'type', 'icon', 'size', 'color', 'variant'],
+    props: ['disabled', 'loading', 'type', 'icon', 'size', 'color', 'variant', 'to'],
     emits: ['click'],
     template:
-      '<button :type="type || \'button\'" :disabled="disabled || loading" @click="$emit(\'click\', $event)"><slot /></button>',
+      '<a v-if="to" :href="to"><slot /></a><button v-else :type="type || \'button\'" :disabled="disabled || loading" @click="$emit(\'click\', $event)"><slot /></button>',
   }),
   UBadge: defineComponent({
     props: ['color', 'variant', 'size'],
@@ -325,11 +325,12 @@ describe('ItemReview execution summary', () => {
     expect(getByText('Assertion failed')).toBeTruthy()
   })
 
-  it('renders unavailable notice when exec.status is unavailable', () => {
+  it('renders unavailable notice with compile_stderr and settings link when exec.status is unavailable', () => {
     const item = makeAttemptItem({
       preset: 'rust',
       status: 'unavailable',
       duration_ms: 0,
+      compile_stderr: 'daemon not running',
       cases: [],
     })
 
@@ -340,5 +341,24 @@ describe('ItemReview execution summary', () => {
 
     expect(getByText('Sandbox unavailable — graded by rubric')).toBeTruthy()
     expect(getByText('rust')).toBeTruthy()
+    expect(getByText('daemon not running')).toBeTruthy()
+    expect(getByText('Set up in Settings').getAttribute('href')).toBe('/settings#sec-sandbox')
+  })
+
+  it('shows inline setup link in QuestionInputs when question has env + sample_tests and sandbox is unavailable', () => {
+    useAppStore().info = makeAppInfo({ practical_runner_enabled: false, available: false })
+    const q = { ...makeQuestion('python'), sample_tests: ['assert add(1, 2) == 3'] }
+    const { getByText } = render(QuestionInputs, {
+      props: {
+        q,
+        answer: { text: 'def add(a, b): return a + b' },
+        n: 1,
+        courseId: 'AR',
+        attemptId: 'att-4',
+      },
+      global: { plugins: [i18n], stubs },
+    })
+
+    expect(getByText('Set up in Settings').getAttribute('href')).toBe('/settings#sec-sandbox')
   })
 })

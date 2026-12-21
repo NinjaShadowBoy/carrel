@@ -127,3 +127,16 @@ pub async fn delete_settings(
     }))
     .into_response())
 }
+
+/// Force a fresh sandbox runtime/daemon/image probe, bypassing the 30s cache.
+/// Owner-only via `listener_gate` default scope.
+pub async fn recheck_sandbox(State(state): State<AppState>) -> Response {
+    let sandbox = state.sandbox();
+    let status = tokio::task::spawn_blocking(move || {
+        crate::sandbox::invalidate_cache();
+        sandbox.detect(true)
+    })
+    .await
+    .unwrap_or_else(|_| crate::sandbox::SandboxStatus::unavailable());
+    Json(status).into_response()
+}

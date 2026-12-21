@@ -369,6 +369,44 @@ async fn lan_paired_phone_cannot_run_or_pull_and_never_sees_sandbox_paths() {
         String::from_utf8_lossy(&body)
     );
 
+    // Paired phone POST /api/sandbox/recheck -> 403 FORBIDDEN (owner-only).
+    let (status, body, _) = request_from(
+        peer,
+        &lan,
+        "POST",
+        "/api/sandbox/recheck",
+        &[
+            ("Host", LAN_HOST),
+            ("Origin", LAN_ORIGIN),
+            ("Content-Type", "application/json"),
+            ("X-Carrel", "1"),
+            ("Cookie", &cookie),
+        ],
+        "{}",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+
+    // Owner POST /api/sandbox/recheck -> 200 OK with updated SandboxStatus shape.
+    let (status, body, _) = request(&owner, "POST", "/api/sandbox/recheck", JSON_CT, "{}").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let rechecked = parse_json(&body);
+    assert_eq!(rechecked["available"], true);
+    assert_eq!(rechecked["runtime"], "podman");
+    assert_eq!(rechecked["reason"], "ready");
+    assert!(rechecked["os"].is_string());
+    assert_eq!(
+        rechecked["preset_details"].as_array().unwrap().len(),
+        carrel_rs::sandbox::PRESETS.len()
+    );
+    assert!(rechecked.get("path").is_none());
+    assert!(rechecked.get("binary").is_none());
+
     // GET /api/app exposes tools.sandbox without any host binary path.
     let (status, body, _) = request_from(
         peer,
@@ -385,8 +423,18 @@ async fn lan_paired_phone_cannot_run_or_pull_and_never_sees_sandbox_paths() {
     assert_eq!(sb["available"], true);
     assert_eq!(sb["runtime"], "podman");
     assert_eq!(sb["daemon_running"], true);
+    assert_eq!(sb["reason"], "ready");
+    assert!(sb["os"].is_string());
+    assert!(sb["detected_runtimes"].is_array());
     assert_eq!(sb["cached_presets"], json!(["python"]));
-    assert!(sb["presets"].as_array().is_some_and(|a| a.len() == 6));
+    assert_eq!(
+        sb["presets"].as_array().unwrap().len(),
+        carrel_rs::sandbox::PRESETS.len()
+    );
+    assert_eq!(
+        sb["preset_details"].as_array().unwrap().len(),
+        carrel_rs::sandbox::PRESETS.len()
+    );
     assert!(sb.get("path").is_none());
     assert!(sb.get("binary").is_none());
     drop(dir);

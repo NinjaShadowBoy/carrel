@@ -80,15 +80,30 @@ describe('codeLangs alias mapping & indent config', () => {
     expect(resolveCodeLang('Makefile')?.indentUnit).toBe('\t')
     expect(resolveCodeLang('yml')?.id).toBe('yaml')
     expect(resolveCodeLang('yaml')?.indentUnit).toBe('  ')
+    expect(resolveCodeLang('go')?.id).toBe('go')
+    expect(resolveCodeLang('golang')?.id).toBe('go')
+    expect(resolveCodeLang('rb')?.id).toBe('ruby')
+    expect(resolveCodeLang('ruby')?.id).toBe('ruby')
+    expect(resolveCodeLang('cs')?.id).toBe('csharp')
+    expect(resolveCodeLang('c#')?.id).toBe('csharp')
+    expect(resolveCodeLang('csharp')?.id).toBe('csharp')
+    expect(resolveCodeLang('php')?.id).toBe('php')
     expect(resolveCodeLang('unknown-lang')).toBeNull()
     expect(resolveCodeLang('')).toBeNull()
   })
 
-  it('loads custom simpleMode language supports for elixir and makefile', async () => {
-    const ex = await resolveCodeLang('elixir')!.load()
-    const mk = await resolveCodeLang('makefile')!.load()
-    expect(ex.language).toBeTruthy()
-    expect(mk.language).toBeTruthy()
+  it('loads custom simpleMode and legacy-mode language supports', async () => {
+    const [ex, mk, go, rb, cs, php] = await Promise.all([
+      resolveCodeLang('elixir')!.load(),
+      resolveCodeLang('makefile')!.load(),
+      resolveCodeLang('go')!.load(),
+      resolveCodeLang('ruby')!.load(),
+      resolveCodeLang('csharp')!.load(),
+      resolveCodeLang('php')!.load(),
+    ])
+    for (const sup of [ex, mk, go, rb, cs, php]) {
+      expect(sup.language).toBeTruthy()
+    }
   })
 })
 

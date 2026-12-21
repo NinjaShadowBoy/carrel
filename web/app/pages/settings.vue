@@ -1,6 +1,7 @@
 <script setup lang="ts">
 definePageMeta({ name: 'settings' })
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/vue/collapsible'
 import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
@@ -8,7 +9,7 @@ import JobButton from '~/components/JobButton.vue'
 import ProviderSetup from '~/components/ProviderSetup.vue'
 import FallbackChain from '~/components/FallbackChain.vue'
 import ProviderIcon from '~/components/ProviderIcon.vue'
-import TechIcon from '~/components/TechIcon.vue'
+import SandboxSetupGuide from '~/components/sandbox/SandboxSetupGuide.vue'
 import { api } from '~/api/client'
 import type { Settings, Tier, UsageReport } from '~/api/types'
 import { app, loadApp, saveSettings, useAppStore } from '~/stores/app'
@@ -22,6 +23,7 @@ import { fmtUsage } from '~/lib/format'
 import { whatsNewOpen } from '~/stores/whatsnew'
 
 const { t, te } = useI18n()
+const route = useRoute()
 const appStore = useAppStore()
 const cache = useDataCacheStore()
 const { quitting, quitRequested, quitApp } = useQuitApp()
@@ -30,6 +32,7 @@ onMounted(() => {
   // Render instantly from Pinia state; only probe CLI providers automatically when app info is missing.
   if (!app.info) void refreshProviders()
   void loadUsage()
+  if (route.hash === '#sec-sandbox') void nextTick(() => jumpTo('sec-sandbox'))
 })
 // POST /tools/*/install return Jobs tracked by id.
 const { job: d2Job, track: trackD2Job } = useTrackedJob({ onComplete: () => void loadApp(true) })
@@ -113,11 +116,7 @@ async function uninstallTool(name: 'd2' | 'pdf') {
   }
 }
 
-const DEFAULT_SANDBOX_PRESETS = ['python', 'sql', 'c-gcc', 'rust', 'java-jdk', 'elixir']
 const sandbox = computed(() => app.info?.tools?.sandbox)
-const sandboxPresets = computed(() =>
-  sandbox.value?.presets?.length ? sandbox.value.presets : DEFAULT_SANDBOX_PRESETS,
-)
 const sandboxRuntimeLabel = computed(() => {
   const sb = sandbox.value
   if (!sb?.runtime) return t('settings.sandbox.notInstalled')
@@ -130,14 +129,27 @@ const sandboxRuntimeColor = computed<'success' | 'warning' | 'neutral'>(() => {
   if (sb?.runtime && !sb.daemon_running) return 'warning'
   return 'neutral'
 })
-const isPresetCached = (preset: string) => !!sandbox.value?.cached_presets?.includes(preset)
+const recheckingSandbox = ref(false)
+async function recheckSandbox() {
+  if (recheckingSandbox.value) return
+  recheckingSandbox.value = true
+  try {
+    const next = await api.recheckSandbox()
+    if (app.info?.tools) app.info.tools.sandbox = next
+    else await loadApp(true)
+  } catch (e) {
+    reportError(e)
+  } finally {
+    recheckingSandbox.value = false
+  }
+}
 const pullingPreset = ref('')
 async function pullPreset(preset: string) {
   if (pullingPreset.value) return
   pullingPreset.value = preset
   try {
     await api.pullSandboxPreset(preset)
-    await loadApp(true)
+    await recheckSandbox()
     toast({ kind: 'ok', title: t('settings.sandbox.pulledToast', { preset }) })
   } catch (e) {
     reportError(e, t('settings.sandbox.pullFailed', { preset }))
@@ -609,24 +621,15 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
             @update:model-value="set('practical_runner_enabled', $event)"
           />
         </div>
-        <div class="sandbox-presets mt-4">
-          <span class="label">{{ $t('settings.sandbox.presets') }}</span>
-          <ul class="preset-grid">
-            <li v-for="preset in sandboxPresets" :key="preset" class="preset-card">
-              <span class="preset-label">
-                <TechIcon :tech="preset" :size="18" />
-                <span class="preset-name mono">{{ preset }}</span>
-              </span>
-              <span class="preset-acts">
-                <UBadge v-if="isPresetCached(preset)" color="success" variant="soft" size="xs">
-                  <UIcon name="i-lucide-check" class="size-3 mr-0.5" aria-hidden="true" />
-                  {{ $t('settings.sandbox.cached') }}
-                </UBadge>
-                <UButton size="xs" :variant="isPresetCached(preset) ? 'ghost' : 'outline'" color="neutral" icon="i-lucide-download" :loading="pullingPreset === preset" :disabled="!sandbox?.daemon_running || (!!pullingPreset && pullingPreset !== preset)" @click="pullPreset(preset)">{{ pullingPreset === preset ? $t('settings.sandbox.pulling') : $t('settings.sandbox.pull') }}</UButton>
-              </span>
-            </li>
-          </ul>
-        </div>
+        <SandboxSetupGuide
+          class="mt-4"
+          :sandbox="sandbox"
+          :enabled="!!s.practical_runner_enabled"
+          :pulling-preset="pullingPreset"
+          :rechecking="recheckingSandbox"
+          @recheck="recheckSandbox"
+          @pull="pullPreset"
+        />
       </section>
 
       <section id="sec-tools" class="grp">
@@ -706,12 +709,6 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
 .reqs li { display: flex; gap: 4px 8px; align-items: center; flex-wrap: wrap; min-height: 28px; }
 .req-hint { flex-basis: 100%; }
 .req-action { margin-left: auto; }
-.sandbox-presets { display: grid; gap: 8px; }
-.preset-grid { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
-.preset-card { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); }
-.preset-label { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-.preset-name { font-size: var(--fs-sm); font-weight: 600; color: var(--ink); }
-.preset-acts { display: inline-flex; align-items: center; gap: 6px; }
 .route-pick { margin-top: 12px; }
 /* the provider list ends the AI group: its closing rule would double the group divider */
 .grp :deep(.prov-list .prov:last-child) { border-bottom: 0; }

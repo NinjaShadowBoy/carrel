@@ -131,6 +131,22 @@ function onText(v: string) {
   emit('change')
 }
 
+const hasSampleTests = computed(() => {
+  const st = props.q.sample_tests
+  if (Array.isArray(st)) return st.length > 0
+  if (st && typeof st === 'object') return Object.keys(st).length > 0
+  return Boolean(st)
+})
+const showSandboxUnavailableHint = computed(
+  () =>
+    isCodeWrite.value &&
+    !!props.q.env &&
+    hasSampleTests.value &&
+    !!props.courseId &&
+    !!props.attemptId &&
+    !appStore.onDevice &&
+    !appStore.info?.tools?.sandbox?.available,
+)
 const canRunSampleTests = computed(
   () =>
     isCodeWrite.value &&
@@ -370,6 +386,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcutKey))
         :placeholder="$t('exam.ph.codeWrite')"
         @update:model-value="onText"
       />
+      <p v-if="showSandboxUnavailableHint" class="sandbox-hint">
+        <UIcon name="i-lucide-box" class="size-3.5 shrink-0" aria-hidden="true" />
+        <span>{{ $t('exam.sandbox.unavailableSetupHint') }}</span>
+        <UButton to="/settings#sec-sandbox" size="xs" variant="link" class="p-0">
+          {{ $t('exam.sandbox.configureLink') }}
+        </UButton>
+      </p>
       <UAlert
         v-if="runError"
         :color="runError.unavailable ? 'warning' : 'error'"
@@ -492,4 +515,5 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcutKey))
 .code-write { display: grid; gap: 6px; margin-bottom: 14px; }
 .code-write-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .code-env { justify-self: start; padding: 2px 8px; border-radius: var(--radius-s); border: 1px solid var(--rule); background: var(--surface-2); color: var(--muted); font-size: var(--fs-xs); }
+.sandbox-hint { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 2px 0 0; font: 400 var(--fs-xs)/1.4 var(--sans); color: var(--muted); }
 </style>

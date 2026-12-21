@@ -70,6 +70,62 @@ const SPECS: Record<string, CodeLangSpec> = {
     tabSize: 2,
     load: async () => (await import('@codemirror/lang-javascript')).javascript({ typescript: true }),
   },
+  go: {
+    id: 'go',
+    label: 'Go',
+    indentUnit: '\t',
+    tabSize: 4,
+    load: async () => {
+      const [{ LanguageSupport, StreamLanguage }, { go }] = await Promise.all([
+        import('@codemirror/language'),
+        import('@codemirror/legacy-modes/mode/go'),
+      ])
+      return new LanguageSupport(StreamLanguage.define(go))
+    },
+  },
+  ruby: {
+    id: 'ruby',
+    label: 'Ruby',
+    indentUnit: '  ',
+    tabSize: 2,
+    load: async () => {
+      const [{ LanguageSupport, StreamLanguage }, { ruby }] = await Promise.all([
+        import('@codemirror/language'),
+        import('@codemirror/legacy-modes/mode/ruby'),
+      ])
+      return new LanguageSupport(StreamLanguage.define(ruby))
+    },
+  },
+  csharp: {
+    id: 'csharp',
+    label: 'C#',
+    indentUnit: '    ',
+    tabSize: 4,
+    load: async () => {
+      const [{ LanguageSupport, StreamLanguage }, { csharp }] = await Promise.all([
+        import('@codemirror/language'),
+        import('@codemirror/legacy-modes/mode/clike'),
+      ])
+      return new LanguageSupport(StreamLanguage.define(csharp))
+    },
+  },
+  php: {
+    id: 'php',
+    label: 'PHP',
+    indentUnit: '    ',
+    tabSize: 4,
+    load: () =>
+      loadSimpleMode([
+        { regex: /(?:\/\/|#).*$/, token: 'comment' },
+        { regex: /\/\*[\s\S]*?\*\//, token: 'comment' },
+        { regex: /"(?:[^\\]|\\.)*?"|'(?:[^\\]|\\.)*?'/, token: 'string' },
+        { regex: /\$[a-zA-Z_]\w*/, token: 'variableName' },
+        { regex: /<\?(?:php)?|\?>/, token: 'meta' },
+        { regex: /\b(?:function|return|if|else|elseif|endif|while|for|foreach|as|do|switch|case|default|break|continue|class|interface|trait|enum|public|private|protected|static|final|abstract|new|extends|implements|use|namespace|try|catch|finally|throw|match|fn|echo|print|true|false|null|array|int|float|string|bool|void|mixed)\b/i, token: 'keyword' },
+        { regex: /\b\d+(?:_\d+)*(?:\.\d+)?\b/, token: 'number' },
+        { regex: /[a-zA-Z_]\w*(?=\s*\()/, token: 'variableName.function' },
+      ], '//'),
+  },
   elixir: {
     id: 'elixir',
     label: 'Elixir',
@@ -137,6 +193,10 @@ const ALIASES: Record<string, string> = {
   js: 'javascript', javascript: 'javascript', mjs: 'javascript', cjs: 'javascript',
   ts: 'typescript', typescript: 'typescript', mts: 'typescript', cts: 'typescript',
   ex: 'elixir', exs: 'elixir', elixir: 'elixir',
+  go: 'go', golang: 'go',
+  rb: 'ruby', ruby: 'ruby',
+  cs: 'csharp', 'c#': 'csharp', csharp: 'csharp',
+  php: 'php', php8: 'php',
   sh: 'shell', bash: 'shell', zsh: 'shell', shell: 'shell',
   make: 'makefile', makefile: 'makefile', mk: 'makefile',
   yml: 'yaml', yaml: 'yaml',

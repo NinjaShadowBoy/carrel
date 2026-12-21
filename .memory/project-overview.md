@@ -4,7 +4,7 @@ description: "Carrel (_carrel-rs) Rust/Axum + Nuxt 4 stack, top-level map, verif
 metadata:
   type: index
   status: active
-  updated: 2026-12-20
+  updated: 2026-12-21
 ---
 
 # Project Overview
@@ -18,10 +18,10 @@ metadata:
 
 ## Top-Level Layout
 
-- `src/` — Rust crate with acyclic layering: `cli/` (CLI/server entry, `serve`, `sandbox`, `doctor`) -> `api/` (HTTP routes, SSE, `chat.rs`, `listener.rs`, `static_files.rs`, `packages/`) -> `app.rs` & `jobs/` (orchestration, `LiveJobBuffer`, `queue.rs`, `store.rs`, `failover.rs`, `digest.rs`, `handlers.rs`, `installer.rs`, `provider.rs`) -> domain modules (`library` [incl. `notebook_export.rs`], `exam` [with pure-Rust `fsrs.rs`], `remote`, `agent` [`claude`/`codex`/`opencode` + `http.rs`], `sandbox` [hardened OCI presets], `visual` [D2, `crop`, `structure`], `pdf`, `search`, `tutor`, `materials`, `digest`, `icons`, `analytics`, `telemetry`, `doctor`) -> foundation (`model`, `config`, `event_hub`, `fsutil`, `lock`, `schema`, `procutil`, `timeutil`) [docs/engineering-guide.md:L7-L60].
+- `src/` — Rust crate with acyclic layering: `cli/` (CLI/server entry, `serve`, `sandbox`, `doctor`) -> `api/` (HTTP routes, SSE, `chat.rs`, `scenarios.rs`, `listener.rs`, `static_files.rs`, `packages/`) -> `app.rs` & `jobs/` (orchestration, `LiveJobBuffer`, `queue.rs`, `store.rs`, `failover.rs`, `digest.rs`, `handlers.rs`, `installer.rs`, `provider.rs`) -> domain modules (`library` [incl. `notebook_export.rs`], `exam` [with pure-Rust `fsrs.rs`], `remote`, `agent` [`claude`/`codex`/`opencode` + `http.rs`], `sandbox` [Kiri/Podman/Docker, 14 presets across 11 images], `scenario` [multi-file workspaces, pure-Rust diff, oracle gate], `workspace` [host materialization, `EditorKind` argv, devcontainer, tar snapshot], `visual` [D2, `crop`, `structure`], `pdf`, `search`, `tutor`, `materials`, `digest`, `icons`, `analytics`, `telemetry`, `doctor`) -> foundation (`model`, `config`, `event_hub`, `fsutil`, `lock`, `schema`, `procutil`, `timeutil`) [docs/engineering-guide.md:L7-L60].
 - `tests/` — Rust integration contract tests including `sandbox_contract.rs`, `chat_contract.rs`, `jobs_live_contract.rs`, `sse_contract.rs`, and `robustness_contract.rs` (581 total Rust tests across unit + integration suites) [docs/roadmap.md:L1-L20].
 - `src-tauri/` — Tauri 2.13 desktop shell calling `carrel_rs::server::start` on an ephemeral loopback port (`min_inner_size(320.0, 480.0)`, `resizable(true)`).
-- `web/` — Nuxt 4 SPA source (`web/app/`) and built static output (`web/dist/`), plus 9 Vitest suites (`53` tests) under `web/tests/` including `app-chat.test.ts`, `code-editor.test.ts`, `jobs-store.test.ts`, `diagram-figure.test.ts`, and `sandbox-ui.test.ts`.
+- `web/` — Nuxt 4 SPA source (`web/app/`) and built static output (`web/dist/`), plus 15 Vitest suites (`78` tests) under `web/tests/` including `app-chat.test.ts`, `code-editor.test.ts`, `jobs-store.test.ts`, `diagram-figure.test.ts`, `sandbox-ui.test.ts`, and `sandbox-setup-guide.test.ts`.
 - `agent/` — Embedded agent job prompts (including `agent/app.chat.md` and 2-variant `agent/lesson.create.md`) [build.rs:L5-L6].
 - `docs/` — Authoritative living documentation (see index below) [docs/README.md:L1-L24].
 - `scripts/` — verification and packaging scripts for Windows (`check.ps1`, `build.ps1`) and Linux/macOS (`check.sh`, `build.sh`, `dev.sh`) [scripts/check.ps1:L1-L32] [scripts/build.ps1:L1-L77].

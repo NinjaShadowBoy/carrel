@@ -13,12 +13,37 @@ export type ISO = string
 
 // ---------------------------------------------------------------- app
 
+export interface DetectedRuntime {
+  name: string
+  context?: string | null
+  daemon_running: boolean
+  error?: string | null
+}
+export interface PresetInfo {
+  id: string
+  label: string
+  image: string
+  approx_mb: number
+  tier: number
+  cached: boolean
+  memory_mb: number
+  timeout_secs: number
+  shared_with?: string | null
+  note?: string | null
+}
+export type SandboxReason = 'ready' | 'not_installed' | 'daemon_stopped' | 'permission_denied' | 'no_images_cached' | 'error'
 export interface SandboxStatus {
   available: boolean
-  runtime?: string
+  runtime: string | null
+  context?: string | null
   daemon_running: boolean
+  os?: 'linux' | 'macos' | 'windows' | 'other'
+  reason?: SandboxReason
+  error_detail?: string | null
   cached_presets: string[]
   presets: string[]
+  detected_runtimes?: DetectedRuntime[]
+  preset_details?: PresetInfo[]
 }
 
 export interface AppInfo {

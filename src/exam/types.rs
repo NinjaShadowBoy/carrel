@@ -84,10 +84,14 @@ pub const SECRET_FIELDS: &[&str] = &[
     "rubric",
     "model_answer",
     "oracle",
+    "oracle_patch",
     "explanation",
     "solution_diagram",
     "tests",
+    "hidden_tests",
+    "solution_notes",
     "matcher",
+    "grading",
 ];
 
 // The bank-format matcher lives with the bank validator (`library`), which

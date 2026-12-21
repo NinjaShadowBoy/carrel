@@ -52,6 +52,7 @@ import type {
   ReferenceInput,
   ReferenceSheet,
   RepairResponse,
+  SandboxStatus,
   Settings,
   SubmitBody,
   SyllabusOrderModule,
@@ -338,6 +339,25 @@ export const api = {
   installPdf: () => post<Job>('tools/pdf/install'),
   installOpenCode: () => post<Job>('tools/opencode/install'),
   pullSandboxPreset: (preset: string) => post<{ ok: boolean; preset: string; image?: string }>('tools/sandbox/pull', { preset }),
+  recheckSandbox: async (): Promise<SandboxStatus> => {
+    try {
+      return await post<SandboxStatus>('sandbox/recheck')
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 405)) {
+        const info = await get<AppInfo>('app?refresh=1')
+        return (
+          info.tools?.sandbox ?? {
+            available: false,
+            runtime: null,
+            daemon_running: false,
+            cached_presets: [],
+            presets: [],
+          }
+        )
+      }
+      throw e
+    }
+  },
   uninstallTool: (name: string) => del<{ ok: boolean; tool: string; removed: boolean }>(`tools/${enc(name)}`),
   testProvider: (id: string) => post<ProviderTest>(`providers/${enc(id)}/test`),
   signIn: (id: string) => post<null>(`providers/${enc(id)}/signin`),

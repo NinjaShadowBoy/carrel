@@ -48,7 +48,7 @@ Request rules (enforced by the backend):
 recent library opens. Then `GET /app` returns `library: null` and every
 library-dependent `/api` route answers `409 {"error":"no library open"}`.
 Routes served without a library stay available: `/app`, `/app/settings`,
-`/app/library`, `/app/shutdown`, `/fs/dirs`, `/remote*`, `/tools*`, `/providers*`, `/chat/turn`,
+`/app/library`, `/app/shutdown`, `/fs/dirs`, `/remote*`, `/tools*`, `/sandbox/recheck`, `/workspace/editors`, `/providers*`, `/chat/turn`,
 `/debug/logs`, `/debug/client-error`, job/events/report/usage/analytics/
 changelog reads, job cancel, and job delete. `POST /app/library` validates and
 opens the root, acquires `.carrel.lock`, persists it as a recent library, and
@@ -90,11 +90,44 @@ interface Settings {
   max_parallel_jobs: number;     // default 2
   agent_commands?: "" | "all" | "carrel";
 }
+interface DetectedRuntime {
+  name: "kiri" | "podman" | "docker";
+  context?: string | null;
+  daemon_running: boolean;
+  error?: string | null;
+}
+interface PresetInfo {
+  id: string;
+  label: string;
+  image: string;
+  approx_mb: number;
+  tier: number;
+  cached: boolean;
+  memory_mb: number;
+  timeout_secs: number;
+  shared_with?: string | null;
+  note?: string | null;
+}
+type SandboxReason =
+  | "ready"
+  | "not_installed"
+  | "daemon_stopped"
+  | "permission_denied"
+  | "no_images_cached"
+  | "error";
 interface SandboxStatus {
   available: boolean;
-  runtime?: "podman" | "docker";
-  cached_presets: string[];      // subset of ["python","sql","c-gcc","rust","java-jdk","elixir"]
-  // path / binary fields are omitted on paired-device responses
+  runtime?: "kiri" | "podman" | "docker" | null;
+  context?: string | null;
+  daemon_running: boolean;
+  os: "linux" | "macos" | "windows" | "other";
+  reason: SandboxReason;
+  error_detail?: string | null;  // control-char stripped, home-dir redacted, max 240 chars
+  cached_presets: string[];      // subset of the 14 compiled presets (11 unique images)
+  presets: string[];
+  detected_runtimes: DetectedRuntime[];
+  preset_details: PresetInfo[];
+  // host binary paths are never exposed (omitted everywhere)
 }
 interface RoutingInfo {
   tiers: ("fast" | "balanced" | "deep")[];
@@ -125,7 +158,8 @@ interface ProviderInfo {
 | POST | `/tools/d2/install` | | `Job` (`type: "tools.d2"`, `course: ""`) |
 | POST | `/tools/pdf/install` | | `Job` (`type: "tools.pdf"`, `course: ""`) |
 | POST | `/tools/opencode/install` | | `Job` (downloads OpenCode, checks a free model; `type: "tools.opencode"`) |
-| POST | `/tools/sandbox/pull` | `{preset: string}` | `PullResult` (owner only; validates compiled preset allowlist, returns `503 SANDBOX_UNAVAILABLE` if runtime missing) |
+| POST | `/tools/sandbox/pull` | `{preset: string}` | `PullResult` (owner only; validates 14-preset allowlist across 11 unique images, returns `503 SANDBOX_UNAVAILABLE` if runtime missing) |
+| POST | `/sandbox/recheck` | | `SandboxStatus` (owner only; library-free; clears 30 s detection cache and re-probes `kiri`/`podman`/`docker` + cached images) |
 | DELETE | `/tools/:name` | | `{ok: true, tool: string, removed: boolean}` (uninstalls Carrel-managed tool `d2`, `pdf`, or `opencode`) |
 | POST | `/providers/:id/test` | | `{ok, message, model?, seconds}` (one short prompt on the fast model) |
 | POST | `/providers/:id/signin` | | `null` (opens a terminal with the CLI's sign-in command) |
@@ -188,7 +222,7 @@ Rules on the phone listener:
   except `POST /remote/pair`. Else `401`. The SPA files need no cookie.
 - Each route has a scope: `read` (`GET /courses/:id/search` is `learn-read`),
   `study` (`POST /chat/turn` is `study`), or `owner` (`/app/settings`, library,
-  `/fs/dirs`, `/tools/*` incl. `/tools/sandbox/pull`, `/providers/*`,
+  `/fs/dirs`, `/tools/*` incl. `/tools/sandbox/pull`, `/sandbox/recheck`, `/workspace/editors`, `/courses/:id/scenarios*`, `/providers/*`,
   `.../exam/attempts/:aid/run`, course creation/settings, file roles, digests,
   exam export/import, `.carrel` export, NotebookLM export, `/remote` management). Owner routes return `403` to
   every paired device.
@@ -457,7 +491,7 @@ PDF text/page reads and crops use in-process PDFium when its native library
 loads; otherwise they need `CARREL_PDFIUM` or Poppler's
 `pdfinfo`/`pdftotext`/`pdftoppm` (or `mutool`). Tailscale status detection
 uses the `tailscale` CLI when installed, optional practical exam execution
-uses `podman`/`docker`, and agent jobs use the selected CLI (`claude`,
+uses `kiri`/`podman`/`docker`, and agent jobs use the selected CLI (`claude`,
 `codex`, `opencode`) or the direct `"http"` endpoint. These tools are optional
 at boot; offline routes and contract tests do not require them.
 
@@ -567,6 +601,29 @@ Notes:
   in-progress attempt still carries its items with answers, so exporting it
   would leak the answers mid-exam; export after submitting (round-trip
   import of submitted/graded attempts is unaffected).
+
+## Scenarios & Workspaces
+
+Approach F hybrid interview coding/debugging workspaces (`src/api/scenarios.rs`,
+`src/scenario/`, `src/workspace/`). Every route below resolves to `Scope::Owner`
+in `src/api/listener.rs`; paired LAN devices receive `403 FORBIDDEN`.
+Workspaces are materialized outside the library and `study/` under
+`<config_dir>/carrel-workspaces/<session_id>/` (with `private/` never read,
+mounted, or served). No container is spawned automatically.
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/workspace/editors` | | `{editors: InstalledEditor[]}` (library-free; detects installed local editors on `PATH`) |
+| GET | `/courses/:id/scenarios` | | `ScenarioSummary[]` (`[]` when `study/scenarios/` does not exist) |
+| GET | `/courses/:id/scenarios/:sid` | | `ScenarioPublicView` (public manifest/ticket only; never reads `private/`) |
+| POST | `/courses/:id/scenarios/:sid/workspace` | `{session_id?: string, write_devcontainer?: boolean, host_port?: number}` | `{session_id, path, preview_url, attach_command, dev_args, editors, devcontainer_written}` (materializes public files outside `study/`; writes `.devcontainer/devcontainer.json` using `sandbox::find_preset` when requested; returns loopback `127.0.0.1` preview URL) |
+| POST | `/courses/:id/scenarios/:sid/workspace/open` | `{session_id: string, editor: string}` | resolves `editor` against `detect_installed_editors()` (never arbitrary commands) and spawns argv directly with null stdio |
+| POST | `/courses/:id/scenarios/:sid/workspace/diff` | `{session_id: string}` | `WorkspaceDiff` (`{added, modified, deleted, summary, truncated}`) between `<scenario>/repo` and `<workspace>/repo` |
+
+`id`, `sid`, and `session_id` are validated via `fsutil::valid_name` +
+`safe_join` with symlink checks (`400` on traversal or symlink escapes). See
+[formats.md](formats.md#scenarios-studyscenariosid) for the on-disk layout and
+`oracle.patch` / secret-stripping rules.
 
 ## Jobs
 

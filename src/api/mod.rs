@@ -18,6 +18,7 @@ pub mod lifecycle_routes;
 pub mod listener;
 pub mod package_routes;
 pub mod remote_routes;
+pub mod scenarios;
 pub mod static_files;
 pub mod system_routes;
 pub mod tools_routes;
@@ -115,6 +116,7 @@ pub fn app_with_shared_parts(
 ) -> Router {
     let api = Router::new()
         .route("/app", get(app::info))
+        .route("/sandbox/recheck", post(app::recheck_sandbox))
         .route(
             "/app/settings",
             put(app::put_settings).delete(app::delete_settings),
@@ -164,6 +166,7 @@ pub fn app_with_shared_parts(
         .merge(authoring_routes::router())
         .merge(lifecycle_routes::router())
         .merge(remote_routes::router())
+        .merge(scenarios::router())
         .merge(tools_routes::router())
         .merge(chat::router())
         .fallback(api_not_found)
@@ -279,7 +282,7 @@ impl ApiError {
                 StatusCode::SERVICE_UNAVAILABLE,
                 "SANDBOX_UNAVAILABLE",
                 message.clone(),
-                "Install podman or docker, start its daemon, and pull the required preset image (e.g. `carrel-rs sandbox pull python`).".to_owned(),
+                "Install Kiri, Podman, or Docker, start its daemon, and pull the required preset image (e.g. `carrel-rs sandbox pull python`).".to_owned(),
             ),
             Self::HasDependents { message, .. } => (
                 StatusCode::CONFLICT,
@@ -493,7 +496,14 @@ fn library_free(method: &Method, path: &str) -> bool {
     (read_only
         && matches!(
             path,
-            "/app" | "/jobs" | "/report" | "/events" | "/usage" | "/analytics" | "/changelog"
+            "/app"
+                | "/jobs"
+                | "/report"
+                | "/events"
+                | "/usage"
+                | "/analytics"
+                | "/changelog"
+                | "/workspace/editors"
         ))
         || matches!(
             (method, path),
@@ -506,6 +516,7 @@ fn library_free(method: &Method, path: &str) -> bool {
                 | (&Method::DELETE, "/jobs")
                 | (&Method::POST, "/debug/client-error")
                 | (&Method::POST, "/chat/turn")
+                | (&Method::POST, "/sandbox/recheck")
         )
         || (*method == Method::POST && path.starts_with("/jobs/") && path.ends_with("/cancel"))
         || (*method == Method::DELETE && path.starts_with("/jobs/"))

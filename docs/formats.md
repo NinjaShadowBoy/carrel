@@ -116,6 +116,17 @@ contain spaces; URLs encode it).
         progress.json            backend-owned, derived from attempts
         attempts/<id>.json       backend-owned
         scans/<attempt-id>/*     uploaded photos
+      scenarios/<id>/            optional multi-file interview workspaces
+        scenario.json            public manifest (preset, mode, stages, preview)
+        ticket.md | ticket.<lang>.md
+        repo/                    baseline starter repository
+        public_tests/            learner-visible tests
+        attachments/             optional public attachments
+        private/                 never mounted, materialized, or served
+          hidden_tests/
+          oracle.patch
+          grading.json
+          solution_notes.md
 ```
 
 ### `carrel.json` (library root, optional)
@@ -447,11 +458,26 @@ these changes:
   - `language`: language pack id (e.g. `"python"`, `"c"`, `"cpp"`, `"rust"`, `"java"`, `"sql"`, `"elixir"`, `"javascript"`).
   - `filename`: target source filename inside the ephemeral container `/work/`.
   - `starter_code`: initial buffer content (ignored as unanswered if unmodified).
-  - `env` *(optional)*: compiled OCI preset ID only (`"python"`, `"sql"`, `"c-gcc"`, `"rust"`, `"java-jdk"`, `"elixir"`). Unknown presets fail bank validation.
+  - `env` *(optional)*: compiled OCI preset ID only (14 presets across 11 unique images — Tier 1: `"python"`, `"sql"`, `"c-gcc"`, `"rust"`, `"java-jdk"`, `"elixir"`, `"cpp"`, `"javascript"`, `"typescript"`, `"go"`, `"bash"`; Tier 2: `"php"`, `"ruby"`, `"csharp"`; `"sql-postgres"` is deferred). Unknown presets fail bank validation.
   - `sample_tests` *(optional)*: public test cases runnable during `in_progress` via `POST /api/courses/:id/exam/attempts/:aid/run` when `settings.practical_runner_enabled` is `true` on localhost owner.
   - `tests` *(optional, stripped while `in_progress`)*: hidden test cases executed post-submit into `item.auto` + `item.exec` (0-token pure auto if `rubric` is empty, or hybrid passing real `exec` output into `exam.grade` if `rubric` is present).
   - `oracle` *(optional, stripped while `in_progress`)*: standalone executable reference implementation used to verify solvability against both `sample_tests` and `tests` inside the OCI sandbox (post-generation during `bank.build`/`bank.extend` when `practical_runner_enabled` is `true`, degrading gracefully to `skipped` when the runtime/image is unavailable). Bank validation warns when `env` + tests are present without `oracle`.
   - `rubric`, `model_answer`, `choice_points`: standard grading fields. `public_attempt()` sets `has_text: has_rubric || format == "code_write"`.
+
+### Scenarios (`study/scenarios/<id>/`)
+
+Approach F hybrid interview coding/debugging workspaces live under `<course>/study/scenarios/<id>/` (`src/scenario/` + `src/workspace/`). Carrel bundles zero VS Code/sshd; instead, learners edit a materialized host workspace outside the library and run an optional loopback-only dev-server container plus clean-room stdin-tar grading:
+
+- **`scenario.json` (`ScenarioMeta`):** public manifest with `id`, `title` (`Biling`: string or `{"en": ..., "fr": ...}`), `preset` (one of the 14 compiled OCI presets), `mode` (`"debug" | "feature" | "refactor"`), `time_limit_min`, optional `preview` (`{command, port, health_path?, startup_timeout_secs?, dev_url_path?}`), `stages[]`, `difficulty`, `tags[]`, optional `dep_volume_path`, and `allow_network_for_setup`.
+- **Public tree (materialized to `<config_dir>/carrel-workspaces/<session_id>/`):** `ticket.md` / `ticket.<lang>.md`, `repo/`, `public_tests/`, and `attachments/`.
+- **`private/` (never mounted, materialized, or served to the learner):**
+  - `hidden_tests/`: private test suite executed during clean-room grading.
+  - `oracle.patch`: unified diff validated and applied by the pure-Rust patcher (`src/scenario/patch.rs`), which rejects absolute paths, `..`/backslash traversal, binary diffs, symlink/submodule modes (`120000`/`160000`), and case-insensitive edits to `public_tests/`, `hidden_tests/`, or `private/`.
+  - `grading.json` (`GradingSpec`): `fail_to_pass` / `pass_to_pass` test IDs and rubric criteria.
+  - `solution_notes.md`: author explanation/reference notes.
+- **Load & snapshot guards:** IDs pass `fsutil::valid_name` + `safe_join`; all symlinks are rejected via `symlink_metadata`; forbidden directories (`.git`, `node_modules`, `target`, `.venv`) are rejected on load; total scenario size is capped at `10 MiB` (`MAX_SCENARIO_BYTES`). Tar snapshots (`src/workspace/snapshot.rs`, deterministic headers via `tar`) also exclude `__pycache__` and `private/` (and optionally `public_tests/`), with a `64 KiB` cap on compact diff summaries.
+- **Two-phase oracle gate (`ScenarioOracleReport`):** Phase 1 (`Baseline`) runs `repo/ + public_tests/ + private/hidden_tests/` and requires every `fail_to_pass` test to fail and every `pass_to_pass` test to pass; Phase 2 (`Oracle`) applies `private/oracle.patch` and requires 100% pass (plus optional preview healthcheck).
+- **Attempt secret stripping:** `SECRET_FIELDS` in `src/exam/types.rs` strips `key`, `rubric`, `model_answer`, `oracle`, `explanation`, `solution_diagram`, `tests`, `matcher`, `oracle_patch`, `hidden_tests`, `solution_notes`, and `grading` while an attempt is not finished.
 
 ## Diagrams
 

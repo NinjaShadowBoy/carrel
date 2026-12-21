@@ -4,7 +4,7 @@ description: "Canonical Carrel desk logo, crisp porcelain/obsidian-zinc color to
 metadata:
   type: decision
   status: active
-  updated: 2026-12-20
+  updated: 2026-12-21
 ---
 
 # Design System — Logo & Surface Palette
@@ -137,3 +137,6 @@ All readable tokens meet **WCAG AA+ (≥ 4.5:1)** on `--bg`, `--surface`, and `-
   - **Overlay icon contrast:** controls floating over photos/scans (`.pgrip`, `.pno` in `ExamReview.vue`) must sit on solid surface backing with crisp border/ring (`--surface` + `--rule-strong` + `--shadow-xs`, or `0 0 0 1px var(--bg)` ring) so they stay legible on both bright paper and dark images.
   - **Uppercase badge tracking:** every `uppercase` label/badge (`Tx.vue`, `GlossaryDrill.vue`, `practice.vue`, `glossary.vue`, `reference/[[slug]].vue`) carries `letter-spacing: 0.06em` (`tracking-[0.06em]`) for scannability.
   - **Soft dividers:** prefer `--rule` over `--rule-strong` for content dividers and table headers (`prose.css`); reserve `--rule-strong` for interactive control borders and print fill lines.
+- **Lazy `TechIcon.vue` SVGs (`web/public/tech/*.svg`, 2026-12-21):**
+  - Tech/runtime icons (15 SVGs: existing 6 + `kiri`, `cpp`, `javascript`, `typescript`, `go`, `bash`, `php`, `ruby`, `csharp`) live in `web/public/tech/` instead of an eager `web/app/assets/tech/` Vite glob, loaded lazily via `<img src="./tech/<id>.svg">` with an alias map and `i-lucide-code-2` fallback. Eliminates eager bundle weight and avoids `v-html`/`DOMPurify` overhead.
+  - `SandboxSetupGuide.vue` uses `tokens.css` variables exclusively and reuses `CarrelSegmented`, `CopyButton`, and `Disclosure` for OS-tabbed Kiri/Podman/Docker setup commands.

@@ -124,7 +124,7 @@ pub(super) enum Commands {
 pub(super) enum SandboxAction {
     /// Show container runtime and cached preset image status.
     Status,
-    /// Pull one compiled preset OCI image (python, sql, c-gcc, rust, java-jdk, elixir).
+    /// Pull one compiled preset OCI image (python, sql, c-gcc, rust, java-jdk, elixir, cpp, javascript, typescript, go, bash, php, ruby, csharp).
     Pull { preset: String },
 }
 

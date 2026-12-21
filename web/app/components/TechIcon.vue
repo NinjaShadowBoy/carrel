@@ -1,33 +1,85 @@
 <script setup lang="ts">
-// Official technology/language SVG icons (Python, Rust, C, Java, Elixir, SQL).
-// All SVGs are DOMPurify-sanitized with scoped IDs, matching ProviderIcon.vue.
-import DOMPurify from 'dompurify'
-import { computed, useId } from 'vue'
+// Lightweight technology/language SVG icons served from web/public/tech/*.svg.
+// Keeping them in public/ keeps them out of the JS bundle and avoids v-html.
+import { computed, ref, watch } from 'vue'
 
-const SVGS = import.meta.glob<string>('../assets/tech/*.svg', { query: '?raw', import: 'default', eager: true })
-const byId: Record<string, string> = {}
-for (const [path, svg] of Object.entries(SVGS)) byId[path.slice(path.lastIndexOf('/') + 1, -4)] = svg
+const TECH_ICONS = new Set([
+  'bash',
+  'c-gcc',
+  'cpp',
+  'csharp',
+  'elixir',
+  'go',
+  'java-jdk',
+  'javascript',
+  'kiri',
+  'php',
+  'python',
+  'ruby',
+  'rust',
+  'sql',
+  'typescript',
+])
+
+const ALIASES: Record<string, string> = {
+  py: 'python',
+  python3: 'python',
+  c: 'c-gcc',
+  gcc: 'c-gcc',
+  'c++': 'cpp',
+  cc: 'cpp',
+  cxx: 'cpp',
+  'g++': 'cpp',
+  rs: 'rust',
+  java: 'java-jdk',
+  sqlite: 'sql',
+  postgres: 'sql',
+  postgresql: 'sql',
+  js: 'javascript',
+  node: 'javascript',
+  nodejs: 'javascript',
+  ts: 'typescript',
+  golang: 'go',
+  sh: 'bash',
+  shell: 'bash',
+  zsh: 'bash',
+  rb: 'ruby',
+  cs: 'csharp',
+  'c#': 'csharp',
+  ex: 'elixir',
+  exs: 'elixir',
+  php8: 'php',
+}
 
 const props = withDefaults(defineProps<{ tech?: string; size?: number }>(), { tech: '', size: 16 })
 
-const uid = useId()
-const safeSvg = computed(() => {
-  const raw = byId[props.tech]
-  if (!raw) return ''
-  const scoped = raw
-    .replace(/id="([^"]+)"/g, `id="$1-${uid}"`)
-    .replace(/url\(#([^)]+)\)/g, `url(#$1-${uid})`)
-  return DOMPurify.sanitize(scoped, { USE_PROFILES: { svg: true, svgFilters: true } })
+const failed = ref(false)
+watch(() => props.tech, () => { failed.value = false })
+
+const iconSrc = computed(() => {
+  if (failed.value) return ''
+  const key = props.tech.trim().toLowerCase()
+  if (!key) return ''
+  const canonical = ALIASES[key] ?? key
+  return TECH_ICONS.has(canonical) ? `./tech/${canonical}.svg` : ''
 })
 </script>
 
 <template>
-  <!-- eslint-disable-next-line vue/no-v-html -- sanitized with DOMPurify -->
-  <span v-if="safeSvg" class="tech-ico" :style="{ width: `${size}px`, height: `${size}px` }" aria-hidden="true" v-html="safeSvg" />
+  <img
+    v-if="iconSrc"
+    :src="iconSrc"
+    class="tech-ico"
+    :style="{ width: `${size}px`, height: `${size}px` }"
+    loading="lazy"
+    decoding="async"
+    alt=""
+    aria-hidden="true"
+    @error="failed = true"
+  />
   <UIcon v-else name="i-lucide-code-2" class="tech-ico" :style="{ width: `${size}px`, height: `${size}px` }" aria-hidden="true" />
 </template>
 
 <style scoped>
-.tech-ico { display: inline-flex; flex: none; align-items: center; justify-content: center; vertical-align: middle; }
-.tech-ico :deep(svg) { display: block; width: 100%; height: 100%; }
+.tech-ico { display: inline-flex; flex: none; align-items: center; justify-content: center; vertical-align: middle; object-fit: contain; }
 </style>

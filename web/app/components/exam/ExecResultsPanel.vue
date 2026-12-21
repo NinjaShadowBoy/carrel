@@ -59,7 +59,11 @@ const statusMeta = computed<{ color: BadgeColor; label: string }>(() => {
       <UBadge v-if="result.preset" color="neutral" variant="outline" size="xs" class="mono">
         {{ result.preset }}
       </UBadge>
+      <UButton to="/settings#sec-sandbox" size="xs" variant="link" class="ml-auto p-0">
+        {{ $t('exam.sandbox.configureLink') }}
+      </UButton>
     </div>
+    <pre v-if="result.compile_stderr" class="exec-pre exec-unavail-detail">{{ result.compile_stderr }}</pre>
   </div>
 
   <Collapsible v-else :open="open" class="exec-panel" @open-change="open = $event">
@@ -146,6 +150,9 @@ const statusMeta = computed<{ color: BadgeColor; label: string }>(() => {
 }
 .exec-unavail-title {
   color: var(--ink-2);
+}
+.exec-unavail-detail {
+  margin-top: 8px;
 }
 .exec-panel {
   margin-top: 8px;

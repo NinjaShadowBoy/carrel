@@ -218,15 +218,32 @@ pub fn build_run_args(spec: &PresetSpec, container_name: &str) -> Vec<String> {
     let swap_arg = format!("--memory-swap={}", spec.memory);
     let pids_arg = format!("--pids-limit={}", spec.pids_limit);
     let bootstrap = match spec.id {
-        "python" | "sql" => "tar -xf - -C /work && python3 -I /work/__carrel_runner.py",
-        "c-gcc" => "tar -xf - -C /work && sh /work/__carrel_run.sh",
-        "rust" => "tar -xf - -C /work && sh /work/__carrel_run.sh",
-        "java-jdk" => "tar -xf - -C /work && sh /work/__carrel_run.sh",
-        "elixir" => "tar -xf - -C /work && elixir /work/__carrel_runner.exs",
+        "python" | "sql" => {
+            "mkdir -p /work/tmp && tar -xf - -C /work && python3 -I /work/__carrel_runner.py"
+        }
+        "c-gcc" | "cpp" | "rust" | "java-jdk" | "bash" => {
+            "mkdir -p /work/tmp && tar -xf - -C /work && sh /work/__carrel_run.sh"
+        }
+        "go" => {
+            "mkdir -p /work/tmp /work/.gocache /work/.gopath /work/.gomodcache && tar -xf - -C /work && sh /work/__carrel_run.sh"
+        }
+        "elixir" => "mkdir -p /work/tmp && tar -xf - -C /work && elixir /work/__carrel_runner.exs",
+        "javascript" | "typescript" => {
+            "mkdir -p /work/tmp && tar -xf - -C /work && node --max-old-space-size=192 /work/__carrel_runner.mjs"
+        }
+        "php" => {
+            "mkdir -p /work/tmp && tar -xf - -C /work && php -d zend.assertions=1 -d assert.exception=1 /work/__carrel_runner.php"
+        }
+        "ruby" => {
+            "mkdir -p /work/tmp /work/.gem && tar -xf - -C /work && ruby /work/__carrel_runner.rb"
+        }
+        "csharp" => {
+            "mkdir -p /work/tmp /work/.dotnet /work/.nuget && tar -xf - -C /work && sh /work/__carrel_run.sh"
+        }
         _ => "exit 2",
     };
 
-    vec![
+    let mut args = vec![
         "run".to_owned(),
         "-i".to_owned(),
         "--rm".to_owned(),
@@ -248,12 +265,52 @@ pub fn build_run_args(spec: &PresetSpec, container_name: &str) -> Vec<String> {
         "--env".to_owned(),
         "HOME=/work".to_owned(),
         "--env".to_owned(),
+        "TMPDIR=/work/tmp".to_owned(),
+        "--env".to_owned(),
         "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".to_owned(),
-        spec.image.to_owned(),
-        "/bin/sh".to_owned(),
-        "-c".to_owned(),
-        bootstrap.to_owned(),
-    ]
+    ];
+
+    match spec.id {
+        "java-jdk" => {
+            push_env(
+                &mut args,
+                "JAVA_TOOL_OPTIONS=-XX:-UsePerfData -XX:+UseSerialGC -XX:MaxRAMPercentage=75.0",
+            );
+        }
+        "javascript" | "typescript" => {
+            push_env(&mut args, "NODE_OPTIONS=--max-old-space-size=192");
+        }
+        "go" => {
+            push_env(&mut args, "GOCACHE=/work/.gocache");
+            push_env(&mut args, "GOPATH=/work/.gopath");
+            push_env(&mut args, "GOMODCACHE=/work/.gomodcache");
+            push_env(&mut args, "GOFLAGS=-buildvcs=false");
+        }
+        "ruby" => {
+            push_env(&mut args, "GEM_HOME=/work/.gem");
+        }
+        "csharp" => {
+            push_env(&mut args, "DOTNET_EnableDiagnostics=0");
+            push_env(&mut args, "COMPlus_EnableDiagnostics=0");
+            push_env(&mut args, "DOTNET_CLI_HOME=/work/.dotnet");
+            push_env(&mut args, "DOTNET_CLI_TELEMETRY_OPTOUT=1");
+            push_env(&mut args, "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1");
+            push_env(&mut args, "DOTNET_NOLOGO=1");
+            push_env(&mut args, "NUGET_PACKAGES=/work/.nuget");
+        }
+        _ => {}
+    }
+
+    args.push(spec.image.to_owned());
+    args.push("/bin/sh".to_owned());
+    args.push("-c".to_owned());
+    args.push(bootstrap.to_owned());
+    args
+}
+
+fn push_env(args: &mut Vec<String>, entry: &str) {
+    args.push("--env".to_owned());
+    args.push(entry.to_owned());
 }
 
 fn append_file(
@@ -317,6 +374,13 @@ pub fn build_input_tar(
                 append_file(&mut builder, &name, content.as_bytes())?;
             }
         }
+        "cpp" => {
+            let (sh, extra) = cpp_runner(tests, &marker);
+            append_file(&mut builder, "__carrel_run.sh", sh.as_bytes())?;
+            for (name, content) in extra {
+                append_file(&mut builder, &name, content.as_bytes())?;
+            }
+        }
         "rust" => {
             let (sh, extra) = rust_runner(code, tests, &marker);
             append_file(&mut builder, "__carrel_run.sh", sh.as_bytes())?;
@@ -334,6 +398,58 @@ pub fn build_input_tar(
         "elixir" => {
             let script = elixir_runner(tests, &marker);
             append_file(&mut builder, "__carrel_runner.exs", script.as_bytes())?;
+        }
+        "javascript" | "typescript" => {
+            let cases_json = serde_json::to_string(tests)
+                .map_err(|e| SandboxError::Internal(format!("serialize tests: {e}")))?;
+            append_file(&mut builder, "__carrel_tests.json", cases_json.as_bytes())?;
+            let is_ts = spec.id == "typescript";
+            append_file(
+                &mut builder,
+                "__carrel_runner.mjs",
+                node_runner(&marker, spec.id, spec.source_file, is_ts).as_bytes(),
+            )?;
+        }
+        "go" => {
+            let (sh, extra) = go_runner(code, tests, &marker);
+            append_file(&mut builder, "__carrel_run.sh", sh.as_bytes())?;
+            for (name, content) in extra {
+                append_file(&mut builder, &name, content.as_bytes())?;
+            }
+        }
+        "bash" => {
+            let (sh, extra) = bash_runner(tests, &marker);
+            append_file(&mut builder, "__carrel_run.sh", sh.as_bytes())?;
+            for (name, content) in extra {
+                append_file(&mut builder, &name, content.as_bytes())?;
+            }
+        }
+        "php" => {
+            let cases_json = serde_json::to_string(tests)
+                .map_err(|e| SandboxError::Internal(format!("serialize tests: {e}")))?;
+            append_file(&mut builder, "__carrel_tests.json", cases_json.as_bytes())?;
+            append_file(
+                &mut builder,
+                "__carrel_runner.php",
+                php_runner(&marker).as_bytes(),
+            )?;
+        }
+        "ruby" => {
+            let cases_json = serde_json::to_string(tests)
+                .map_err(|e| SandboxError::Internal(format!("serialize tests: {e}")))?;
+            append_file(&mut builder, "__carrel_tests.json", cases_json.as_bytes())?;
+            append_file(
+                &mut builder,
+                "__carrel_runner.rb",
+                ruby_runner(&marker).as_bytes(),
+            )?;
+        }
+        "csharp" => {
+            let (sh, extra) = csharp_runner(tests, &marker);
+            append_file(&mut builder, "__carrel_run.sh", sh.as_bytes())?;
+            for (name, content) in extra {
+                append_file(&mut builder, &name, content.as_bytes())?;
+            }
         }
         other => return Err(SandboxError::InvalidPreset(other.to_owned())),
     }
@@ -374,8 +490,26 @@ fn json_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_owned())
 }
 
+/// Double-encode a JSON string token for safe embedding inside a C/C++/Java
+/// `printf`/string literal format string.
+fn embedded_json_token(s: &str) -> String {
+    json_str(s).replace('\\', "\\\\").replace('"', "\\\"")
+}
+
 fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\"'\"'"))
+}
+
+fn emit_compile_error_json(sh: &mut String, preset: &str, marker: &str) {
+    let _ = writeln!(
+        sh,
+        "  printf '%s{{\"preset\":\"{preset}\",\"status\":\"compile_error\",\"duration_ms\":0,\"compile_stderr\":' {}",
+        sh_quote(marker)
+    );
+    sh.push_str(
+        "  printf '\"%s\"' \"$(head -c 4096 /work/compile.err | tr '\\r\\n\\t' '   ' | sed 's/\\\\/\\\\\\\\/g; s/\"/\\\\\"/g')\"\n",
+    );
+    sh.push_str("  printf ',\"cases\":[]}\\n'\n  exit 0\n");
 }
 
 fn python_runner(marker: &str) -> String {
@@ -482,12 +616,8 @@ fn c_runner(tests: &[NormalizedTestCase], marker: &str) -> (String, Vec<(String,
         sh.push_str(
             "if ! gcc -std=c11 -Wall -Wextra -O1 -fsanitize=undefined /work/solution.c -o /work/app 2>/work/compile.err; then\n",
         );
-        sh.push_str(&format!(
-            "  printf '%s{{\"preset\":\"c-gcc\",\"status\":\"compile_error\",\"duration_ms\":0,\"compile_stderr\":' {}\n",
-            sh_quote(marker)
-        ));
-        sh.push_str("  printf '\"%s\"' \"$(head -c 4096 /work/compile.err | sed 's/\\\\/\\\\\\\\/g; s/\"/\\\\\"/g' | tr '\\n' ' ')\"\n");
-        sh.push_str("  printf ',\"cases\":[]}\\n'\n  exit 0\nfi\n");
+        emit_compile_error_json(&mut sh, "c-gcc", marker);
+        sh.push_str("fi\n");
         emit_io_shell_cases(&mut sh, "c-gcc", "/work/app", tests, marker, &mut extra);
     } else {
         let mut driver = String::from("#include <stdio.h>\n#include <stdlib.h>\n");
@@ -509,7 +639,7 @@ fn c_runner(tests: &[NormalizedTestCase], marker: &str) -> (String, Vec<(String,
             let _ = writeln!(
                 driver,
                 "  {{ int ok = carrel_test_{i}(); printf(\"{sep}{{\\\"name\\\":{},\\\"passed\\\":%s,\\\"weight\\\":{}}}\", ok ? \"true\" : \"false\"); }}",
-                json_str(&t.name).replace('"', "\\\""),
+                embedded_json_token(&t.name),
                 t.weight
             );
         }
@@ -518,12 +648,56 @@ fn c_runner(tests: &[NormalizedTestCase], marker: &str) -> (String, Vec<(String,
         sh.push_str(
             "if ! gcc -std=c11 -Wall -Wextra -O1 -fsanitize=undefined /work/solution.c /work/__carrel_driver.c -o /work/app 2>/work/compile.err; then\n",
         );
-        sh.push_str(&format!(
-            "  printf '%s{{\"preset\":\"c-gcc\",\"status\":\"compile_error\",\"duration_ms\":0,\"compile_stderr\":' {}\n",
-            sh_quote(marker)
-        ));
-        sh.push_str("  printf '\"%s\"' \"$(head -c 4096 /work/compile.err | sed 's/\\\\/\\\\\\\\/g; s/\"/\\\\\"/g' | tr '\\n' ' ')\"\n");
-        sh.push_str("  printf ',\"cases\":[]}\\n'\n  exit 0\nfi\n/work/app\n");
+        emit_compile_error_json(&mut sh, "c-gcc", marker);
+        sh.push_str("fi\n/work/app\n");
+    }
+    (sh, extra)
+}
+
+fn cpp_runner(tests: &[NormalizedTestCase], marker: &str) -> (String, Vec<(String, String)>) {
+    let mut extra = Vec::new();
+    let is_io = tests.iter().all(|t| t.mode == "io");
+    let mut sh = String::new();
+    if is_io && !tests.is_empty() {
+        sh.push_str(
+            "if ! g++ -std=c++20 -Wall -Wextra -O1 -fsanitize=undefined /work/solution.cpp -o /work/app 2>/work/compile.err; then\n",
+        );
+        emit_compile_error_json(&mut sh, "cpp", marker);
+        sh.push_str("fi\n");
+        emit_io_shell_cases(&mut sh, "cpp", "/work/app", tests, marker, &mut extra);
+    } else {
+        let mut driver = String::from(
+            "#include <cassert>\n#include <cmath>\n#include <cstdint>\n#include <cstdio>\n#include <cstdlib>\n#include <exception>\n#include <iostream>\n#include <string>\n#include <vector>\n#include \"/work/solution.cpp\"\n",
+        );
+        for (i, t) in tests.iter().enumerate() {
+            let _ = writeln!(
+                driver,
+                "static int carrel_test_{i}() {{\n{}\n  return 1;\n}}",
+                t.code
+            );
+        }
+        driver.push_str("int main() {\n");
+        let _ = writeln!(
+            driver,
+            "  std::printf(\"%s{{\\\"preset\\\":\\\"cpp\\\",\\\"status\\\":\\\"ok\\\",\\\"duration_ms\\\":0,\\\"cases\\\":[\", {});",
+            json_str(marker)
+        );
+        for (i, t) in tests.iter().enumerate() {
+            let sep = if i == 0 { "" } else { "," };
+            let _ = writeln!(
+                driver,
+                "  {{ int ok = 0; try {{ ok = carrel_test_{i}(); }} catch (...) {{ ok = 0; }} std::printf(\"{sep}{{\\\"name\\\":{},\\\"passed\\\":%s,\\\"weight\\\":{}}}\", ok ? \"true\" : \"false\"); }}",
+                embedded_json_token(&t.name),
+                t.weight
+            );
+        }
+        driver.push_str("  std::printf(\"]}}\\n\");\n  return 0;\n}\n");
+        extra.push(("__carrel_driver.cpp".to_owned(), driver));
+        sh.push_str(
+            "if ! g++ -std=c++20 -Wall -Wextra -O1 -fsanitize=undefined /work/__carrel_driver.cpp -o /work/app 2>/work/compile.err; then\n",
+        );
+        emit_compile_error_json(&mut sh, "cpp", marker);
+        sh.push_str("fi\n/work/app\n");
     }
     (sh, extra)
 }
@@ -540,12 +714,8 @@ fn rust_runner(
         sh.push_str(
             "if ! rustc --edition=2021 -O /work/solution.rs -o /work/app 2>/work/compile.err; then\n",
         );
-        sh.push_str(&format!(
-            "  printf '%s{{\"preset\":\"rust\",\"status\":\"compile_error\",\"duration_ms\":0,\"compile_stderr\":' {}\n",
-            sh_quote(marker)
-        ));
-        sh.push_str("  printf '\"%s\"' \"$(head -c 4096 /work/compile.err | sed 's/\\\\/\\\\\\\\/g; s/\"/\\\\\"/g' | tr '\\n' ' ')\"\n");
-        sh.push_str("  printf ',\"cases\":[]}\\n'\n  exit 0\nfi\n");
+        emit_compile_error_json(&mut sh, "rust", marker);
+        sh.push_str("fi\n");
         emit_io_shell_cases(&mut sh, "rust", "/work/app", tests, marker, &mut extra);
     } else {
         let mut combined = String::from(code);
@@ -562,12 +732,8 @@ fn rust_runner(
         sh.push_str(
             "if ! rustc --edition=2021 --test /work/__carrel_crate.rs -o /work/app 2>/work/compile.err; then\n",
         );
-        sh.push_str(&format!(
-            "  printf '%s{{\"preset\":\"rust\",\"status\":\"compile_error\",\"duration_ms\":0,\"compile_stderr\":' {}\n",
-            sh_quote(marker)
-        ));
-        sh.push_str("  printf '\"%s\"' \"$(head -c 4096 /work/compile.err | sed 's/\\\\/\\\\\\\\/g; s/\"/\\\\\"/g' | tr '\\n' ' ')\"\n");
-        sh.push_str("  printf ',\"cases\":[]}\\n'\n  exit 0\nfi\n");
+        emit_compile_error_json(&mut sh, "rust", marker);
+        sh.push_str("fi\n");
         let _ = writeln!(
             sh,
             "printf '%s{{\"preset\":\"rust\",\"status\":\"ok\",\"duration_ms\":0,\"cases\":[' {}",
@@ -598,12 +764,8 @@ fn java_runner(tests: &[NormalizedTestCase], marker: &str) -> (String, Vec<(Stri
     let mut sh = String::new();
     let is_io = tests.iter().all(|t| t.mode == "io");
     sh.push_str("if ! javac -d /work /work/Solution.java 2>/work/compile.err; then\n");
-    sh.push_str(&format!(
-        "  printf '%s{{\"preset\":\"java-jdk\",\"status\":\"compile_error\",\"duration_ms\":0,\"compile_stderr\":' {}\n",
-        sh_quote(marker)
-    ));
-    sh.push_str("  printf '\"%s\"' \"$(head -c 4096 /work/compile.err | sed 's/\\\\/\\\\\\\\/g; s/\"/\\\\\"/g' | tr '\\n' ' ')\"\n");
-    sh.push_str("  printf ',\"cases\":[]}\\n'\n  exit 0\nfi\n");
+    emit_compile_error_json(&mut sh, "java-jdk", marker);
+    sh.push_str("fi\n");
     if is_io && !tests.is_empty() {
         emit_io_shell_cases(
             &mut sh,
@@ -628,7 +790,7 @@ fn java_runner(tests: &[NormalizedTestCase], marker: &str) -> (String, Vec<(Stri
                 driver,
                 "    try {{ {code}; System.out.print(\"{sep}{{\\\"name\\\":{name},\\\"passed\\\":true,\\\"weight\\\":{w}}}\"); }} catch (Throwable e) {{ System.out.print(\"{sep}{{\\\"name\\\":{name},\\\"passed\\\":false,\\\"weight\\\":{w}}}\"); }}",
                 code = t.code,
-                name = json_str(&t.name).replace('"', "\\\""),
+                name = embedded_json_token(&t.name),
                 w = t.weight
             );
         }
@@ -637,14 +799,8 @@ fn java_runner(tests: &[NormalizedTestCase], marker: &str) -> (String, Vec<(Stri
         sh.push_str(
             "if ! javac -cp /work -d /work /work/CarrelRunner.java 2>/work/compile.err; then\n",
         );
-        sh.push_str(&format!(
-            "  printf '%s{{\"preset\":\"java-jdk\",\"status\":\"compile_error\",\"duration_ms\":0,\"compile_stderr\":' {}\n",
-            sh_quote(marker)
-        ));
-        sh.push_str("  printf '\"%s\"' \"$(head -c 4096 /work/compile.err | sed 's/\\\\/\\\\\\\\/g; s/\"/\\\\\"/g' | tr '\\n' ' ')\"\n");
-        sh.push_str(
-            "  printf ',\"cases\":[]}\\n'\n  exit 0\nfi\njava -ea -cp /work CarrelRunner\n",
-        );
+        emit_compile_error_json(&mut sh, "java-jdk", marker);
+        sh.push_str("fi\njava -ea -cp /work CarrelRunner\n");
     }
     (sh, extra)
 }
@@ -676,6 +832,420 @@ fn elixir_runner(tests: &[NormalizedTestCase], marker: &str) -> String {
         "IO.puts(\"#{marker}{\\\"preset\\\":\\\"elixir\\\",\\\"status\\\":\\\"ok\\\",\\\"duration_ms\\\":0,\\\"cases\\\":[#{json_cases}]}\")\n",
     );
     script
+}
+
+fn node_runner(marker: &str, preset: &str, source_file: &str, is_ts: bool) -> String {
+    format!(
+        r#"import fs from 'node:fs';
+import {{ spawnSync }} from 'node:child_process';
+
+const MARKER = {marker};
+const PRESET = {preset};
+const SRC_PATH = '/work/' + {source_file};
+const IS_TS = {is_ts};
+const MAX_OUT = {max_out};
+const t0 = Date.now();
+const [maj, min] = process.versions.node.split('.').map(Number);
+const tsFlags = IS_TS && (maj === 22 && min < 18) ? ['--experimental-strip-types'] : [];
+const memFlags = ['--max-old-space-size=192'];
+
+const tests = JSON.parse(fs.readFileSync('/work/__carrel_tests.json', 'utf8'));
+const src = fs.readFileSync(SRC_PATH, 'utf8');
+
+if (!IS_TS) {{
+  const chk = spawnSync(process.execPath, ['--check', SRC_PATH], {{ encoding: 'utf8', timeout: 5000 }});
+  if (chk.status !== 0) {{
+    const err = (chk.stderr || chk.stdout || 'SyntaxError').slice(0, MAX_OUT);
+    console.log(MARKER + JSON.stringify({{ preset: PRESET, status: 'compile_error', duration_ms: Date.now() - t0, compile_stderr: err, cases: [] }}));
+    process.exit(0);
+  }}
+}}
+
+const cases = [];
+for (let i = 0; i < tests.length; i++) {{
+  const t = tests[i];
+  const name = t.name || `case_${{i + 1}}`;
+  const weight = Number(t.weight) > 0 ? Number(t.weight) : 1.0;
+  if (t.mode === 'io') {{
+    const p = spawnSync(process.execPath, [...memFlags, ...tsFlags, SRC_PATH], {{
+      input: t.stdin || '',
+      encoding: 'utf8',
+      timeout: 5000,
+      maxBuffer: MAX_OUT * 4,
+    }});
+    const actual = (p.stdout || '').replace(/\r\n/g, '\n').trim();
+    const expected = (t.expected || '').replace(/\r\n/g, '\n').trim();
+    const passed = p.status === 0 && !p.error && actual === expected;
+    const errText = p.error ? String(p.error) : (p.stderr || '');
+    cases.push({{
+      name,
+      passed,
+      expected: expected.slice(0, MAX_OUT),
+      actual: actual.slice(0, MAX_OUT),
+      stderr: errText ? errText.slice(0, MAX_OUT) : undefined,
+      weight,
+    }});
+  }} else {{
+    const ext = IS_TS ? 'ts' : 'js';
+    const casePath = `/work/__carrel_case_${{i}}.${{ext}}`;
+    const body = IS_TS
+      ? `import assert from 'node:assert/strict';\n${{src}}\n;\n${{t.code || ''}}\n`
+      : `'use strict';\nconst assert = require('node:assert/strict');\n${{src}}\n;\n${{t.code || ''}}\n`;
+    fs.writeFileSync(casePath, body, 'utf8');
+    const p = spawnSync(process.execPath, [...memFlags, ...tsFlags, casePath], {{
+      encoding: 'utf8',
+      timeout: 5000,
+      maxBuffer: MAX_OUT * 4,
+    }});
+    const passed = p.status === 0 && !p.error;
+    const errText = p.error ? String(p.error) : (p.stderr || '');
+    cases.push({{
+      name,
+      passed,
+      stderr: !passed && errText ? errText.slice(-MAX_OUT) : undefined,
+      weight,
+    }});
+  }}
+}}
+
+console.log(MARKER + JSON.stringify({{ preset: PRESET, status: 'ok', duration_ms: Date.now() - t0, cases }}));
+"#,
+        marker = json_str(marker),
+        preset = json_str(preset),
+        source_file = json_str(source_file),
+        is_ts = if is_ts { "true" } else { "false" },
+        max_out = MAX_OUTPUT_BYTES,
+    )
+}
+
+fn detect_go_package(code: &str) -> &str {
+    for line in code.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("package ") {
+            let pkg = rest
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .next()
+                .unwrap_or("");
+            if !pkg.is_empty() {
+                return pkg;
+            }
+        }
+    }
+    "main"
+}
+
+fn go_runner(
+    code: &str,
+    tests: &[NormalizedTestCase],
+    marker: &str,
+) -> (String, Vec<(String, String)>) {
+    let mut extra = vec![(
+        "go.mod".to_owned(),
+        "module carrel_solution\n\ngo 1.24\n".to_owned(),
+    )];
+    let mut sh = String::new();
+    let is_io = tests.iter().all(|t| t.mode == "io");
+    if is_io && !tests.is_empty() {
+        sh.push_str("if ! go build -o /work/app /work/solution.go 2>/work/compile.err; then\n");
+        emit_compile_error_json(&mut sh, "go", marker);
+        sh.push_str("fi\n");
+        emit_io_shell_cases(&mut sh, "go", "/work/app", tests, marker, &mut extra);
+    } else {
+        let pkg = detect_go_package(code);
+        let mut test_src = format!("package {pkg}\n\nimport \"testing\"\n\n");
+        for (i, t) in tests.iter().enumerate() {
+            let _ = writeln!(
+                test_src,
+                "func TestCarrelCase{i}(t *testing.T) {{\n{}\n}}\n",
+                t.code
+            );
+        }
+        extra.push(("solution_test.go".to_owned(), test_src));
+        sh.push_str("if ! go test -c -o /work/app.test . 2>/work/compile.err; then\n");
+        emit_compile_error_json(&mut sh, "go", marker);
+        sh.push_str("fi\n");
+        let _ = writeln!(
+            sh,
+            "printf '%s{{\"preset\":\"go\",\"status\":\"ok\",\"duration_ms\":0,\"cases\":[' {}",
+            sh_quote(marker)
+        );
+        for (i, t) in tests.iter().enumerate() {
+            if i > 0 {
+                sh.push_str("printf ','\n");
+            }
+            let _ = writeln!(
+                sh,
+                "if /work/app.test -test.run '^TestCarrelCase{i}$' >/dev/null 2>/work/case_{i}.err; then ok=true; else ok=false; fi"
+            );
+            let _ = writeln!(
+                sh,
+                "printf '{{\"name\":{},\"passed\":%s,\"weight\":{}}}' \"$ok\"",
+                json_str(&t.name).replace('\'', "'\"'\"'"),
+                t.weight
+            );
+        }
+        sh.push_str("printf ']}\\n'\n");
+    }
+    (sh, extra)
+}
+
+fn bash_runner(tests: &[NormalizedTestCase], marker: &str) -> (String, Vec<(String, String)>) {
+    let mut extra = Vec::new();
+    let mut sh = String::new();
+    sh.push_str("if ! bash -n /work/solution.sh 2>/work/compile.err; then\n");
+    emit_compile_error_json(&mut sh, "bash", marker);
+    sh.push_str("fi\n");
+    let is_io = tests.iter().all(|t| t.mode == "io");
+    if is_io && !tests.is_empty() {
+        emit_io_shell_cases(
+            &mut sh,
+            "bash",
+            "bash /work/solution.sh",
+            tests,
+            marker,
+            &mut extra,
+        );
+    } else {
+        let _ = writeln!(
+            sh,
+            "printf '%s{{\"preset\":\"bash\",\"status\":\"ok\",\"duration_ms\":0,\"cases\":[' {}",
+            sh_quote(marker)
+        );
+        for (i, t) in tests.iter().enumerate() {
+            let case_file = format!("__carrel_case_{i}.sh");
+            let script = format!("set -e\nsource /work/solution.sh\n{}\n", t.code);
+            extra.push((case_file.clone(), script));
+            if i > 0 {
+                sh.push_str("printf ','\n");
+            }
+            let _ = writeln!(
+                sh,
+                "if bash /work/{case_file} >/dev/null 2>/work/case_{i}.err; then ok=true; else ok=false; fi"
+            );
+            let _ = writeln!(
+                sh,
+                "printf '{{\"name\":{},\"passed\":%s,\"weight\":{}}}' \"$ok\"",
+                json_str(&t.name).replace('\'', "'\"'\"'"),
+                t.weight
+            );
+        }
+        sh.push_str("printf ']}\\n'\n");
+    }
+    (sh, extra)
+}
+
+fn php_runner(marker: &str) -> String {
+    format!(
+        r#"<?php
+$MARKER = {marker};
+$MAX_OUT = {max_out};
+$t0 = microtime(true);
+$phpFlags = ['php', '-d', 'zend.assertions=1', '-d', 'assert.exception=1'];
+
+$lintDesc = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+$lintProc = proc_open(['php', '-l', '/work/solution.php'], $lintDesc, $lintPipes);
+$lintOut = stream_get_contents($lintPipes[1]);
+$lintErr = stream_get_contents($lintPipes[2]);
+fclose($lintPipes[1]);
+fclose($lintPipes[2]);
+if (proc_close($lintProc) !== 0) {{
+    $err = substr(trim($lintErr !== '' ? $lintErr : $lintOut), 0, $MAX_OUT);
+    echo $MARKER . json_encode([
+        'preset' => 'php',
+        'status' => 'compile_error',
+        'duration_ms' => (int)((microtime(true) - $t0) * 1000),
+        'compile_stderr' => $err,
+        'cases' => [],
+    ]) . "\n";
+    exit(0);
+}}
+
+$tests = json_decode(file_get_contents('/work/__carrel_tests.json'), true) ?: [];
+$cases = [];
+foreach ($tests as $i => $t) {{
+    $name = isset($t['name']) && $t['name'] !== '' ? $t['name'] : 'case_' . ($i + 1);
+    $weight = isset($t['weight']) && (float)$t['weight'] > 0 ? (float)$t['weight'] : 1.0;
+    $mode = $t['mode'] ?? 'unit';
+    if ($mode === 'io') {{
+        $desc = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+        $proc = proc_open(array_merge($phpFlags, ['/work/solution.php']), $desc, $pipes);
+        fwrite($pipes[0], $t['stdin'] ?? '');
+        fclose($pipes[0]);
+        $out = stream_get_contents($pipes[1]);
+        $err = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $rc = proc_close($proc);
+        $actual = trim(str_replace("\r\n", "\n", $out));
+        $expected = trim(str_replace("\r\n", "\n", $t['expected'] ?? ''));
+        $entry = [
+            'name' => $name,
+            'passed' => ($rc === 0 && $actual === $expected),
+            'expected' => substr($expected, 0, $MAX_OUT),
+            'actual' => substr($actual, 0, $MAX_OUT),
+            'weight' => $weight,
+        ];
+        if (trim($err) !== '') {{
+            $entry['stderr'] = substr($err, 0, $MAX_OUT);
+        }}
+        $cases[] = $entry;
+    }} else {{
+        $caseFile = "/work/__carrel_case_{{$i}}.php";
+        $caseCode = "<?php\nrequire '/work/solution.php';\n" . ($t['code'] ?? '') . "\n";
+        file_put_contents($caseFile, $caseCode);
+        $desc = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+        $proc = proc_open(array_merge($phpFlags, [$caseFile]), $desc, $pipes);
+        stream_get_contents($pipes[1]);
+        $err = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $rc = proc_close($proc);
+        $entry = [
+            'name' => $name,
+            'passed' => ($rc === 0),
+            'weight' => $weight,
+        ];
+        if ($rc !== 0 && trim($err) !== '') {{
+            $entry['stderr'] = substr($err, -$MAX_OUT);
+        }}
+        $cases[] = $entry;
+    }}
+}}
+
+echo $MARKER . json_encode([
+    'preset' => 'php',
+    'status' => 'ok',
+    'duration_ms' => (int)((microtime(true) - $t0) * 1000),
+    'cases' => $cases,
+]) . "\n";
+"#,
+        marker = json_str(marker),
+        max_out = MAX_OUTPUT_BYTES,
+    )
+}
+
+fn ruby_runner(marker: &str) -> String {
+    format!(
+        r#"require 'json'
+require 'open3'
+
+MARKER = {marker}
+MAX_OUT = {max_out}
+t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+_, chk_err, chk_status = Open3.capture3('ruby', '-c', '/work/solution.rb')
+unless chk_status.success?
+  puts(MARKER + JSON.generate({{
+    preset: 'ruby',
+    status: 'compile_error',
+    duration_ms: ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0) * 1000).to_i,
+    compile_stderr: chk_err[0, MAX_OUT],
+    cases: []
+  }}))
+  exit 0
+end
+
+tests = JSON.parse(File.read('/work/__carrel_tests.json'))
+cases = []
+tests.each_with_index do |t, i|
+  name = t['name'].to_s.empty? ? "case_#{{i + 1}}" : t['name']
+  weight = t['weight'].to_f > 0 ? t['weight'].to_f : 1.0
+  if t['mode'] == 'io'
+    out, err, status = Open3.capture3('ruby', '/work/solution.rb', stdin_data: t['stdin'].to_s)
+    actual = out.gsub("\r\n", "\n").strip
+    expected = t['expected'].to_s.gsub("\r\n", "\n").strip
+    entry = {{
+      name: name,
+      passed: status.success? && actual == expected,
+      expected: expected[0, MAX_OUT],
+      actual: actual[0, MAX_OUT],
+      weight: weight
+    }}
+    entry[:stderr] = err[0, MAX_OUT] unless err.strip.empty?
+    cases << entry
+  else
+    case_file = "/work/__carrel_case_#{{i}}.rb"
+    File.write(case_file, "require_relative 'solution'\n#{{t['code']}}\n")
+    _, err, status = Open3.capture3('ruby', case_file)
+    entry = {{
+      name: name,
+      passed: status.success?,
+      weight: weight
+    }}
+    entry[:stderr] = err[-MAX_OUT, MAX_OUT] || err if !status.success? && !err.strip.empty?
+    cases << entry
+  end
+end
+
+puts(MARKER + JSON.generate({{
+  preset: 'ruby',
+  status: 'ok',
+  duration_ms: ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0) * 1000).to_i,
+  cases: cases
+}}))
+"#,
+        marker = json_str(marker),
+        max_out = MAX_OUTPUT_BYTES,
+    )
+}
+
+fn csharp_runner(tests: &[NormalizedTestCase], marker: &str) -> (String, Vec<(String, String)>) {
+    let is_io = tests.iter().all(|t| t.mode == "io");
+    let mut extra = vec![(
+        "NuGet.Config".to_owned(),
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<configuration><packageSources><clear /></packageSources></configuration>\n".to_owned(),
+    )];
+    let compile_items = if is_io && !tests.is_empty() {
+        "    <Compile Include=\"Program.cs\" />\n".to_owned()
+    } else {
+        "    <Compile Include=\"Program.cs\" />\n    <Compile Include=\"CarrelRunner.cs\" />\n"
+            .to_owned()
+    };
+    let csproj = format!(
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <OutputType>Exe</OutputType>\n    <TargetFramework>net10.0</TargetFramework>\n    <ImplicitUsings>enable</ImplicitUsings>\n    <Nullable>enable</Nullable>\n    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>\n  </PropertyGroup>\n  <ItemGroup>\n{compile_items}  </ItemGroup>\n</Project>\n"
+    );
+    extra.push(("CarrelApp.csproj".to_owned(), csproj));
+
+    let mut sh = String::new();
+    sh.push_str(
+        "if ! dotnet build --nologo --configfile /work/NuGet.Config -c Release -o /work/out /work/CarrelApp.csproj >/dev/null 2>/work/compile.err; then\n",
+    );
+    emit_compile_error_json(&mut sh, "csharp", marker);
+    sh.push_str("fi\n");
+
+    if is_io && !tests.is_empty() {
+        emit_io_shell_cases(
+            &mut sh,
+            "csharp",
+            "/work/out/CarrelApp",
+            tests,
+            marker,
+            &mut extra,
+        );
+    } else {
+        let mut driver = String::from(
+            "using System;\nusing System.Collections.Generic;\nusing System.Text.Json;\n\npublic static class CarrelRunner {\n  public static void Main() {\n    var cases = new List<object>();\n",
+        );
+        for t in tests {
+            let _ = writeln!(
+                driver,
+                "    try {{\n      {}\n      cases.Add(new {{ name = {}, passed = true, weight = {} }});\n    }} catch (Exception e) {{\n      cases.Add(new {{ name = {}, passed = false, stderr = e.Message, weight = {} }});\n    }}",
+                t.code,
+                json_str(&t.name),
+                t.weight,
+                json_str(&t.name),
+                t.weight
+            );
+        }
+        let _ = writeln!(
+            driver,
+            "    var payload = new {{ preset = \"csharp\", status = \"ok\", duration_ms = 0, cases }};\n    Console.WriteLine({} + JsonSerializer.Serialize(payload));\n  }}\n}}",
+            json_str(marker)
+        );
+        extra.push(("CarrelRunner.cs".to_owned(), driver));
+        sh.push_str("/work/out/CarrelApp\n");
+    }
+    (sh, extra)
 }
 
 fn emit_io_shell_cases(
@@ -728,49 +1298,234 @@ fn emit_io_shell_cases(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sandbox::presets::find_preset;
+    use crate::sandbox::presets::{PRESETS, find_preset};
     use serde_json::json;
     use std::io::Read;
     use tar::Archive;
 
+    fn unpack_tar(bytes: &[u8]) -> Vec<(String, String)> {
+        let mut archive = Archive::new(bytes);
+        let mut entries = Vec::new();
+        for entry in archive.entries().unwrap() {
+            let mut entry = entry.unwrap();
+            let path = entry.path().unwrap().to_string_lossy().into_owned();
+            let mut body = String::new();
+            let _ = entry.read_to_string(&mut body);
+            entries.push((path, body));
+        }
+        entries
+    }
+
     #[test]
-    fn argv_enforces_lockdown_and_forbids_bind_mounts() {
-        let spec = find_preset("python").unwrap();
-        let args = build_run_args(spec, "carrel-run-deadbeef");
-        for required in [
-            "run",
-            "-i",
-            "--rm",
-            "--name",
-            "carrel-run-deadbeef",
-            "--network=none",
-            "--read-only",
-            "--cap-drop=ALL",
-            "--security-opt=no-new-privileges:true",
-            "--user=65534:65534",
-            "--pids-limit=64",
-            "--memory=256m",
-            "--memory-swap=256m",
-            "--cpus=1.0",
-            "--tmpfs",
-            "/work:rw,nosuid,nodev,size=128m",
-            spec.image,
+    fn argv_enforces_lockdown_tmpdir_and_forbids_bind_mounts() {
+        for spec in PRESETS {
+            let args = build_run_args(spec, "carrel-run-deadbeef");
+            for required in [
+                "run",
+                "-i",
+                "--rm",
+                "--name",
+                "carrel-run-deadbeef",
+                "--network=none",
+                "--read-only",
+                "--cap-drop=ALL",
+                "--security-opt=no-new-privileges:true",
+                "--user=65534:65534",
+                "--cpus=1.0",
+                "--tmpfs",
+                "/work:rw,nosuid,nodev,size=128m",
+                "HOME=/work",
+                "TMPDIR=/work/tmp",
+                spec.image,
+            ] {
+                assert!(
+                    args.iter().any(|a| a == required),
+                    "preset {} missing lockdown flag {required} in {args:?}",
+                    spec.id
+                );
+            }
+            assert!(
+                args.iter()
+                    .any(|a| a == &format!("--pids-limit={}", spec.pids_limit)),
+                "preset {} missing pids-limit",
+                spec.id
+            );
+            assert!(
+                args.iter()
+                    .any(|a| a == &format!("--memory={}", spec.memory)),
+                "preset {} missing memory",
+                spec.id
+            );
+            for forbidden in ["-v", "--volume", "--mount", "--privileged"] {
+                assert!(
+                    !args
+                        .iter()
+                        .any(|a| a == forbidden || a.starts_with(&format!("{forbidden}="))),
+                    "forbidden flag {forbidden} found for preset {} in {args:?}",
+                    spec.id
+                );
+            }
+            assert!(
+                args.last().unwrap().contains("mkdir -p /work/tmp"),
+                "preset {} bootstrap should create /work/tmp",
+                spec.id
+            );
+            assert!(!args.iter().any(|a| a.contains("CARREL_NONCE")));
+        }
+    }
+
+    #[test]
+    fn language_specific_hardening_env_flags_are_set() {
+        let java_args = build_run_args(find_preset("java-jdk").unwrap(), "c-java");
+        assert!(java_args.iter().any(|a| {
+            a == "JAVA_TOOL_OPTIONS=-XX:-UsePerfData -XX:+UseSerialGC -XX:MaxRAMPercentage=75.0"
+        }));
+
+        let go_args = build_run_args(find_preset("go").unwrap(), "c-go");
+        for flag in [
+            "GOCACHE=/work/.gocache",
+            "GOPATH=/work/.gopath",
+            "GOMODCACHE=/work/.gomodcache",
+            "GOFLAGS=-buildvcs=false",
         ] {
+            assert!(go_args.iter().any(|a| a == flag), "missing {flag}");
+        }
+
+        let js_args = build_run_args(find_preset("javascript").unwrap(), "c-js");
+        assert!(
+            js_args
+                .iter()
+                .any(|a| a == "NODE_OPTIONS=--max-old-space-size=192")
+        );
+
+        let rb_args = build_run_args(find_preset("ruby").unwrap(), "c-rb");
+        assert!(rb_args.iter().any(|a| a == "GEM_HOME=/work/.gem"));
+
+        let cs_args = build_run_args(find_preset("csharp").unwrap(), "c-cs");
+        for flag in [
+            "DOTNET_EnableDiagnostics=0",
+            "COMPlus_EnableDiagnostics=0",
+            "DOTNET_CLI_HOME=/work/.dotnet",
+            "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+            "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1",
+            "DOTNET_NOLOGO=1",
+            "NUGET_PACKAGES=/work/.nuget",
+            "--pids-limit=512",
+            "--memory=768m",
+        ] {
+            assert!(cs_args.iter().any(|a| a == flag), "missing {flag}");
+        }
+    }
+
+    #[test]
+    fn every_preset_packs_nonce_verified_unit_and_io_harnesses() {
+        let nonce = "0123456789abcdef0123456789abcdef";
+        for spec in PRESETS {
+            if spec.id == "sql" {
+                continue;
+            }
+            let unit_tests = normalize_tests(spec.id, &json!([{"name": "u1", "code": "/* t */"}]));
+            let unit_bytes = build_input_tar(spec, "// solution\n", &unit_tests, nonce).unwrap();
+            let unit_entries = unpack_tar(&unit_bytes);
             assert!(
-                args.iter().any(|a| a == required),
-                "missing lockdown flag {required} in {args:?}"
+                unit_entries.iter().any(|(p, _)| p == spec.source_file),
+                "preset {} missing source file in unit tar",
+                spec.id
+            );
+            assert!(
+                unit_entries.iter().any(|(_, b)| b.contains(nonce)),
+                "preset {} missing nonce in unit harness",
+                spec.id
+            );
+
+            // Elixir runner is unit-only; all other presets support io mode.
+            if spec.id == "elixir" {
+                continue;
+            }
+            let io_tests = normalize_tests(
+                spec.id,
+                &json!([{"name": "io1", "mode": "io", "stdin": "2\n", "expected": "4"}]),
+            );
+            let io_bytes = build_input_tar(spec, "// solution\n", &io_tests, nonce).unwrap();
+            let io_entries = unpack_tar(&io_bytes);
+            assert!(
+                io_entries.iter().any(|(p, _)| p == spec.source_file),
+                "preset {} missing source file in io tar",
+                spec.id
+            );
+            assert!(
+                io_entries.iter().any(|(_, b)| b.contains(nonce)),
+                "preset {} missing nonce in io harness",
+                spec.id
             );
         }
-        for forbidden in ["-v", "--volume", "--mount", "--privileged"] {
-            assert!(
-                !args
-                    .iter()
-                    .any(|a| a == forbidden || a.starts_with(&format!("{forbidden}="))),
-                "forbidden flag {forbidden} found in {args:?}"
-            );
-        }
-        // Nonce must never be exposed in container env.
-        assert!(!args.iter().any(|a| a.contains("CARREL_NONCE")));
+    }
+
+    #[test]
+    fn new_preset_harnesses_include_required_compiler_flags() {
+        let nonce = "0123456789abcdef0123456789abcdef";
+
+        let cpp_tar = build_input_tar(
+            find_preset("cpp").unwrap(),
+            "int add(int a, int b) { return a + b; }",
+            &normalize_tests("cpp", &json!(["return add(1, 2) == 3;"])),
+            nonce,
+        )
+        .unwrap();
+        let cpp_entries = unpack_tar(&cpp_tar);
+        let cpp_sh = &cpp_entries
+            .iter()
+            .find(|(p, _)| p == "__carrel_run.sh")
+            .unwrap()
+            .1;
+        assert!(cpp_sh.contains("g++ -std=c++20 -Wall -Wextra -O1 -fsanitize=undefined"));
+
+        let php_tar = build_input_tar(
+            find_preset("php").unwrap(),
+            "<?php function add($a, $b) { return $a + $b; }",
+            &normalize_tests("php", &json!(["assert(add(1, 2) === 3);"])),
+            nonce,
+        )
+        .unwrap();
+        let php_entries = unpack_tar(&php_tar);
+        let php_runner = &php_entries
+            .iter()
+            .find(|(p, _)| p == "__carrel_runner.php")
+            .unwrap()
+            .1;
+        assert!(php_runner.contains("zend.assertions=1"));
+        assert!(php_runner.contains("assert.exception=1"));
+
+        let go_tar = build_input_tar(
+            find_preset("go").unwrap(),
+            "package demo\nfunc Add(a, b int) int { return a + b }\n",
+            &normalize_tests("go", &json!(["if Add(1,2)!=3 { t.Fatal() }"])),
+            nonce,
+        )
+        .unwrap();
+        let go_entries = unpack_tar(&go_tar);
+        assert!(go_entries.iter().any(|(p, _)| p == "go.mod"));
+        let go_test = &go_entries
+            .iter()
+            .find(|(p, _)| p == "solution_test.go")
+            .unwrap()
+            .1;
+        assert!(go_test.starts_with("package demo"));
+
+        let cs_tar = build_input_tar(
+            find_preset("csharp").unwrap(),
+            "public static class S { public static int Add(int a, int b) => a + b; }",
+            &normalize_tests(
+                "csharp",
+                &json!(["if (S.Add(1, 2) != 3) throw new Exception();"]),
+            ),
+            nonce,
+        )
+        .unwrap();
+        let cs_entries = unpack_tar(&cs_tar);
+        assert!(cs_entries.iter().any(|(p, _)| p == "NuGet.Config"));
+        assert!(cs_entries.iter().any(|(p, _)| p == "CarrelApp.csproj"));
+        assert!(cs_entries.iter().any(|(p, _)| p == "CarrelRunner.cs"));
     }
 
     #[test]
@@ -784,26 +1539,16 @@ mod tests {
             "0123456789abcdef0123456789abcdef",
         )
         .unwrap();
-        let mut archive = Archive::new(bytes.as_slice());
-        let mut names = Vec::new();
-        let mut runner_body = String::new();
-        for entry in archive.entries().unwrap() {
-            let mut entry = entry.unwrap();
-            let path = entry.path().unwrap().to_string_lossy().into_owned();
-            if path == "__carrel_runner.py" {
-                entry.read_to_string(&mut runner_body).unwrap();
-            }
-            names.push(path);
-        }
-        assert!(names.contains(&"solution.py".to_owned()), "got {names:?}");
-        assert!(
-            names.contains(&"__carrel_tests.json".to_owned()),
-            "got {names:?}"
-        );
-        assert!(
-            names.contains(&"__carrel_runner.py".to_owned()),
-            "got {names:?}"
-        );
+        let entries = unpack_tar(&bytes);
+        let names: Vec<&str> = entries.iter().map(|(p, _)| p.as_str()).collect();
+        let runner_body = &entries
+            .iter()
+            .find(|(p, _)| p == "__carrel_runner.py")
+            .unwrap()
+            .1;
+        assert!(names.contains(&"solution.py"), "got {names:?}");
+        assert!(names.contains(&"__carrel_tests.json"), "got {names:?}");
+        assert!(names.contains(&"__carrel_runner.py"), "got {names:?}");
         assert!(runner_body.contains("0123456789abcdef0123456789abcdef"));
     }
 

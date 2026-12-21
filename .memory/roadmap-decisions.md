@@ -4,7 +4,7 @@ description: "Shipped Phase 0-4 decisions (2026-12-19) and enduring guardrails: 
 metadata:
   type: decision
   status: active
-  updated: 2026-12-19
+  updated: 2026-12-21
 ---
 
 # Roadmap & Architectural Decisions (Phases 0–4 Shipped `2026-12-19`)
@@ -22,12 +22,17 @@ Authoritative details live in `docs/roadmap.md` and `docs/DECISIONS.md`. All fiv
 - **Phase 3 (`248f177`):** `GET /api/courses/{id}/search`, `PUT /api/courses/{id}/syllabus/order`, streaming `POST /api/chat/turn` (HTTP + empty-tempdir CLI fallback + 17-tool allowlist + 64 KiB cap), `web/app/lib/actions.ts`, `proactiveContext.ts`, lazy `AssistantPanel.vue`, `AppSidebar.vue` + static `Carrel Assistant` card + dashboard KPI/filter/sort polish.
 - **Phase 4 (`8fcb7bb`):** Hardened localhost-owner OCI preset practical exams (`src/sandbox/{mod,presets,harness}.rs`, 6 compiled presets `python`/`sql`/`c-gcc`/`rust`/`java-jdk`/`elixir`, stdin-tar, 128-bit nonce, `POST .../exam/attempts/{aid}/run`, `POST /api/tools/sandbox/pull`, `carrel-rs sandbox`, `doctor` `Sandbox:`, two-stage hybrid grading, `ExecResultsPanel.vue`, Settings opt-in card).
 
+- **Post-Phase 4 Wave (2026-12-21):**
+  - **Kiri runtime & 14 presets (`src/sandbox/`):** Added `kiri` CLI + `docker --context kiri` detection (prefers running daemon `kiri` -> `podman` -> `docker`), fixed `env_clear()` host-env bug, deduplicated `image inspect` (11 checks for 14 presets), added `--memory-swap`-only unknown-flag fallback, `POST /api/sandbox/recheck` (Owner-only, library-free), enriched `SandboxStatus`, `SandboxSetupGuide.vue` OS-tabbed copyable commands + inline `/settings#sec-sandbox` exam links, `TMPDIR=/work/tmp`, JVM/Node/Go/Ruby/.NET offline env flags, and Tier 1 (`cpp`, `javascript`, `typescript`, `go`, `bash`) + Tier 2 (`php`, `ruby`, `csharp`) presets (`TODO(digest-pinning)`, `sql-postgres` deferred).
+  - **Lazy `TechIcon.vue` & CM6 grammars:** Moved 6 SVGs from `web/app/assets/tech/` to `web/public/tech/` (15 lazy SVGs total) and added lazy CM6 `go`, `ruby`, `csharp`, `php` via `@codemirror/legacy-modes` / `simpleMode` (`entryJsGzip` 395.9 kB / 97%, `totalGzip` 1420.9 kB / 99%).
+  - **Approach F interview workspaces (`src/scenario/`, `src/workspace/`, `src/api/scenarios.rs`):** Hybrid host workspace + optional loopback-only dev-server container + clean-room stdin-tar grader (zero bundled VS Code/sshd), pure-Rust `oracle.patch` validator, two-phase Baseline+Oracle gate, `EditorKind` argv launcher, `.devcontainer/devcontainer.json` generator, and `SECRET_FIELDS` extension (`oracle_patch`, `hidden_tests`, `solution_notes`, `grading`).
+
 ## Enduring Guardrails (Do Not Violate)
 
 - **No ACP migration for core runners:** Keep native CLI adapters + 1 `ureq` HTTP runner (`src/agent/http.rs`). ACP lacks native `--tools ""`, strict JSON-schema, and `--setting-sources ""` (~70k token savings on Claude) [docs/DECISIONS.md:L28].
 - **No unsandboxed host compiler execution over HTTP:** `POST .../run` stays `Scope::Owner`, opt-in (`practical_runner_enabled: false`), zero host fallback, zero `-v` bind mounts (stdin-tar), hardened OCI flags, 128-bit nonce.
 - **No heavy WASM runtimes or custom tool downloaders:** Do not bundle Pyodide/DuckDB-WASM or `sql.js`; `sql` reuses `python:3.12-slim` + stdlib `sqlite3`.
-- **No mini-IDE, persistent devcontainers, PTY shell, LSP, or `carrel-rs tp` CLI tutor.**
+- **No bundled VS Code Server / `sshd` / PTY shell / LSP / `carrel-rs tp` CLI tutor:** Approach F interview workspaces launch the learner's local host editor via argv and never mount `<library>` or `private/` into dev-server containers.
 - **No fuzzy keyword-bag grading or weak local models on `exam.grade`:** Enforce risk-split HTTP routing and limit deterministic matchers to objective outputs or container test suites.
 - **No parallel backend RPC layer or shell/file tools in App Chat:** Keep the unified declarative `web/app/lib/actions.ts` registry executing through existing `/api/*` routes, 3 confirmation tiers, active-exam lockout, `<untrusted_course_data>` fencing, and `sessionStorage`-only history.
 
