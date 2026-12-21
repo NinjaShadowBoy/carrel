@@ -120,6 +120,7 @@ jobs:
         with:
           tagName: ${{ needs.prepare.outputs.tag }}
           releaseName: "Carrel ${{ needs.prepare.outputs.tag }}"
+          includeUpdaterJson: true
           args: --bundles ${{ matrix.bundles }}
 
       - name: Upload desktop installers for checksums

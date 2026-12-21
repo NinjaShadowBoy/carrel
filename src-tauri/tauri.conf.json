@@ -14,6 +14,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "category": "Education",
     "shortDescription": "Local-first study app",
     "longDescription": "Carrel is a local-first study app: plain files in your library folder are the source of truth, with a Nuxt SPA and an in-process Axum server.",
@@ -25,5 +26,13 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ4NTU1RjVDNEU1MDk5OEIKUldTTG1WQk9YRjlWU09MWERuUHhLMy9sb01FaFVIbUJFcWMzNXVTdGUwUmRnVnN2U2JuRHY4bHgK",
+      "endpoints": [
+        "https://github.com/NinjaShadowBoy/carrel/releases/latest/download/latest.json"
+      ]
+    }
   }
 }
