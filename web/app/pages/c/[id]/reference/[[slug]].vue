@@ -220,7 +220,7 @@ async function removeSheet() {
       <UButton v-if="slug" :to="{ name: 'reference', params: { id } }" variant="ghost" size="xs" icon="i-lucide-arrow-left" class="mobile-back">{{ $t('tabs.reference') }}</UButton>
       <template v-if="sheet">
         <div class="mb-3 flex flex-wrap items-center gap-2">
-          <UBadge v-if="sheet.lang !== ctx.lang.value" variant="outline" size="sm" class="uppercase">{{ sheet.lang }}</UBadge>
+          <UBadge v-if="sheet.lang !== ctx.lang.value" variant="outline" size="sm" class="uppercase tracking-[0.06em]">{{ sheet.lang }}</UBadge>
           <span class="spacer"></span>
           <UButton v-if="!onDevice()" variant="ghost" size="xs" icon="i-lucide-pencil" @click="editingSheet ? (editingSheet = false) : openEditSheet()">
             {{ $t('lifecycle.editSheet') }}

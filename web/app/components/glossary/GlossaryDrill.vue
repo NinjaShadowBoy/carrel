@@ -357,7 +357,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 .gd-card, .gd-done { border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-s); }
 .gd-card { display: flex; flex-direction: column; gap: 16px; padding: 24px; }
 .gd-meta { display: flex; align-items: center; gap: 10px; }
-.gd-lang { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; }
+.gd-lang { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
 .gd-prompt { font: 400 var(--fs-read)/var(--lh-read) var(--serif); }
 .gd-prompt :deep(p) { margin: 0; }
 .gd-answer { border-top: 1px solid var(--rule); padding-top: 14px; font: 400 var(--fs-read)/var(--lh-read) var(--serif); color: var(--ink); }

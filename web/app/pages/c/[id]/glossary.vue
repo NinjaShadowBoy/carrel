@@ -274,7 +274,7 @@ const sourceHref = (s: string) => {
             </td>
             <td class="def">
               <span v-html="renderInline(tx(item.definition, ctx.lang.value, ctx.primary.value), id)"></span>
-              <UBadge v-if="typeof item.definition !== 'string' && !item.definition[ctx.lang.value]" variant="outline" size="sm" class="ms-1 uppercase">{{ ctx.primary.value }}</UBadge>
+              <UBadge v-if="typeof item.definition !== 'string' && !item.definition[ctx.lang.value]" variant="outline" size="sm" class="ms-1 uppercase tracking-[0.06em]">{{ ctx.primary.value }}</UBadge>
               <span v-if="item.lessons?.length || item.source" class="refs small">
                 <RouterLink v-for="lid in item.lessons ?? []" :key="lid" :to="{ name: 'lesson', params: { id, lid } }"><Tx :t="lessonTitle(lid)" no-tag /></RouterLink>
                 <a v-if="item.source && sourceHref(item.source)" :href="sourceHref(item.source)!" target="_blank" rel="noopener" class="src">{{ item.source }}</a>

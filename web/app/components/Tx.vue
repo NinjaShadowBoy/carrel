@@ -25,7 +25,7 @@ const showTag = computed(() => !props.noTag && r.value.fallback && r.value.lang 
     </span>
   </template>
   <template v-else>
-    <span :lang="r.lang ?? undefined">{{ r.text }}</span><UBadge v-if="showTag" as="abbr" variant="outline" size="sm" class="ms-1 align-middle uppercase no-underline" :title="r.lang ?? ''">{{ r.lang }}</UBadge>
+    <span :lang="r.lang ?? undefined">{{ r.text }}</span><UBadge v-if="showTag" as="abbr" variant="outline" size="sm" class="ms-1 align-middle uppercase tracking-[0.06em] no-underline" :title="r.lang ?? ''">{{ r.lang }}</UBadge>
   </template>
 </template>
 

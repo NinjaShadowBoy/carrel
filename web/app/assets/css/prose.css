@@ -131,7 +131,7 @@
 .prose tbody tr:last-child td { border-bottom: 0; }
 .prose tbody tr { transition: background-color var(--t-fast); }
 .prose tbody tr:hover { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
-.prose thead th { border-bottom: 1px solid var(--rule-strong); background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); font-weight: 600; font-size: var(--fs-xs); color: var(--muted); }
+.prose thead th { border-bottom: 1px solid var(--rule); background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); font-weight: 600; font-size: var(--fs-xs); color: var(--muted); }
 
 /* math */
 .prose .katex { font-size: 1.04em; }

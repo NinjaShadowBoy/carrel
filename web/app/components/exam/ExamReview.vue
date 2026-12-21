@@ -447,8 +447,8 @@ const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'pract
 .page-card:active { cursor: grabbing; }
 .page-card img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; user-select: none; -webkit-user-drag: none; }
 .page-card .pdf { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; aspect-ratio: 3 / 4; color: var(--muted); font: 600 12px var(--sans); }
-.pno { position: absolute; top: 6px; left: 6px; min-width: 22px; padding: 0 6px; border-radius: 999px; background: var(--ink); color: var(--bg); font: 600 12px/22px var(--sans); text-align: center; }
-.pgrip { position: absolute; top: 6px; right: 6px; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: color-mix(in srgb, var(--surface) 88%, transparent); color: var(--ink-2); border: 1px solid var(--rule); cursor: grab; touch-action: none; }
+.pno { position: absolute; top: 6px; left: 6px; min-width: 22px; padding: 0 6px; border-radius: 999px; background: var(--ink); color: var(--bg); box-shadow: 0 0 0 1px var(--bg); font: 600 12px/22px var(--sans); text-align: center; }
+.pgrip { position: absolute; top: 6px; right: 6px; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--surface); color: var(--ink); border: 1px solid var(--rule-strong); box-shadow: var(--shadow-xs); cursor: grab; touch-action: none; }
 .pact { display: flex; justify-content: space-between; border-top: 1px solid var(--rule); }
 .ok-line { display: flex; align-items: center; gap: 6px; color: var(--ok); }
 .finish-bar {

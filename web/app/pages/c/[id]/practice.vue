@@ -373,7 +373,7 @@ async function removeAttempt(a: AttemptSummary) {
             <tbody>
               <tr v-for="a in s.attempts" :key="a.id">
                 <td class="nowrap"><RouterLink :to="{ name: 'attempt', params: { id, aid: a.id } }">{{ fmtDate(a.created) }}</RouterLink></td>
-                <td>{{ $t(`exam.kind.${a.kind}`) }}<span v-if="a.mode === 'paper'" class="muted"> · {{ $t('practice.paper') }}</span><UBadge v-if="a.lang" variant="outline" size="sm" class="ms-1.5 uppercase">{{ a.lang === 'both' ? 'FR|EN' : a.lang }}</UBadge></td>
+                <td>{{ $t(`exam.kind.${a.kind}`) }}<span v-if="a.mode === 'paper'" class="muted"> · {{ $t('practice.paper') }}</span><UBadge v-if="a.lang" variant="outline" size="sm" class="ms-1.5 uppercase tracking-[0.06em]">{{ a.lang === 'both' ? 'FR|EN' : a.lang }}</UBadge></td>
                 <td class="num text-right">{{ a.items }}</td>
                 <td class="num nowrap text-right">{{ a.duration_min != null ? fmtNumber(a.duration_min, 1) : '–' }} / {{ a.limit_min }} min</td>
                 <td class="num text-right">{{ a.score && a.status === 'graded' ? `${fmtNumber(a.score.on20, 1)}/20` : '–' }}</td>
