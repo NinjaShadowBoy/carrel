@@ -16,7 +16,7 @@ Usage: scripts/build.sh [--skip-web] [--force-web] [--tauri] [--all]
 Options:
   --skip-web   Reuse existing web/dist/ without rebuilding the Nuxt SPA.
   --force-web  Rebuild web/dist/ even if the input hash is unchanged.
-  --tauri      Build only the Tauri desktop shell (dist/carrel-desktop-linux-<arch>).
+  --tauri      Build only the Tauri desktop shell (dist/carrel-desktop-v<version>-linux-<arch>).
   --all        Build both the headless server (carrel-rs) and Tauri desktop shell (carrel-tauri).
   -h, --help   Show this help message.
 EOF
@@ -148,9 +148,15 @@ copy_bin() {
     echo "Built $out_path ($size_mb MB)"
 }
 
+version="$(awk -F'"' '/^version = "/ { print $2; exit }' "$root/Cargo.toml")"
+if [[ -z "$version" ]]; then
+    echo "ERROR: could not read version from $root/Cargo.toml" >&2
+    exit 1
+fi
+
 if [[ "$build_headless" -eq 1 ]]; then
-    copy_bin "carrel-rs" "carrel-linux-$arch"
+    copy_bin "carrel-rs" "carrel-v${version}-linux-${arch}"
 fi
 if [[ "$build_tauri" -eq 1 ]]; then
-    copy_bin "carrel-tauri" "carrel-desktop-linux-$arch"
+    copy_bin "carrel-tauri" "carrel-desktop-v${version}-linux-${arch}"
 fi

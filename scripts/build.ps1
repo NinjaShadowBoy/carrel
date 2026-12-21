@@ -86,5 +86,11 @@ function Copy-ReleaseBinary {
     Write-Host "Built $outPath ($sizeMb MB)"
 }
 
-if ($buildHeadless) { Copy-ReleaseBinary -BinName "carrel-rs.exe" -OutName "carrel-windows-amd64.exe" }
-if ($buildTauri) { Copy-ReleaseBinary -BinName "carrel-tauri.exe" -OutName "carrel-desktop-windows-amd64.exe" }
+$versionLine = Select-String -Path (Join-Path $root "Cargo.toml") -Pattern '^version = "([^"]+)"' | Select-Object -First 1
+if (-not $versionLine) {
+    throw "Could not read version from Cargo.toml"
+}
+$version = $versionLine.Matches[0].Groups[1].Value
+
+if ($buildHeadless) { Copy-ReleaseBinary -BinName "carrel-rs.exe" -OutName "carrel-v$version-windows-amd64.exe" }
+if ($buildTauri) { Copy-ReleaseBinary -BinName "carrel-tauri.exe" -OutName "carrel-desktop-v$version-windows-amd64.exe" }
