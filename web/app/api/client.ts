@@ -699,3 +699,14 @@ export async function deleteChatThread(threadId: string): Promise<void> {
     /* ignore cleanup failures */
   }
 }
+
+/** Check GitHub Releases for a newer Carrel version (Owner-only, cached 15 min). */
+export async function checkUpdate(force = false): Promise<import('./types').UpdateStatus> {
+  const qs = force ? '?force=1' : ''
+  const res = await fetch(`${API_BASE}/update/check${qs}`, {
+    method: 'GET',
+    headers: { 'X-Carrel': '1' },
+  })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return await res.json()
+}

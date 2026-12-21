@@ -117,6 +117,7 @@ pub fn app_with_shared_parts(
     let api = Router::new()
         .route("/app", get(app::info))
         .route("/sandbox/recheck", post(app::recheck_sandbox))
+        .route("/update/check", get(app::check_update))
         .route(
             "/app/settings",
             put(app::put_settings).delete(app::delete_settings),
@@ -504,6 +505,7 @@ fn library_free(method: &Method, path: &str) -> bool {
                 | "/analytics"
                 | "/changelog"
                 | "/workspace/editors"
+                | "/update/check"
         ))
         || matches!(
             (method, path),

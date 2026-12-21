@@ -8,10 +8,12 @@ pub mod snapshot;
 
 pub use editors::{
     EditorKind, InstalledEditor, detect_installed_editors, detect_installed_editors_in_path,
+    is_safe_for_cmd_wrapper,
 };
 pub use mount::{
     DepVolumeMount, DevContainerOptions, MaterializedWorkspace, WorkspaceError, attach_command,
-    build_dev_container_args, generate_devcontainer_json, materialize_workspace, preview_url,
+    build_dev_container_args, format_host_bind_path, generate_devcontainer_json,
+    materialize_workspace, preview_url,
 };
 pub use snapshot::{
     DEFAULT_MAX_SNAPSHOT_BYTES, MAX_DIFF_SUMMARY_BYTES, SNAPSHOT_EXCLUDED_DIRS, WorkspaceDiff,
@@ -296,5 +298,40 @@ mod tests {
         assert!(diff.summary.contains("+++ b/add.txt"));
         assert!(diff.summary.contains("-b\n+B\n"));
         assert!(diff.summary.contains("--- a/drop.txt"));
+    }
+
+    #[test]
+    fn windows_bind_paths_reserved_names_and_cmd_wrapper_guards() {
+        assert_eq!(
+            format_host_bind_path(Path::new(r"\\?\C:\Users\alice\ws")).unwrap(),
+            "C:/Users/alice/ws"
+        );
+        assert_eq!(
+            format_host_bind_path(Path::new(r"\\?\UNC\server\share\ws")).unwrap(),
+            "//server/share/ws"
+        );
+        assert!(format_host_bind_path(Path::new(r"C:\bad:path\ws")).is_err());
+        assert!(format_host_bind_path(Path::new("/tmp/bad:colon")).is_err());
+
+        let tmp = TempDir::new().unwrap();
+        let scenario = tmp.path().join("scenario");
+        let ws_root = tmp.path().join("workspaces");
+        make_scenario(&scenario);
+        assert!(materialize_workspace(&scenario, &ws_root, "CON").is_err());
+        assert!(materialize_workspace(&scenario, &ws_root, "nul.txt").is_err());
+        assert!(materialize_workspace(&scenario, &ws_root, "COM1").is_err());
+
+        assert!(is_safe_for_cmd_wrapper(
+            Path::new("code.cmd"),
+            Path::new(r"C:\Users\Alice Smith\ws")
+        ));
+        assert!(!is_safe_for_cmd_wrapper(
+            Path::new("code.cmd"),
+            Path::new(r"C:\Users\alice&calc\ws")
+        ));
+        assert!(is_safe_for_cmd_wrapper(
+            Path::new("code.exe"),
+            Path::new(r"C:\Users\alice&ok\ws")
+        ));
     }
 }

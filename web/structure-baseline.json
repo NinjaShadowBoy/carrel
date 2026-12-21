@@ -1,9 +1,9 @@
 {
   "longFiles": {
-    "app/api/types.ts": 987,
-    "app/api/client.ts": 702,
-    "app/i18n/en.ts": 1679,
-    "app/i18n/fr.ts": 1683,
+    "app/api/types.ts": 1009,
+    "app/api/client.ts": 713,
+    "app/i18n/en.ts": 1688,
+    "app/i18n/fr.ts": 1692,
     "app/pages/c/[id]/lessons/[lid].vue": 881,
     "app/pages/c/[id]/index.vue": 841,
     "app/pages/index.vue": 752,

@@ -48,7 +48,7 @@ Request rules (enforced by the backend):
 recent library opens. Then `GET /app` returns `library: null` and every
 library-dependent `/api` route answers `409 {"error":"no library open"}`.
 Routes served without a library stay available: `/app`, `/app/settings`,
-`/app/library`, `/app/shutdown`, `/fs/dirs`, `/remote*`, `/tools*`, `/sandbox/recheck`, `/workspace/editors`, `/providers*`, `/chat/turn`,
+`/app/library`, `/app/shutdown`, `/fs/dirs`, `/remote*`, `/tools*`, `/sandbox/recheck`, `/update/check`, `/workspace/editors`, `/providers*`, `/chat/turn`,
 `/debug/logs`, `/debug/client-error`, job/events/report/usage/analytics/
 changelog reads, job cancel, and job delete. `POST /app/library` validates and
 opens the root, acquires `.carrel.lock`, persists it as a recent library, and
@@ -160,6 +160,7 @@ interface ProviderInfo {
 | POST | `/tools/opencode/install` | | `Job` (downloads OpenCode, checks a free model; `type: "tools.opencode"`) |
 | POST | `/tools/sandbox/pull` | `{preset: string}` | `PullResult` (owner only; validates 14-preset allowlist across 11 unique images, returns `503 SANDBOX_UNAVAILABLE` if runtime missing) |
 | POST | `/sandbox/recheck` | | `SandboxStatus` (owner only; library-free; clears 30 s detection cache and re-probes `kiri`/`podman`/`docker` + cached images) |
+| GET | `/update/check` | `?force=1` | `UpdateStatus` (owner only; library-free; checks GitHub Releases over HTTPS with 15 min cache, offline-safe, `SHA256SUMS.txt` parsing) |
 | DELETE | `/tools/:name` | | `{ok: true, tool: string, removed: boolean}` (uninstalls Carrel-managed tool `d2`, `pdf`, or `opencode`) |
 | POST | `/providers/:id/test` | | `{ok, message, model?, seconds}` (one short prompt on the fast model) |
 | POST | `/providers/:id/signin` | | `null` (opens a terminal with the CLI's sign-in command) |
@@ -222,7 +223,7 @@ Rules on the phone listener:
   except `POST /remote/pair`. Else `401`. The SPA files need no cookie.
 - Each route has a scope: `read` (`GET /courses/:id/search` is `learn-read`),
   `study` (`POST /chat/turn` is `study`), or `owner` (`/app/settings`, library,
-  `/fs/dirs`, `/tools/*` incl. `/tools/sandbox/pull`, `/sandbox/recheck`, `/workspace/editors`, `/courses/:id/scenarios*`, `/providers/*`,
+  `/fs/dirs`, `/tools/*` incl. `/tools/sandbox/pull`, `/sandbox/recheck`, `/update/check`, `/workspace/editors`, `/courses/:id/scenarios*`, `/providers/*`,
   `.../exam/attempts/:aid/run`, course creation/settings, file roles, digests,
   exam export/import, `.carrel` export, NotebookLM export, `/remote` management). Owner routes return `403` to
   every paired device.

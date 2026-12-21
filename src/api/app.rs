@@ -140,3 +140,34 @@ pub async fn recheck_sandbox(State(state): State<AppState>) -> Response {
     .unwrap_or_else(|_| crate::sandbox::SandboxStatus::unavailable());
     Json(status).into_response()
 }
+
+#[derive(Deserialize, Default)]
+pub struct UpdateQuery {
+    #[serde(default)]
+    force: Option<String>,
+}
+
+/// Check GitHub Releases for a newer Carrel release (cached 15 min, offline-safe).
+/// Owner-only via `listener_gate` default scope.
+pub async fn check_update(Query(query): Query<UpdateQuery>) -> Response {
+    let force = query
+        .force
+        .as_deref()
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    let status = tokio::task::spawn_blocking(move || crate::update::check_latest(force))
+        .await
+        .unwrap_or_else(|_| crate::update::UpdateStatus {
+            status: "error".to_owned(),
+            current_version: env!("CARGO_PKG_VERSION").to_owned(),
+            latest_version: None,
+            release_url: Some(crate::update::RELEASES_PAGE_URL.to_owned()),
+            published_at: None,
+            notes: None,
+            asset: None,
+            fallback_asset: None,
+            os: std::env::consts::OS.to_owned(),
+            arch: std::env::consts::ARCH.to_owned(),
+            error: Some("update check task failed".to_owned()),
+        });
+    Json(status).into_response()
+}

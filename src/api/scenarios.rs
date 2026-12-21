@@ -198,6 +198,7 @@ struct CreateWorkspaceResponse {
     session_id: String,
     path: String,
     preview_url: Option<String>,
+    runtime_available: bool,
     attach_command: Vec<String>,
     dev_args: Vec<String>,
     editors: Vec<InstalledEditor>,
@@ -251,9 +252,9 @@ async fn create_workspace(
         (None, None) => (None, None),
     };
 
-    let runtime = state
-        .sandbox()
-        .detect(false)
+    let detected_sb = state.sandbox().detect(false);
+    let runtime_available = detected_sb.daemon_running;
+    let runtime = detected_sb
         .runtime
         .filter(|r| !r.trim().is_empty())
         .unwrap_or_else(|| "docker".to_owned());
@@ -309,6 +310,7 @@ async fn create_workspace(
         session_id,
         path: ws.root_dir.to_string_lossy().into_owned(),
         preview_url,
+        runtime_available,
         attach_command,
         dev_args,
         editors,
@@ -351,16 +353,22 @@ async fn open_workspace(
         )));
     };
 
+    if !workspace::is_safe_for_cmd_wrapper(&editor.bin, &ws_dir) {
+        return Err(ApiError::BadRequest(
+            "workspace path contains characters unsafe for Windows batch launchers".to_owned(),
+        ));
+    }
+
     let (prog, argv) = editor.argv_for_open(&ws_dir);
-    Command::new(&prog)
-        .args(&argv)
+    let mut cmd = Command::new(&prog);
+    cmd.args(&argv)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| {
-            ApiError::BadRequest(format!("failed to launch editor '{}': {e}", editor.id))
-        })?;
+        .stderr(Stdio::null());
+    crate::procutil::hide_window(&mut cmd);
+    cmd.spawn().map_err(|e| {
+        ApiError::BadRequest(format!("failed to launch editor '{}': {e}", editor.id))
+    })?;
 
     Ok(Json(OpenWorkspaceResponse {
         opened: true,

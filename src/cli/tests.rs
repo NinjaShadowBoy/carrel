@@ -394,7 +394,7 @@ fn grade_output_applies_manual_grades() {
                 "created":"2026-01-02T03:04:05Z","limit_min":0,"bank_version":{},
                 "items":[{"n":1,"concept":"c1","concept_title":"C1","topic":"m1","variant":"v1",
                     "points":2,"sources":[],"q":{"format":"short","rubric":[{"id":"r1","pts":2,"point":"x"}]},
-                    "answer":{}}]
+                    "answer":{"text":"attempted"}}]
             }"#,
         )
         .unwrap();
@@ -435,7 +435,7 @@ fn grade_missing_file_applies_empty_grades_and_finalizes() {
                 "created":"2026-01-02T03:04:05Z","limit_min":0,"bank_version":{},
                 "items":[{"n":1,"concept":"c1","concept_title":"C1","topic":"m1","variant":"v1",
                     "points":2,"sources":[],"q":{"format":"short","rubric":[{"id":"r1","pts":2,"point":"x"}]},
-                    "answer":{}}]
+                    "answer":{"text":"attempted"}}]
             }"#,
         )
         .unwrap();
@@ -465,7 +465,7 @@ fn grade_missing_items_use_go_spacing() {
     let items = (1..=2)
             .map(|n| {
                 format!(
-                    r#"{{"n":{n},"concept":"c{n}","concept_title":"C{n}","topic":"m","variant":"v","points":2,"sources":[],"q":{{"format":"short","rubric":[{{"id":"r","pts":2,"point":"x"}}]}},"answer":{{}}}}"#
+                    r#"{{"n":{n},"concept":"c{n}","concept_title":"C{n}","topic":"m","variant":"v","points":2,"sources":[],"q":{{"format":"short","rubric":[{{"id":"r","pts":2,"point":"x"}}]}},"answer":{{"text":"attempted"}}}}"#
                 )
             })
             .collect::<Vec<_>>()

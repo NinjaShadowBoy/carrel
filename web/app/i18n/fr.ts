@@ -122,6 +122,15 @@ const fr: typeof en = {
     link: 'Nouveautés',
     loadFailed: 'Impossible de charger les notes de version',
   },
+  update: {
+    check: 'Vérifier les mises à jour',
+    checking: 'Vérification…',
+    upToDate: 'À jour',
+    available: 'Mise à jour {version} disponible',
+    download: 'Télécharger',
+    offline: 'Hors ligne — réessayez plus tard',
+    error: 'Échec de la vérification',
+  },
   report: {
     button: 'Signaler un problème ou proposer une idée',
     title: 'Signaler un problème ou proposer une idée',

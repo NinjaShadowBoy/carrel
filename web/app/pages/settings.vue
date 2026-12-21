@@ -344,7 +344,8 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
       <h1>{{ $t('settings.title') }}</h1>
       <p v-if="app.info" class="small muted">
         Carrel <span class="num">{{ app.info.version }}</span> ·
-        <UButton variant="link" size="xs" class="p-0" @click="whatsNewOpen = true">{{ $t('whatsNew.link') }}</UButton>
+        <UButton variant="link" size="xs" class="p-0" @click="whatsNewOpen = true">{{ $t('whatsNew.link') }}</UButton> ·
+        <UpdateCheck />
       </p>
     </header>
 

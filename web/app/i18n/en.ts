@@ -120,6 +120,15 @@ export default {
     link: 'What’s new',
     loadFailed: 'Could not load release notes',
   },
+  update: {
+    check: 'Check for updates',
+    checking: 'Checking…',
+    upToDate: 'Up to date',
+    available: 'Update {version} available',
+    download: 'Download',
+    offline: 'Offline — try again later',
+    error: 'Update check failed',
+  },
   report: {
     button: 'Report a problem or send an idea',
     title: 'Report a problem or send an idea',

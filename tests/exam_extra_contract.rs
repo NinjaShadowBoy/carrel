@@ -219,11 +219,18 @@ async fn exam_grade_preserves_closed_credit_when_rubric_needs_provider() {
         .find(|item| item["q"]["format"] != "mcq")
         .expect("rubric item");
     let (mcq_n, rubric_n) = (mcq["n"].as_i64().unwrap(), rubric["n"].as_i64().unwrap());
+    // MCQ options are shuffled per attempt, so select the option matching bank key text "bb".
+    let correct_choice = mcq["q"]["options"]
+        .as_array()
+        .expect("mcq options")
+        .iter()
+        .position(|opt| opt == "bb")
+        .expect("option 'bb' present");
     submit_attempt(
         &router,
         &aid,
         &format!(
-            r#"{{"items":[{{"n":{mcq_n},"answer":{{"choice":1,"text":"x"}}}},{{"n":{rubric_n},"answer":{{"text":"M"}}}}]}}"#
+            r#"{{"items":[{{"n":{mcq_n},"answer":{{"choice":{correct_choice},"text":"x"}}}},{{"n":{rubric_n},"answer":{{"text":"M"}}}}]}}"#
         ),
     )
     .await;

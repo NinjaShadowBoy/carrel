@@ -9,7 +9,7 @@ use carrel_rs::{doctor, visual};
 use clap::{Parser, Subcommand};
 use commands::{
     grade_command, merge_command, pages_command, pending_command, recompute_command,
-    sandbox_command, search_command, tools_command, validate_command,
+    sandbox_command, search_command, tools_command, update_command, validate_command,
 };
 use serve::{ServeArgs, serve_command};
 use std::path::PathBuf;
@@ -116,6 +116,8 @@ pub(super) enum Commands {
         #[command(subcommand)]
         action: SandboxAction,
     },
+    /// Check GitHub Releases for a newer Carrel version and print download/checksum info.
+    Update,
     Doctor,
     Version,
 }
@@ -307,6 +309,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Commands::Tools { action } => tools_command(action),
         Commands::Sandbox { action } => sandbox_command(action),
+        Commands::Update => update_command(),
         Commands::Doctor => {
             use std::io::Write;
             let flag = doctor::command();

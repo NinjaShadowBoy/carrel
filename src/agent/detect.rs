@@ -1106,9 +1106,10 @@ mod tests {
 
     #[test]
     fn detection_marks_only_found_providers_available() {
+        // Ignore `http`, which reflects the host's real config.json on disk.
         let found: Vec<ProviderInfo> = detect_probed(true, &FakeProbe)
             .into_iter()
-            .filter(|info| info.available)
+            .filter(|info| info.available && info.id != "http")
             .collect();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].id, "codex");

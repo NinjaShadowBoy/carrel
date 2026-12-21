@@ -47,6 +47,72 @@ pub struct MaterializedWorkspace {
     pub total_bytes: u64,
 }
 
+fn is_windows_reserved_name(name: &str) -> bool {
+    let trimmed = name.trim_end_matches([' ', '.']);
+    let stem = trimmed.split('.').next().unwrap_or(trimmed);
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+/// Normalize a canonicalized host path for OCI `-v <host>:/work` bind mounts on
+/// Linux, macOS, and Windows (stripping `\\?\` verbatim prefixes and allowing a
+/// single Windows drive-letter colon at index 1 while rejecting all other colons).
+pub fn format_host_bind_path(canon: &Path) -> Result<String, WorkspaceError> {
+    let raw = canon.to_string_lossy();
+    let stripped = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        format!("//{}", unc.replace('\\', "/"))
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.replace('\\', "/")
+    } else {
+        raw.replace('\\', "/")
+    };
+
+    if stripped.is_empty() || stripped.chars().any(char::is_control) {
+        return Err(WorkspaceError::UnsafePath(
+            "workspace path is empty or contains control characters".to_owned(),
+        ));
+    }
+
+    let bytes = stripped.as_bytes();
+    let has_drive_prefix =
+        bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/';
+    let rest_after_drive = if has_drive_prefix {
+        &stripped[2..]
+    } else {
+        stripped.as_str()
+    };
+    if rest_after_drive.contains(':') {
+        return Err(WorkspaceError::UnsafePath(
+            "workspace path must not contain ':' (outside a Windows drive prefix)".to_owned(),
+        ));
+    }
+    Ok(stripped)
+}
+
 fn ensure_not_symlink(path: &Path) -> Result<Option<fs::Metadata>, WorkspaceError> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
@@ -105,6 +171,16 @@ fn copy_dir_checked(
         if ft.is_symlink() {
             return Err(WorkspaceError::SymlinkForbidden(rel));
         }
+        if is_windows_reserved_name(&name) {
+            return Err(WorkspaceError::UnsafePath(format!(
+                "Windows reserved filename forbidden at '{rel}'"
+            )));
+        }
+        if name.ends_with('.') || name.ends_with(' ') {
+            return Err(WorkspaceError::UnsafePath(format!(
+                "trailing dot or space forbidden at '{rel}'"
+            )));
+        }
         let target = dst.join(&name);
         if ft.is_dir() {
             if FORBIDDEN_DIRS.contains(&name.as_str()) {
@@ -153,7 +229,11 @@ pub fn materialize_workspace(
     workspace_root: &Path,
     session_id: &str,
 ) -> Result<MaterializedWorkspace, WorkspaceError> {
-    if !fsutil::valid_name(session_id) {
+    if !fsutil::valid_name(session_id)
+        || is_windows_reserved_name(session_id)
+        || session_id.ends_with('.')
+        || session_id.ends_with(' ')
+    {
         return Err(WorkspaceError::InvalidSessionId(session_id.to_owned()));
     }
     let Some(src_meta) = ensure_not_symlink(scenario_dir)? else {
@@ -410,12 +490,7 @@ pub fn build_dev_container_args(opts: &DevContainerOptions) -> Result<Vec<String
             path: opts.workspace_dir.clone(),
             source,
         })?;
-    let ws_str = canon_ws.to_string_lossy();
-    if ws_str.contains(':') {
-        return Err(WorkspaceError::UnsafePath(
-            "workspace path must not contain ':'".to_owned(),
-        ));
-    }
+    let ws_str = format_host_bind_path(&canon_ws)?;
 
     match (opts.host_port, opts.container_port) {
         (Some(0), _) | (_, Some(0)) => {

@@ -424,3 +424,45 @@ fn secret_fields_strip_scenario_secrets_while_in_progress() {
     assert!(q.contains_key("sample_tests"));
     assert_eq!(q.get("has_text"), Some(&json!(true)));
 }
+
+#[tokio::test]
+async fn scenario_happy_path_reports_runtime_availability_and_rejects_reserved_session_ids() {
+    let h = harness();
+    create_sample_scenario(h.lib.path(), "C", "fix-sum");
+
+    // Reserved Windows session ID must be rejected cleanly on all platforms.
+    let (bad_status, _, _) = request(
+        &h.owner,
+        "POST",
+        "/api/courses/C/scenarios/fix-sum/workspace",
+        &[JSON_HDR, X_CARREL],
+        r#"{"session_id":"CON"}"#,
+    )
+    .await;
+    assert_eq!(bad_status, StatusCode::BAD_REQUEST);
+
+    // Happy-path create returns explicit runtime_available + loopback URL + devcontainer flag.
+    let (status, body, _) = request(
+        &h.owner,
+        "POST",
+        "/api/courses/C/scenarios/fix-sum/workspace",
+        &[JSON_HDR, X_CARREL],
+        r#"{"session_id":"happy-win-lin","write_devcontainer":true,"host_port":4123}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let v = value(&body);
+    assert_eq!(v["session_id"], "happy-win-lin");
+    assert_eq!(v["devcontainer_written"], true);
+    assert!(v["runtime_available"].is_boolean());
+    assert!(
+        v["preview_url"]
+            .as_str()
+            .unwrap()
+            .contains("127.0.0.1:4123")
+            || v["preview_url"]
+                .as_str()
+                .unwrap()
+                .contains(".kiri.localhost")
+    );
+}

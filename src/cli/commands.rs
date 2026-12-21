@@ -367,3 +367,44 @@ pub(super) fn sandbox_command(action: SandboxAction) -> Result<(), Box<dyn std::
         }
     }
 }
+
+pub(super) fn update_command() -> Result<(), Box<dyn std::error::Error>> {
+    let status = carrel_rs::update::check_latest(true);
+    match status.status.as_str() {
+        "up_to_date" => {
+            println!("Carrel {} is up to date.", status.current_version);
+        }
+        "update_available" => {
+            let latest = status.latest_version.as_deref().unwrap_or("unknown");
+            println!("Update available: {} -> {latest}", status.current_version);
+            if let Some(asset) = &status.asset {
+                println!("  Download ({}): {}", asset.kind, asset.url);
+                if let Some(sha) = &asset.sha256 {
+                    println!("  SHA-256: {sha}");
+                }
+            }
+            if let Some(fb) = &status.fallback_asset {
+                println!("  Fallback ({}): {}", fb.kind, fb.url);
+                if let Some(sha) = &fb.sha256 {
+                    println!("  SHA-256: {sha}");
+                }
+            }
+            if let Some(url) = &status.release_url {
+                println!("  Release page: {url}");
+            }
+        }
+        "offline" => {
+            println!(
+                "Could not reach GitHub Releases (offline): {}",
+                status.error.as_deref().unwrap_or("network unavailable")
+            );
+        }
+        _ => {
+            println!(
+                "Update check failed: {}",
+                status.error.as_deref().unwrap_or("unknown error")
+            );
+        }
+    }
+    Ok(())
+}

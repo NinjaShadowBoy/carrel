@@ -207,13 +207,30 @@ async fn pure_mcq_submit_grades_immediately_without_enqueueing_exam_grade_job() 
     let router = router_with(app_state(dir.path()), hub, store);
 
     let aid = new_attempt(&router).await;
+    let (_, att_body, _) = request(
+        &router,
+        "GET",
+        &format!("/api/courses/C/exam/attempts/{aid}"),
+        &[],
+        "",
+    )
+    .await;
+    let att = json(&att_body);
+    let correct_choice = att["items"][0]["q"]["options"]
+        .as_array()
+        .expect("mcq options")
+        .iter()
+        .position(|opt| opt == "B")
+        .expect("option 'B' present");
     let uri = format!("/api/courses/C/exam/attempts/{aid}/submit");
     let (status, body, _) = request(
         &router,
         "POST",
         &uri,
         &[("Content-Type", "application/json")],
-        r#"{"items":[{"n":1,"answer":{"choice":1,"confidence":"sure"}}]}"#,
+        &format!(
+            r#"{{"items":[{{"n":1,"answer":{{"choice":{correct_choice},"confidence":"sure"}}}}]}}"#
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);

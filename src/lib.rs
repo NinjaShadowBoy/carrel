@@ -27,5 +27,6 @@ pub mod server;
 pub mod telemetry;
 pub mod timeutil;
 pub mod tutor;
+pub mod update;
 pub mod visual;
 pub mod workspace;

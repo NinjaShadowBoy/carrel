@@ -64,18 +64,54 @@ impl EditorKind {
     }
 
     pub const fn cli_candidates(self) -> &'static [&'static str] {
-        match self {
-            Self::VsCode => &["code", "code.cmd", "code.exe"],
-            Self::Cursor => &["cursor", "cursor.cmd", "cursor.exe"],
-            Self::Zed => &["zed", "zed.exe"],
-            Self::Neovim => &["nvim", "nvim.exe"],
-            Self::Sublime => &["subl", "subl.exe"],
-            Self::IntelliJ => &["idea", "idea.cmd", "idea64.exe"],
-            Self::PyCharm => &["pycharm", "pycharm.cmd", "pycharm64.exe"],
-            Self::WebStorm => &["webstorm", "webstorm.cmd", "webstorm64.exe"],
-            Self::Emacs => &["emacs", "emacs.exe"],
+        #[cfg(windows)]
+        {
+            match self {
+                Self::VsCode => &["code.exe", "code.cmd", "code"],
+                Self::Cursor => &["cursor.exe", "cursor.cmd", "cursor"],
+                Self::Zed => &["zed.exe", "zed"],
+                Self::Neovim => &["nvim.exe", "nvim"],
+                Self::Sublime => &["subl.exe", "subl"],
+                Self::IntelliJ => &["idea64.exe", "idea.cmd", "idea"],
+                Self::PyCharm => &["pycharm64.exe", "pycharm.cmd", "pycharm"],
+                Self::WebStorm => &["webstorm64.exe", "webstorm.cmd", "webstorm"],
+                Self::Emacs => &["emacs.exe", "emacs"],
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            match self {
+                Self::VsCode => &["code", "code.cmd", "code.exe"],
+                Self::Cursor => &["cursor", "cursor.cmd", "cursor.exe"],
+                Self::Zed => &["zed", "zed.exe"],
+                Self::Neovim => &["nvim", "nvim.exe"],
+                Self::Sublime => &["subl", "subl.exe"],
+                Self::IntelliJ => &["idea", "idea.cmd", "idea64.exe"],
+                Self::PyCharm => &["pycharm", "pycharm.cmd", "pycharm64.exe"],
+                Self::WebStorm => &["webstorm", "webstorm.cmd", "webstorm64.exe"],
+                Self::Emacs => &["emacs", "emacs.exe"],
+            }
         }
     }
+}
+
+/// Returns `true` when invoking a Windows batch wrapper (`.cmd`/`.bat`) with `arg`
+/// is free of `cmd.exe` metacharacters (CVE-2024-24576 defense-in-depth).
+pub fn is_safe_for_cmd_wrapper(bin: &Path, arg: &Path) -> bool {
+    let is_batch = bin
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    if !is_batch {
+        return true;
+    }
+    let text = arg.to_string_lossy();
+    !text.chars().any(|c| {
+        matches!(
+            c,
+            '%' | '^' | '&' | '|' | '"' | '<' | '>' | '\r' | '\n' | '\0'
+        )
+    })
 }
 
 /// Detected editor executable on the host `PATH`.
@@ -109,7 +145,11 @@ fn is_executable_file(path: &Path) -> bool {
     }
     #[cfg(not(unix))]
     {
-        true
+        path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+            e.eq_ignore_ascii_case("exe")
+                || e.eq_ignore_ascii_case("cmd")
+                || e.eq_ignore_ascii_case("bat")
+        })
     }
 }
 

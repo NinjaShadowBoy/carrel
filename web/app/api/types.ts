@@ -984,3 +984,25 @@ export type ChatStreamEvent =
   | { type: 'session'; provider: string; session_id: string | null; resumed?: boolean; reset?: boolean }
   | { type: 'done' }
   | { type: 'error'; message: string; code?: string }
+
+export interface ReleaseAssetInfo {
+  name: string
+  url: string
+  size: number
+  sha256?: string | null
+  kind: 'installer' | 'appimage' | 'archive' | string
+}
+
+export interface UpdateStatus {
+  status: 'up_to_date' | 'update_available' | 'offline' | 'error'
+  current_version: string
+  latest_version?: string | null
+  release_url?: string | null
+  published_at?: string | null
+  notes?: string | null
+  asset?: ReleaseAssetInfo | null
+  fallback_asset?: ReleaseAssetInfo | null
+  os: string
+  arch: string
+  error?: string | null
+}
