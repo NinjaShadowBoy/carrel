@@ -432,7 +432,6 @@ const fr: typeof en = {
     eyebrow: 'Nouveau cours',
     title: 'Préparer un cours',
     progress: 'Étapes',
-    progressReady: '{done} sur {total} prêts',
     createFailed: 'Impossible de créer le cours',
     quick: {
       create: 'Créer le cours',

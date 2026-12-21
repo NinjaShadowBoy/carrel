@@ -430,7 +430,6 @@ export default {
     eyebrow: 'New course',
     title: 'Set up a course',
     progress: 'Steps',
-    progressReady: '{done} of {total} ready',
     createFailed: 'Could not create the course',
     quick: {
       create: 'Create the course',

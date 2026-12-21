@@ -5,10 +5,12 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import Icon from '~/components/Icon.vue'
 import CourseIcon from '~/components/CourseIcon.vue'
+import CourseCardPreview from '~/components/CourseCardPreview.vue'
 import IconGlyph from '~/components/IconGlyph.vue'
 import ColorSwatchPicker from '~/components/ColorSwatchPicker.vue'
 import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
 import PolishButton from '~/components/ui/PolishButton.vue'
+import StepTrack, { type StepTrackItem } from '~/components/ui/StepTrack.vue'
 import { ICON_CHOICES, pickColor, suggestIcon } from '~/lib/courseIcon'
 import { api } from '~/api/client'
 import type { CourseCandidate, Lang, NewCourse } from '~/api/types'
@@ -129,32 +131,29 @@ const iconItems = computed(() => {
 })
 
 const steps = computed(() => [
-  { k: 'folder', label: t('wizard.steps.folder'), ok: !!folderName.value && !folderInvalid.value },
-  { k: 'identity', label: t('wizard.steps.identity'), ok: !!f.title.trim() && !!parseHex(f.color) },
-  { k: 'language', label: t('wizard.steps.language'), ok: true },
-  { k: 'sources', label: t('wizard.steps.sources'), ok: true },
-  // optional: left empty, the planning job drafts it from the course files
-  { k: 'mission', label: t('wizard.steps.mission'), ok: true },
-  { k: 'review', label: t('wizard.steps.review'), ok: true },
+  { k: 'folder', label: t('wizard.steps.folder'), ok: !!folderName.value && !folderInvalid.value, prefilled: false },
+  { k: 'identity', label: t('wizard.steps.identity'), ok: !!f.title.trim() && !!parseHex(f.color), prefilled: !!f.title.trim() && !!parseHex(f.color) },
+  // Smart defaults already pre-fill language and source mode.
+  { k: 'language', label: t('wizard.steps.language'), ok: true, prefilled: true },
+  { k: 'sources', label: t('wizard.steps.sources'), ok: true, prefilled: true },
+  // Optional: only highlight as prefilled once the learner picks or writes a goal.
+  { k: 'mission', label: t('wizard.steps.mission'), ok: true, prefilled: !!(f.why.trim() || f.goal.trim()) },
+  { k: 'review', label: t('wizard.steps.review'), ok: true, prefilled: false },
 ])
-// Goal gradient / endowed progress: count pre-configured defaults (colour, language, sources) immediately.
-const readyCount = computed(() => {
-  let done = 3 // colour, language, and source mode start with valid smart defaults
-  if (folderName.value && !folderInvalid.value) done++
-  if (f.title.trim() && parseHex(f.color)) done++
-  if (f.why.trim() || f.goal.trim()) done++
-  return done
-})
-const readyPct = computed(() => Math.round((readyCount.value / 6) * 100))
 const MISSION_PRESETS = ['exam', 'mastery', 'project'] as const
 function applyMissionPreset(key: (typeof MISSION_PRESETS)[number]) {
   f.why = t(`wizard.mission.presets.${key}.why`)
   f.goal = t(`wizard.mission.presets.${key}.goal`)
 }
 const canNext = computed(() => steps.value[step.value].ok)
-// UStepper items: a later step opens once every step before it is valid
-const stepItems = computed(() =>
-  steps.value.map((s, i) => ({ title: s.label, value: i, disabled: i > step.value && !steps.value.slice(0, i).every((x) => x.ok) })),
+// Unified StepTrack items: a later step unlocks once every step before it is valid.
+const stepItems = computed<StepTrackItem[]>(() =>
+  steps.value.map((s, i) => ({
+    label: s.label,
+    ok: s.ok,
+    prefilled: s.prefilled,
+    disabled: i > step.value && !steps.value.slice(0, i).every((x) => x.ok),
+  })),
 )
 const candItems = computed(() => candidates.value.map((c) => ({ value: c.folder, label: c.folder, c })))
 
@@ -201,24 +200,14 @@ async function create() {
   <div class="page mid wizard">
     <header class="w-head">
       <UButton to="/" variant="ghost" size="xs" icon="i-lucide-arrow-left" class="back">{{ $t('common.back') }}</UButton>
-      <div class="w-head-row">
-        <h1>{{ $t('wizard.title') }}</h1>
-        <span class="ready-pill num">{{ $t('wizard.progressReady', { done: readyCount, total: 6 }) }}</span>
-      </div>
-      <div class="ready-track" aria-hidden="true">
-        <span class="ready-fill" :style="{ width: `${readyPct}%` }" />
-      </div>
+      <h1>{{ $t('wizard.title') }}</h1>
     </header>
 
-    <UStepper
+    <StepTrack
       :model-value="step"
       :items="stepItems"
-      :linear="false"
-      size="xs"
-      class="stepper"
-      :aria-label="$t('wizard.progress')"
-      :ui="{ trigger: 'num', wrapper: 'max-sm:hidden max-sm:group-data-[state=active]:block' }"
-      @update:model-value="(v: string | number | undefined) => go(Number(v))"
+      :label="$t('wizard.progress')"
+      @update:model-value="go"
     />
 
     <!-- Enter on the first step creates the course at once (the quick path). -->
@@ -248,13 +237,17 @@ async function create() {
             <span v-else class="hint">{{ $t('wizard.folder.nameHint') }}</span>
           </label>
           <UAlert v-if="restricted" color="warning" icon="i-lucide-lock" class="my-3.5" :description="$t('wizard.folder.restrictedNote')" />
-          <div v-if="canNext" class="preview preview-mini accent-scope" :style="accentStyle(f.color)" aria-hidden="true">
-            <CourseIcon :course="{ title: f.title || folderName, short: f.short || suggestShortCode(f.title || folderName), icon: f.icon }" :size="32" />
-            <div class="min-w-0">
-              <p class="pv-title">{{ f.title || folderName }}</p>
-              <p class="pv-short m-0">{{ f.short || suggestShortCode(f.title || folderName) || 'NEW' }} · {{ $t(`lang.${f.primary}`) }}</p>
-            </div>
-          </div>
+          <CourseCardPreview
+            v-if="canNext"
+            class="pv-card"
+            :title="f.title || folderName"
+            :short="f.short || suggestShortCode(f.title || folderName)"
+            :color="f.color"
+            :icon="f.icon"
+            :languages="languages"
+            :restricted="restricted"
+            :exam-date="f.examDate"
+          />
           <p v-if="canNext" class="small muted quick-hint">
             {{ isNewEmpty ? $t('wizard.quick.hintSources', { title: f.title || folderName }) : $t('wizard.quick.hint') }}
           </p>
@@ -289,15 +282,16 @@ async function create() {
               </template>
             </USelect>
           </label>
-          <div class="preview accent-scope" :style="accentStyle(f.color)" aria-hidden="true">
-            <CourseIcon :course="{ title: f.title || folderName, short: f.short, icon: f.icon }" :size="40" />
-            <div>
-              <p class="pv-title">{{ f.title || $t('wizard.identity.namePh') }}</p>
-              <p class="pv-short">{{ f.short || folderName || 'ABC' }}</p>
-              <UButton color="primary" size="xs" tabindex="-1">{{ $t('learn.next') }}</UButton>
-              <a class="pv-link">{{ $t('wizard.identity.linkSample') }}</a>
-            </div>
-          </div>
+          <CourseCardPreview
+            class="pv-card"
+            :title="f.title || folderName"
+            :short="f.short || suggestShortCode(f.title || folderName)"
+            :color="f.color"
+            :icon="f.icon"
+            :languages="languages"
+            :restricted="restricted"
+            :exam-date="f.examDate"
+          />
         </template>
 
         <!-- 3. language -->
@@ -425,16 +419,11 @@ async function create() {
 </template>
 
 <style scoped>
-.w-head { margin: 8px 0 22px; }
-.w-head-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.ready-pill { padding: 2px 9px; border-radius: 999px; background: var(--primary-soft); border: 1px solid var(--primary-line); color: var(--primary); font: 600 var(--fs-xs)/1.3 var(--sans); }
-.ready-track { height: 4px; border-radius: 999px; background: var(--surface-3); overflow: hidden; margin-top: 10px; }
-.ready-fill { display: block; height: 100%; border-radius: 999px; background: var(--primary); transition: width 220ms var(--ease); }
-.preview-mini { margin-top: 16px; padding: 12px 14px; align-items: center; }
+.w-head { margin: 8px 0 18px; }
+.pv-card { margin-top: 16px; }
 .quick-hint { margin: 10px 0 0; }
 .preset-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 16px; }
 .back { margin-left: -8px; margin-bottom: 10px; }
-.stepper { margin: 0 0 18px; }
 .panel { padding: 26px clamp(16px, 4vw, 36px) 20px; }
 .step h2 { margin-top: 0; }
 .two-col { display: grid; gap: 0 18px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
@@ -444,30 +433,6 @@ async function create() {
 .cands { margin: 20px 0 0; }
 .cn { flex: 1; font-weight: 500; }
 fieldset.field { border: 0; padding: 0; margin: 0 0 18px; }
-.preview {
-  position: relative;
-  overflow: hidden;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  margin-top: 8px;
-  padding: 16px;
-  border: 1px solid var(--rule);
-  border-radius: 12px;
-  background: var(--surface);
-  box-shadow: var(--shadow-xs);
-}
-.preview > div { min-width: 0; flex: 1 1 180px; }
-.preview::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 2px;
-  background: var(--course-deco);
-}
-.pv-title { margin: 0 0 2px; font: 600 1.125rem/1.28 var(--serif); color: var(--ink); }
-.pv-short { margin: 0 0 10px; font: 500 var(--fs-sm)/1.3 var(--sans); color: var(--muted); }
-.pv-link { margin-left: 12px; color: var(--primary); text-decoration: underline; font-size: var(--fs-sm); }
 .globs :deep(textarea) { font-family: var(--mono); font-size: var(--fs-sm); min-height: 80px; }
 .review { display: grid; grid-template-columns: max-content 1fr; gap: 10px 22px; margin: 0 0 24px; }
 .review dt { font: 500 var(--fs-sm) var(--sans); color: var(--muted); padding-top: 3px; }

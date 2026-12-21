@@ -15,10 +15,10 @@ Synthesized from UX Peak's psychology breakdowns, Nielsen Norman Group (NN/g) fo
    - Course wizard (`new.vue`): auto-select the first valid non-restricted folder candidate; auto-suggest accent color, icon, and short acronym (`suggestShortCode`).
    - New exam form (`practice.vue`): one-tap presets for Questions (`5`/`8`/`12`/`20`) and Time (`Auto`/`10`/`20`/`45`), live estimated auto duration (`~2 min/question`), and a `Due only` topic shortcut.
 2. **Goal Gradient & Endowed Progress Effect:** People accelerate as they near completion; never show a flat 0% wall when foundational setup already exists.
-   - Course wizard (`new.vue`): show real setup readiness (`completed / total`) reflecting pre-selected defaults (color, language, source mode, folder).
+   - Course wizard (`new.vue`): unified `StepTrack.vue` combines clickable step navigation and progress track in a single element — solid fill for past/active steps, soft `--primary` fill for smart-defaulted future steps (no redundant "X of Y ready" pill or separate progress bar).
    - Onboarding (`welcome.vue`): labeled progress bar (`Step N of 3`) showing completed steps clearly.
 3. **Reciprocity (deliver value before asking for effort):** Show real previews immediately instead of gating value behind configuration.
-   - Course wizard (`new.vue`): live mini course card preview right on Step 0 before "Customise first".
+   - Course wizard (`new.vue`): `CourseCardPreview.vue` mirrors the exact library `.course-card` geometry, icon, mastery track, 3-column stats, and footer from `pages/index.vue` on Steps 1 and 2 (no misleading mock buttons or non-existent accent stripes).
    - Exam form (`practice.vue`): show exact scope (`Start 8-question exam · ~16 min`) on the CTA and real due counts per topic.
 4. **IKEA & Endowment Effects:** Effort invested in naming, styling, and tailoring increases commitment.
    - One-tap mission templates (`Pass the exam`, `Deep mastery`, `Lab / project prep`) in `new.vue` let learners personalize quickly instead of staring at blank textareas.
