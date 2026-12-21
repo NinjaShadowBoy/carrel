@@ -143,8 +143,7 @@ const isCached = (p: PresetInfo) => p.cached || !!props.sandbox?.cached_presets?
         <div class="sb-rt-grid">
           <article v-for="rt in runtimeGuides" :key="rt.id" class="sb-rt-card" :class="{ rec: rt.id === 'kiri' }">
             <div class="sb-rt-head">
-              <TechIcon v-if="rt.id === 'kiri'" tech="kiri" :size="18" />
-              <UIcon v-else name="i-lucide-box" class="size-4 shrink-0 muted" aria-hidden="true" />
+              <TechIcon :tech="rt.id" :size="18" />
               <strong>{{ rt.name }}</strong>
               <UBadge :color="rt.id === 'kiri' ? 'primary' : 'neutral'" variant="soft" size="xs">{{ rt.badge }}</UBadge>
             </div>
