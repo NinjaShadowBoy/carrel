@@ -2905,14 +2905,27 @@ fn apply_json_event(value: &Value, state: &mut JsonAgentState) {
                 }
             }
             if value.get("is_error").and_then(Value::as_bool) == Some(true) {
-                state.error = Some(
-                    value
-                        .get("result")
-                        .and_then(Value::as_str)
-                        .filter(|message| !message.trim().is_empty())
-                        .unwrap_or("the CLI reported an error")
-                        .to_owned(),
-                );
+                let err_msg = value
+                    .get("result")
+                    .and_then(Value::as_str)
+                    .filter(|message| !message.trim().is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        let items = value.get("errors").and_then(Value::as_array)?;
+                        let parts: Vec<String> = items
+                            .iter()
+                            .filter_map(|item| {
+                                item.as_str()
+                                    .or_else(|| item.get("message").and_then(Value::as_str))
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_owned)
+                            })
+                            .collect();
+                        (!parts.is_empty()).then(|| parts.join("; "))
+                    })
+                    .unwrap_or_else(|| "the CLI reported an error".to_owned());
+                state.error = Some(err_msg);
             }
         }
         Some("message") => {
@@ -3081,6 +3094,17 @@ pub fn parser_with_strip(provider: &str, strip: Vec<String>) -> Box<dyn Parser> 
 #[cfg(test)]
 mod tests {
     use super::{Parser, extract_json, parser};
+
+    #[test]
+    fn qwen_result_errors_array_surfaces_real_message() {
+        let mut p = parser("qwen");
+        p.line(r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Model 'qmodel_latest' is disabled."]}"#);
+        let result = Parser::finish(p);
+        assert_eq!(
+            result.error.as_deref(),
+            Some("Model 'qmodel_latest' is disabled.")
+        );
+    }
 
     #[test]
     fn grok_json_object_yields_text_and_session() {

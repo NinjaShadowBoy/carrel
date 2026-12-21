@@ -1245,7 +1245,7 @@ const fr: typeof en = {
       automatic: 'Automatique',
       reset: 'Revenir à l’automatique',
       chosen: '{name} (votre IA, toujours en premier)',
-      notInstalled: 'non installée, ignorée',
+      noneReady: 'Aucune IA de secours installée ou configurée pour le moment. Configurez un autre fournisseur pour l’ajouter.',
       same: 'un autre modèle de votre IA',
       up: 'Monter',
       down: 'Descendre',

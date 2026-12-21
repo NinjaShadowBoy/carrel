@@ -8,6 +8,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { FallbackStep, ProviderId, Settings, Tier } from '../api/types'
 import { app, saveSettings } from '../stores/app'
+import { tests } from '../stores/aiSetup'
 import ProviderIcon from './ProviderIcon.vue'
 import CarrelSegmented from './ui/CarrelSegmented.vue'
 import { reportError } from '../stores/toasts'
@@ -20,14 +21,17 @@ const providers = computed(() => app.info?.providers ?? [])
 const tier = ref<Tier>('balanced')
 const tierItems = computed(() => (routing.value?.tiers ?? []).map((tr) => ({ label: t(`settings.tier.${tr}`), value: tr })))
 
+const isReady = (id: ProviderId) => Boolean(info(id)?.available) && tests[id]?.ok !== false
+const readyProviders = computed(() => providers.value.filter((p) => p.available && tests[p.id]?.ok !== false))
 const custom = computed(() => (s.value?.fallbacks?.[tier.value]?.length ?? 0) > 0)
-// Automatic steps follow the model of each provider and size, so they are
-// shown (and copied) with model "".
-const steps = computed<FallbackStep[]>(() =>
-  custom.value
+// Only show installed/configured providers in the backup ordering list;
+// automatic steps follow the model of each provider and size (model "").
+const steps = computed<FallbackStep[]>(() => {
+  const raw = custom.value
     ? s.value!.fallbacks![tier.value]!
-    : (routing.value?.default_fallbacks[tier.value] ?? []).map((st) => ({ provider: st.provider, model: '' })),
-)
+    : (routing.value?.default_fallbacks[tier.value] ?? []).map((st) => ({ provider: st.provider, model: '' }))
+  return raw.filter((st) => isReady(st.provider))
+})
 
 const info = (id: ProviderId) => providers.value.find((p) => p.id === id)
 const nameOf = (id: ProviderId) => info(id)?.name ?? (id === 'http' ? t('aiSetup.httpName') : id)
@@ -81,7 +85,7 @@ const reset = () => save([])
 // ------------------------------------------------ adding a step
 const addProvider = ref<ProviderId | undefined>()
 const addModel = ref('')
-const providerItems = computed(() => providers.value.map((p) => ({ label: p.name, value: p.id as ProviderId })))
+const providerItems = computed(() => readyProviders.value.map((p) => ({ label: p.name, value: p.id as ProviderId })))
 const modelItems = computed(() => (addProvider.value ? info(addProvider.value)?.models ?? [] : []))
 function add() {
   if (!addProvider.value) return
@@ -115,13 +119,12 @@ function add() {
           <b>{{ $t('settings.fallback.chosen', { name: nameOf(s!.provider) }) }}</b>
         </span>
       </div>
-      <ol ref="sortListEl" class="fb-sort-list">
+      <ol v-if="steps.length" ref="sortListEl" class="fb-sort-list">
         <li
           v-for="(st, i) in steps"
           :key="st.provider + '|' + st.model"
           data-sort-item
           class="fb-row is-sortable"
-          :class="{ off: !info(st.provider)?.available }"
           tabindex="0"
           @pointerdown="startDrag($event, i, false)"
           @keydown="onRowKeydown($event, i)"
@@ -138,8 +141,7 @@ function add() {
             <ProviderIcon :provider="st.provider" class="fb-ico" />
             <b>{{ nameOf(st.provider) }}</b>
             <span class="mono small muted">{{ modelOf(st) }}</span>
-            <span v-if="!info(st.provider)?.available" class="small muted">· {{ $t('settings.fallback.notInstalled') }}</span>
-            <span v-else-if="st.provider === s!.provider" class="small muted">· {{ $t('settings.fallback.same') }}</span>
+            <span v-if="st.provider === s!.provider" class="small muted">· {{ $t('settings.fallback.same') }}</span>
           </span>
           <span class="fb-act" data-no-drag>
             <UButton size="xs" variant="ghost" icon="i-lucide-arrow-up" :disabled="i === 0" :aria-label="$t('settings.fallback.up')" @click="move(i, -1)" />
@@ -148,6 +150,7 @@ function add() {
           </span>
         </li>
       </ol>
+      <p v-else class="small muted fb-empty">{{ $t('settings.fallback.noneReady') }}</p>
     </div>
     <div class="fb-add">
       <USelect
@@ -194,7 +197,7 @@ function add() {
 .fb-grip { cursor: grab; touch-action: none; border-radius: 4px; transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
 .fb-row:hover .fb-grip { color: var(--muted); }
 .fb-grip:hover { background: var(--surface-2); color: var(--ink-2); }
-.fb-row.off .fb-main { opacity: 0.6; }
+.fb-empty { margin: 8px 0 0; }
 .fb-n { width: 1.5em; text-align: right; color: var(--muted); flex: none; }
 .fb-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
 .fb-main .mono { overflow-wrap: anywhere; }

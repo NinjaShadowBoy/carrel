@@ -1243,7 +1243,7 @@ export default {
       automatic: 'Automatic',
       reset: 'Back to automatic',
       chosen: '{name} (your AI, always first)',
-      notInstalled: 'not installed, skipped',
+      noneReady: 'No installed or configured AI backups yet. Add another provider above once it is set up.',
       same: 'another model of your AI',
       up: 'Move up',
       down: 'Move down',

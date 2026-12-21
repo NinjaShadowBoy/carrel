@@ -271,7 +271,111 @@ fn names(id: &str) -> Vec<String> {
         .collect()
 }
 
+/// Returns `true` when `bin` is a script whose shebang invokes `node`
+/// (`#!/usr/bin/env node`, `#!/usr/bin/env -S node`, `#!/usr/bin/node`, etc.).
+pub(crate) fn uses_env_node(bin: &Path) -> bool {
+    use std::io::Read as _;
+    let Ok(mut file) = std::fs::File::open(bin) else {
+        return false;
+    };
+    let mut buf = [0u8; 160];
+    let Ok(n) = file.read(&mut buf) else {
+        return false;
+    };
+    if n < 2 || &buf[..2] != b"#!" {
+        return false;
+    }
+    let first_line = String::from_utf8_lossy(&buf[..n]);
+    let shebang = first_line.lines().next().unwrap_or("").trim();
+    let rest = shebang.trim_start_matches("#!").trim();
+    let mut parts = rest.split_whitespace();
+    let Some(interp) = parts.next() else {
+        return false;
+    };
+    if interp == "node" || interp.ends_with("/node") {
+        return true;
+    }
+    if interp == "env" || interp.ends_with("/env") {
+        for part in parts {
+            if part.starts_with('-') {
+                continue;
+            }
+            return part == "node" || part.ends_with("/node");
+        }
+    }
+    false
+}
+
+/// Extra directories where Node.js may live when Carrel is launched from a
+/// desktop launcher or non-login shell without sourcing shell rc files.
+pub(crate) fn node_search_dirs() -> Vec<PathBuf> {
+    let mut dirs = candidate_dirs();
+    if let Some(home) = crate::fsutil::home_dir() {
+        // nvm stores each version under ~/.nvm/versions/node/<ver>/bin.
+        let nvm_versions = home.join(".nvm").join("versions").join("node");
+        if let Ok(entries) = std::fs::read_dir(nvm_versions) {
+            let mut found: Vec<PathBuf> = entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path().join("bin"))
+                .filter(|path| path.is_dir())
+                .collect();
+            // Sort descending so newer Node versions are tried first.
+            found.sort_by(|a, b| b.cmp(a));
+            dirs.extend(found);
+        }
+        for tail in [
+            ".local/share/fnm/aliases/default/bin",
+            ".fnm/aliases/default/bin",
+            ".asdf/shims",
+            ".local/share/mise/shims",
+            ".nodenv/shims",
+        ] {
+            dirs.push(home.join(tail));
+        }
+    }
+    if cfg!(windows) {
+        if let Some(nvm) = env_dir("NVM_SYMLINK") {
+            dirs.push(nvm);
+        }
+        if let Some(local) = env_dir("LOCALAPPDATA") {
+            dirs.push(local.join("Volta").join("bin"));
+        }
+        if let Some(pf86) = env_dir("ProgramFiles(x86)") {
+            dirs.push(pf86.join("nodejs"));
+        }
+    }
+    dirs
+}
+
+/// Directory containing a usable `node` executable, searching `PATH` and
+/// common Node version-manager locations.
+pub(crate) fn find_node_dir() -> Option<PathBuf> {
+    let node_name = if cfg!(windows) { "node.exe" } else { "node" };
+    let mut shim = None;
+    if let Some(path_env) = env::var_os("PATH") {
+        for dir in env::split_paths(&path_env) {
+            if let Some(found) = crate::procutil::check_executable(&dir, "node", &mut shim) {
+                return found.parent().map(Path::to_path_buf);
+            }
+            if is_file(&dir.join(node_name)) {
+                return Some(dir);
+            }
+        }
+    }
+    for dir in node_search_dirs() {
+        if let Some(found) = crate::procutil::check_executable(&dir, "node", &mut shim) {
+            return found.parent().map(Path::to_path_buf);
+        }
+        if is_file(&dir.join(node_name)) {
+            return Some(dir);
+        }
+    }
+    shim.and_then(|path| path.parent().map(Path::to_path_buf))
+}
+
 /// Go's `FindBinary`: `$CARREL_<ID>`, PATH, common folders, managed copy.
+/// If the PATH/candidate hit is a `#!/usr/bin/env node` wrapper while `node`
+/// is absent, prefers Carrel's standalone managed binary when present.
 pub fn find_binary(id: &str) -> Option<PathBuf> {
     let override_key = format!("CARREL_{}", id.to_uppercase());
     if let Some(path) = env_dir(&override_key)
@@ -279,32 +383,44 @@ pub fn find_binary(id: &str) -> Option<PathBuf> {
     {
         return Some(path);
     }
+    let managed = super::opencode::managed_path_for(id).filter(|path| is_file(path));
     let names = names(id);
     let mut shim = None;
+    let mut found = None;
     if let Some(path_env) = env::var_os("PATH") {
         for dir in env::split_paths(&path_env) {
             for name in &names {
-                if let Some(found) = crate::procutil::check_executable(&dir, name, &mut shim) {
-                    return Some(found);
+                if let Some(path) = crate::procutil::check_executable(&dir, name, &mut shim) {
+                    found = Some(path);
+                    break;
                 }
             }
-        }
-    }
-    for dir in candidate_dirs() {
-        for name in &names {
-            if let Some(found) = crate::procutil::check_executable(&dir, name, &mut shim) {
-                return Some(found);
+            if found.is_some() {
+                break;
             }
         }
     }
-    if let Some(found) = shim {
-        return Some(found);
+    if found.is_none() {
+        for dir in candidate_dirs() {
+            for name in &names {
+                if let Some(path) = crate::procutil::check_executable(&dir, name, &mut shim) {
+                    found = Some(path);
+                    break;
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
     }
-    let managed = match id {
-        "opencode" => super::opencode::managed_path(),
-        _ => None,
-    };
-    managed.filter(|path| is_file(path))
+    let candidate = found.or(shim);
+    if let Some(path) = candidate {
+        if uses_env_node(&path) && find_node_dir().is_none() && managed.is_some() {
+            return managed;
+        }
+        return Some(path);
+    }
+    managed
 }
 
 /// Extracts the first numeric version from `--version` output.
@@ -619,12 +735,22 @@ impl DetectProbe for RealProbe {
             return TestOutcome::not_installed(id);
         };
         let started = Instant::now();
-        let model = Config::load()
-            .settings
-            .get("model")
+        let settings = Config::load().settings;
+        let configured_provider = settings
+            .get("provider")
             .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
+            .unwrap_or("");
+        // Only pass the saved model when testing the provider that owns it;
+        // sending another provider's model causes validation errors (e.g. Kiro).
+        let model = if configured_provider == id {
+            settings
+                .get("model")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned()
+        } else {
+            String::new()
+        };
         let spec = super::run::Spec {
             provider: id.to_owned(),
             bin,
@@ -646,7 +772,10 @@ impl DetectProbe for RealProbe {
                     TestOutcome::answered(answer, result.model, seconds)
                 }
             }
-            Err(error) => TestOutcome::failed(error, started.elapsed().as_secs_f64()),
+            Err(error) => TestOutcome::failed(
+                super::run::humanize_provider_error(id, &error),
+                started.elapsed().as_secs_f64(),
+            ),
         }
     }
 }
@@ -684,7 +813,9 @@ fn build_provider_info(
     }
     let info = setup(id);
     let bin = probe.find(id);
-    let is_managed = bin.as_deref().is_some_and(super::run::is_managed);
+    let is_managed = bin
+        .as_deref()
+        .is_some_and(|path| super::opencode::is_managed_for(id, path));
     let path = bin.as_ref().map(|bin| bin.to_string_lossy().into_owned());
     // Run --version and live model discovery sequentially per provider so a
     // single CLI never contends with itself and overall subprocess concurrency

@@ -488,24 +488,31 @@ pub fn next_free(
     })
 }
 
+/// Carrel's own managed copy of a CLI tool, when installed under
+/// `<config>/tools/<id>/bin/<id>[.exe]`.
+pub fn managed_path_for(id: &str) -> Option<PathBuf> {
+    if !crate::fsutil::valid_name(id) {
+        return None;
+    }
+    let name = if cfg!(windows) {
+        format!("{id}.exe")
+    } else {
+        id.to_owned()
+    };
+    Some(config_dir().join("tools").join(id).join("bin").join(name))
+}
+
 /// Carrel's own OpenCode, when installed, lives under `<config>/tools/opencode`.
 pub fn managed_path() -> Option<PathBuf> {
-    let name = if cfg!(windows) {
-        "opencode.exe"
-    } else {
-        "opencode"
-    };
-    Some(
-        config_dir()
-            .join("tools")
-            .join("opencode")
-            .join("bin")
-            .join(name),
-    )
+    managed_path_for("opencode")
 }
 
 pub fn is_managed(bin: &Path) -> bool {
-    managed_path().is_some_and(|managed| paths_equal(bin, &managed))
+    is_managed_for("opencode", bin)
+}
+
+pub fn is_managed_for(id: &str, bin: &Path) -> bool {
+    managed_path_for(id).is_some_and(|managed| paths_equal(bin, &managed))
 }
 
 pub(crate) fn paths_equal(left: &Path, right: &Path) -> bool {

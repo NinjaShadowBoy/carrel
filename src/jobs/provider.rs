@@ -95,6 +95,12 @@ pub trait ProviderCli: Send + Sync {
     fn is_offline(&self) -> bool {
         false
     }
+
+    /// Whether a backup failover step is available through this provider's
+    /// detector. Scripted test doubles default to `true`.
+    fn is_step_available(&self, _provider: &str) -> bool {
+        true
+    }
 }
 
 /// Fixed summary returned by the production runtime; no CLI is ever invoked.
@@ -143,6 +149,16 @@ impl CliProvider {
 }
 
 impl ProviderCli for CliProvider {
+    fn is_step_available(&self, provider: &str) -> bool {
+        if provider == "http" {
+            return agent::http::active_config().is_configured();
+        }
+        let Some(bin) = self.probe.find(provider) else {
+            return false;
+        };
+        !(agent::detect::uses_env_node(&bin) && agent::detect::find_node_dir().is_none())
+    }
+
     fn run(&self, request: ProviderRequest) -> Result<ProviderReply, String> {
         let mut logs = Vec::new();
         let mut reply = self.run_streaming(request, &mut |entry| logs.push(entry))?;

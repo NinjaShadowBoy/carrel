@@ -11,6 +11,23 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// Always keeps the primary step (`idx == 0`) so a misconfigured chosen
+/// provider reports its real actionable error; drops unavailable backups.
+pub(super) fn filter_available_steps<F>(
+    steps: Vec<model::RunStep>,
+    mut is_available: F,
+) -> Vec<model::RunStep>
+where
+    F: FnMut(&model::RunStep) -> bool,
+{
+    steps
+        .into_iter()
+        .enumerate()
+        .filter(|(idx, step)| *idx == 0 || is_available(step))
+        .map(|(_, step)| step)
+        .collect()
+}
+
 impl JobRuntime {
     pub(super) fn selected_provider(&self, job: &Job) -> String {
         if job.provider.is_empty() {
@@ -94,7 +111,11 @@ impl JobRuntime {
             return Ok((reply, initial_step));
         }
         let settings = Config::load().settings;
-        let steps = model::fallback_chain_for_job(&settings, initial_step.clone(), tier, &job.kind);
+        let raw_steps =
+            model::fallback_chain_for_job(&settings, initial_step.clone(), tier, &job.kind);
+        let steps = filter_available_steps(raw_steps, |step| {
+            self.provider.is_step_available(&step.provider)
+        });
         let mut total_usage = JobUsage::default();
         let mut by_provider: Option<BTreeMap<String, JobUsage>> = None;
         let mut by_model: Option<BTreeMap<String, JobUsage>> = None;
@@ -371,4 +392,31 @@ pub(super) fn apply_reply(
 
 pub(super) fn add_usage(dst: &mut JobUsage, src: JobUsage) {
     dst.add_from(&src);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::filter_available_steps;
+    use crate::model::RunStep;
+
+    fn step(provider: &str) -> RunStep {
+        RunStep {
+            provider: provider.to_owned(),
+            model: String::new(),
+            effort: String::new(),
+        }
+    }
+
+    #[test]
+    fn filter_available_steps_keeps_primary_and_drops_unavailable_backups() {
+        let raw = vec![
+            step("opencode"),
+            step("claude"),
+            step("codex"),
+            step("kilo"),
+        ];
+        let filtered = filter_available_steps(raw, |s| s.provider == "kilo");
+        let ids: Vec<&str> = filtered.iter().map(|s| s.provider.as_str()).collect();
+        assert_eq!(ids, vec!["opencode", "kilo"]);
+    }
 }

@@ -415,16 +415,27 @@ fn command_line(spec: &Spec, work_dir: &Path) -> std::result::Result<CommandPlan
                 prompt = format!("{}\n\n{prompt}", spec.system_prompt);
             }
             let mut args = vec![
+                "-p".into(),
                 "--output-format".into(),
                 "json".into(),
-                "--approval-mode".into(),
-                if spec.no_tools { "plan" } else { "yolo" }.into(),
+                "--permission-mode".into(),
+                if spec.no_tools {
+                    "dont_ask"
+                } else {
+                    "bypass_permissions"
+                }
+                .into(),
             ];
+            if spec.no_tools {
+                args.extend(["--tools".into(), String::new()]);
+            }
             if !model.is_empty() {
                 args.extend(["-m".into(), model.into()]);
             }
             if spec.resume && !session.is_empty() {
                 args.extend(["--resume".into(), session.into()]);
+            } else {
+                args.push("--no-session-persistence".into());
             }
             let add_dir = if spec.study_dir.as_os_str().is_empty() {
                 &spec.course_dir
@@ -432,7 +443,7 @@ fn command_line(spec: &Spec, work_dir: &Path) -> std::result::Result<CommandPlan
                 &spec.study_dir
             };
             if !spec.no_tools && !add_dir.as_os_str().is_empty() {
-                args.extend(["--include-directories".into(), path_text(add_dir)]);
+                args.extend(["--add-dir".into(), path_text(add_dir)]);
             }
             return Ok(CommandPlan {
                 args,
@@ -642,7 +653,7 @@ pub fn is_managed(bin: &Path) -> bool {
 
 pub(crate) fn apply_managed_env(command: &mut Command, provider: &str, bin: &Path) {
     command.env("CARREL", "1");
-    if is_managed(bin) {
+    if super::opencode::is_managed_for(provider, bin) {
         let home = crate::config::config_dir()
             .join("tools")
             .join(provider)
@@ -653,11 +664,29 @@ pub(crate) fn apply_managed_env(command: &mut Command, provider: &str, bin: &Pat
     }
 }
 
+fn prepend_path_dir(command: &mut Command, dir: &Path) {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    if dirs.iter().any(|existing| existing == dir) {
+        return;
+    }
+    dirs.insert(0, dir.to_path_buf());
+    if let Ok(joined) = std::env::join_paths(dirs) {
+        command.env("PATH", joined);
+    }
+}
+
 fn provider_env(command: &mut Command, spec: &Spec) {
     apply_managed_env(command, &spec.provider, &spec.bin);
     command.env("PWD", path_text(&spec.course_dir));
     // Provider self-updaters spawn detached child processes that can flash a console window.
     command.env("DISABLE_AUTOUPDATER", "1");
+    if super::detect::uses_env_node(&spec.bin)
+        && let Some(node_dir) = super::detect::find_node_dir()
+    {
+        prepend_path_dir(command, &node_dir);
+    }
 }
 
 fn model_note(model: &str, effort: &str) -> String {
@@ -714,6 +743,237 @@ fn stderr_tail(text: &str) -> String {
     }
 }
 
+fn node_install_hint() -> &'static str {
+    if cfg!(windows) {
+        "winget install OpenJS.NodeJS.LTS"
+    } else if cfg!(target_os = "macos") {
+        "brew install node"
+    } else {
+        "sudo apt install nodejs"
+    }
+}
+
+fn strip_cli_noise(text: &str) -> String {
+    let mut cleaned = strip_ansi(text);
+    // Remove harmless CLI preamble / env secondary hint substrings without
+    // discarding real errors that share the same line (e.g. single-line logs).
+    for needle in [
+        "[sandbox] Sandbox is off; network policy is not enforced by the local sandbox.",
+        "env: use -[v]S to pass options in shebang lines",
+    ] {
+        cleaned = cleaned.replace(needle, " ");
+    }
+    let kept: Vec<&str> = cleaned
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    kept.join(" ")
+}
+
+fn extract_unknown_flag(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    for needle in [
+        "unknown option",
+        "unknown argument",
+        "unrecognized argument",
+        "unexpected argument",
+    ] {
+        if let Some(pos) = lower.find(needle) {
+            let after = text[pos + needle.len()..]
+                .trim_start_matches([':', ' ', 's'])
+                .trim_start();
+            let token = after
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_matches(|c: char| matches!(c, '\'' | '"' | '`' | ',' | '.' | ')' | '('));
+            if token.starts_with('-') {
+                return Some(token.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn extract_disabled_model_clause(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let idx = lower.find("model '").or_else(|| lower.find("model \""))?;
+    let tail = &text[idx..];
+    let end = tail.find('.').map_or(tail.len(), |p| p + 1);
+    let clause = tail[..end].trim();
+    let clause_lower = clause.to_ascii_lowercase();
+    if clause_lower.contains("disabled")
+        || clause_lower.contains("not found")
+        || clause_lower.contains("invalid")
+        || clause_lower.contains("unsupported")
+        || clause_lower.contains("unknown")
+    {
+        return Some(clause.trim_end_matches('.').to_owned());
+    }
+    None
+}
+
+fn strip_json_error_blob(text: &str) -> String {
+    let mut s = text.trim().to_owned();
+    // Drop trailing `(Request ID: ...) (code -32000): {"errorType":...}` noise.
+    if let Some(pos) = s.find(" (Request ID:") {
+        s.truncate(pos);
+    } else if let Some(pos) = s.find(" (code -") {
+        s.truncate(pos);
+    } else if let Some(pos) = s.find(": {\"errorType\"") {
+        s.truncate(pos);
+    }
+    s.trim().trim_end_matches([':', '.']).to_owned()
+}
+
+/// Converts raw CLI stderr/exit output into a concise, actionable, plain-English
+/// message for both Settings → Test and background job toasts.
+///
+/// Idempotent and preserves keywords used by `agent::fallback::classify` and
+/// OpenCode free-model failover (`not signed in`, `rate limit` / `usage limit`,
+/// `workspace usage limit`, `unexpected server error`).
+pub fn humanize_provider_error(provider: &str, raw: &str) -> String {
+    let name = super::detect::provider_name(provider);
+    let cleaned = strip_cli_noise(raw);
+    let lower = cleaned.to_ascii_lowercase();
+
+    // Missing Node.js runtime (e.g. bun-installed `#!/usr/bin/env node` shims).
+    if lower.contains("env: 'node': no such file")
+        || lower.contains("env: node: no such file")
+        || lower.contains("env: 'node':")
+        || lower.contains("node: not found")
+        || lower.contains("'node' is not recognized")
+    {
+        return format!(
+            "{name} needs Node.js, which isn't installed or on PATH. Install Node.js 20+ (e.g. `{}`) and try again, or switch to a provider that doesn't need Node.js.",
+            node_install_hint()
+        );
+    }
+
+    // CLI binary not installed / ENOENT at spawn.
+    if lower.contains("cli not found")
+        || lower.contains("cannot start ")
+        || lower.contains("no such file or directory (os error 2)")
+        || lower.contains("program not found")
+    {
+        return format!(
+            "{name} isn't installed or couldn't be started. Reinstall {name} or check its setup in Settings."
+        );
+    }
+
+    // Authentication / sign-in required (keeps "not signed in" for FailKind::Auth).
+    if super::fallback::classify(Some(&cleaned)) == super::fallback::FailKind::Auth
+        || lower.contains("kiro-cli login")
+        || lower.contains("kiro_api_key")
+        || lower.contains("cline auth")
+    {
+        let login = super::detect::setup(provider)
+            .map(|s| s.login_cmd)
+            .filter(|c| !c.is_empty());
+        return match login {
+            Some(cmd) => format!(
+                "{name} is not signed in. Click Sign in in Settings (or run `{cmd}` in a terminal), then try again."
+            ),
+            None => format!(
+                "{name} is not signed in. Check your API key or sign-in status in Settings, then try again."
+            ),
+        };
+    }
+
+    // Rate / quota limits (keeps "rate limit" / "usage limit" for FailKind::Limit,
+    // and preserves "workspace usage limit" when present).
+    if super::fallback::classify(Some(&cleaned)) == super::fallback::FailKind::Limit {
+        if lower.contains("workspace usage limit") {
+            return format!(
+                "{name} hit a workspace usage limit. Wait for it to reset or switch to another provider in Settings."
+            );
+        }
+        return format!(
+            "{name} hit a rate limit or usage limit. Wait a moment and retry, or switch to another model or provider in Settings."
+        );
+    }
+
+    // CLI flag mismatch / usage dump.
+    if lower.contains("unknown option")
+        || lower.contains("unknown argument")
+        || lower.contains("unrecognized argument")
+        || lower.contains("unexpected argument")
+        || lower.contains("rejected its command-line flags")
+        || lower.contains("printed usage help")
+    {
+        return match extract_unknown_flag(&cleaned) {
+            Some(flag) => format!(
+                "{name} doesn't support the flag `{flag}` in this version. Update {name} or Carrel, or switch to another provider in Settings."
+            ),
+            None => format!(
+                "{name} doesn't match the command-line flags Carrel expected. Update {name} or Carrel, or switch to another provider in Settings."
+            ),
+        };
+    }
+
+    // Bad / disabled / unsupported model or malformed request payload.
+    if lower.contains("improperly formed request")
+        || lower.contains("genericvalidationerror")
+        || lower.contains("model not found")
+        || lower.contains("unknown model")
+        || lower.contains("invalid model")
+        || lower.contains("unsupported model")
+        || lower.contains("is not a valid model")
+        || (lower.contains("model '") && lower.contains("disabled"))
+        || (lower.contains("model \"") && lower.contains("disabled"))
+    {
+        if let Some(clause) = extract_disabled_model_clause(&cleaned) {
+            return format!(
+                "{name} rejected the request ({clause}). Pick one of {name}'s available models in Settings or clear the model override to use its default."
+            );
+        }
+        return format!(
+            "{name} rejected the request or selected model. Pick one of {name}'s available models in Settings (or reset it to the default) and try again."
+        );
+    }
+
+    // OpenCode transient backend failure (preserves "unexpected server error" for failover).
+    if lower.contains("unexpected server error") {
+        return format!(
+            "{name} hit an unexpected server error. Retry in a moment or switch to another model or provider in Settings."
+        );
+    }
+
+    // Timeout.
+    if lower.contains("timed out") {
+        return format!(
+            "{name} timed out before finishing. Check your connection or try a faster model in Settings."
+        );
+    }
+
+    // Clean generic fallback without noisy shebang/sandbox/JSON dumps.
+    if cleaned.is_empty() {
+        return format!(
+            "{name} stopped without returning an answer. Check its sign-in status and selected model in Settings, then try again."
+        );
+    }
+    // Avoid double-wrapping already-humanized messages.
+    if cleaned.contains("in Settings.")
+        || cleaned.contains("in Settings,")
+        || cleaned.ends_with("doesn't need Node.js.")
+        || cleaned.ends_with("to use its default.")
+        || cleaned.ends_with("and try again.")
+    {
+        return cleaned;
+    }
+    let trimmed = strip_json_error_blob(&cleaned);
+    let summary = if trimmed.is_empty() { cleaned } else { trimmed };
+    let clipped: String = if summary.chars().count() > 260 {
+        let mut s: String = summary.chars().take(257).collect();
+        s.push_str("...");
+        s
+    } else {
+        summary
+    };
+    format!("{clipped}. Check {name}'s sign-in status and model in Settings, then try again.")
+}
+
 fn with_stderr(error: String, stderr: &str) -> String {
     let tail = stderr_tail(stderr);
     if tail.is_empty() {
@@ -768,7 +1028,16 @@ impl Runner for RealRunner {
             return super::http::run_http(spec, emit, emit_usage);
         }
         if spec.bin.as_os_str().is_empty() {
-            return Err(format!("{} CLI not found", spec.provider));
+            return Err(humanize_provider_error(
+                &spec.provider,
+                &format!("{} CLI not found", spec.provider),
+            ));
+        }
+        if super::detect::uses_env_node(&spec.bin) && super::detect::find_node_dir().is_none() {
+            return Err(humanize_provider_error(
+                &spec.provider,
+                "env: 'node': No such file or directory",
+            ));
         }
         let _temp_work = if spec.work_dir.as_os_str().is_empty() {
             Some(job_temp_dir().map_err(|error| format!("creating work dir: {error}"))?)
@@ -953,10 +1222,8 @@ impl Runner for RealRunner {
                 return Err("cancelled".to_owned());
             }
             if timed_out.load(Ordering::Relaxed) {
-                return Err(with_stderr(
-                    format!("{} timed out", spec.provider),
-                    &stderr_text,
-                ));
+                let raw = with_stderr(format!("{} timed out", spec.provider), &stderr_text);
+                return Err(humanize_provider_error(&spec.provider, &raw));
             }
             if let Some(error) = error {
                 let is_generic_empty =
@@ -966,13 +1233,12 @@ impl Runner for RealRunner {
                 } else {
                     error
                 };
-                return Err(with_stderr(msg, &stderr_text));
+                let raw = with_stderr(msg, &stderr_text);
+                return Err(humanize_provider_error(&spec.provider, &raw));
             }
             if !status.success() {
-                return Err(with_stderr(
-                    format!("{} exited ({status})", spec.provider),
-                    &stderr_text,
-                ));
+                let raw = with_stderr(format!("{} exited ({status})", spec.provider), &stderr_text);
+                return Err(humanize_provider_error(&spec.provider, &raw));
             }
             Ok(result)
         };
@@ -1154,11 +1420,13 @@ mod tests {
                 .args
                 .contains(&"--sandbox".to_owned())
         );
-        assert!(no_tools("qwen").args.contains(&"plan".to_owned()));
+        assert!(no_tools("qwen").args.contains(&"dont_ask".to_owned()));
+        assert!(no_tools("qwen").args.contains(&"--tools".to_owned()));
+        assert!(!no_tools("qwen").args.contains(&"--add-dir".to_owned()));
         assert!(
             !no_tools("qwen")
                 .args
-                .contains(&"--include-directories".to_owned())
+                .contains(&"--approval-mode".to_owned())
         );
         assert!(!no_tools("hermes").args.contains(&"--yolo".to_owned()));
         assert!(!no_tools("crush").args.contains(&"-y".to_owned()));
@@ -1260,5 +1528,101 @@ mod tests {
         let tail = super::stderr_tail(&long);
         assert!(tail.ends_with("FINAL_ERROR_TOKEN"), "{tail}");
         assert_eq!(tail.chars().count(), super::ERROR_TAIL);
+    }
+
+    #[test]
+    fn humanizes_all_common_provider_errors_actionably() {
+        // 1. Missing Node.js runtime (kilo, crush, cline).
+        for id in ["kilo", "crush", "cline"] {
+            let msg = super::humanize_provider_error(
+                id,
+                &format!(
+                    "{id} exited (exit status: 127): env: 'node': No such file or directory env: use -[v]S to pass options in shebang lines"
+                ),
+            );
+            assert!(msg.contains("Node.js"), "{id}: {msg}");
+            assert!(!msg.contains("shebang"), "{id}: {msg}");
+            assert!(!msg.contains("exit status: 127"), "{id}: {msg}");
+            // Idempotent.
+            assert_eq!(super::humanize_provider_error(id, &msg), msg);
+        }
+
+        // 2. Removed/unknown CLI flag (qwen).
+        let qwen_flag = super::humanize_provider_error(
+            "qwen",
+            "qwen ended without output: error: unknown option '--approval-mode'",
+        );
+        assert!(qwen_flag.contains("--approval-mode"), "{qwen_flag}");
+        assert!(qwen_flag.contains("Update Qwen Code"), "{qwen_flag}");
+
+        // 3. Not logged in (kiro) — actionable + preserves FailKind::Auth.
+        let kiro_auth = super::humanize_provider_error(
+            "kiro",
+            "kiro exited (exit status: 1): Not logged in. Set the KIRO_API_KEY environment variable or run `kiro-cli login` first.",
+        );
+        assert!(kiro_auth.contains("Sign in"), "{kiro_auth}");
+        assert!(kiro_auth.contains("kiro-cli login"), "{kiro_auth}");
+        assert_eq!(
+            crate::agent::fallback::classify(Some(&kiro_auth)),
+            crate::agent::fallback::FailKind::Auth
+        );
+
+        // 4. Malformed request / wrong model (kiro) — strips sandbox & JSON blob.
+        let kiro_req = super::humanize_provider_error(
+            "kiro",
+            "kiro exited (exit status: 1): [sandbox] Sandbox is off; network policy is not enforced by the local sandbox. Error: Improperly formed request. (Request ID: 614cc1f2-a5b6-43c1-a8a0-21390b39e71b) (code -32000): {\"errorType\":\"GenericValidationError\",\"retryErrorType\":\"CLIENT_ERROR\",\"requestId\":\"614cc1f2-a5b6-43c1-a8a0-21390b39e71b\"}",
+        );
+        assert!(kiro_req.contains("rejected the request"), "{kiro_req}");
+        assert!(!kiro_req.contains("[sandbox]"), "{kiro_req}");
+        assert!(!kiro_req.contains("GenericValidationError"), "{kiro_req}");
+
+        // 5. Disabled model (qwen JSON errors array).
+        let qwen_model =
+            super::humanize_provider_error("qwen", "Model 'qmodel_latest' is disabled.");
+        assert!(qwen_model.contains("qmodel_latest"), "{qwen_model}");
+        assert!(qwen_model.contains("Settings"), "{qwen_model}");
+
+        // 6. Rate limits keep FailKind::Limit and preserve workspace limit distinction.
+        let limit = super::humanize_provider_error("opencode", "Error 429: Free usage limit");
+        assert!(
+            crate::agent::fallback::is_free_model_limit(&limit),
+            "{limit}"
+        );
+        let ws_limit = super::humanize_provider_error("opencode", "workspace usage limit reached");
+        assert!(
+            !crate::agent::fallback::is_free_model_limit(&ws_limit),
+            "{ws_limit}"
+        );
+        assert_eq!(
+            crate::agent::fallback::classify(Some(&ws_limit)),
+            crate::agent::fallback::FailKind::Limit
+        );
+
+        // 7. OpenCode server error preserves failover trigger keyword.
+        let oc = super::humanize_provider_error("opencode", "Unexpected server error.");
+        assert!(
+            oc.to_lowercase().contains("unexpected server error"),
+            "{oc}"
+        );
+    }
+
+    #[test]
+    fn uses_env_node_detects_shebang_scripts_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_node = dir.path().join("env-node");
+        fs::write(&env_node, "#!/usr/bin/env node\nconsole.log(1)\n").unwrap();
+        assert!(crate::agent::detect::uses_env_node(&env_node));
+
+        let env_s_node = dir.path().join("env-s-node");
+        fs::write(&env_s_node, "#!/usr/bin/env -S node --experimental\n").unwrap();
+        assert!(crate::agent::detect::uses_env_node(&env_s_node));
+
+        let sh = dir.path().join("sh-script");
+        fs::write(&sh, "#!/bin/sh\necho hi\n").unwrap();
+        assert!(!crate::agent::detect::uses_env_node(&sh));
+
+        let elf = dir.path().join("bin");
+        fs::write(&elf, b"\x7fELF\x02\x01\x01\x00").unwrap();
+        assert!(!crate::agent::detect::uses_env_node(&elf));
     }
 }
