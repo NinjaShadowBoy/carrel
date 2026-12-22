@@ -1,8 +1,17 @@
 <script setup lang="ts">
+// #slice rewards
+import { cue } from '~/lib/rewards/audio'
+// #end rewards
+// #slice packages
+import { downloadUrl, exportUrl } from '~/api/client'
+// #end packages
 definePageMeta({ name: 'lesson', bare: true })
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+// #slice rounds
+import PracticeRound from '~/components/lesson/PracticeRound.vue'
+// #end rounds
 import CarrelMarkdown from '~/components/CarrelMarkdown.vue'
 import Icon from '~/components/Icon.vue'
 import JobButton from '~/components/JobButton.vue'
@@ -12,8 +21,9 @@ import Tx from '~/components/Tx.vue'
 import SelectionToolbar from '~/components/lesson/SelectionToolbar.vue'
 import PromptBar from '~/components/ui/PromptBar.vue'
 import ThreadCard from '~/components/lesson/ThreadCard.vue'
-import type { QuizCtx } from '~/components/lesson/quiz'
-import { api, ApiError, courseFileUrl, downloadUrl, exportUrl } from '~/api/client'
+import { useReadingProgress } from '~/composables/useReadingProgress'
+import { useLessonQuizzes } from '~/composables/useLessonQuizzes'
+import { api, ApiError, courseFileUrl } from '~/api/client'
 import type { Lang, LessonDetail, QuizBlock, TextQuoteAnchor, Thread, ThreadKind } from '~/api/types'
 import { useCourse } from '~/stores/course'
 import { findActiveJob, isActive, onChanged, onJob, startJob } from '~/stores/jobs'
@@ -34,6 +44,9 @@ const ctx = useCourse()
 const id = computed(() => ctx.id.value)
 const lid = computed(() => String(route.params.lid))
 
+// #slice rounds
+const quizzes = ref<Partial<Record<Lang, QuizBlock[]>>>({})
+// #end rounds
 const d = ref<LessonDetail | null>(null)
 const error = ref<string | null>(null)
 const expandedThreads = ref(new Set<string>())
@@ -48,6 +61,9 @@ async function load() {
   }
 }
 watch(lid, () => {
+// #slice rounds
+  quizzes.value = {}
+// #end rounds
   d.value = null
   expandedThreads.value = new Set()
   void load()
@@ -149,11 +165,13 @@ function lessonBarMenuItems() {
         icon: 'i-lucide-pencil',
         onSelect: () => (editingLesson.value ? (editingLesson.value = false) : openEditLesson()),
       },
+      // #slice packages
       {
         label: t('share.lesson'),
         icon: 'i-lucide-share',
         onSelect: () => shareLesson(),
       },
+      // #end packages
       {
         label: t('lifecycle.deleteLesson'),
         icon: 'i-lucide-trash-2',
@@ -164,25 +182,9 @@ function lessonBarMenuItems() {
   ]
 }
 
-// ---------------------------------------------------------------- quiz progress
-const quizCtx: QuizCtx = {
-  get progress() {
-    return d.value?.progress.quiz ?? {}
-  },
-  save(qid, answer, correct) {
-    if (!d.value) return
-    d.value.progress.quiz[qid] = { answer, correct, at: new Date().toISOString() }
-    api
-      .saveProgress(id.value, lid.value, { quiz: { [qid]: { answer, correct } } })
-      .then((p) => {
-        if (d.value) d.value.progress = p
-      })
-      .catch((e) => reportError(e, t('lesson.saveFailed')))
-  },
-  askCheck(q: QuizBlock, answer: string) {
-    void createThread('ask', t('threads.checkMessage', { prompt: q.prompt, answer }), null, headLang.value)
-  },
-}
+const { quizCtx, quizStats } = useLessonQuizzes(id, lid, d, (q, answer) => {
+  void createThread('ask', t('threads.checkMessage', { prompt: q.prompt, answer }), null, headLang.value)
+})
 
 const roots = new Map<Lang, HTMLElement>()
 const bodyEl = ref<HTMLElement | null>(null)
@@ -197,12 +199,15 @@ const tocOpen = ref(false)
 let pageRo: ResizeObserver | null = null
 const tocWide = computed(() => containerW.value >= 980)
 const wide = computed(() => containerW.value >= 1120)
-const useMargin = computed(() => wide.value && !sideBySide.value)
 const threads = computed(() => d.value?.threads ?? [])
+const useMargin = computed(() => wide.value && !sideBySide.value && threads.value.some(th => th.anchor))
 const anchors = useLessonAnchors({ roots, threads, useMargin, bodyEl, marginEl })
 scheduleAnchors = anchors.schedule
 const { activeThread, tops, marginHeight, anchored, unanchored, inlineThreads } = anchors
-function onRendered(lang: Lang, root: HTMLElement, entries: TocEntry[]) {
+function onRendered(lang: Lang, root: HTMLElement, entries: TocEntry[], blocks: QuizBlock[]) {
+// #slice rounds
+  quizzes.value[lang] = blocks
+// #end rounds
   roots.set(lang, root)
   if (lang === columns.value[0]?.shown) toc.value = entries
   listen(root)
@@ -426,6 +431,9 @@ async function markDone() {
   marking.value = true
   try {
     const p = await api.saveProgress(id.value, lid.value, { status: 'done' })
+    // #slice rewards
+    cue('complete')
+    // #end rewards
     if (d.value) {
       d.value.progress = p
       d.value.status = 'done'
@@ -455,51 +463,32 @@ async function testMe() {
     testing.value = false
   }
 }
-const quizStats = computed(() => {
-  const q = Object.values(d.value?.progress.quiz ?? {})
-  return { n: q.length, ok: q.filter((x) => x.correct === true).length }
-})
 const unanchoredNote = (th: Thread) => {
   if (!th.anchor) return undefined
   if (!columns.value.some((c) => c.shown === th.lang)) return t('threads.otherLanguage', { lang: t(`lang.${th.lang}`) })
   return t('threads.passageNotFound')
 }
 
+// #slice packages
 /** The lesson as a .carrel file, for a friend. No progress, no course PDFs. */
 const shareLesson = () => downloadUrl(exportUrl(id.value, 'lesson', lid.value))
+// #end packages
 
-// Subtle reading progress rail pinned beneath the sticky header
-const readProgress = ref(0)
-let rafProgress = 0
-function updateReadProgress() {
-  rafProgress = 0
-  const doc = document.documentElement
-  const max = doc.scrollHeight - window.innerHeight
-  readProgress.value = max > 120 ? Math.max(0, Math.min(1, window.scrollY / max)) : 0
-}
-function onScrollProgress() {
-  if (!rafProgress) rafProgress = requestAnimationFrame(updateReadProgress)
-}
+const readProgress = useReadingProgress()
 function measureContainer() {
   const el = lessonPageEl.value?.parentElement ?? lessonPageEl.value
   if (el) containerW.value = el.getBoundingClientRect().width
 }
 onMounted(() => {
-  updateReadProgress()
   measureContainer()
   const target = lessonPageEl.value?.parentElement ?? lessonPageEl.value
   if (target && typeof ResizeObserver !== 'undefined') {
     pageRo = new ResizeObserver((entries) => { containerW.value = entries[0]?.contentRect.width ?? target.getBoundingClientRect().width })
     pageRo.observe(target)
   }
-  window.addEventListener('scroll', onScrollProgress, { passive: true })
-  window.addEventListener('resize', onScrollProgress, { passive: true })
 })
 onBeforeUnmount(() => {
-  if (rafProgress) cancelAnimationFrame(rafProgress)
   pageRo?.disconnect()
-  window.removeEventListener('scroll', onScrollProgress)
-  window.removeEventListener('resize', onScrollProgress)
 })
 </script>
 
@@ -579,6 +568,17 @@ onBeforeUnmount(() => {
           </a>
           <span v-if="d.meta.created" class="meta-i">{{ $t('lesson.written', { date: fmtDate(d.meta.created, 'date') }) }}</span>
         </p>
+        <!-- #slice rounds -->
+        <PracticeRound
+          v-if="!editingLesson && canStudy() && quizzes[headLang]?.length"
+          :key="lid + ':' + headLang"
+          :questions="quizzes[headLang]!"
+          :ctx="quizCtx"
+          :course="id"
+          :lang="headLang"
+          :title="tx(d.meta.title, headLang, ctx.primary.value)"
+        />
+        <!-- #end rounds -->
       </header>
 
       <UAlert v-if="d.problems?.length" color="error" icon="i-lucide-circle-alert" orientation="horizontal" class="unfinished my-3.5" role="status" :description="$t('lesson.unfinished')">
@@ -626,7 +626,7 @@ onBeforeUnmount(() => {
               :quiz="quizCtx"
               :lang="col.shown"
               :sections="`sec-${col.shown}`"
-              @rendered="(root, entries) => onRendered(col.shown!, root, entries)"
+              @rendered="(root, entries, blocks) => onRendered(col.shown!, root, entries, blocks)"
             />
           </section>
         </div>
@@ -776,16 +776,16 @@ onBeforeUnmount(() => {
 }
 .toc a:hover, .toc-pop a:hover { color: var(--ink); background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
 .toc li.on a, .toc-pop li.on a { color: var(--ink); border-left-color: var(--primary); background: color-mix(in srgb, var(--primary-soft) 55%, transparent); font-weight: 500; }
-.toc li.folded a, .toc-pop li.folded a { color: var(--faint); }
+.toc li.folded a, .toc-pop li.folded a { color: var(--muted); }
 .toc li.folded.on a, .toc li.folded a:hover, .toc-pop li.folded.on a, .toc-pop li.folded a:hover { color: var(--ink-2); }
 .toc-quiz { display: flex; align-items: center; gap: 6px; margin: 16px 0 0; }
 .toc-quiz .ico { width: 14px; height: 14px; }
 
-.l-titles { max-width: var(--read); padding: 30px 0 8px; }
+.l-titles { max-width: var(--read); padding: clamp(18px, 3vw, 36px) 0 4px; }
 .l-meta .mod { color: var(--ink-2); font-weight: 500; }
 .l-meta .done-i { color: var(--ok); font-weight: 600; }
 .toc-label, .next-label { margin: 0 0 8px; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
-.l-titles h1 { font-size: clamp(1.75rem, 1.38rem + 1.3vw, 2.35rem); letter-spacing: -0.028em; line-height: 1.14; margin: 0 0 14px; }
+.l-titles h1 { font-size: clamp(1.75rem, 1.38rem + 1.6vw, 2.6rem); letter-spacing: -0.028em; line-height: 1.14; margin: 0 0 14px; }
 .l-meta { display: flex; gap: 6px 16px; flex-wrap: wrap; align-items: center; margin: 0; font-size: var(--fs-sm); color: var(--muted); }
 .meta-i { display: inline-flex; align-items: center; gap: 5px; }
 .meta-i .ico, .l-meta .tag .ico { width: 14px; height: 14px; }
@@ -814,7 +814,8 @@ onBeforeUnmount(() => {
 .end-actions {
   padding: 20px 22px;
   border: 1px solid var(--rule);
-  border-radius: 10px;
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-xs);
   background: var(--surface);
 }
 .end-actions h2, .questions h2 { font-size: 1.08rem; margin: 0 0 6px; }

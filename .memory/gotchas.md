@@ -4,7 +4,7 @@ description: "Build, test, toolchain, and runtime traps in _carrel-rs (embedded 
 metadata:
   type: note
   status: active
-  updated: 2026-12-21
+  updated: 2026-12-22
 ---
 
 # Gotchas
@@ -13,7 +13,7 @@ Verified build, toolchain, testing, and runtime traps in `_carrel-rs`. For the f
 
 ## Build & Toolchain Traps
 
-- **Embedded `web/dist/index.html` is required at compile time**: `build.rs` panics if `web/dist/index.html`, `agent/`, or `docs/` is missing (`assets/` and `atlases/` were deleted in Phase 0 `ed1eb4c`). `build.rs` recursively emits `cargo:rerun-if-changed` on nested files. Rebuild with `bun --cwd=web run build` whenever `web/` changes so the embedded SPA matches source and `cargo test` embedded-serving assertions stay valid [build.rs:L5-L56] [scripts/check.ps1:L4-L6].
+- **SPA mask must match Cargo features** (2026-12-22): run the matching Nuxt build before Cargo, including when reusing an older unstamped web/dist. Exclude disabled source files as well as their imports before Nuxt scans pages and auto-imports. A variant can bundle successfully yet fail its own `CARREL_SLICES=none bun --cwd=web run typecheck` when a disabled component still references an omitted store. Keep independent imports under separate guards (e.g. lesson sound cues and package sharing). See [docs/engineering-guide.md#build-variants], [build.rs:selected_web], [web/tests/slices.test.ts].
 - **CodeMirror 6 entry-bundle guard**: `web/scripts/check-bundle.ts` blocks `@codemirror|EditorView|lezer` in `entryJsGzip` (`heavyMarkers`). Always lazy-load `CodeEditor.vue` and Lezer language packs via dynamic `import()` so entry bundle stays lean (`0 kB` added to entry).
 - **Lazy-mount shell modals (`CommandPalette.vue`, `AssistantPanel.vue`)**: Keep `CommandPalette.vue` behind `defineAsyncComponent` + `v-if="commandMounted"` in `web/app/app.vue` with `mod+k` registered in `app.vue` so the shortcut works before mount. Moving `TechIcon.vue` SVGs to `web/public/tech/*.svg` (15 lazy SVGs) keeps `entryJsGzip` at `395.9 kB` (`97%` of `408.2 kB`) and `totalGzip` at `1420.9 kB` (`99%` of `1435.5 kB`) [web/app/app.vue:L19-L93] [web/bundle-budget.json:L1-L6].
 - **Linux Tauri build without `sudo`**: See `.memory/tauri-desktop-shell.md` for the persistent userland WebKitGTK sysroot (`~/.local/share/carrel-tauri-sysroot`), `pkg-config` wrapper, and `~/.cargo/config.toml` `[env]` setup.

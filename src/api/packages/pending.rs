@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn list(state: &AppState) -> PResult<Vec<PendingPackage>> {
-    let root = root(state);
+    let root = &root(state);
     let restricted = util::restricted_folders(root);
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
@@ -44,7 +44,7 @@ pub(crate) fn list(state: &AppState) -> PResult<Vec<PendingPackage>> {
             if !util::is_package_name(&name) {
                 continue;
             }
-            let rel = if dir == root {
+            let rel = if dir == *root {
                 name.clone()
             } else {
                 let folder = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -91,7 +91,7 @@ pub(crate) fn import_pending(
             input.path
         )));
     }
-    let root = root(state);
+    let root = &root(state);
     let restricted = util::restricted_folders(root);
     let mut components = input.path.split('/');
     let first = components.next().unwrap_or("");

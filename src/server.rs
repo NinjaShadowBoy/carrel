@@ -13,8 +13,7 @@ use std::time::Duration;
 use tracing::{info, warn};
 
 use crate::{
-    agent, analytics, api, app, config, fsutil, jobs, library, lock, pdf, remote, sandbox,
-    telemetry, visual,
+    agent, api, app, config, fsutil, jobs, library, lock, pdf, remote, sandbox, telemetry, visual,
 };
 
 /// Options for [`start`]. Mirrors the `serve` CLI flags minus browser-only concerns.
@@ -239,6 +238,9 @@ fn run_startup_recovery(cfg_dir: &Path, library_root: Option<&Path>) -> Option<l
     let cfg_lock = lock::ConfigLock::try_acquire(cfg_dir);
     if cfg_lock.is_some() {
         let cleaned_cfg = fsutil::cleanup_stale_temps(cfg_dir);
+        #[cfg(not(feature = "assistant"))]
+        let cleaned_chat = 0;
+        #[cfg(feature = "assistant")]
         let cleaned_chat = api::chat::cleanup_stale_chat_dirs(
             cfg_dir,
             std::time::Duration::from_secs(7 * 24 * 3600),
@@ -299,8 +301,8 @@ pub async fn start(options: StartOptions) -> Result<StartOutcome, ServerError> {
         choose_library_root_opt(library, &config::Config::load().recent_libraries)
     };
     let state = match &library_root {
-        Some(root) => app::AppState::new(root, env!("CARGO_PKG_VERSION"))?,
-        None => app::AppState::new_without_library(env!("CARGO_PKG_VERSION")),
+        Some(root) => app::AppState::new(root, env!("CARREL_VERSION"))?,
+        None => app::AppState::new_without_library(env!("CARREL_VERSION")),
     }
     .with_detectors(provider_detector())
     .with_tools_detector(tools_detector())
@@ -330,7 +332,8 @@ pub async fn start(options: StartOptions) -> Result<StartOutcome, ServerError> {
     }
 
     telemetry::init_default();
-    analytics::init_default();
+    #[cfg(feature = "analytics")]
+    crate::analytics::init_default();
     let (listener, actual_port) = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
         Ok(listener) => {
             let bound = listener.local_addr()?.port();
@@ -393,9 +396,13 @@ pub async fn start(options: StartOptions) -> Result<StartOutcome, ServerError> {
     }));
     state.warm_up();
     let store = api::jobs::JobStore::open(config::config_dir().join("jobs").join("store.json"));
-    let analytics_store = analytics::AnalyticsStore::new(config::config_dir().join("jobs"));
-    if let Err(error) = jobs::analytics::startup_backfill(&analytics_store, &store.list()) {
-        tracing::warn!(error = %error, "analytics backfill failed");
+    #[cfg(feature = "analytics")]
+    {
+        let analytics_store =
+            crate::analytics::AnalyticsStore::new(config::config_dir().join("jobs"));
+        if let Err(error) = jobs::analytics::startup_backfill(&analytics_store, &store.list()) {
+            tracing::warn!(error = %error, "analytics backfill failed");
+        }
     }
     let provider: Arc<dyn jobs::ProviderCli> = Arc::new(jobs::CliProvider::default());
     let runtime = Arc::new(

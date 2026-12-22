@@ -1,12 +1,15 @@
 // Generates dist/sw.js from pwa/sw.js after `nuxt generate` so paired phones
 // precache the exact shell assets emitted into dist/.
+import { selection } from './slices'
+import { rmSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const web = dirname(dirname(fileURLToPath(import.meta.url)))
-const dist = join(web, 'dist')
+const { hex, names } = selection(process.env.CARREL_SLICES)
+const dist = hex === selection().hex ? join(web, 'dist') : join(web, '.variants', hex, 'dist')
 const templatePath = join(web, 'pwa', 'sw.js')
 
 if (!existsSync(dist) || !existsSync(templatePath)) {
@@ -36,6 +39,9 @@ function walk(dir: string) {
   }
 }
 
+if (!names.includes('notebook')) rmSync(join(dist, 'icons/notebooklm.svg'), { force: true })
+if (!names.includes('rewards')) rmSync(join(dist, 'study-window.svg'), { force: true })
+writeFileSync(join(dist, 'slices.txt'), hex)
 walk(dist)
 const list = [...files].sort()
 const template = readFileSync(templatePath, 'utf8')

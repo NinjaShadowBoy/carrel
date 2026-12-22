@@ -402,18 +402,6 @@ const timeDelta = computed(() =>
   gap: 16px;
   min-width: 0;
 }
-.filters-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  padding: 12px 14px;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-xl);
-  background: var(--surface);
-  box-shadow: var(--shadow-xs);
-}
 .f-group {
   display: flex;
   align-items: center;
@@ -441,12 +429,6 @@ const timeDelta = computed(() =>
 .f-select {
   min-width: 132px;
   max-width: 240px;
-}
-.kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-  gap: 12px;
-  min-width: 0;
 }
 .skel-stack {
   display: flex;

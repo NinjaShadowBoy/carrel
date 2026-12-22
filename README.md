@@ -11,11 +11,11 @@ Grab a standalone binary from [GitHub Releases](https://github.com/NinjaShadowBo
 
 | Platform | Architecture | Archive |
 | --- | --- | --- |
-| Windows | x86_64 | `carrel-vX.Y.Z-windows-x86_64.zip` |
-| macOS | Apple Silicon | `carrel-vX.Y.Z-macos-aarch64.tar.gz` |
-| macOS | Intel | `carrel-vX.Y.Z-macos-x86_64.tar.gz` |
-| Linux | x86_64 | `carrel-vX.Y.Z-linux-x86_64.tar.gz` |
-| Linux | ARM64 | `carrel-vX.Y.Z-linux-aarch64.tar.gz` |
+| Windows | x86_64 | `carrel-vX.Y.Z-0x01ff-windows-x86_64.zip` |
+| macOS | Apple Silicon | `carrel-vX.Y.Z-0x01ff-macos-aarch64.tar.gz` |
+| macOS | Intel | `carrel-vX.Y.Z-0x01ff-macos-x86_64.tar.gz` |
+| Linux | x86_64 | `carrel-vX.Y.Z-0x01ff-linux-x86_64.tar.gz` |
+| Linux | ARM64 | `carrel-vX.Y.Z-0x01ff-linux-aarch64.tar.gz` |
 
 - **Windows:** unzip and run `carrel.exe` (or `.\carrel.exe serve --library <DIR>`).
 - **Linux:** `tar -xzf carrel-v*-linux-*.tar.gz && cd carrel-v*-linux-* && ./carrel`
@@ -67,7 +67,7 @@ There are also helper subcommands used by agents: `guide`, `visual guide`, `glos
 
 ## Build from source
 
-You need **Rust 1.95+** (edition 2024) and **[Bun](https://bun.sh)**. `build.rs` embeds `web/dist/`, `agent/`, and `docs/` into the binary (`--web-dir` overrides the UI on disk).
+You need **Rust 1.95+** (edition 2024) and **[Bun](https://bun.sh)**. The binary embeds the selected SPA, agent templates and format guide (`--web-dir` overrides the UI on disk).
 
 ```bash
 bun --cwd=web install --frozen-lockfile
@@ -78,7 +78,21 @@ cargo build --release -p carrel-tauri    # Tauri desktop binary
 
 The workspace has two members: the headless Carrel crate at the root and `src-tauri` (Tauri desktop shell). `src/server.rs` owns the shared server lifecycle used by both `carrel-rs serve` and the desktop shell.
 
-On Windows, `./scripts/check.ps1` runs the full gate (fmt, check, test, clippy, frontend typecheck + tests) and `./scripts/build.ps1 [-SkipWeb] [-ForceWeb] [-Tauri] [-All]` builds `dist/carrel-windows-amd64.exe` and/or `dist/carrel-desktop-windows-amd64.exe`. On Linux, use `./scripts/check.sh`, `./scripts/build.sh [--skip-web] [--force-web] [--tauri] [--all]` (`dist/carrel-linux-<arch>` and/or `dist/carrel-desktop-linux-<arch>`), and `./scripts/dev.sh` for combined Rust (compile-then-swap) + Nuxt HMR dev reload. Tagged `v*` releases trigger [`.github/workflows/release.yml`](.github/workflows/release.yml) to build and publish all five CLI/server archives plus signed desktop installers (`.exe`/`.msi`, `.AppImage`/`.deb`, `.dmg`) and `latest.json` for in-app updates (disable the desktop startup check with `CARREL_NO_AUTO_UPDATE=1`).
+Run `./scripts/check.sh` on Linux or `./scripts/check.ps1` on Windows. Use `./scripts/dev.sh` for combined Rust and Nuxt hot reload.
+
+### Choose a build
+
+The default build includes all nine optional features (`0x01ff`). Select a subset by name or hexadecimal mask. Both scripts put versioned binaries in `dist/` with the mask at the end of the name. For example, `carrel-v0.2.0-linux-amd64-0x0021` includes the assistant and rewards.
+
+```sh
+./scripts/build.sh --slices=assistant,rewards
+./scripts/build.sh --slices=none --tauri
+./scripts/build.ps1 -Slices 0x0021 -All
+```
+
+See [build variants](docs/engineering-guide.md#build-variants) for bit assignments, compatibility and verification. Close the running app before opening the same library with another build.
+
+Tagged `v*` releases trigger [`.github/workflows/release.yml`](.github/workflows/release.yml) to build and publish all five CLI/server archives plus signed desktop installers (`.exe`/`.msi`, `.AppImage`/`.deb`, `.dmg`) and `latest.json` for in-app updates (disable the desktop startup check with `CARREL_NO_AUTO_UPDATE=1`).
 
 ## Documentation
 

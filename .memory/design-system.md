@@ -140,3 +140,10 @@ All readable tokens meet **WCAG AA+ (≥ 4.5:1)** on `--bg`, `--surface`, and `-
 - **Lazy `TechIcon.vue` SVGs (`web/public/tech/*.svg`, 2026-12-21):**
   - Tech/runtime icons (18 official SVGs: Devicon `-original.svg` for all languages/DBs/`docker`/`podman` + official `libracoder/kiri` mark `kiri.svg`; `sql.svg` is SQLite3, `postgresql.svg` is PostgreSQL) live in `web/public/tech/` instead of an eager `web/app/assets/tech/` Vite glob, loaded lazily via `<img src="./tech/<id>.svg">` with an alias map and `i-lucide-code-2` fallback. Eliminates eager bundle weight and avoids `v-html`/`DOMPurify` overhead.
   - `SandboxSetupGuide.vue` uses `tokens.css` variables exclusively and reuses `CarrelSegmented`, `CopyButton`, and `Disclosure` for OS-tabbed Kiri/Podman/Docker setup commands.
+
+## Shared interface and reading styles
+
+- `web/app/assets/css/tokens.css` loads Inter for controls and Source Serif 4 for editorial text from the Latin WOFF2 subsets in `web/public/fonts/`. Retain the licenses, system fallbacks and offline service-worker precache. The font packages are not runtime dependencies.
+- In `web/app/assets/css/main.css`, rebind `--ui-primary` on `.accent-scope` so Nuxt buttons see each course's local accent. Solid buttons use `--primary-ink`; translucent hover backgrounds can break contrast.
+- `AppHeader.vue` exposes the navigation menu on desktop focus routes when the sidebar is hidden. `AppSidebar.vue` and `stores/ui.ts` remember collapse and dashboard view per browser. The wizard preview and course shelf both show the labeled mastery bar.
+- The study window illustration is shared by the dashboard and completion screen. Keep the actual Butler SVG separate so its poses and motion preference remain independent.

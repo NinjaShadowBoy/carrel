@@ -486,7 +486,7 @@ async fn chat_turn_cli_fallback_runs_in_isolated_empty_tempdir() {
         reply: json!({
             "reply": "Plan ready.",
             "tool_calls": [
-                { "id": "t1", "name": "search_course", "arguments": { "course": "GDGE", "query": "commit" } },
+                { "id": "t1", "name": "search_course", "arguments": r#"{"course":"GDGE","query":"commit"}"# },
                 { "id": "t2", "name": "rm_rf", "arguments": { "path": "/" } }
             ]
         }),
@@ -525,7 +525,12 @@ async fn chat_turn_cli_fallback_runs_in_isolated_empty_tempdir() {
     let spec = &recorded[0];
     assert_eq!(spec.provider, "codex");
     assert!(spec.no_tools);
-    assert!(!spec.schema.is_empty());
+    let schema: Value = serde_json::from_str(&spec.schema).unwrap();
+    assert_eq!(
+        schema.pointer("/properties/tool_calls/items/properties/arguments/type"),
+        Some(&json!("string"))
+    );
+    assert!(spec.prompt.contains("JSON-encoded object"));
     // Must NOT point anywhere inside the library folder!
     assert!(!spec.course_dir.starts_with(&lib_canon));
     assert!(!spec.study_dir.starts_with(&lib_canon));

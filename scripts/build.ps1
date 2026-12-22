@@ -4,6 +4,7 @@ param(
     [switch]$SkipWeb,
     [switch]$ForceWeb,
     [switch]$Tauri,
+    [string]$Slices = $env:CARREL_SLICES,
     [switch]$All
 )
 $ErrorActionPreference = "Stop"
@@ -13,7 +14,7 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $webRoot = (Resolve-Path (Join-Path $root "web")).Path
 
 function Get-WebStamp {
-    $inputs = @()
+    $inputs = @(Get-Item (Join-Path $root "slices.txt"))
     foreach ($rel in @("package.json", "nuxt.config.ts", "tsconfig.json")) {
         $p = Join-Path $webRoot $rel
         if (Test-Path $p) { $inputs += @(Get-Item $p) }
@@ -32,9 +33,14 @@ function Get-WebStamp {
     try { (Get-FileHash -InputStream $ms -Algorithm SHA256).Hash } finally { $ms.Dispose() }
 }
 
-$distWeb = Join-Path $webRoot "dist"
+if (-not $Slices) { $Slices = "all" }
+$env:CARREL_SLICES = $Slices
+$variant = & bun (Join-Path $root "scripts/slices.ts") $Slices
+if ($LASTEXITCODE -ne 0) { throw "Invalid slice selection" }
+$mask, $features, $webPath = $variant.Trim().Split(" ")
+$distWeb = Join-Path $webRoot $webPath
 $stamp = Join-Path $distWeb ".build-stamp"
-$hash = Get-WebStamp
+$hash = "$mask-$(Get-WebStamp)"
 $unchanged = (-not $ForceWeb) -and (Test-Path $stamp) -and ((Get-Content $stamp -Raw).Trim() -eq $hash)
 
 if ($SkipWeb) {
@@ -55,11 +61,18 @@ if ($SkipWeb) {
 }
 
 Set-Location $root
-$cargoArgs = @("build", "--release")
+$cargoArgs = @("build", "--release", "--no-default-features")
+if ($features -ne "-") { $cargoArgs += @("--features", $features) }
 if ($buildHeadless) { $cargoArgs += @("-p", "carrel-rs") }
 if ($buildTauri) { $cargoArgs += @("-p", "carrel-tauri") }
 Write-Host "Building release target(s): $($cargoArgs -join ' ')"
-& cargo @cargoArgs
+$artifacts = @{}
+& cargo @cargoArgs --message-format=json-render-diagnostics | ForEach-Object {
+    $message = $_ | ConvertFrom-Json
+    if ($message.reason -eq "compiler-artifact" -and $message.executable -and $message.target.kind -contains "bin") {
+        $artifacts[$message.target.name] = $message.executable
+    }
+}
 if ($LASTEXITCODE -ne 0) { throw "cargo $($cargoArgs -join ' ') failed" }
 
 $distDir = Join-Path $root "dist"
@@ -67,13 +80,9 @@ New-Item -ItemType Directory -Force $distDir | Out-Null
 
 function Copy-ReleaseBinary {
     param([string]$BinName, [string]$OutName)
-    $candidates = @(
-        (Join-Path $root "target\x86_64-pc-windows-gnu\release\$BinName"),
-        (Join-Path $root "target\release\$BinName")
-    )
-    $built = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if (-not $built) {
-        throw "Release binary not found in: $($candidates -join ', ')"
+    $built = $artifacts[[System.IO.Path]::GetFileNameWithoutExtension($BinName)]
+    if (-not $built -or -not (Test-Path -LiteralPath $built -PathType Leaf)) {
+        throw "Cargo did not produce the requested binary $BinName"
     }
     $outPath = Join-Path $distDir $OutName
     Copy-Item -Path $built -Destination $outPath -Force
@@ -92,5 +101,5 @@ if (-not $versionLine) {
 }
 $version = $versionLine.Matches[0].Groups[1].Value
 
-if ($buildHeadless) { Copy-ReleaseBinary -BinName "carrel-rs.exe" -OutName "carrel-v$version-windows-amd64.exe" }
-if ($buildTauri) { Copy-ReleaseBinary -BinName "carrel-tauri.exe" -OutName "carrel-desktop-v$version-windows-amd64.exe" }
+if ($buildHeadless) { Copy-ReleaseBinary -BinName "carrel-rs.exe" -OutName "carrel-v$version-windows-amd64-$mask.exe" }
+if ($buildTauri) { Copy-ReleaseBinary -BinName "carrel-tauri.exe" -OutName "carrel-desktop-v$version-windows-amd64-$mask.exe" }

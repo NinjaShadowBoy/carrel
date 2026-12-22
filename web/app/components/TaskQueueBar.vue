@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineText from '~/components/ui/InlineText.vue'
 // Persistent 36 px editorial task strip rendered only when a job is active
 // (or during an 8 s completion grace banner). Zero v-html, zero extra deps.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -169,7 +170,7 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
         :class="{ 'animate-spin motion-reduce:animate-none': currentJob.status === 'running' }"
         aria-hidden="true"
       />
-      <span class="tb-title">{{ currentJob.title }}</span>
+      <span class="tb-title"><InlineText :text="currentJob.title" /></span>
 
       <span class="tb-prov" :class="{ failover: !!failover }">
         <ProviderIcon :provider="displayProvider" :size="12" />
@@ -180,7 +181,9 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
         </template>
       </span>
 
-      <span :key="stepText" class="tb-step">{{ stepText }}</span>
+      <Transition name="tb-step" mode="out-in">
+        <span :key="stepText" class="tb-step"><InlineText :text="stepText" /></span>
+      </Transition>
 
       <div class="tb-right">
         <span class="tb-metrics tabular-nums">
@@ -244,8 +247,8 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
 
     <div v-else-if="graceJob" class="task-bar grace">
       <UIcon name="i-lucide-check-circle-2" class="size-3.5 shrink-0 tb-ok-ico" aria-hidden="true" />
-      <span class="tb-title">{{ graceJob.title }}</span>
-      <span v-if="graceJob.result?.summary" class="tb-step">{{ graceJob.result.summary }}</span>
+      <span class="tb-title"><InlineText :text="graceJob.title" /></span>
+      <span v-if="graceJob.result?.summary" class="tb-step"><InlineText :text="graceJob.result.summary" /></span>
       <div class="tb-right">
         <UButton
           v-if="graceTarget"
@@ -272,6 +275,7 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
       </div>
     </div>
 
+    <Transition name="dock">
     <div
       v-if="currentJob && dockOpen"
       class="task-dock"
@@ -306,6 +310,7 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
         @keydown="dockResize.onKeydown"
       />
     </div>
+    </Transition>
   </section>
 </template>
 
@@ -321,11 +326,11 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 8px;
-  min-height: 36px;
+  min-height: 42px;
   height: auto;
-  padding: 4px var(--gutter);
+  padding: 6px var(--gutter);
   font-size: var(--fs-xs);
-  line-height: 1;
+  line-height: 1.3;
 }
 .task-bar.grace {
   background: var(--ok-soft);
@@ -378,7 +383,7 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  animation: tb-step-in 180ms var(--ease);
+
 }
 .task-bar.grace .tb-step { color: var(--ink-2); }
 .tb-right {
@@ -398,7 +403,8 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
   white-space: nowrap;
 }
 .tb-pill {
-  padding: 2px 7px;
+  min-height: 26px;
+  padding: 3px 9px;
   border: 1px solid var(--rule);
   border-radius: 999px;
   background: var(--surface-2);
@@ -408,7 +414,7 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
   cursor: pointer;
   white-space: nowrap;
 }
-.tb-pill:hover { border-color: var(--rule-strong); color: var(--ink); }
+.tb-pill:is(:hover, :focus-visible) { border-color: var(--primary-line); background: var(--primary-soft); color: var(--ink); }
 .tb-btn { flex: none; }
 .task-dock {
   position: relative;
@@ -454,9 +460,12 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
   min-height: 0;
   overflow: hidden;
 }
-@keyframes tb-step-in {
-  from { opacity: 0.35; transform: translateY(2px); }
-  to { opacity: 1; transform: translateY(0); }
+@media (prefers-reduced-motion: no-preference) {
+  .tb-step-enter-active, .tb-step-leave-active, .dock-enter-active, .dock-leave-active {
+    transition: opacity 100ms ease, transform 100ms ease;
+  }
+  .tb-step-enter-from, .tb-step-leave-to { opacity: 0; transform: translateY(2px); }
+  .dock-enter-from, .dock-leave-to { opacity: 0; transform: translateY(-6px); }
 }
 @media (max-width: 860px) {
   .tb-prov,

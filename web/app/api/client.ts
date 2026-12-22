@@ -1,5 +1,6 @@
 // Typed client for the Carrel HTTP API (docs/api.md).
-import { reactive } from 'vue'
+import { ApiError, net } from './transport'
+export { ApiError, net, type ApiErrorExtra } from './transport'
 import { reportClientError } from '../lib/diag'
 import type { AnalyticsQuery, AnalyticsReport } from './analytics'
 import type {
@@ -58,35 +59,18 @@ import type {
   SyllabusOrderModule,
   Text,
   Thread,
+  // #slice quotas
+  ProviderId,
+  // #end quotas
   ProviderTest,
+  // #slice quotas
+  QuotaWindow,
+  // #end quotas
   UpdateLessonBody,
   UsageReport,
 } from './types'
 
 export const API_BASE = 'api'
-
-export interface ApiErrorExtra {
-  code?: string
-  hint?: string
-  dependents?: DependentRef[]
-}
-
-export class ApiError extends Error {
-  status: number
-  requestId?: string
-  code?: string
-  hint?: string
-  dependents?: DependentRef[]
-  constructor(status: number, message: string, requestId?: string, extra?: ApiErrorExtra) {
-    super(message)
-    this.status = status
-    this.requestId = requestId
-    this.code = extra?.code
-    this.hint = extra?.hint
-    this.dependents = extra?.dependents
-    this.name = 'ApiError'
-  }
-}
 
 const enc = encodeURIComponent
 
@@ -94,19 +78,6 @@ const enc = encodeURIComponent
 let onNoLibrary: (() => void) | null = null
 export function setNoLibraryHandler(fn: () => void) {
   onNoLibrary = fn
-}
-
-/** offline: last answer came from SW cache or browser reports offline. */
-export const net = reactive({ offline: false, browserOffline: false })
-if (typeof window !== 'undefined') {
-  net.browserOffline = typeof navigator !== 'undefined' && navigator.onLine === false
-  window.addEventListener('online', () => {
-    net.browserOffline = false
-    net.offline = false
-  })
-  window.addEventListener('offline', () => {
-    net.browserOffline = true
-  })
 }
 
 /** Called when the backend answers 401 (a phone that is not paired). */
@@ -241,6 +212,7 @@ export function prefetchPath(path: string) {
     })
 }
 
+// #slice packages
 /** Import options as query params: `overwrite` is sent only when it is on. */
 function importQuery(o: { target: string; name?: string; overwrite?: boolean }): string {
   const q = [`target=${enc(o.target)}`]
@@ -248,6 +220,7 @@ function importQuery(o: { target: string; name?: string; overwrite?: boolean }):
   if (o.overwrite) q.push('overwrite=1')
   return q.join('&')
 }
+// #end packages
 
 const c = (id: string) => `courses/${enc(id)}`
 const l = (id: string, lid: string) => `${c(id)}/lessons/${enc(lid)}`
@@ -277,11 +250,14 @@ export function courseFileUrl(course: string, path: string): string {
   return `${API_BASE}/${c(course)}/file?path=${enc(p)}${frag}`
 }
 
+// #slice packages
 /** URL of a `.carrel` export; the server names the downloaded file. */
 export function exportUrl(course: string, kind: PackageKind, lesson?: string): string {
   return `${API_BASE}/${c(course)}/export?kind=${kind}${lesson ? `&lesson=${enc(lesson)}` : ''}`
 }
+// #end packages
 
+// #slice notebook
 export type NotebookExportFormat = 'txt' | 'md'
 /** URL of a Gemini Notebook (NotebookLM) single-file course export. */
 export function notebookExportUrl(course: string, format: NotebookExportFormat = 'txt'): string {
@@ -316,6 +292,7 @@ export async function downloadNotebookExport(course: string, format: NotebookExp
   }
   return filename
 }
+// #end notebook
 
 /** Starts a download. A plain navigation keeps the server's file name. */
 export function downloadUrl(url: string) { window.location.href = url }
@@ -323,6 +300,9 @@ export const lessonAssetUrl = (course: string, lesson: string, path: string) => 
 export const examAssetUrl = (course: string, path: string) => `${API_BASE}/${c(course)}/exam/asset?path=${enc(path)}`
 
 export const api = {
+  // #slice rewards
+  studyDays: () => get<import('./types').StudyDays>('study-days'),
+  // #end rewards
   polishText: (req: { text: string; kind?: string; lang?: string; course_id?: string }) =>
     post<{ text: string }>('ai/polish', req),
 
@@ -335,6 +315,10 @@ export const api = {
   shutdownApp: () => post<{ ok: boolean }>('app/shutdown'),
   removeRecentLibrary: (path: string) => del<{ ok: boolean; removed: boolean; recent_libraries: string[] }>(`app/library/recent?path=${enc(path)}`),
   dirs: (path = '') => get<DirListing>(`fs/dirs?path=${enc(path)}`),
+  // #slice quotas
+  providerQuotas: () => get<Partial<Record<ProviderId, QuotaWindow[]>>>('providers/quotas'),
+  refreshProviderQuota: (provider: ProviderId) => post<QuotaWindow[]>(`providers/${enc(provider)}/quota`),
+  // #end quotas
   installD2: () => post<Job>('tools/d2/install'),
   installPdf: () => post<Job>('tools/pdf/install'),
   installOpenCode: () => post<Job>('tools/opencode/install'),
@@ -492,12 +476,14 @@ export const api = {
   examExport: (id: string) => get<ExamExport>(`${c(id)}/exam/export`),
   examImport: (id: string, bundle: unknown) => post<{ added: number }>(`${c(id)}/exam/import`, bundle),
 
+  // #slice packages
   // packages (.carrel): owner only, a paired device gets 403
   inspectPackage: (file: File) => request<Inspected>('POST', 'import/inspect', file),
   importPackage: (file: File, o: { target: string; name?: string; overwrite?: boolean }) => request<ImportResult>('POST', `import?${importQuery(o)}`, file),
   pendingImports: () => get<PendingPackage[]>('imports/pending'),
   importPending: (o: { path: string; target?: string; name?: string; overwrite?: boolean }) => post<ImportResult>('imports/pending/import', o),
   deletePendingImport: (path: string) => del<DeleteResponse>(`imports/pending?path=${enc(path)}`),
+  // #end packages
 
   // jobs
   startJob: (body: NewJob) => post<Job>('jobs', body),
@@ -506,12 +492,16 @@ export const api = {
   cancelJob: (jid: string) => post<Job>(`jobs/${enc(jid)}/cancel`),
   deleteJob: (jid: string, force = false) => del<DeleteResponse>(`jobs/${enc(jid)}${force ? '?force=true' : ''}`),
   clearFinishedJobs: () => del<{ ok: boolean; removed: number }>('jobs'),
+  // #slice changelog
   changelog: () => get<{ version: string; markdown: string }>('changelog'),
+  // #end changelog
+  // #slice analytics
   usage: () => get<UsageReport>('usage'),
   analytics: (params: AnalyticsQuery = {}) => {
     const q = Object.entries(params).filter(([, v]) => Boolean(v)).map(([k, v]) => `${k}=${enc(String(v))}`)
     return get<AnalyticsReport>(`analytics${q.length ? `?${q.join('&')}` : ''}`)
   },
+  // #end analytics
   report: (job?: string) => get<{ to: string; tag: string; details: string }>(`report${job ? `?job=${enc(job)}` : ''}`),
   /** Runs a failed or cancelled AI task again; empty provider/model uses settings. */
   resumeJob: (jid: string, body: { provider?: string; model?: string } = {}) => post<Job>(`jobs/${enc(jid)}/resume`, body),
@@ -523,6 +513,7 @@ export const api = {
 
 export const EVENTS_URL = `${API_BASE}/events`
 
+// #slice assistant
 /** Streams a chat turn via POST /api/chat/turn using fetch + ReadableStream SSE parsing. */
 export async function streamChatTurn(
   body: ChatTurnRequest,
@@ -699,6 +690,7 @@ export async function deleteChatThread(threadId: string): Promise<void> {
     /* ignore cleanup failures */
   }
 }
+// #end assistant
 
 /** Check GitHub Releases for a newer Carrel version (Owner-only, cached 15 min). */
 export async function checkUpdate(force = false): Promise<import('./types').UpdateStatus> {

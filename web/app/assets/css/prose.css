@@ -9,7 +9,7 @@
 .prose > :first-child { margin-top: 0; }
 .prose p, .prose ul, .prose ol, .prose dl { margin: 0 0 1.05em; }
 .prose h1 { font-family: var(--serif); font-size: 1.75rem; margin: 0 0 .6em; }
-.prose h2 { font-family: var(--serif); font-size: 1.35rem; margin: 2em 0 .55em; }
+.prose h2 { font-family: var(--serif); font-size: 1.45rem; margin: 2em 0 .55em; }
 .prose h3 { font-family: var(--sans); font-size: 1.05rem; margin: 1.7em 0 .4em; }
 .prose h4 { font: 600 var(--fs-ui)/1.35 var(--sans); color: var(--ink-2); }
 .prose ul, .prose ol { padding-left: 1.4em; }
@@ -74,7 +74,7 @@
 .prose .tk-str { color: var(--warn); }
 .prose .tk-fn { color: var(--ink); font-weight: 500; }
 .prose .tk-com { color: var(--muted); font-style: italic; }
-@media (pointer: coarse) { .prose .cb-copy { width: 44px; height: 44px; } }
+@media (pointer: coarse) { .prose .cb-head { height: 44px; } .prose .cb-copy { width: 44px; height: 44px; } }
 .prose hr { margin: 2.4em auto; width: 30%; border-top-color: var(--rule-strong); }
 .prose img { display: block; margin: 1.4em auto; border-radius: var(--radius-s); }
 .prose a.source-link {
@@ -87,10 +87,10 @@
 
 /* collapsible lesson sections (lib/markdown.ts sectionsPlugin) */
 .prose .lsec { margin: 0; border-top: 1px solid var(--rule); }
-.prose .lsec:first-of-type { margin-top: 1.75em; }
+.prose .lsec:first-of-type { margin-top: 1em; }
 .prose .lsec-head {
   list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px;
-  padding: 1.15em 8px .3em; margin: 0 -8px; border-radius: var(--radius-m);
+  padding: 1.25em 8px .3em; margin: 0 -8px; border-radius: var(--radius-m);
   scroll-margin-top: calc(var(--header-h) + 16px);
   transition: background-color var(--t-fast) var(--ease);
 }

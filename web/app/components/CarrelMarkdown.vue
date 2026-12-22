@@ -2,15 +2,28 @@
 // Renders Carrel Markdown and mounts the interactive blocks (quiz, diagram)
 // into their placeholders. Emits `rendered` with the root element each time
 // the DOM is rebuilt, so the lesson reader can (re)apply highlights.
-import { computed, getCurrentInstance, h, nextTick, onBeforeUnmount, onMounted, ref, render, watch } from 'vue'
+import { computed, defineAsyncComponent, getCurrentInstance, h, nextTick, onBeforeUnmount, onMounted, ref, render, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { Lang } from '../api/types'
+import type { Lang, QuizBlock } from '../api/types'
 import { renderCarrel, type AlertType, type TocEntry } from '../lib/markdown'
 import DiagramFigure from './lesson/DiagramFigure.vue'
 import QuizBlockView from './lesson/QuizBlockView.vue'
 import ImageLightbox from './ui/ImageLightbox.vue'
 import type { QuizCtx } from './lesson/quiz'
 import { reportError } from '../stores/toasts'
+
+const anatomyViews = {
+  // #slice anatomy
+  interactive: () => import('./lesson/AnatomyFigure.vue'),
+  // #end anatomy
+  table: () => import('./lesson/AnatomyTable.vue'),
+}
+const AnatomyFigure = defineAsyncComponent(
+  // #slice anatomy
+  anatomyViews.interactive ??
+  // #end anatomy
+  anatomyViews.table,
+)
 
 const props = withDefaults(
   defineProps<{
@@ -25,7 +38,7 @@ const props = withDefaults(
   }>(),
   { lesson: undefined, quiz: null, compact: false, lang: undefined, sections: undefined },
 )
-const emit = defineEmits<{ rendered: [root: HTMLElement, toc: TocEntry[]] }>()
+const emit = defineEmits<{ rendered: [root: HTMLElement, toc: TocEntry[], quizzes: QuizBlock[]] }>()
 const { t } = useI18n()
 const inst = getCurrentInstance()!
 const root = ref<HTMLElement | null>(null)
@@ -99,16 +112,18 @@ function mountBlocks() {
         ? h(QuizBlockView, { quiz: b.data, ctx: props.quiz, course: props.course })
         : b.type === 'diagram'
           ? h(DiagramFigure, { diagram: b.data, course: props.course, lesson: props.lesson, lang: props.lang })
-          : h('div', [t('lesson.blockError', { kind: b.kind, message: b.message }), h('pre', b.raw)])
+          : b.type === 'anatomy'
+            ? h(AnatomyFigure, { model: b.data })
+            : h('div', [t('lesson.blockError', { kind: b.kind, message: b.message }), h('pre', b.raw)])
     vnode.appContext = inst.appContext
     render(vnode, host)
     hosts.push(host)
   })
-  emit('rendered', el, out.value.toc)
+  emit('rendered', el, out.value.toc, out.value.blocks.flatMap(b => b.type === 'quiz' ? [b.data] : []))
 }
 
 watch(
-  [() => out.value.html, () => props.lang],
+  [out, () => props.lang],
   async () => {
     unmountBlocks()
     await nextTick()

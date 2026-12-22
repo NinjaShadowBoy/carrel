@@ -1,6 +1,6 @@
 # Carrel Visual Engine Specification
 
-> **Current Status (`2026-12-19`, post-Phase 0 `ed1eb4c`):** Carrel's active visual engine supports **D2**, PDF **`crop`**, and pure-Rust **`structure`** diagrams only (plus `icons::sanitize_course_svg` for course SVG sanitization). Non-CS visual engines (`plot`, `atlas`, `scene`, `labelplace`, `layout`), embedded `atlases/` & `assets/`, remote icon/asset scrapers, the PlantUML runner/probe, and Tier-B browser JS packages (`chem`, `chart`, `geo`, `wave`) were removed in Phase 0 (`ed1eb4c`). Pre-existing rendered `.svg` files continue to display offline.
+> **Current Status (`2026-12-19`, post-Phase 0 `ed1eb4c`):** Carrel's file-based visual engine supports **D2**, PDF **`crop`**, and pure-Rust **`structure`** diagrams only (plus `icons::sanitize_course_svg` for course SVG sanitization). Non-CS visual engines (`plot`, `atlas`, `scene`, `labelplace`, `layout`), embedded `atlases/` & `assets/`, remote icon/asset scrapers, the PlantUML runner/probe, and Tier-B browser JS packages (`chem`, `chart`, `geo`, `wave`) were removed in Phase 0 (`ed1eb4c`). Pre-existing rendered `.svg` files continue to display offline.
 >
 > The detailed sections below remain as design reference for the semantic SVG contract, D2 rendering, `structure`, `crop`, redraw variants, and visual exam formats (`label_diagram`, `hotspot`).
 
@@ -11,6 +11,20 @@ student-driven redraws, and visual exam questions.
 It extends [design.md](design.md) and [formats.md](formats.md).
 
 ---
+
+## Interactive lesson comparisons
+
+The [anatomy Markdown fence](formats.md#lessons) runs offline alongside the
+file-based engines. A lazy Vue figure uses the MIT Anatomy Vue projection,
+extrusion and Solid code in `web/app/lib/anatomy/`. Its mixing desk represents
+one quantity per channel on a common zero-to-peak scale across all steps.
+Moving through the steps shifts faders and level lamps. Selecting a channel
+shows its signed change since the preceding step or a pinned reference step.
+The stacks view counts discrete units with individual tiles. Switching to
+the overhead camera lays them out in pairs so no tile hides another. Numeric values and keyboard controls remain available with
+reduced motion. Both the Rust lesson validator and the renderer check channel
+counts and values. The fence stores data only, has no SVG sidecar and needs
+no rendering command. Use the existing engines for exam figures and redraws.
 
 ## 1. Goals and Non-Goals
 

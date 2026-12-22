@@ -47,7 +47,7 @@ pub(crate) fn import_reader<R: Read + Seek>(
             .as_deref()
             .map(util::sanitize_name)
             .unwrap_or_else(|| util::sanitize_name(&manifest.course.title));
-        let name = util::unique_folder(root(state), &name)?;
+        let name = util::unique_folder(&root(state), &name)?;
         return import_course(state, &name, &mut archive, &manifest, &meta, &wanted, true);
     }
     if !util::valid_course_id(target) {
@@ -55,7 +55,7 @@ pub(crate) fn import_reader<R: Read + Seek>(
             "course id {target:?} is not valid"
         )));
     }
-    let course_dir = util::jailed(root(state), target)?;
+    let course_dir = util::jailed(&root(state), target)?;
     match manifest.kind.as_str() {
         "course" => {
             if !course_dir.is_dir() {
@@ -84,7 +84,7 @@ pub(crate) fn import_reader<R: Read + Seek>(
                     "{target} is not a course"
                 )));
             }
-            let restricted = util::restricted_folders(root(state));
+            let restricted = util::restricted_folders(&root(state));
             if restricted.contains(&target.to_ascii_lowercase()) {
                 return Err(PackageError::BadRequest(
                     "restricted courses cannot be imported into".to_owned(),
@@ -262,7 +262,7 @@ fn import_course<R: Read + Seek>(
     wanted: &BTreeMap<String, String>,
     created: bool,
 ) -> PResult<ImportResult> {
-    let root = root(state);
+    let root = &root(state);
     let dir = util::jailed(root, name)?;
     fs::create_dir_all(&dir)?;
     let study = util::jailed(&dir, "study")?;

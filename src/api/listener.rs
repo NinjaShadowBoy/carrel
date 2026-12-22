@@ -246,9 +246,11 @@ fn required_scope(method: &Method, path: &str) -> Scope {
     if method == Method::POST && path == "/api/jobs" {
         return Scope::Study;
     }
+    #[cfg(feature = "assistant")]
     if method == Method::POST && path == "/api/chat/turn" {
         return Scope::Study;
     }
+    #[cfg(feature = "assistant")]
     if method == Method::DELETE && path.starts_with("/api/chat/threads/") {
         return Scope::Study;
     }
@@ -264,15 +266,15 @@ fn required_scope(method: &Method, path: &str) -> Scope {
 
     if method == Method::GET {
         return match path {
-            "/api/app"
-            | "/api/courses"
-            | "/api/changelog"
-            | "/api/events"
-            | "/api/jobs"
-            | "/api/usage"
-            | "/api/analytics"
-            | "/api/learning-analytics"
-            | "/api/report" => Scope::Read,
+            #[cfg(feature = "changelog")]
+            "/api/changelog" => Scope::Read,
+            #[cfg(feature = "rewards")]
+            "/api/study-days" => Scope::Read,
+            #[cfg(feature = "analytics")]
+            "/api/usage" | "/api/analytics" | "/api/learning-analytics" => Scope::Read,
+            "/api/app" | "/api/courses" | "/api/events" | "/api/jobs" | "/api/report" => {
+                Scope::Read
+            }
             _ => course_scope(method, path),
         };
     }

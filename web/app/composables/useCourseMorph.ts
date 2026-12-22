@@ -28,7 +28,7 @@ export interface MorphSnapshot {
 
 const EASE_OUT_QUINT = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const MORPH_MS = 200
-const SNAPSHOT_TTL_MS = 1800
+const SNAPSHOT_TTL_MS = 240
 
 let pendingSnapshot: MorphSnapshot | null = null
 let morphClassTimer: number | null = null
@@ -59,7 +59,8 @@ function escapeAttr(val: string): string {
 
 function findPart(courseId: string, part: 'shell' | 'icon' | 'title'): HTMLElement | null {
   if (typeof document === 'undefined') return null
-  return document.querySelector<HTMLElement>(`[data-morph-${part}="${escapeAttr(courseId)}"]`)
+  const parts = document.querySelectorAll<HTMLElement>(`[data-morph-${part}="${escapeAttr(courseId)}"]`)
+  return Array.from(parts).find(el => !el.closest('.crl-page-leave-active')) ?? null
 }
 
 export function prefersReducedMotion(): boolean {
@@ -107,8 +108,10 @@ function animateFlip(
   if (!to) return
   const dx = from.left - to.left
   const dy = from.top - to.top
-  const sx = from.width / to.width
-  const sy = from.height / to.height
+  // Never stretch a line of type across the width of its container.
+  const text = el.hasAttribute('data-morph-title')
+  const sx = text ? Math.max(.85, Math.min(1.16, from.height / to.height)) : from.width / to.width
+  const sy = text ? sx : from.height / to.height
   if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) {
     return
   }
@@ -188,52 +191,18 @@ function spawnShellGhost(snap: MorphSnapshot, to: MorphRect): void {
   }
 }
 
-/**
- * Plays the FLIP morph onto the newly mounted destination elements.
- * Retries a couple of animation frames so async route chunks can paint first.
- */
-export function playCourseMorph(courseId: string): void {
-  if (prefersReducedMotion()) {
-    pendingSnapshot = null
-    return
-  }
-  const snap = consumeMorphSnapshot(courseId)
-  if (!snap) return
+/** Called synchronously by the destination mount hook, before its first paint.
+ * A slow route or an absent card skips the effect instead of replaying it later. */
+export function playCourseMorph(courseId?: string): void {
+  const snap = consumeMorphSnapshot(courseId ?? pendingSnapshot?.courseId ?? '')
+  if (!snap || prefersReducedMotion()) return
+  const shell = findPart(snap.courseId, 'shell')
+  if (!shell) return
+  if (snap.direction === 'exit') shell.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
+  const rect = readRect(shell)
+  if (!rect) return
   markMorphActive()
-
-  let attempts = 0
-  const maxAttempts = 12
-
-  const tryPlay = () => {
-    attempts += 1
-    const shellEl = findPart(courseId, 'shell')
-    if (!shellEl) {
-      if (attempts < maxAttempts) requestAnimationFrame(tryPlay)
-      return
-    }
-    // Scroll target card into view BEFORE measuring rects so FLIP targets post-scroll coords.
-    if (snap.direction === 'exit') {
-      try {
-        shellEl.scrollIntoView({ block: 'nearest', behavior: 'instant' as ScrollBehavior })
-      } catch {
-        // Ignore scroll errors.
-      }
-    }
-    const shellRect = readRect(shellEl)
-    if (!shellRect) {
-      if (attempts < maxAttempts) requestAnimationFrame(tryPlay)
-      return
-    }
-    markMorphActive()
-
-    // Expand/shrink hairline shell ghost from source rect to destination rect
-    // without obscuring live header/card content.
-    spawnShellGhost(snap, shellRect)
-
-    // Glide icon and title seamlessly into their destination coordinates.
-    animateFlip(findPart(courseId, 'icon'), snap.icon)
-    animateFlip(findPart(courseId, 'title'), snap.title, 180)
-  }
-
-  requestAnimationFrame(tryPlay)
+  spawnShellGhost(snap, rect)
+  animateFlip(findPart(snap.courseId, 'icon'), snap.icon)
+  animateFlip(findPart(snap.courseId, 'title'), snap.title, 180)
 }

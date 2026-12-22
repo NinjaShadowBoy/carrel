@@ -75,6 +75,8 @@ async function unpair() {
 
 <template>
   <div class="page narrow pair-page">
+    <div class="sheet pair-panel">
+    <UIcon :name="device ? 'i-lucide-circle-check' : 'i-lucide-smartphone'" class="pair-icon" aria-hidden="true" />
     <template v-if="device">
       <h1>{{ $t('phone.pairedTitle') }}</h1>
       <p>{{ $t('phone.pairedAs', { name: device.name }) }}</p>
@@ -105,11 +107,11 @@ async function unpair() {
       <form class="pair-form" @submit.prevent="pair">
         <label v-if="!fromQr" class="field">
           <span class="label">{{ $t('phone.code') }}</span>
-          <UInput v-model="code" size="lg" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus class="mono" />
+          <UInput v-model="code" size="lg" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus class="mono w-full" />
         </label>
         <label class="field">
           <span class="label">{{ $t('phone.deviceName') }}</span>
-          <UInput v-model="name" size="lg" maxlength="40" :placeholder="$t('phone.deviceNamePlaceholder')" />
+          <UInput v-model="name" class="w-full" size="lg" maxlength="40" :placeholder="$t('phone.deviceNamePlaceholder')" />
           <span class="hint">{{ $t('phone.deviceNameHint') }}</span>
         </label>
         <UAlert v-if="error" color="error" icon="i-lucide-circle-alert" class="my-3.5" role="alert" :description="error" />
@@ -118,10 +120,14 @@ async function unpair() {
         </UButton>
       </form>
     </template>
+    </div>
   </div>
 </template>
 
 <style scoped>
+.page.pair-page { max-width: 560px; padding-top: clamp(24px, 9vh, 96px); }
+.pair-panel { padding: clamp(18px, 5vw, 36px); border-radius: var(--radius-xl); box-shadow: var(--shadow-m); overflow-wrap: anywhere; }
+.pair-icon { width: 32px; height: 32px; color: var(--primary); }
 .pair-page h1 { margin: 8px 0 12px; }
 .pair-form { margin-top: 20px; }
 .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }

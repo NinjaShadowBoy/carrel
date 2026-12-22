@@ -55,10 +55,12 @@ const open = computed({
 function run(value: string) {
   const q = query.value.trim()
   open.value = false
+  // #slice assistant
   if (value === 'ask:carrel') {
     uiStore.openAssistant(q)
     return
   }
+  // #end assistant
   if (value.startsWith('course:')) {
     const id = value.slice('course:'.length)
     void executeToolCall('navigate', { page: 'learn', course_id: id }, actionCtx.value)
@@ -100,6 +102,7 @@ function run(value: string) {
         </div>
         <CommandEmpty class="cmd-empty">{{ t('command.empty') }}</CommandEmpty>
         <CommandList class="cmd-list">
+          <!-- #slice assistant -->
           <CommandGroup class="cmd-group">
             <CommandItem
               value="ask:carrel"
@@ -112,6 +115,7 @@ function run(value: string) {
             </CommandItem>
           </CommandGroup>
           <CommandSeparator class="cmd-sep" />
+          <!-- #end assistant -->
           <template v-if="courseActions.length">
             <CommandGroup class="cmd-group">
               <CommandGroupLabel class="cmd-group-label">
@@ -194,7 +198,8 @@ function run(value: string) {
   inset: 0;
   z-index: 950;
   background: var(--scrim);
-  animation: cmd-fade 120ms var(--ease-out-quint);
+  backdrop-filter: blur(4px);
+  transition: opacity 130ms var(--ease-out-quint);
 }
 .cmd-content {
   position: fixed;
@@ -213,13 +218,13 @@ function run(value: string) {
   color: var(--ink);
   box-shadow: var(--shadow-pop);
   overflow: hidden;
-  animation: cmd-pop 180ms var(--ease);
+  transition: transform 170ms var(--ease-out-quint), opacity 140ms var(--ease);
 }
-@keyframes cmd-fade {
-  from { opacity: 0; }
+.cmd-backdrop:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
 }
-@keyframes cmd-pop {
-  from { opacity: 0; transform: translateX(-50%) translateY(-6px) scale(0.985); }
+.cmd-content:is([data-starting-style], [data-ending-style]) {
+  opacity: 0; transform: translateX(-50%) translateY(-6px) scale(0.985);
 }
 .cmd-root {
   display: flex;
@@ -234,7 +239,7 @@ function run(value: string) {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 13px 16px;
+  padding: 16px 18px;
   border-bottom: 1px solid var(--rule);
 }
 .cmd-input {
@@ -275,25 +280,34 @@ function run(value: string) {
   padding: 6px;
 }
 .cmd-group-label {
-  padding: 7px 10px 4px;
+  padding: 9px 12px 5px;
   font: 600 11px/1.3 var(--sans);
   color: var(--muted);
-  letter-spacing: 0.02em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 .cmd-item {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
+  padding: 10px 12px;
   border-radius: 8px;
   cursor: pointer;
   font: 450 var(--fs-ui)/1.35 var(--sans);
   color: var(--ink);
   transition: background-color var(--t-fast);
 }
-.cmd-item[data-highlighted],
 .cmd-item:hover {
   background: var(--surface-2);
+}
+.cmd-item[data-highlighted] {
+  background: var(--primary-soft);
+  box-shadow: inset 0 0 0 1px var(--primary-line);
+}
+.cmd-item[data-highlighted]::after {
+  content: '↵';
+  font: 500 15px/1 var(--sans);
+  color: var(--primary);
 }
 .cmd-item-label {
   flex: 1;
@@ -314,7 +328,8 @@ function run(value: string) {
 .cmd-foot {
   display: flex;
   align-items: center;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 6px 14px;
   padding: 8px 14px;
   border-top: 1px solid var(--rule);
   background: color-mix(in srgb, var(--surface-2) 65%, var(--surface));
@@ -326,10 +341,15 @@ function run(value: string) {
   align-items: center;
   gap: 5px;
 }
+@media (max-width: 480px), (pointer: coarse) {
+  .cmd-foot, .cmd-item[data-highlighted]::after { display: none; }
+  .cmd-content { top: min(6dvh, 32px); }
+  .cmd-list { max-height: min(82dvh - 60px, 460px); }
+}
 @media (pointer: coarse) {
   .cmd-item { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cmd-backdrop, .cmd-content { animation: none; }
+  .cmd-backdrop, .cmd-content { transition: none; }
 }
 </style>

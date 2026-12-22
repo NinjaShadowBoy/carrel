@@ -1,4 +1,4 @@
-import { captureCourseMorph, playCourseMorph } from '~/composables/useCourseMorph'
+import { captureCourseMorph } from '~/composables/useCourseMorph'
 
 /**
  * Strictly non-blocking FLIP morph plugin for course card <-> course header transitions.
@@ -16,16 +16,6 @@ export default defineNuxtPlugin(() => {
       captureCourseMorph(toCourse, 'enter')
     } else if (to.name === 'home' && fromCourse && !from.meta.bare) {
       captureCourseMorph(fromCourse, 'exit')
-    }
-  })
-
-  router.afterEach((to, from) => {
-    const toCourse = to.params.id ? String(to.params.id) : null
-    const fromCourse = from.params.id ? String(from.params.id) : null
-    if (from.name === 'home' && toCourse && !to.meta.bare) {
-      playCourseMorph(toCourse)
-    } else if (to.name === 'home' && fromCourse && !from.meta.bare) {
-      playCourseMorph(fromCourse)
     }
   })
 })

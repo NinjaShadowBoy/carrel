@@ -2,11 +2,10 @@
 //! `app.WeakConcepts`. Every calculation here is pure and offline.
 
 use super::ApiError;
-use super::content_routes::course::{file_rows, load_materials};
+use super::content_routes::course::load_materials;
 use super::exam::store_for;
-use super::jobs::JobStore;
 use crate::app::AppState;
-use crate::fsutil::{self, FsError};
+use crate::fsutil;
 use crate::model::{CourseCard, DailyTarget, Syllabus, WeakConcept};
 use crate::timeutil;
 use serde_json::Value;
@@ -142,38 +141,25 @@ pub(crate) fn new_materials_count(state: &AppState, id: &str) -> Result<i64, Api
     }
     let display = state.library_root_display();
     let dir = fsutil::safe_join(Path::new(&display), id)?;
-    let rows = file_rows(&load_materials(&dir)?);
-    let mut count = 0;
-    for row in rows {
-        let row = serde_json::to_value(row).map_err(|error| ApiError::Fs(FsError::Json(error)))?;
-        if matches!(
-            row.get("role").and_then(Value::as_str),
-            Some("course" | "exercise")
-        ) && row.get("planned").and_then(Value::as_bool) == Some(false)
-        {
-            count += 1;
-        }
-    }
-    Ok(count)
-}
-
-/// Active jobs for one course (Go `Jobs.Active`).
-pub(crate) fn running_jobs(store: &JobStore, course: &str) -> i64 {
-    // shortcut: list() caps at 100 jobs, so active jobs beyond that are missed;
-    // query the store by status when unbounded active tracking matters.
-    store
-        .list()
+    let materials = load_materials(&dir)?;
+    Ok(materials
+        .files
         .iter()
-        .filter(|job| job.course == course && job.status.is_active())
-        .count() as i64
+        .filter(|(path, seen)| {
+            !seen.planned
+                && matches!(
+                    crate::materials::resolve(&materials.rules, path).0,
+                    "course" | "exercise"
+                )
+        })
+        .count() as i64)
 }
 
-fn summary_for(state: &AppState, id: &str) -> Option<Value> {
+fn summary_for(state: &AppState, id: &str, syllabus: &Syllabus) -> Option<Value> {
     let store = store_for(state, id).ok()?;
     if !store.has_bank() {
         return None;
     }
-    let syllabus = state.library().syllabus(id).ok()?;
     let lessons = syllabus.concept_lessons_map();
     store.summary_value(&lessons).ok()
 }
@@ -189,12 +175,16 @@ fn lessons_left(syllabus: &Syllabus) -> i64 {
 
 /// Fill the exam-, job- and material-derived fields of one card.
 /// A missing or broken bank leaves those stats at zero.
-pub(crate) fn enrich_card(state: &AppState, card: &mut CourseCard, store: &JobStore) {
-    let id = card.course.id.clone();
-    let summary = summary_for(state, &id);
-    let syllabus = state.library().syllabus(&id).unwrap_or_default();
-    card.running_jobs = running_jobs(store, &id);
-    let new_materials = new_materials_count(state, &id).unwrap_or(0);
+pub(crate) fn enrich_card(
+    state: &AppState,
+    card: &mut CourseCard,
+    syllabus: &Syllabus,
+    counts: &std::collections::HashMap<String, i64>,
+) -> Option<Value> {
+    let id = &card.course.id;
+    let summary = summary_for(state, id, syllabus);
+    card.running_jobs = counts.get(id).copied().unwrap_or_default();
+    let new_materials = new_materials_count(state, id).unwrap_or(0);
     card.new_materials = (new_materials > 0).then_some(new_materials);
 
     let mut new_concepts = 0;
@@ -235,16 +225,25 @@ pub(crate) fn enrich_card(state: &AppState, card: &mut CourseCard, store: &JobSt
     card.daily_target = daily_target(
         &exam_date,
         &today,
-        lessons_left(&syllabus),
+        lessons_left(syllabus),
         card.stats.due,
         new_concepts,
     );
+    summary
 }
 
-/// Weak concepts for a course detail; empty without a usable bank.
-pub(crate) fn weak_concepts_for(state: &AppState, id: &str) -> Vec<WeakConcept> {
-    summary_for(state, id)
-        .as_ref()
-        .map(weak_concepts)
-        .unwrap_or_default()
+pub(crate) fn enrich_detail(
+    state: &AppState,
+    detail: &mut crate::model::CourseDetail,
+    store: &super::jobs::JobStore,
+) {
+    detail.weak_concepts = enrich_card(
+        state,
+        &mut detail.card,
+        &detail.syllabus,
+        &store.active_counts(),
+    )
+    .as_ref()
+    .map(weak_concepts)
+    .unwrap_or_default();
 }

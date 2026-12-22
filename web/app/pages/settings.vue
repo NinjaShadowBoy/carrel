@@ -1,18 +1,21 @@
 <script setup lang="ts">
 definePageMeta({ name: 'settings' })
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/vue/collapsible'
 import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
 import JobButton from '~/components/JobButton.vue'
 import ProviderSetup from '~/components/ProviderSetup.vue'
 import FallbackChain from '~/components/FallbackChain.vue'
+import SettingsNav from '~/components/SettingsNav.vue'
 import ProviderIcon from '~/components/ProviderIcon.vue'
 import SandboxSetupGuide from '~/components/sandbox/SandboxSetupGuide.vue'
 import { api } from '~/api/client'
 import type { Settings, Tier, UsageReport } from '~/api/types'
 import { app, loadApp, saveSettings, useAppStore } from '~/stores/app'
+// #slice rewards
+import { useUiStore } from '~/stores/ui'
+// #end rewards
 import { useDataCacheStore } from '~/stores/cache'
 import { useQuitApp } from '~/composables/useQuitApp'
 import { useTrackedJob } from '~/composables/useTrackedJob'
@@ -20,10 +23,22 @@ import { confirmDialog } from '~/stores/confirm'
 import { reportError, toast } from '~/stores/toasts'
 import { applyAccent } from '~/lib/color'
 import { fmtUsage } from '~/lib/format'
+// #slice changelog
 import { whatsNewOpen } from '~/stores/whatsnew'
+// #end changelog
 
 const { t, te } = useI18n()
-const route = useRoute()
+// #slice rewards
+const uiStore = useUiStore()
+async function toggleButler(enabled: boolean) {
+  try {
+    await saveSettings({ show_butler: enabled })
+    uiStore.setMascotEnabled(enabled)
+  } catch (e) {
+    reportError(e, t('settings.saveFailed'))
+  }
+}
+// #end rewards
 const appStore = useAppStore()
 const cache = useDataCacheStore()
 const { quitting, quitRequested, quitApp } = useQuitApp()
@@ -31,8 +46,9 @@ applyAccent(null)
 onMounted(() => {
   // Render instantly from Pinia state; only probe CLI providers automatically when app info is missing.
   if (!app.info) void refreshProviders()
+  // #slice analytics
   void loadUsage()
-  if (route.hash === '#sec-sandbox') void nextTick(() => jumpTo('sec-sandbox'))
+  // #end analytics
 })
 // POST /tools/*/install return Jobs tracked by id.
 const { job: d2Job, track: trackD2Job } = useTrackedJob({ onComplete: () => void loadApp(true) })
@@ -308,6 +324,7 @@ function setTierProvider(tier: Tier, v: string) {
   void set('tier_providers', cur)
 }
 
+// #slice analytics
 // Token usage (GET /api/usage); SWR-cached so revisiting Settings is instant.
 const usageReport = ref<UsageReport | null>(cache.peek<UsageReport>('analytics:settings-usage'))
 async function loadUsage() {
@@ -324,37 +341,27 @@ const usageRows = computed(() => {
   if (!r || !r.total.jobs) return null
   return { total: r.total, jobs: r.total.jobs, providers: Object.entries(r.by_provider), types: Object.entries(r.by_type) }
 })
+// #end analytics
 const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.name ?? id
-const sections = computed(() => [
-  { id: 'sec-appearance', label: t('settings.appearance') },
-  { id: 'sec-ai', label: t('settings.ai') },
-  ...(routing.value ? [{ id: 'sec-models', label: t('settings.models') }] : []),
-  { id: 'sec-jobs', label: t('settings.jobs') },
-  ...(!appStore.onDevice ? [{ id: 'sec-sandbox', label: t('settings.sandbox.title') }] : []),
-  { id: 'sec-tools', label: t('ux.localTools') },
-  { id: 'sec-library', label: t('settings.library') },
-  { id: 'sec-app', label: t('settings.application') },
-])
-const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 </script>
 
 <template>
-  <div class="page mid settings">
+  <div class="page settings">
     <header class="s-head">
       <h1>{{ $t('settings.title') }}</h1>
       <p v-if="app.info" class="small muted">
         Carrel <span class="num">{{ app.info.version }}</span> ·
+        <!-- #slice changelog -->
         <UButton variant="link" size="xs" class="p-0" @click="whatsNewOpen = true">{{ $t('whatsNew.link') }}</UButton> ·
+        <!-- #end changelog -->
         <UpdateCheck />
       </p>
     </header>
 
-    <template v-if="s">
-      <nav class="sec-nav" :aria-label="$t('settings.title')">
-        <button v-for="sec in sections" :key="sec.id" type="button" @click="jumpTo(sec.id)">{{ sec.label }}</button>
-      </nav>
+    <div v-if="s" class="settings-grid">
+      <SettingsNav :routing="!!routing" :on-device="appStore.onDevice" />
 
-      <section id="sec-appearance" class="grp">
+      <section id="sec-appearance" class="grp" tabindex="-1">
         <h2 class="h">{{ $t('settings.appearance') }}</h2>
         <div class="line">
           <span id="ui-l" class="label">{{ $t('settings.uiLang') }}</span>
@@ -376,9 +383,15 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
             @update:model-value="set('theme', $event as Settings['theme'])"
           />
         </div>
+        <!-- #slice rewards -->
+        <div class="line">
+          <label for="show-butler" class="label">{{ $t('rewards.showButler') }}</label>
+          <USwitch id="show-butler" :model-value="s.show_butler ?? uiStore.mascotEnabled" @update:model-value="toggleButler" />
+        </div>
+        <!-- #end rewards -->
       </section>
 
-      <section id="sec-ai" class="grp">
+      <section id="sec-ai" class="grp" tabindex="-1">
         <div class="h-row">
           <h2 class="h">{{ $t('settings.ai') }}</h2>
           <UButton size="xs" variant="outline" icon="i-lucide-refresh-cw" :loading="refreshing" @click="refreshProviders">{{ $t('aiSetup.recheck') }}</UButton>
@@ -444,7 +457,7 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
         </Collapsible>
       </section>
 
-      <section v-if="routing" id="sec-models" class="grp">
+      <section v-if="routing" id="sec-models" class="grp" tabindex="-1">
         <h2 class="h">{{ $t('settings.models') }}</h2>
         <p class="small muted">{{ $t('settings.modelsHint') }}</p>
         <URadioGroup
@@ -570,15 +583,17 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
           </CollapsiblePanel>
         </Collapsible>
 
+        <!-- #slice analytics -->
         <div v-if="usageRows" class="usage-link">
           <span class="small muted">{{ $t('settings.usage.tasks', usageRows.jobs) }} · {{ fmtUsage(usageRows.total) }}</span>
           <UButton to="/analytics" size="xs" variant="outline" icon="i-lucide-bar-chart-2">
             {{ $t('ux.viewAnalytics') }}
           </UButton>
         </div>
+        <!-- #end analytics -->
       </section>
 
-      <section id="sec-jobs" class="grp">
+      <section id="sec-jobs" class="grp" tabindex="-1">
         <h2 class="h">{{ $t('settings.jobs') }}</h2>
         <div class="switches">
           <USwitch
@@ -607,7 +622,7 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
         </label>
       </section>
 
-      <section v-if="!appStore.onDevice" id="sec-sandbox" class="grp">
+      <section v-if="!appStore.onDevice" id="sec-sandbox" class="grp" tabindex="-1">
         <div class="h-row">
           <h2 class="h mb-0">{{ $t('settings.sandbox.title') }}</h2>
           <UBadge :color="sandboxRuntimeColor" variant="soft" size="sm">
@@ -633,7 +648,7 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
         />
       </section>
 
-      <section id="sec-tools" class="grp">
+      <section id="sec-tools" class="grp" tabindex="-1">
         <Collapsible class="adv-collapse">
           <CollapsibleTrigger class="adv-trigger">
             <span>{{ $t('ux.localTools') }}</span>
@@ -666,7 +681,7 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
         </Collapsible>
       </section>
 
-      <section id="sec-library" class="grp">
+      <section id="sec-library" class="grp" tabindex="-1">
         <h2 class="h">{{ $t('settings.library') }}</h2>
         <p v-if="app.info!.library"><b class="serif">{{ app.info!.library.name }}</b><br /><span class="mono small muted [overflow-wrap:anywhere]">{{ app.info!.library.path }}</span></p>
         <p v-else class="muted">{{ $t('settings.noLibrary') }}</p>
@@ -678,7 +693,7 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
         </div>
       </section>
 
-      <section id="sec-app" class="grp">
+      <section id="sec-app" class="grp" tabindex="-1">
         <h2 class="h">{{ $t('settings.application') }}</h2>
         <p class="small muted">{{ $t('settings.quitHint') }}</p>
         <div class="row">
@@ -688,21 +703,30 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
         </div>
         <p v-if="quitRequested" class="small" role="status">{{ $t('settings.quitting') }}</p>
       </section>
-    </template>
+    </div>
     <UAlert v-else-if="app.error" color="error" icon="i-lucide-circle-alert" class="my-3.5" :description="app.error" />
   </div>
 </template>
 
 <style scoped>
-.s-head { margin: 18px 0 18px; }
-.sec-nav { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px 0 14px; margin: 0 0 16px; border-bottom: 1px solid var(--rule); }
-.sec-nav button { flex: none; padding: 6px 12px; border: 1px solid var(--rule); border-radius: 999px; background: var(--surface); color: var(--ink-2); font: 500 var(--fs-sm)/1.2 var(--sans); cursor: pointer; white-space: nowrap; transition: background-color var(--t-fast), border-color var(--t-fast), color var(--t-fast); }
-.sec-nav button:hover, .sec-nav button:focus-visible { border-color: var(--primary-line); background: var(--primary-soft); color: var(--primary); }
-.grp { padding: 4px 0 20px; border-bottom: 1px solid var(--rule); margin-bottom: 20px; scroll-margin-top: calc(var(--header-h) + 16px); }
-.grp:last-child { border-bottom: 0; }
-.h { font-size: 1.3rem; margin: 0 0 12px; }
-.line { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 10px 0; }
-.line .label { margin: 0; min-width: 150px; }
+.settings { container: preferences / inline-size; }
+.s-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; margin: 8px 0 24px; }
+.s-head > * { margin: 0; }
+.settings-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.grp {
+  min-width: 0; padding: clamp(16px, 3cqi, 26px); scroll-margin-top: calc(var(--header-h) + 18px);
+  border: 1px solid var(--rule); border-radius: var(--radius-xl); background: var(--surface); box-shadow: var(--shadow-s);
+}
+#sec-tools { padding: 0; border: 0; }
+@container preferences (min-width: 810px) {
+  .settings-grid { grid-template-columns: 220px minmax(0, 1fr); gap: 20px 26px; }
+  .grp { grid-column: 2; }
+}
+.h { font: 600 1.4rem/1.2 var(--serif); letter-spacing: -.02em; margin: 0 0 14px; }
+.line { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 0; }
+.line + .line { border-top: 1px solid var(--rule); }
+.line:last-child { padding-bottom: 0; }
+.line .label { margin: 0; }
 .switches { display: grid; gap: 20px; }
 .parallel-field { margin-top: 24px; }
 .parallel { width: 120px; }
@@ -747,12 +771,10 @@ const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ beh
   margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   padding: 12px 16px; border: 1px solid var(--rule); border-radius: var(--radius-xl); background: var(--surface); box-shadow: var(--shadow-xs);
 }
-@media (pointer: coarse) { .sec-nav button { min-height: 44px; padding: 8px 14px; } }
+
 @media (max-width: 640px) {
   .s-head { margin: 12px 0 16px; }
-  .grp { padding-bottom: 16px; margin-bottom: 16px; }
-  .line { align-items: flex-start; flex-direction: column; gap: 8px; }
-  .line .label { min-width: 0; }
+  .line { gap: 8px; }
   .h-row { gap: 8px 12px; align-items: flex-start; }
   .routes { overflow-x: auto; }
 }

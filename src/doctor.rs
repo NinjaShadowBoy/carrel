@@ -15,7 +15,7 @@ pub fn command() -> i32 {
     let rendered = render_live(
         &crate::config::config_dir(),
         &telemetry::log_file(),
-        env!("CARGO_PKG_VERSION"),
+        env!("CARREL_VERSION"),
         crate::fsutil::os_name(),
         std::env::consts::ARCH,
     );
@@ -324,7 +324,7 @@ fn ready_clis(probe: &dyn DetectProbe) -> String {
         .iter()
         .filter_map(|id| {
             probe.find(id).map(|bin| {
-                let version = probe.version(&bin);
+                let version = probe.version_for(id, &bin);
                 scrub(&format!("{} {}", detect::provider_name(id), version))
                     .trim()
                     .to_owned()

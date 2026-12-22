@@ -1,6 +1,7 @@
 // Unified declarative action registry for Carrel's proactive assistant & command palette.
 // Implements exactly the 17 wire-contract tools with Tier 0/1/2 gating and security guards.
-import type { Router } from 'vue-router'
+import type { ActionContext, ActionResult, ActionSpec, PaletteActionEntry, ToolProposalMeta } from './actionTypes'
+export type { ActionContext, ActionResult, PaletteActionEntry, ToolProposalMeta }
 import { api } from '~/api/client'
 import type {
   ChatToolDef,
@@ -33,7 +34,9 @@ export const ALLOWED_TOOL_NAMES = [
   'inspect_app',
   'inspect_course',
   'search_course',
+  // #slice analytics
   'inspect_usage',
+  // #end analytics
   'inspect_jobs',
   'update_settings',
   'set_lesson_state',
@@ -59,48 +62,6 @@ export const DEVICE_JOBS = new Set<string>([
 
 const STUDY_TIER1_TOOLS = new Set<string>(['set_lesson_state', 'ui_control'])
 const STUDY_TIER2_TOOLS = new Set<string>(['start_exam', 'run_ai_job'])
-
-export interface ActionContext {
-  router: Router
-  routeName?: string | symbol | null
-  activeCourseId?: string | null
-  activeExamInProgress?: boolean
-  scope?: EffectiveScope
-}
-
-export interface ActionResult {
-  ok: boolean
-  output: string
-  summary?: string
-  undo?: () => Promise<void>
-  error?: string
-}
-
-export interface ToolProposalMeta {
-  name: ToolName
-  tier: ActionTier
-  title: string
-  detail?: string
-  danger: boolean
-  providerMeta?: string
-}
-
-export interface PaletteActionEntry {
-  value: string
-  group: 'course' | 'nav' | 'action'
-  labelKey: string
-  icon: string
-  tool: ToolName
-  args: Record<string, unknown>
-}
-
-interface ActionSpec {
-  name: ToolName
-  tier: ActionTier
-  description: string
-  parameters: Record<string, unknown>
-  run: (args: Record<string, unknown>, ctx: ActionContext) => Promise<ActionResult>
-}
 
 export function getEffectiveScope(ctx?: ActionContext): EffectiveScope {
   if (ctx?.scope) return ctx.scope
@@ -227,7 +188,11 @@ const ACTIONS: ActionSpec[] = [
         page: {
           type: 'string',
           enum: [
-            'home', 'analytics', 'settings', 'library', 'new', 'pair',
+            'home',
+            // #slice analytics
+            'analytics',
+            // #end analytics
+            'settings', 'library', 'new', 'pair',
             'learn', 'practice', 'glossary', 'reference', 'sources', 'course-settings', 'lesson', 'attempt',
           ],
         },
@@ -246,7 +211,9 @@ const ACTIONS: ActionSpec[] = [
       const slug = asStr(args.slug)
 
       if (page === 'home') await ctx.router.push({ name: 'home' })
+      // #slice analytics
       else if (page === 'analytics') await ctx.router.push({ name: 'analytics' })
+      // #end analytics
       else if (page === 'settings') await ctx.router.push({ name: 'settings' })
       else if (page === 'library') await ctx.router.push('/library')
       else if (page === 'new') await ctx.router.push({ name: 'new-course' })
@@ -418,6 +385,7 @@ const ACTIONS: ActionSpec[] = [
       return { ok: true, output: jsonOut(res, true), summary: `${res.hits.length} hit(s)` }
     },
   },
+  // #slice analytics
   {
     name: 'inspect_usage',
     tier: 0,
@@ -428,6 +396,7 @@ const ACTIONS: ActionSpec[] = [
       return { ok: true, output: jsonOut(usage) }
     },
   },
+  // #end analytics
   {
     name: 'inspect_jobs',
     tier: 0,
@@ -995,7 +964,9 @@ export function getToolDefinitions(ctx?: ActionContext): ChatToolDef[] {
 
 const PAGE_LABELS: Record<string, string> = {
   home: 'the dashboard',
+  // #slice analytics
   analytics: 'Analytics',
+  // #end analytics
   settings: 'Settings',
   library: 'Libraries',
   new: 'New course',
@@ -1054,7 +1025,11 @@ export function humanToolAction(name: string, args: Record<string, unknown> = {}
     case 'navigate': {
       const page = asStr(args.page)
       const dest = PAGE_LABELS[page] || page || 'a page'
-      return course && !['home', 'analytics', 'settings', 'library', 'new', 'pair'].includes(page)
+      return course && !['home',
+            // #slice analytics
+            'analytics',
+            // #end analytics
+            'settings', 'library', 'new', 'pair'].includes(page)
         ? `Open ${dest} for “${course}”`
         : `Open ${dest}`
     }
@@ -1069,8 +1044,10 @@ export function humanToolAction(name: string, args: Record<string, unknown> = {}
       const q = asStr(args.query)
       return q ? `Search${inCourse} for “${q}”` : `Search${inCourse}`
     }
+    // #slice analytics
     case 'inspect_usage':
       return 'Check token and cost usage'
+    // #end analytics
     case 'inspect_jobs':
       return course ? `Check tasks for “${course}”` : 'Check running and recent tasks'
     case 'update_settings': {
@@ -1416,7 +1393,9 @@ export function getPaletteActions(ctx?: ActionContext): PaletteActionEntry[] {
   if (scope === 'owner') {
     entries.push(
       { value: 'nav:new', group: 'nav', labelKey: 'command.newCourse', icon: 'i-lucide-plus', tool: 'navigate', args: { page: 'new' } },
+      // #slice analytics
       { value: 'nav:analytics', group: 'nav', labelKey: 'command.analytics', icon: 'i-lucide-bar-chart-2', tool: 'navigate', args: { page: 'analytics' } },
+      // #end analytics
       { value: 'nav:settings', group: 'nav', labelKey: 'command.settings', icon: 'i-lucide-settings', tool: 'navigate', args: { page: 'settings' } },
       { value: 'nav:library', group: 'nav', labelKey: 'command.switchLibrary', icon: 'i-lucide-folder-sync', tool: 'navigate', args: { page: 'library' } },
     )

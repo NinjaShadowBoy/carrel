@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 156" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#303863"/><stop offset=".52" stop-color="#677ac3"/><stop offset="1" stop-color="#ffd4a2"/>
+    </linearGradient>
+    <clipPath id="window"><path d="M37 134V80a73 73 0 1 1 146 0v54Z"/></clipPath>
+  </defs>
+  <g clip-path="url(#window)">
+    <path d="M37 6h146v130H37z" fill="url(#sky)"/>
+    <path fill="#ffe5ae" d="M144 25a13 13 0 1 0 16 17 15 15 0 0 1-16-17"/>
+    <g fill="#fff2cb">
+      <path d="m75 30 1.6 5 5.4 1.5-5.4 1.5-1.6 5-1.6-5-5.4-1.5 5.4-1.5zm39-14 1 3.6 4 1-4 1-1 4-1-4-4-1 4-1zm52 41 1 4 4 1-4 1-1 4-1-4-4-1 4-1z"/>
+      <circle cx="92" cy="24" r="1.5"/><circle cx="157" cy="52" r="1"/><circle cx="52" cy="63" r="1.6"/><circle cx="126" cy="34" r="1.1"/><circle cx="85" cy="51" r="1"/><circle cx="63" cy="48" r="1.2"/>
+    </g>
+    <path d="M35 88q16 4 28 15l75 1 18-13 9 2 22-18v62H35Z" fill="#6c6196"/>
+    <path d="M32 98l20 8 21-4 52 16 38-9 24-14v42H33Z" fill="#3c487b"/>
+    <path d="M36 77h148M110 8v105" stroke="#e9edff" stroke-width="3" opacity=".52"/>
+  </g>
+  <path d="M37 131V80a73 73 0 1 1 146 0v51" stroke="#979ec4" stroke-width="3"/>
+  <path d="M13 136h194" stroke="#353853" stroke-width="6"/>
+  <path d="M13 134h194" stroke="#d19c69" stroke-width="4"/>
+  <path d="M23 144h172" stroke="#777e98" stroke-width="3" opacity=".25"/>
+  <!-- Cloth-bound books -->
+  <g stroke="#323955" stroke-width="1.8">
+    <path fill="#da7072" d="M75 132H24a6 6 0 0 1 0-12h51Z"/>
+    <path fill="#fff1cd" d="M75 129H33q-3-3 0-6h42"/>
+    <path fill="#638e81" d="M29 120v-12h43a6 6 0 0 1 0 12Z"/>
+    <path fill="#fff1cd" d="M29 111h35q3 3 0 6H29"/>
+    <path fill="#ffcc6d" d="m71 108-43-3a5 5 0 0 1 1-10l43 3Z"/>
+    <path fill="#fff1cd" d="m71 105-34-2q-2-2 0-5l35 3"/>
+    <path d="M42 114v10l4-3 3 3v-10" fill="#d46560" stroke="none"/>
+  </g>
+  <!-- Rubber plant in a glazed pot -->
+  <g stroke="#284452" stroke-width="2">
+    <path d="M180 119q1-18-8-35m7 25 13-16m-13 16-14-7"/>
+    <path fill="#479780" d="M175 98q-16-2-13-19 15 1 13 19Zm7 4q0-16 19-17-1 16-19 17Z"/>
+    <path fill="#83b792" d="M176 111q-14 3-20-10 14-4 20 10Zm9-18q-8-12 3-22 9 9-3 22Z"/>
+    <path fill="#d88164" d="M164 109h31l-4 20q0 3-4 3h-15q-4 0-4-3Z"/>
+    <rect x="162" y="106" width="35" height="7" rx="3" fill="#ffbc85"/>
+    <path d="M172 117l2 9" stroke="#ffbc85"/>
+  </g>
+</svg>

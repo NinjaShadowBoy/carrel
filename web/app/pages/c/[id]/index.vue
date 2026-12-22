@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineText from '~/components/ui/InlineText.vue'
 definePageMeta({ name: 'learn', tab: true })
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -456,7 +457,7 @@ async function removeRecord(r: LearningRecord) {
       </template>
       <template v-if="planJob || lastPlanJob?.status === 'failed'" #footer>
         <div v-if="planJob" class="plan-log"><JobLog :job="planJob" compact :tail="6" /></div>
-        <p v-else class="small text-error">{{ lastPlanJob!.error }}</p>
+        <p v-else class="small text-error"><InlineText :text="lastPlanJob!.error ?? ''" /></p>
       </template>
     </UEmpty>
 
@@ -510,7 +511,7 @@ async function removeRecord(r: LearningRecord) {
             <p v-if="next.summary" class="next-sum"><Tx :t="next.summary" /></p>
           </div>
           <div class="next-cta">
-            <UButton v-if="next.status !== 'planned'" color="primary" variant="solid" size="md" icon="i-lucide-book-open" :to="{ name: 'lesson', params: { id, lid: next.id } }">{{ next.status === 'reading' ? $t('learn.continue') : $t('learn.startReading') }}</UButton>
+            <UButton v-if="next.status !== 'planned'" color="primary" variant="solid" size="lg" icon="i-lucide-book-open" :to="{ name: 'lesson', params: { id, lid: next.id } }">{{ next.status === 'reading' ? $t('learn.continue') : $t('learn.startReading') }}</UButton>
             <JobButton v-else-if="canStart('lesson.create')" :job="lessonJob(next.id)" :label="$t('learn.writeNext')" :running-label="$t('learn.writing')" icon="pen" variant="primary big" @start="createLesson(next.id)" />
             <p v-if="next.status === 'planned' && !lessonJob(next.id) && canStart('lesson.create')" class="small muted">{{ $t('learn.writeHint') }}</p>
           </div>
@@ -697,7 +698,8 @@ async function removeRecord(r: LearningRecord) {
 </template>
 
 <style scoped>
-.learn { max-width: 860px; }
+.learn { container-type: inline-size; }
+.section-head h2 { flex: 1 1 max-content; font: 600 1.4rem/1.2 var(--serif); }
 .plan-log { max-width: 520px; margin: 16px auto 0; text-align: left; }
 .pace-strip {
   display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap;
@@ -706,21 +708,26 @@ async function removeRecord(r: LearningRecord) {
 .pace-state.success { color: var(--ok); }
 .pace-state.warning { color: var(--warn); }
 .pace-target { font-weight: 500; color: var(--ink-2); }
-.next-card { position: relative; overflow: hidden; border: 1px solid var(--rule); background: var(--surface); border-radius: 10px; padding: 18px 20px; transition: border-color var(--t-fast) var(--ease); }
-.next-card:hover { border-color: var(--rule-strong); }
+.next-card {
+  border: 1px solid var(--primary-line);
+  background: linear-gradient(110deg, var(--surface) 30%, var(--primary-soft));
+  border-radius: var(--radius-xl);
+  padding: clamp(18px, 3cqi, 28px);
+  box-shadow: var(--shadow-xs);
+ }
 .next-body { display: flex; gap: 20px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .next-body.has-pace { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--rule); }
 .next-text { flex: 1 1 240px; min-width: 0; }
-.mod { margin: 2px 0 6px; font-weight: 500; }
-.next-title { margin: 0; font-size: 1.32rem; line-height: 1.25; }
-.next-sum { margin: 0; font-size: var(--fs-ui); line-height: 1.55; color: var(--muted); }
+.mod { margin: 6px 0 0; color: var(--primary); font-weight: 500; }
+.next-title { margin: 0; font-size: clamp(1.38rem, 3cqi, 1.75rem); line-height: 1.2; text-wrap: balance; overflow-wrap: anywhere; }
+.next-sum { margin: 8px 0 0; max-width: 65ch; font-size: var(--fs-ui); line-height: 1.55; color: var(--muted); }
 .next-cta { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .next-cta p { margin: 0; max-width: 260px; }
 .next-log { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--rule); }
 .module {
   margin-bottom: 6px;
   border: 1px solid var(--rule);
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   background: var(--surface);
   box-shadow: var(--shadow-xs);
   overflow: hidden;
@@ -740,8 +747,8 @@ async function removeRecord(r: LearningRecord) {
 .mod-bar { width: 72px; min-width: 0; }
 .lessons { list-style: none; margin: 0; padding: 4px 8px; border-top: 1px solid var(--rule); }
 .lesson {
-  display: grid; grid-template-columns: 20px 1fr auto; gap: 12px; align-items: start;
-  padding: 11px 10px; border-radius: 8px;
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 12px; align-items: start;
+  padding: 14px 10px; border-radius: 8px;
   transition: background-color var(--t-fast) var(--ease);
 }
 .lesson + .lesson { position: relative; }
@@ -749,18 +756,20 @@ async function removeRecord(r: LearningRecord) {
   content: "";
   position: absolute;
   top: 0;
-  left: 10px;
+  left: 42px;
   right: 10px;
   height: 1px;
   background: var(--rule);
 }
-.lesson:hover { background: color-mix(in srgb, var(--surface-2) 72%, transparent); }
-.lesson:hover::before, .lesson:hover + .lesson::before { opacity: 0; }
+.lesson.reading { background: color-mix(in srgb, var(--primary-soft) 64%, var(--surface)); }
+.reading .l-title a { color: var(--primary); font-weight: 600; }
+.lesson:hover, .lesson:focus-within { background: color-mix(in srgb, var(--surface-2) 72%, transparent); }
+.lesson:is(:hover, :focus-within, .reading)::before, .lesson:is(:hover, :focus-within, .reading) + .lesson::before { opacity: 0; }
 .st { width: 18px; height: 18px; margin-top: 1px; color: var(--faint); display: grid; place-items: center; }
 .st .ico { width: 18px; height: 18px; }
 .ready .st, .reading .st { color: var(--primary); }
 .done .st { color: var(--ok); }
-.l-main { min-width: 0; }
+.l-main { min-width: 0; overflow-wrap: anywhere; }
 .l-title { margin: 0; font-weight: 500; font-size: .95rem; line-height: 1.4; }
 .l-n { color: var(--muted); margin-right: 6px; }
 .l-title a { color: var(--ink); text-decoration: none; }
@@ -769,9 +778,9 @@ async function removeRecord(r: LearningRecord) {
 .l-sum { margin: 2px 0 0; font-size: var(--fs-sm); line-height: 1.45; color: var(--muted); }
 .l-meta { margin: 4px 0 0; color: var(--muted); }
 .srcs { cursor: help; }
-.l-act { display: flex; align-items: center; gap: 2px; }
+.l-act { align-self: center; display: flex; align-items: center; gap: 2px; }
 @media (hover: hover) {
-  .row-hover-act { opacity: 0; transition: opacity var(--t-fast) var(--ease); }
+  .row-hover-act { opacity: .7; transition: opacity var(--t-fast) var(--ease); }
   .mod-head:hover .row-hover-act,
   .mod-head:focus-within .row-hover-act,
   .lesson:hover .row-hover-act,
@@ -783,13 +792,19 @@ async function removeRecord(r: LearningRecord) {
 .topic-jobs li + li { margin-top: 6px; }
 .record { border-bottom: 1px solid var(--rule); padding: 10px 0; }
 .record .grow { flex: 1; min-width: 0; }
-@media (max-width: 560px) {
+@container (max-width: 560px) {
   .mod-head { flex-wrap: wrap; gap: 6px 8px; }
-  .mod-toggle { flex-basis: calc(100% - 36px); }
-  .next-card { padding: 16px; }
+  .mod-toggle { flex-basis: 100%; }
+  .next-body { gap: 14px; }
+  .next-cta > :deep(a) { width: 100%; justify-content: center; }
   .next-cta { width: 100%; }
-  .lesson { grid-template-columns: 22px 1fr; }
-  .l-act { grid-column: 2; }
+  .lesson { grid-template-columns: 18px minmax(0, 1fr) auto; gap: 6px; padding: 12px 6px; }
+  .lesson.planned { grid-template-columns: 18px minmax(0, 1fr); }
+  .lesson + .lesson::before { left: 30px; }
+  .l-n { margin-right: 3px; }
+  .l-act { align-self: start; flex-direction: column; }
+  .planned .l-act { grid-column: 2; flex-direction: row; flex-wrap: wrap; }
+  .mod-head .row-hover-act { margin-left: auto; }
 }
 @media (pointer: coarse) {
   .mod-toggle { min-height: 44px; }

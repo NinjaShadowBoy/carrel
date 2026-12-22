@@ -1,4 +1,5 @@
 pub mod agent;
+#[cfg(feature = "analytics")]
 pub mod analytics;
 pub mod api;
 pub mod app;

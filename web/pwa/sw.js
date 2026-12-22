@@ -1,5 +1,5 @@
-// Carrel service worker (paired phones only; src/lib/pwa.ts registers it).
-// The build (vite.config.ts, carrelServiceWorker) fills in VERSION and
+// Carrel service worker (paired phones only; app/lib/pwa.ts registers it).
+// The build (scripts/build-sw.ts) fills in VERSION and
 // PRECACHE. It keeps the app shell so the installed app opens when the PC
 // is unreachable, and a copy of the study data for offline reading (below).
 const VERSION = '__VERSION__'

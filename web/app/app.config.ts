@@ -8,10 +8,10 @@ export default defineAppConfig({
       slots: {
         base: 'min-w-0 rounded-[8px] shadow-xs',
         value: 'truncate pointer-events-none',
-        content: 'w-auto min-w-(--reka-select-trigger-width) max-w-[min(440px,calc(100vw-24px))] max-h-[min(22rem,var(--reka-select-content-available-height,22rem))] rounded-[14px] shadow-lg/10',
+        content: 'w-auto min-w-(--reka-select-trigger-width) max-w-[min(440px,calc(100vw-24px))] max-h-[min(22rem,var(--reka-select-content-available-height,22rem))] rounded-[14px] shadow-(--shadow-pop)',
         viewport: 'divide-y-0',
         group: 'p-1.5',
-        label: 'px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted',
+        label: 'px-2.5 py-1.5 text-xs font-semibold text-muted',
         item: 'relative rounded-[8px] before:rounded-[8px] items-center gap-2',
         itemLabel: 'whitespace-nowrap',
         itemTrailing: 'absolute start-2 top-1/2 -translate-y-1/2 ms-0',
@@ -29,11 +29,11 @@ export default defineAppConfig({
       slots: {
         base: 'min-w-0 rounded-[8px] shadow-xs',
         value: 'truncate pointer-events-none',
-        content: 'w-auto min-w-(--reka-combobox-trigger-width) max-w-[min(520px,calc(100vw-24px))] max-h-[min(24rem,var(--reka-combobox-content-available-height,24rem))] rounded-[14px] shadow-lg/10',
+        content: 'w-auto min-w-(--reka-combobox-trigger-width) max-w-[min(520px,calc(100vw-24px))] max-h-[min(24rem,var(--reka-combobox-content-available-height,24rem))] rounded-[14px] shadow-(--shadow-pop)',
         input: 'border-b border-default',
         viewport: 'scroll-py-1.5',
         group: 'p-1.5',
-        label: 'px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted',
+        label: 'px-2.5 py-1.5 text-xs font-semibold text-muted',
         item: 'relative rounded-[8px] before:rounded-[8px] items-center gap-2',
         itemLabel: 'whitespace-normal [overflow-wrap:anywhere]',
       },
@@ -48,42 +48,42 @@ export default defineAppConfig({
     },
     dropdownMenu: {
       slots: {
-        content: 'min-w-44 max-w-[min(360px,calc(100vw-24px))] rounded-[14px] shadow-lg/10',
+        content: 'min-w-44 max-w-[min(360px,calc(100vw-24px))] rounded-[14px] shadow-(--shadow-pop)',
         group: 'p-1.5',
-        label: 'px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted',
+        label: 'px-2.5 py-1.5 text-xs font-semibold text-muted',
         item: 'rounded-[8px] before:rounded-[8px] items-center gap-2',
       },
     },
     popover: {
       slots: {
-        content: 'rounded-[14px] shadow-lg/10',
+        content: 'rounded-[14px] shadow-(--shadow-pop)',
       },
     },
     button: {
       slots: {
-        base: 'rounded-[8px] font-medium transition-[background-color,box-shadow,color,transform] active:translate-y-px pointer-coarse:min-h-10 pointer-coarse:min-w-10',
+        base: 'rounded-[9px] font-medium transition-[background-color,box-shadow,color,translate] duration-150 ease-out motion-safe:enabled:active:translate-y-px pointer-coarse:min-h-11 pointer-coarse:min-w-11',
       },
       variants: {
         size: {
           xs: { base: 'rounded-[6px]' },
-          sm: { base: 'rounded-[7px]' },
+          sm: { base: 'rounded-[8px] text-[13px] leading-[18px]' },
         },
       },
       compoundVariants: [
-        { color: 'primary', variant: 'solid', class: 'shadow-xs shadow-primary/24 inset-shadow-[0_1px_rgb(255_255_255/0.16)]' },
+        { color: 'primary', variant: 'solid', class: 'font-semibold text-(--primary-ink) hover:bg-primary active:bg-primary shadow-(--shadow-s) hover:shadow-(--shadow-m) active:shadow-none focus-visible:outline-primary focus-visible:outline-2 focus-visible:outline-offset-2' },
         { color: 'neutral', variant: 'outline', class: 'shadow-xs/5 bg-default hover:bg-elevated' },
       ],
       defaultVariants: { color: 'neutral', variant: 'outline', size: 'sm' },
     },
     input: {
-      slots: { base: 'rounded-[8px] shadow-xs/5 pointer-coarse:text-base pointer-coarse:min-h-10' },
+      slots: { base: 'rounded-[8px] shadow-xs/5 transition-[box-shadow] focus-visible:ring-primary pointer-coarse:text-base pointer-coarse:min-h-11' },
       defaultVariants: { color: 'neutral', variant: 'outline', size: 'md' },
     },
     inputNumber: {
-      slots: { base: 'pointer-coarse:text-base pointer-coarse:min-h-10' },
+      slots: { base: 'pointer-coarse:text-base pointer-coarse:min-h-11' },
     },
     textarea: {
-      slots: { base: 'rounded-[8px] shadow-xs/5 pointer-coarse:text-base' },
+      slots: { base: 'rounded-[8px] shadow-xs/5 transition-[box-shadow] focus-visible:ring-primary pointer-coarse:text-base' },
       defaultVariants: { color: 'neutral', variant: 'outline', size: 'md' },
     },
     badge: {
@@ -94,7 +94,7 @@ export default defineAppConfig({
       slots: {
         list: 'rounded-[9px] p-0.5 bg-muted',
         indicator: 'rounded-[7px] shadow-xs/5',
-        trigger: 'rounded-[7px] font-medium text-muted hover:text-highlighted pointer-coarse:min-h-10 pointer-coarse:px-3',
+        trigger: 'rounded-[7px] font-medium text-muted hover:text-highlighted pointer-coarse:min-h-11 pointer-coarse:px-3',
       },
       compoundVariants: [
         { color: 'primary', variant: 'pill', class: { indicator: 'bg-default ring ring-default', trigger: 'data-[state=active]:text-highlighted' } },
@@ -111,18 +111,19 @@ export default defineAppConfig({
     radioGroup: { slots: { item: 'rounded-[10px]' } },
     modal: {
       slots: {
-        overlay: 'bg-black/42',
-        content: 'rounded-[14px] shadow-xl/10 ring ring-default divide-y-0',
+        overlay: 'bg-(--scrim) crl-scrim',
+        content: 'rounded-[14px] shadow-(--shadow-pop) ring ring-default divide-y-0',
         header: 'pb-0',
+        title: 'font-semibold text-lg tracking-tight text-highlighted',
         footer: 'justify-end gap-2',
       },
     },
     slideover: {
-      slots: { overlay: 'bg-black/34', content: 'shadow-xl/10 ring ring-default divide-y-0' },
+      slots: { overlay: 'bg-black/34 crl-scrim', content: 'shadow-xl/10 ring ring-default divide-y-0' },
     },
     toast: {
       slots: {
-        root: 'rounded-[14px] shadow-lg/10 ring ring-default items-start p-3.5 max-h-[min(48vh,380px)]',
+        root: 'rounded-[14px] shadow-(--shadow-pop) ring ring-default items-start p-3.5 max-h-[min(48vh,380px)]',
         wrapper: 'min-w-0 flex-1 flex flex-col',
         title: 'font-medium text-highlighted break-words [overflow-wrap:anywhere]',
         description: 'mt-1 text-sm text-muted max-h-[min(32vh,240px)] overflow-y-auto overscroll-contain pr-1.5 break-words [overflow-wrap:anywhere] whitespace-pre-wrap select-text',

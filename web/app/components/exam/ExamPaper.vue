@@ -5,6 +5,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ExamTimer from '~/components/exam/ExamTimer.vue'
 import DiagramFigure from '~/components/lesson/DiagramFigure.vue'
+import QuestionText from '../QuestionText.vue'
 import Tx from '~/components/Tx.vue'
 import { api } from '~/api/client'
 import type { Attempt, Question } from '~/api/types'
@@ -99,7 +100,7 @@ async function finish() {
           :hotspot-targets="it.q.format === 'hotspot' ? it.q.targets : undefined"
           class="qdiagram"
         />
-        <p class="prompt"><Tx :t="it.q.prompt" v-bind="tp" /></p>
+        <div class="prompt"><QuestionText :t="it.q.prompt" v-bind="tp" /></div>
 
         <pre v-if="it.q.format === 'code_trace' && it.q.code" class="snippet">{{ it.q.code }}</pre>
         <div v-else-if="it.q.format === 'code_write' && (it.q.starter_code || it.q.filename || it.q.language)" class="paper-code-head">
@@ -109,7 +110,8 @@ async function finish() {
 
         <ol v-if="it.q.options?.length" type="A" class="popts" :class="{ 'code-opts': it.q.format === 'parsons' }">
           <li v-for="(o, i) in it.q.options" :key="i">
-            <Tx :t="o" v-bind="tp" /><span v-if="it.q.format === 'justify_options'" class="tf">[T] [F]</span>
+            <Tx literal v-if="it.q.format === 'parsons'" :t="o" v-bind="tp" />
+            <QuestionText v-else :t="o" v-bind="tp" /><span v-if="it.q.format === 'justify_options'" class="tf">[T] [F]</span>
           </li>
         </ol>
 

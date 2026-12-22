@@ -1,9 +1,36 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { includeSource, selection, stripSlices } from './scripts/slices'
 import type { Plugin } from 'vite'
 
 const backend = process.env.CARREL_API ?? 'http://127.0.0.1:4517'
 const webRoot = resolve(__dirname)
+const { names, hex } = selection(process.env.CARREL_SLICES)
+const full = hex === selection().hex
+const variant = resolve(webRoot, '.variants', hex)
+const source = full ? join(webRoot, 'app') : join(variant, 'app')
+
+// Compile the selected source graph before Nuxt scans pages, auto-imports,
+// Vue macros or translations. Never modify the main checkout.
+function prepare(dir: string, dest: string, prefix = '') {
+  mkdirSync(dest, { recursive: true })
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix + entry.name
+    if (!includeSource(rel, names)) continue
+    const path = join(dir, entry.name)
+    const out = join(dest, entry.name)
+    if (entry.isDirectory()) prepare(path, out, rel + '/')
+    else if (entry.isFile()) {
+      const data = /\.(?:vue|ts|css)$/.test(path) ? stripSlices(readFileSync(path, 'utf8'), names, path) : readFileSync(path)
+      writeFileSync(out, data)
+    }
+  }
+}
+
+if (!full) {
+  rmSync(source, { recursive: true, force: true })
+  prepare(join(webRoot, 'app'), source)
+}
 
 // Carrel runs 100% offline, so icon lookups never call the remote Iconify API.
 // virtual:lucide-subset bundles only the Lucide icons referenced in @nuxt/ui and app/.
@@ -34,7 +61,7 @@ function iconCollections(): Plugin {
       if (id === '\0' + SUBSET) {
         names.clear()
         scan(join(webRoot, 'node_modules/@nuxt/ui/dist'))
-        scan(join(webRoot, 'app'))
+        scan(source)
         const all = JSON.parse(readFileSync(join(webRoot, 'node_modules/@iconify-json/lucide/icons.json'), 'utf8'))
         const icons: Record<string, unknown> = {}
         const aliases: Record<string, { parent: string }> = {}
@@ -57,6 +84,8 @@ export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   ssr: false,
   devtools: { enabled: false },
+
+  srcDir: source,
 
   experimental: {
     defaults: {
@@ -82,7 +111,7 @@ export default defineNuxtConfig({
   icon: {
     provider: 'none',
     clientBundle: {
-      scan: true,
+      scan: false,
     },
   },
 
@@ -129,7 +158,7 @@ export default defineNuxtConfig({
     output: {
       publicDir: process.argv.includes('dev')
         ? resolve(__dirname, '.output/public')
-        : resolve(__dirname, 'dist'),
+        : resolve(full ? webRoot : variant, 'dist'),
     },
     prerender: {
       crawlLinks: false,
@@ -155,6 +184,11 @@ export default defineNuxtConfig({
 
   vite: {
     plugins: [iconCollections()],
+    resolve: {
+      // Share the lazy ESM renderer between markdown-it and diagram labels.
+      // Keep subpath imports (notably the stylesheet) on normal resolution.
+      alias: [{ find: /^katex$/, replacement: join(webRoot, 'node_modules/katex/dist/katex.mjs') }],
+    },
     build: {
       chunkSizeWarningLimit: 900,
     },

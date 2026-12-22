@@ -27,7 +27,8 @@
             "type": "string"
           },
           "arguments": {
-            "type": "object"
+            "type": "string",
+            "description": "JSON-encoded object containing the requested tool arguments."
           }
         }
       }

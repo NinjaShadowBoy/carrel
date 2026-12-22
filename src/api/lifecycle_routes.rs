@@ -1072,8 +1072,7 @@ async fn update_module(
     let mut detail = state
         .course_detail(&id)?
         .ok_or(ApiError::NotFound("unknown course"))?;
-    course_cards::enrich_card(&state, &mut detail.card, &store);
-    detail.weak_concepts = course_cards::weak_concepts_for(&state, &id);
+    course_cards::enrich_detail(&state, &mut detail, &store);
     Ok(Json(detail).into_response())
 }
 

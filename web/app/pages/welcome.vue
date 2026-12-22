@@ -5,6 +5,7 @@ definePageMeta({ name: 'welcome' })
 // about commands when Claude Code does the work).
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import Icon from '~/components/Icon.vue'
 import AgentCommandsChoice from '~/components/AgentCommandsChoice.vue'
 import AiSetupCard from '~/components/AiSetupCard.vue'
 import ProviderIcon from '~/components/ProviderIcon.vue'
@@ -22,7 +23,6 @@ type Step = 'lang' | 'library' | 'ai'
 const step = ref<Step>('lang')
 const steps: Step[] = ['lang', 'library', 'ai']
 const stepIdx = computed(() => steps.indexOf(step.value))
-const progressPct = computed(() => Math.round(((stepIdx.value + 1) / steps.length) * 100))
 
 async function pickLang(l: UiLang) {
   try {
@@ -50,15 +50,13 @@ const askCommands = computed(() => app.info?.settings.provider === 'claude' && !
           <span class="sr-only">{{ i + 1 }}. {{ $t(`welcome.steps.${s}`) }}</span>
         </li>
       </ol>
-      <div class="w-bar" aria-hidden="true">
-        <span class="w-bar-fill" :style="{ width: `${progressPct}%` }" />
-      </div>
     </div>
 
     <!-- 1. language, shown in both: nothing else is readable before it -->
     <Transition name="fade" mode="out-in">
     <section v-if="step === 'lang'" key="lang" class="lang" aria-labelledby="lang-h">
-      <h1 id="lang-h">Bienvenue · Welcome</h1>
+      <div class="wordmark"><Icon name="logo" /> Carrel</div>
+      <h1 id="lang-h"><span lang="fr">Bienvenue</span> · <span lang="en">Welcome</span></h1>
       <p class="lede">Choisissez votre langue · Choose your language</p>
       <div class="langs">
         <button type="button" class="lang-btn" lang="fr" @click="pickLang('fr')">
@@ -105,20 +103,26 @@ const askCommands = computed(() => app.info?.settings.provider === 'claude' && !
 </template>
 
 <style scoped>
+.lang { text-align: center; padding-top: clamp(16px, 7vh, 78px); }
+.wordmark { display: inline-flex; gap: 10px; align-items: center; margin-bottom: 14px; font: 650 1.15rem/1 var(--sans); letter-spacing: -.025em; }
+.wordmark .ico { width: 36px; height: 36px; border-radius: var(--radius-m); color: var(--surface); background: var(--ink); box-shadow: var(--shadow-s); }
+.lang h1 { font-size: clamp(1.7rem, 5vw, 3rem); letter-spacing: -.035em; text-wrap: balance; }
+.lang .lede { max-width: none; text-wrap: balance; margin-bottom: 32px; }
+.lang > p { text-wrap: balance; }
 .welcome h1 { margin: 10px 0 8px; }
 .lede { margin: 0 0 24px; }
-.w-progress { display: grid; gap: 6px; margin: 16px 0 12px; }
+.w-progress { display: grid; gap: 6px; margin: 8px 0 28px; }
 .w-progress-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .w-step-count { font: 600 var(--fs-xs)/1.3 var(--sans); color: var(--primary); }
 .dots { display: flex; gap: 8px; list-style: none; padding: 0; margin: 0; }
 .dots li { flex: 1; height: 4px; border-radius: 999px; background: var(--rule-strong); transition: background-color 220ms var(--ease); }
 .dots li.done { background: var(--primary-line); }
 .dots li.on { background: var(--primary); }
-.langs { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); margin: 0 0 18px; }
+.langs { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); margin: 0 auto 24px; max-width: 720px; }
 .lang-btn {
-  display: grid; gap: 6px; padding: 22px 22px; text-align: left; cursor: pointer;
-  border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); color: var(--ink);
-  box-shadow: var(--shadow-xs);
+  display: grid; gap: 10px; padding: clamp(18px, 3vw, 28px); text-align: left; cursor: pointer;
+  border: 1px solid var(--rule); border-radius: var(--radius-xl); background: var(--surface); color: var(--ink);
+  box-shadow: var(--shadow-s);
   transition: border-color var(--t) var(--ease), background-color var(--t) var(--ease), box-shadow var(--t) var(--ease), transform var(--t) var(--ease);
 }
 .lang-btn:hover, .lang-btn:focus-visible {
@@ -131,7 +135,7 @@ const askCommands = computed(() => app.info?.settings.provider === 'claude' && !
 .lang-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .lang-btn .big { font: 600 1.45rem/1.2 var(--serif); }
 .lang-arrow { color: var(--muted); transition: transform var(--t-fast) var(--ease), color var(--t-fast); }
-.lang-btn:hover .lang-arrow { color: var(--primary); transform: translateX(3px); }
+.lang-btn:is(:hover, :focus-visible) .lang-arrow { color: var(--primary); transform: translateX(3px); }
 .back { margin-top: 18px; }
 .ready { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 18px; }
 .ready .ok { color: var(--ok); width: 18px; height: 18px; }

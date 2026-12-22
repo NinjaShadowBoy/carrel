@@ -1,9 +1,10 @@
 <script setup lang="ts">
 // Collapsible desktop navigation sidebar with a compact static Carrel Assistant card.
 // Auto-hidden on mobile and on focus routes (lesson / attempt).
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
+import { store } from '~/lib/storage'
 import Icon from './Icon.vue'
 import { useAppStore } from '~/stores/app'
 import { useDataCacheStore } from '~/stores/cache'
@@ -21,15 +22,20 @@ const appStore = useAppStore()
 const cache = useDataCacheStore()
 const libStore = useLibraryStore()
 
+// #slice analytics
 function prefetchAnalytics() {
   void cache.swr('analytics:settings-usage', () => api.usage(), { ttlMs: 60_000 }).catch(() => {})
 }
+// #end analytics
 const uiStore = useUiStore()
 const { quitting, quitApp } = useQuitApp()
 
 const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent)
+// #slice assistant
 const assistantKbd = isMac ? '⌘J' : 'Ctrl J'
-const collapsed = ref(false)
+// #end assistant
+const collapsed = ref(store.get<boolean>('carrel.sidebar.collapsed') === true)
+watch(collapsed, value => store.set('carrel.sidebar.collapsed', value))
 
 const courseCount = computed(() => libStore.cards.length)
 const totalDue = computed(() => libStore.cards.reduce((s, c) => s + (c.stats?.due ?? 0), 0))
@@ -48,9 +54,11 @@ function goDue() {
   if (route.name !== 'home') void router.push({ name: 'home' })
 }
 
+// #slice assistant
 function openAssistant() {
   uiStore.openAssistant('')
 }
+// #end assistant
 
 async function toggleTheme() {
   try {
@@ -84,6 +92,7 @@ async function toggleTheme() {
       v-if="!appStore.onDevice && appStore.info?.library"
       to="/library"
       class="sb-lib"
+      :aria-label="appStore.info.library.name"
       :title="appStore.info.library.path"
     >
       <UIcon name="i-lucide-folder-sync" class="size-4 shrink-0 text-muted" aria-hidden="true" />
@@ -97,7 +106,8 @@ async function toggleTheme() {
       <button
         type="button"
         class="sb-item"
-        :class="{ active: isCoursesActive }"
+        :class="{ active: isCoursesActive || !!route.params.id }"
+        :aria-current="isCoursesActive ? 'page' : undefined"
         :title="collapsed ? t('sidebar.courses') : undefined"
         @click="goCourses"
       >
@@ -110,6 +120,7 @@ async function toggleTheme() {
         type="button"
         class="sb-item"
         :class="{ active: isDueActive }"
+        :aria-current="isDueActive ? 'page' : undefined"
         :title="collapsed ? t('sidebar.dueReviews') : undefined"
         @click="goDue"
       >
@@ -118,6 +129,7 @@ async function toggleTheme() {
         <span v-if="!collapsed && totalDue > 0" class="sb-badge hot num">{{ fmtNumber(totalDue) }}</span>
       </button>
 
+      <!-- #slice analytics -->
       <RouterLink
         v-if="!appStore.onDevice"
         to="/analytics"
@@ -131,6 +143,7 @@ async function toggleTheme() {
         <UIcon name="i-lucide-bar-chart-2" class="size-4 shrink-0" aria-hidden="true" />
         <span v-if="!collapsed" class="sb-item-label">{{ t('sidebar.analytics') }}</span>
       </RouterLink>
+      <!-- #end analytics -->
 
       <RouterLink
         v-if="!appStore.onDevice"
@@ -145,9 +158,11 @@ async function toggleTheme() {
     </nav>
 
     <div class="sb-bottom">
+      <!-- #slice assistant -->
       <button
         type="button"
         class="sb-item sb-assistant-row"
+        :aria-expanded="uiStore.assistantOpen"
         :title="collapsed ? `${t('assistant.title')} (${assistantKbd})` : undefined"
         @click="openAssistant"
       >
@@ -157,6 +172,7 @@ async function toggleTheme() {
           <kbd class="sb-kbd">{{ assistantKbd }}</kbd>
         </template>
       </button>
+      <!-- #end assistant -->
 
       <div class="sb-foot">
         <UBadge
@@ -212,9 +228,11 @@ async function toggleTheme() {
     flex: 0 0 220px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 10px 10px 12px;
-    background: var(--bg);
+    gap: 16px;
+    padding: 10px 12px 12px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    background: var(--surface);
     border-right: 1px solid var(--rule);
     transition: width var(--t) var(--ease), flex-basis var(--t) var(--ease);
     z-index: 25;
@@ -243,7 +261,7 @@ async function toggleTheme() {
   gap: 9px;
   color: var(--ink);
   text-decoration: none;
-  padding: 2px;
+  padding: 2px 6px;
 }
 .sb-brand:hover .sb-mark { transform: scale(1.04); }
 .sb-mark {
@@ -258,16 +276,16 @@ async function toggleTheme() {
   transition: transform var(--t-fast) var(--ease);
 }
 .sb-mark .ico { width: 26px; height: 26px; }
-.sb-word { font: 700 1.05rem/1 var(--sans); letter-spacing: -0.025em; }
+.sb-word { font: 700 1.15rem/1 var(--sans); letter-spacing: -0.025em; }
 
 .sb-lib {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
-  border-radius: 7px;
-  border: 1px solid transparent;
-  background: transparent;
+  padding: 9px;
+  border-radius: 9px;
+  border: 1px solid var(--rule);
+  background: var(--bg);
   color: var(--ink);
   text-decoration: none;
   transition: border-color var(--t-fast), background-color var(--t-fast);
@@ -279,15 +297,16 @@ async function toggleTheme() {
 .sb-nav {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   flex: 1;
 }
 .sb-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  padding: 8px 10px;
+  min-height: 40px;
+  padding: 9px 10px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -300,7 +319,10 @@ async function toggleTheme() {
 }
 .app-sidebar.collapsed .sb-item { justify-content: center; padding: 9px; }
 .sb-item:hover { background: var(--surface-2); color: var(--ink); text-decoration: none; }
-.sb-item.active { background: var(--surface-2); color: var(--ink); font-weight: 600; }
+.sb-item.active, .sb-assistant-row[aria-expanded="true"] { background: var(--primary-soft); color: var(--ink); font-weight: 600; }
+.sb-item.active > :first-child, .sb-assistant-row[aria-expanded="true"] > :first-child { color: var(--primary); }
+.sb-item > :first-child { width: 18px; height: 18px; }
+.sb-item:active { background: var(--surface-3); }
 .sb-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-badge {
   padding: 0 6px;
@@ -312,8 +334,8 @@ async function toggleTheme() {
   font-weight: 500;
 }
 .sb-badge.hot {
-  background: var(--surface-3);
-  color: var(--ink);
+  background: var(--primary-soft);
+  color: var(--primary);
   font-weight: 600;
 }
 

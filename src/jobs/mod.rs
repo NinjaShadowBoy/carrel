@@ -8,6 +8,7 @@
 //! - [`digest`]: PDF digesting (`materials.digest`) and classification (`materials.classify`)
 //! - [`analytics`]: `Job` -> `AnalyticsEvent` bridge (keeps `analytics` job-agnostic)
 
+#[cfg(feature = "analytics")]
 pub mod analytics;
 pub mod digest;
 pub mod failover;

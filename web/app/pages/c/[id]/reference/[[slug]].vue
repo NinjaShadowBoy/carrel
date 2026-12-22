@@ -216,7 +216,7 @@ async function removeSheet() {
         </RouterLink>
       </nav>
     </aside>
-    <article class="ref-view">
+    <article class="ref-view" :class="{ paper: sheet }">
       <UButton v-if="slug" :to="{ name: 'reference', params: { id } }" variant="ghost" size="xs" icon="i-lucide-arrow-left" class="mobile-back">{{ $t('tabs.reference') }}</UButton>
       <template v-if="sheet">
         <div class="mb-3 flex flex-wrap items-center gap-2">
@@ -262,9 +262,9 @@ async function removeSheet() {
 </template>
 
 <style scoped>
-.ref { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 36px; align-items: start; }
+.ref { display: grid; container-type: inline-size; grid-template-columns: 280px minmax(0, 1fr); gap: 24px; align-items: start; }
 .ref-list { position: sticky; top: calc(var(--header-h) + 18px); min-width: 0; }
-.create { display: grid; gap: 9px; padding: 15px; border: 1px dashed var(--rule-strong); border-radius: 10px; background: color-mix(in srgb, var(--surface) 60%, transparent); margin-bottom: 18px; }
+.create { display: grid; gap: 9px; padding: 15px; border: 1px solid var(--rule); border-radius: var(--radius-xl); background: var(--surface); box-shadow: var(--shadow-xs); margin-bottom: 18px; }
 .create .label { margin: 0; }
 .ref-item {
   display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; overflow-wrap: anywhere;
@@ -273,10 +273,11 @@ async function removeSheet() {
 }
 .ref-item:hover { background: var(--primary-soft); text-decoration: none; }
 .ref-item[aria-current="page"] { border-color: color-mix(in srgb, var(--primary) 35%, transparent); background: var(--primary-soft); font-weight: 500; }
-.ref-view { max-width: var(--measure); min-width: 0; }
+.ref-view { min-width: 0; }
+.paper { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius-xl); padding: clamp(16px, 3cqi, 32px); }
 .mobile-back { display: none; }
-@media (max-width: 860px) {
-  .ref { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+@container (max-width: 760px) {
+  .ref-list, .ref-view { grid-column: 1 / -1; }
   .ref-list { position: static; }
   .ref.viewing .ref-list { display: none; }
   .ref:not(.viewing) .ref-view { display: none; }

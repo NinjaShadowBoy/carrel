@@ -114,10 +114,11 @@ async function clearResources() {
 </template>
 
 <style scoped>
-.sources { max-width: 860px; min-width: 0; }
+.sources { min-width: 0; container-type: inline-size; }
 .s-head { display: flex; gap: 12px 18px; justify-content: space-between; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
 .s-head .row { flex-wrap: wrap; }
-.s-intro { margin: 0; max-width: 60ch; min-width: 0; }
+.s-intro { margin: 0; flex: 1 1 32ch; max-width: 60ch; min-width: 0; line-height: 1.6; }
 .log-wrap { margin-bottom: 18px; }
-.paper { padding: clamp(18px, 4vw, 40px) clamp(16px, 5vw, 56px); }
+.paper { border-radius: var(--radius-xl); padding: clamp(18px, 4cqi, 40px) clamp(16px, 5cqi, 56px); }
+.paper :deep(.prose) { max-width: var(--measure); margin-inline: auto; }
 </style>

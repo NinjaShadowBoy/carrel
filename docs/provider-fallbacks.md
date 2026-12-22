@@ -61,6 +61,16 @@ Every CLI provider listed in `PROVIDER_MODELS`, in that order; `http` is used on
 
 `no_tools` is best-effort per CLI. Qwen uses `--permission-mode dont_ask --tools ""`, Aider uses `--dry-run`, Grok gets `--max-turns 1` without `--always-approve`, and Goose/Crush/Amp/Hermes/Pi have no documented tool-free mode (Goose runs with its configured mode, Crush auto-approves in non-interactive runs, Amp and Hermes execute tools without prompting, Pi keeps its tools). Jobs that must not run tools should prefer Claude/Codex/OpenCode/Qwen/HTTP. Session resume is only advertised by `api::chat::supports_cli_resume` for providers whose adapter accepts a resume flag and whose parser round-trips a session id (Claude, Codex, Antigravity, Copilot, Cursor, Cline, OpenCode, Kilo, Qwen, Grok); Aider, Goose, Crush, Amp, DeepSeek, Hermes, Pi and Kiro stay stateless.
 
+### Subscription quotas
+
+**Settings → AI** shows the provider-reported percentage remaining for each finite subscription window, its observation time, and the reset time when supplied. Codex and GitHub Copilot query the signed-in account on **Check quota** using the CLI's read-only stdio RPC. These checks time out after 10 seconds and do not send a model prompt. [Codex App Server](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt) · [GitHub Copilot account quota](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/usage-and-billing#account-quota-and-premium-interactions)
+
+**Check Go quota** calls the [OpenCode Go usage API](https://opencode.ai/docs/console/go) only on request, using `CARREL_OPENCODE_GO_API_KEY` from the server environment. It never launches OpenCode. The fixed HTTPS request disables redirects and has a ten-second timeout. Rolling, weekly and monthly usage percentages are converted to remaining percentages. Other OpenCode plans may use different limits.
+
+For any registered coding agent, a local exporter can supply [quota windows](formats.md#external-quota-snapshots) through `CARREL_QUOTA_FILE`. The app reads that file on opening the provider list or reloading observations. It never runs the exporter. Keep exports free of credentials. A fresh in-memory window takes precedence over an export with the same provider and id.
+
+Claude Code quota is displayed when a regular Carrel job or chat receives a subscription `rate_limit_event` with utilization. **Reload quota** reads the latest observation from Carrel. A provider with missing data, an incompatible CLI, or no supported quota interface shows an unavailable or pending state. Carrel keeps these observations in memory and leaves authentication to the provider CLI. [Claude Agent SDK rate-limit events](https://code.claude.com/docs/en/agent-sdk/python)
+
 ### Runtime safety, Node.js shims, and actionable errors
 
 - **`RealProbe::test(id)` model scoping (`src/agent/detect.rs`):** passes `settings.model` only when `settings.provider == id` so testing another provider never leaks a foreign model id (e.g. `opencode/...` sent to `kiro-cli`).
@@ -81,7 +91,9 @@ Every CLI provider listed in `PROVIDER_MODELS`, in that order; `http` is used on
 7. Any other error fails the job immediately.
 8. Passing **Test** in Settings > AI unpauses the provider.
 
-Model catalogs for `opencode` are persisted in `<config>/models-cache.json` keyed by binary fingerprint `(path, size, mtime_secs)` and invalidated automatically on binary change or uninstall.
+Provider detection runs OpenCode metadata commands only on the Carrel-managed CLI. External OpenCode installations use the bundled model list or a cached catalog during detection, so startup and Settings refresh cannot launch the desktop application through an ambiguous PATH entry. Known desktop launchers are excluded during binary discovery. A configured external CLI can still run when the user requests work.
+
+OpenCode model catalogs are persisted in `<config>/models-cache.json` keyed by binary fingerprint `(path, size, mtime_secs)` and invalidated automatically on binary change or uninstall.
 
 ## Settings UI
 

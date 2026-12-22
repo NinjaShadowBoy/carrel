@@ -14,6 +14,18 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 
+[features]
+default = ["assistant", "analytics", "packages", "notebook", "changelog", "rewards", "quotas", "rounds", "anatomy"]
+assistant = []
+analytics = []
+packages = []
+notebook = []
+changelog = []
+quotas = []
+rounds = []
+anatomy = []
+rewards = []
+
 [dependencies]
 axum = { version = "0.8", features = ["multipart"] }
 clap = { version = "4", features = ["derive"] }
@@ -40,12 +52,14 @@ httpdate = "1"
 http-range-header = "0.4"
 cookie = "0.18"
 url = "2"
-rust-embed = { version = "8", features = ["debug-embed"] }
 flate2 = "1"
 tar = "0.4"
 if-addrs = "0.13"
 hostname = "0.4"
 pdfium = "0.10.5"
+
+[build-dependencies]
+flate2 = "1"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

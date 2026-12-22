@@ -55,17 +55,7 @@ const hasSpark = computed(() => (props.sparkData?.length ?? 0) >= 2)
     </div>
 
     <div class="kpi-main">
-      <div class="kpi-val-wrap">
-        <div class="kpi-value">{{ value }}</div>
-        <div class="kpi-meta">
-          <span v-if="delta" class="kpi-delta" :class="`tone-${deltaTone}`">
-            <UIcon :name="deltaIcon" class="size-3" aria-hidden="true" />
-            <span>{{ delta.label }}</span>
-          </span>
-          <span v-if="subtext" class="kpi-sub">{{ subtext }}</span>
-        </div>
-      </div>
-
+      <div class="kpi-value">{{ value }}</div>
       <div v-if="hasSpark" class="kpi-spark" aria-hidden="true">
         <Sparkline
           :data="sparkData!"
@@ -79,6 +69,13 @@ const hasSpark = computed(() => (props.sparkData?.length ?? 0) >= 2)
         />
       </div>
     </div>
+    <div class="kpi-meta">
+      <span v-if="delta" class="kpi-delta" :class="`tone-${deltaTone}`">
+        <UIcon :name="deltaIcon" class="size-3" aria-hidden="true" />
+        <span>{{ delta.label }}</span>
+      </span>
+      <span v-if="subtext" class="kpi-sub">{{ subtext }}</span>
+    </div>
   </article>
 </template>
 
@@ -86,16 +83,24 @@ const hasSpark = computed(() => (props.sparkData?.length ?? 0) >= 2)
 .kpi-card {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 7px;
   min-width: 0;
-  padding: 14px 16px;
-  border: 1px solid var(--rule);
-  border-radius: 12px;
+  padding: clamp(12px, 1.8cqi, 20px);
   background: var(--surface);
-  box-shadow: var(--shadow-xs);
+  overflow-wrap: anywhere;
+}
+/* Let adjacent values share a baseline when translated badges wrap. */
+@supports (grid-template-rows: subgrid) {
+  .kpi-card {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
 }
 .kpi-top {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -107,9 +112,6 @@ const hasSpark = computed(() => (props.sparkData?.length ?? 0) >= 2)
   align-items: center;
   gap: 6px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--muted);
@@ -133,21 +135,16 @@ const hasSpark = computed(() => (props.sparkData?.length ?? 0) >= 2)
 }
 .kpi-main {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
+  min-height: 36px;
   justify-content: space-between;
   gap: 10px;
   min-width: 0;
 }
-.kpi-val-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
 .kpi-value {
-  font-size: clamp(1.3rem, 1.15rem + 0.5vw, 1.65rem);
+  font-size: clamp(1.4rem, 1.25rem + 0.8cqi, 1.875rem);
   font-weight: 650;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.04em;
   line-height: 1.15;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
@@ -174,14 +171,11 @@ const hasSpark = computed(() => (props.sparkData?.length ?? 0) >= 2)
   font-size: var(--fs-xs);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .kpi-spark {
   flex: 0 0 88px;
   max-width: 42%;
-  min-width: 56px;
+  min-width: 0;
 }
 .tone-neutral {
   background: var(--surface-2);
@@ -203,9 +197,7 @@ const hasSpark = computed(() => (props.sparkData?.length ?? 0) >= 2)
   background: var(--info-soft);
   color: var(--info);
 }
-@media (max-width: 420px) {
-  .kpi-spark {
-    flex-basis: 64px;
-  }
+@container analytics (max-width: 420px) {
+  .kpi-spark { display: none; }
 }
 </style>

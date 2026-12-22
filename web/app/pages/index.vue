@@ -1,20 +1,26 @@
 <script setup lang="ts">
+import { playCourseMorph } from '~/composables/useCourseMorph'
 definePageMeta({ name: 'home' })
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import StudyStart from '~/components/StudyStart.vue'
 import Tx from '~/components/Tx.vue'
 import AiSetupCard from '~/components/AiSetupCard.vue'
 import AgentCommandsChoice from '~/components/AgentCommandsChoice.vue'
+// #slice packages
 import PackageImportDialog from '~/components/PackageImportDialog.vue'
+// #end packages
 import { needsSetup } from '~/stores/aiSetup'
 import CourseIcon from '~/components/CourseIcon.vue'
 import { api } from '~/api/client'
 import type { CourseCard, PendingPackage } from '~/api/types'
-import { app, onDevice } from '~/stores/app'
+import { app, canStudy, onDevice } from '~/stores/app'
 import { library, loadCourses } from '~/stores/library'
 import { activeJobs, onChanged, onJob } from '~/stores/jobs'
 import { accentStyle, applyAccent } from '~/lib/color'
+// #slice assistant
 import { writeCourseDrag } from '~/lib/drag'
+// #end assistant
 import { daysUntil, fmtDate, fmtNumber, fmtPct } from '~/lib/format'
 import { confirmDialog } from '~/stores/confirm'
 import { reportError } from '~/stores/toasts'
@@ -26,6 +32,7 @@ const uiStore = useUiStore()
 
 applyAccent(null)
 
+// #slice packages
 // ---------------------------------------------------------------- shared packages
 const pkgOpen = ref(false)
 const pkgFile = ref<File | null>(null)
@@ -86,6 +93,7 @@ function imported() {
   void loadCourses()
   void loadPending()
 }
+// #end packages
 const focusedCard = ref(-1)
 function onHomeKey(ev: KeyboardEvent) {
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return
@@ -108,14 +116,17 @@ function onHomeKey(ev: KeyboardEvent) {
     focusedCard.value = focusedCard.value <= 0 ? 0 : focusedCard.value - 1
     document.querySelectorAll<HTMLAnchorElement>('.course-card .stretched')[focusedCard.value]?.focus()
   } else if (ev.key === 'Enter' && focusedCard.value >= 0 && list[focusedCard.value]) {
-    if (el?.classList.contains('stretched')) return
+    if (el?.closest('a, button, [role="button"], [role="combobox"]')) return
     ev.preventDefault()
     void router.push({ name: 'learn', params: { id: list[focusedCard.value]!.id } })
   }
 }
 onMounted(() => {
+  playCourseMorph()
   void loadCourses()
+  // #slice packages
   void loadPending()
+  // #end packages
   window.addEventListener('keydown', onHomeKey)
 })
 onBeforeUnmount(() => {
@@ -123,7 +134,9 @@ onBeforeUnmount(() => {
 })
 onChanged(() => {
   void loadCourses()
+  // #slice packages
   void loadPending()
+  // #end packages
 })
 onJob((j, prev) => {
   if (prev && prev.status !== j.status) void loadCourses()
@@ -136,19 +149,7 @@ const askCommands = computed(() => {
     !!i.providers.find((p) => p.id === 'claude')?.available
 })
 
-const totalDue = computed(() => library.cards.reduce((s, c) => s + (c.stats?.due ?? 0), 0))
-const avgProgress = computed(() => {
-  if (!library.cards.length) return 0
-  const sum = library.cards.reduce((s, c) => s + (c.stats?.mastery ?? 0), 0)
-  return sum / library.cards.length
-})
-const bestExam = computed(() => {
-  const scored = library.cards.filter((c) => c.stats?.last_score != null)
-  if (!scored.length) return null
-  const top = [...scored].sort((a, b) => (b.stats.last_score ?? 0) - (a.stats.last_score ?? 0))[0]!
-  return { score: top.stats.last_score!, label: top.short || top.id }
-})
-const topDueCourse = computed(() =>
+const topDueCourse = computed(() => !canStudy() ? null :
   [...library.cards].filter((c) => (c.stats?.due ?? 0) > 0).sort((a, b) => (b.stats?.due ?? 0) - (a.stats?.due ?? 0))[0] ?? null,
 )
 const isCompleted = (c: CourseCard) =>
@@ -206,6 +207,7 @@ const dup = (c: CourseCard) => {
   const fold = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '')
   return fold(c.short || c.id) === fold(c.title)
 }
+// #slice assistant
 function onCourseDragStart(ev: DragEvent, c: CourseCard) {
   if (c.restricted) {
     ev.preventDefault()
@@ -217,16 +219,32 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
     color: c.color,
   })
 }
+// #end assistant
+const fileEvents = {
+  // #slice packages
+  dragenter: (e: DragEvent) => { e.preventDefault(); onDragEnter(e) },
+  dragover: (e: DragEvent) => e.preventDefault(),
+  dragleave: (e: DragEvent) => { e.preventDefault(); onDragLeave() },
+  drop: (e: DragEvent) => { e.preventDefault(); drop(e) },
+  // #end packages
+}
+function dragProps(c: CourseCard) {
+  return {
+    // #slice assistant
+    class: { 'is-draggable': !c.restricted },
+    draggable: !c.restricted,
+    onDragstart: (e: DragEvent) => onCourseDragStart(e, c),
+    // #end assistant
+  }
+}
 </script>
 
 <template>
   <div
     class="page home-page"
-    @dragenter.prevent="onDragEnter"
-    @dragover.prevent
-    @dragleave.prevent="onDragLeave"
-    @drop.prevent="drop"
+    v-on="fileEvents"
   >
+    <!-- #slice packages -->
     <Transition name="fade">
       <div v-if="isDragging" class="drop-overlay" aria-hidden="true">
         <div class="drop-card">
@@ -236,14 +254,17 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
         </div>
       </div>
     </Transition>
+    <!-- #end packages -->
 
     <header class="lib-head">
       <h1>{{ app.info?.library?.name ?? 'Carrel' }}</h1>
       <div v-if="!onDevice()" class="row head-actions">
+        <!-- #slice packages -->
         <UButton as="label" variant="ghost" color="neutral" size="sm" icon="i-lucide-upload" :title="$t('pkg.dropHint')">
           {{ $t('pkg.importButton') }}
           <input type="file" accept=".carrel" class="sr-only" @change="pick" />
         </UButton>
+        <!-- #end packages -->
         <UButton to="/library" variant="ghost" color="neutral" size="sm" icon="i-lucide-folder-sync" class="desk-hide-switcher">{{ $t('home.switchLibrary') }}</UButton>
         <UButton to="/new" color="primary" variant="solid" size="sm" icon="i-lucide-plus">{{ $t('home.newCourse') }}</UButton>
       </div>
@@ -255,6 +276,7 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
 
     <UAlert v-if="library.error" color="error" icon="i-lucide-circle-alert" class="my-3.5" role="alert" :description="library.error" />
 
+    <!-- #slice packages -->
     <section v-if="!onDevice() && pending.length" class="shared" aria-labelledby="shared-h">
       <h3 id="shared-h">{{ $t('pkg.pendingTitle') }}</h3>
       <p class="small muted">{{ $t('pkg.pendingHint') }}</p>
@@ -279,60 +301,29 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
         </li>
       </ul>
     </section>
+    <!-- #end packages -->
 
-    <section v-if="library.loaded && library.cards.length" class="summary-bar" :aria-label="$t('dashboard.kpiLabel')">
-      <div class="summary-item" :class="{ 'is-hot': totalDue > 0 }">
-        <strong class="summary-val num">{{ fmtNumber(totalDue) }}</strong>
-        <span class="summary-lbl">{{ $t('dashboard.dueToday', totalDue) }}</span>
-        <UButton
-          v-if="topDueCourse"
-          size="xs"
-          color="primary"
-          variant="solid"
-          trailing-icon="i-lucide-arrow-right"
-          :loading="reviewing"
-          @click="reviewNow"
-        >
-          {{ $t('dashboard.reviewNow') }}
-        </UButton>
-      </div>
-      <span class="summary-sep" aria-hidden="true"></span>
-      <div class="summary-item">
-        <strong class="summary-val num">{{ fmtPct(avgProgress) }}</strong>
-        <span class="summary-lbl">{{ $t('dashboard.avgProgress') }}</span>
-      </div>
-      <span class="summary-sep" aria-hidden="true"></span>
-      <div class="summary-item">
-        <strong class="summary-val num">
-          <template v-if="bestExam">{{ fmtNumber(bestExam.score, 1) }}<span class="summary-sub">/20</span></template>
-          <span v-else class="summary-sub">—</span>
-        </strong>
-        <span class="summary-lbl">
-          {{ $t('dashboard.lastExamScore') }}<template v-if="bestExam"> · {{ bestExam.label }}</template>
-        </span>
-      </div>
-    </section>
+    <StudyStart v-if="library.loaded && library.cards.length" :top-due-course="topDueCourse" :reviewing="reviewing" @review="reviewNow" />
 
     <div v-if="library.loaded && library.cards.length" class="dash-toolbar">
-      <div class="dash-tabs" role="tablist" :aria-label="$t('dashboard.filterLabel')">
+      <div class="dash-tabs" role="group" :aria-label="$t('dashboard.filterLabel')">
         <button
           v-for="tab in filterTabs"
           :key="tab.id"
           type="button"
-          role="tab"
           class="dash-tab"
-          :aria-selected="uiStore.dashboardFilter === tab.id"
+          :aria-pressed="uiStore.dashboardFilter === tab.id"
           :class="{ active: uiStore.dashboardFilter === tab.id }"
           @click="uiStore.dashboardFilter = tab.id"
         >
-          {{ tab.label }} <span class="tab-cnt num">({{ tab.count }})</span>
+          {{ tab.label }} <span class="tab-cnt num">{{ tab.count }}</span>
         </button>
       </div>
       <div class="dash-controls">
         <USelect
           v-model="uiStore.dashboardSort"
           :items="sortOptions"
-          size="xs"
+          size="sm"
           class="dash-sort"
           :aria-label="$t('dashboard.sortLabel')"
         />
@@ -340,6 +331,7 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
           <button
             type="button"
             class="vt-btn"
+            :aria-pressed="uiStore.dashboardView === 'grid'"
             :class="{ active: uiStore.dashboardView === 'grid' }"
             :aria-label="$t('dashboard.viewGrid')"
             :title="$t('dashboard.viewGrid')"
@@ -350,6 +342,7 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
           <button
             type="button"
             class="vt-btn"
+            :aria-pressed="uiStore.dashboardView === 'list'"
             :class="{ active: uiStore.dashboardView === 'list' }"
             :aria-label="$t('dashboard.viewList')"
             :title="$t('dashboard.viewList')"
@@ -392,18 +385,16 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
         v-for="c in cards"
         :key="c.id"
         class="course-card accent-scope"
-        :class="{ 'is-draggable': !c.restricted }"
-        :draggable="!c.restricted"
+        v-bind="dragProps(c)"
         :style="accentStyle(c.color)"
         :data-morph-shell="c.id"
-        @dragstart="onCourseDragStart($event, c)"
         @mouseenter="api.prefetchCourse(c.id)"
         @focusin="api.prefetchCourse(c.id)"
       >
         <div class="card-main">
           <div class="top">
             <span class="card-icon-wrap" :data-morph-icon="c.id">
-              <CourseIcon :course="c" :size="32" />
+              <CourseIcon :course="c" :size="38" />
             </span>
             <div class="titles">
               <h2 class="title" :data-morph-title="c.id">
@@ -414,6 +405,7 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
               </p>
             </div>
             <div class="mastery-chip" :title="`${$t('home.mastery')} ${fmtPct(c.stats?.mastery ?? 0)}`">
+              <span class="mastery-label">{{ $t('home.mastery') }}</span>
               <span class="mastery-val num">{{ fmtPct(c.stats?.mastery ?? 0) }}</span>
               <span class="mastery-track" aria-hidden="true">
                 <span class="mastery-fill" :style="{ width: `${Math.round((c.stats?.mastery ?? 0) * 100)}%` }"></span>
@@ -478,7 +470,9 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
       </li>
     </ul>
 
+    <!-- #slice packages -->
     <PackageImportDialog v-if="!onDevice()" v-model:open="pkgOpen" :file="pkgFile" :pending="pkgPending" @imported="imported" />
+    <!-- #end packages -->
   </div>
 </template>
 
@@ -518,7 +512,7 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
   margin: 0 0 18px;
   min-width: 0;
 }
-.lib-head h1 { margin: 0; font-size: clamp(1.3rem, 1.15rem + 0.6vw, 1.65rem); min-width: 0; overflow-wrap: anywhere; }
+.lib-head h1 { margin: 0; font-size: var(--fs-h1); min-width: 0; overflow-wrap: anywhere; }
 .head-actions { gap: 6px; flex-wrap: wrap; max-width: 100%; }
 .shared { border: 1px solid var(--rule); border-radius: var(--radius-l); background: var(--surface); padding: 14px 16px; margin: 0 0 20px; }
 .shared h3 { margin: 0 0 4px; font-size: 0.95rem; }
@@ -536,12 +530,12 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
   background: var(--surface);
   border: 1px solid var(--rule);
   border-radius: var(--radius-xl);
-  transition: border-color 140ms var(--ease-out-quint), transform 150ms var(--ease-out-quint);
+  transition: border-color 140ms var(--ease-out-quint), transform 180ms var(--ease-out-quint), box-shadow var(--t);
 }
 .course-card:hover {
-  border-color: var(--rule-strong);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-s);
+  border-color: var(--primary-line);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-m);
 }
 .course-card:active {
   transform: translateY(0) scale(0.99);
@@ -553,18 +547,18 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
 .course-card.is-draggable { cursor: grab; }
 .course-card.is-draggable:active { cursor: grabbing; }
 .course-card:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
-.card-main { flex: 1; min-width: 0; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
-.top { display: flex; gap: 11px; justify-content: space-between; align-items: flex-start; min-height: 40px; }
+.card-main { flex: 1; min-width: 0; padding: 18px; display: flex; flex-direction: column; gap: 18px; }
+.top { display: flex; gap: 11px; justify-content: space-between; align-items: flex-start; min-height: 40px; flex-wrap: wrap; }
 .titles { min-width: 0; flex: 1; }
-.title { margin: 0; font-family: var(--sans); font-size: 0.95rem; font-weight: 600; line-height: 1.3; letter-spacing: -0.015em; }
+.title { margin: 0; font-family: var(--sans); font-size: 1rem; font-weight: 620; line-height: 1.3; letter-spacing: -0.015em; }
 .title a { color: var(--ink); text-decoration: none; }
 .subline { margin: 2px 0 0; font: 500 var(--fs-xs)/1.3 var(--sans); color: var(--muted); }
 .stretched::after { content: ""; position: absolute; inset: 0; z-index: 0; border-radius: inherit; }
 .stretched:focus-visible { outline: none; }
 
-.mastery-chip { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; flex: none; padding-top: 2px; }
-.mastery-val { font: 600 var(--fs-xs)/1 var(--sans); color: var(--muted); }
-.mastery-track { display: block; width: 48px; height: 4px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.mastery-chip { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; width: 100%; font: 500 var(--fs-xs)/1.3 var(--sans); color: var(--muted); }
+.mastery-val { font: 600 var(--fs-xs)/1 var(--sans); color: var(--ink); }
+.mastery-track { grid-column: 2; grid-row: 1; height: 5px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
 .mastery-fill { display: block; height: 100%; border-radius: 999px; background: var(--course-deco); transition: width 260ms var(--ease); }
 
 .facts {
@@ -574,10 +568,10 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
   margin: auto 0 0;
 }
 .facts dt { font: 500 var(--fs-xs)/1.25 var(--sans); color: var(--muted); }
-.facts dd { margin: 2px 0 0; font: 600 0.95rem/1.2 var(--sans); color: var(--ink); }
+.facts dd { margin: 5px 0 0; font: 600 1rem/1.2 var(--sans); color: var(--ink); }
 .facts dd.hot { color: var(--primary); }
 
-.foot { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.foot { display: flex; flex-direction: column; gap: 6px; padding-top: 14px; border-top: 1px solid var(--rule); }
 .next {
   position: relative;
   z-index: 1;
@@ -621,28 +615,6 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
   font-weight: 600;
 }
 
-.summary-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px 18px;
-  padding: 12px 0;
-  margin: 0 0 18px;
-  border-top: 1px solid var(--rule);
-  border-bottom: 1px solid var(--rule);
-}
-.summary-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.summary-item.is-hot .summary-val { color: var(--primary); }
-.summary-val { font: 650 1.05rem/1 var(--sans); color: var(--ink); }
-.summary-sub { font-size: var(--fs-sm); font-weight: 500; color: var(--muted); }
-.summary-lbl { font-size: var(--fs-sm); color: var(--muted); }
-.summary-sep { width: 1px; height: 16px; background: var(--rule); flex: none; }
-
 .dash-toolbar {
   display: flex;
   align-items: center;
@@ -650,13 +622,15 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
   gap: 8px 16px;
   flex-wrap: wrap;
   margin: 0 0 16px;
-  border-bottom: 1px solid var(--rule);
   min-width: 0;
 }
 .dash-tabs {
   display: inline-flex;
   align-items: center;
-  gap: 16px;
+  gap: 4px;
+  padding: 3px;
+  background: var(--surface-3);
+  border-radius: 11px;
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
@@ -664,33 +638,37 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
 }
 .dash-tabs::-webkit-scrollbar { display: none; }
 .dash-tab {
-  padding: 0 0 9px;
-  margin-bottom: -1px;
+  padding: 8px 12px;
   border: 0;
-  border-bottom: 2px solid transparent;
+  border-radius: 8px;
   background: transparent;
   color: var(--muted);
   font: 500 var(--fs-sm)/1.2 var(--sans);
   white-space: nowrap;
   flex: none;
   cursor: pointer;
-  transition: color var(--t-fast), border-color var(--t-fast);
+  transition: color var(--t-fast), background-color var(--t-fast), box-shadow var(--t-fast);
 }
 .dash-tab:hover { color: var(--ink); }
-.dash-tab.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
-.tab-cnt { font-weight: 400; color: var(--muted); }
-.dash-controls { display: inline-flex; align-items: center; gap: 8px; padding-bottom: 6px; }
+.dash-tab.active { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-s); }
+.dash-tab:focus-visible { outline-offset: -2px; }
+.tab-cnt { font-size: var(--fs-xs); color: var(--ink-2); margin-left: 3px; }
+.dash-controls { display: inline-flex; align-items: center; gap: 12px; }
 .dash-sort { min-width: 140px; width: auto; }
-.view-toggle { display: inline-flex; align-items: center; gap: 2px; }
-.vt-btn { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.view-toggle { display: inline-flex; align-items: center; padding: 2px; background: var(--surface-3); border-radius: 8px; }
+.vt-btn { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
 .vt-btn:hover { color: var(--ink); }
-.vt-btn.active { background: var(--surface-2); color: var(--ink); }
+.vt-btn.active { background: var(--surface); box-shadow: var(--shadow-xs); color: var(--ink); }
 
+.list-cards .mastery-label { display: none; }
+.list-cards .mastery-chip { width: 48px; grid-template-columns: 1fr; gap: 5px; }
+.list-cards .mastery-track { grid-column: 1; grid-row: 2; }
+.list-cards .mastery-val { text-align: right; }
 .list-cards { display: grid; gap: 6px; }
 .list-cards .card-main { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 10px 20px; padding: 12px 14px; }
 .list-cards .top { flex: 1 1 min(100%, 240px); min-height: 0; align-items: center; }
 .list-cards .facts { margin: 0; width: 220px; max-width: 100%; flex: none; }
-.list-cards .foot { flex: 1 1 min(100%, 220px); border-top: 0; padding-top: 0; }
+.list-cards .foot { min-width: 0; flex: 1 1 min(100%, 220px); border-top: 0; padding-top: 0; }
 @media (pointer: coarse) {
   .dash-tab { min-height: 44px; display: inline-flex; align-items: center; gap: 4px; padding: 0 2px; }
   .vt-btn { width: 44px; height: 44px; }
@@ -699,24 +677,28 @@ function onCourseDragStart(ev: DragEvent, c: CourseCard) {
 @media (min-width: 960px) {
   .desk-hide-switcher { display: none; }
 }
-@media (max-width: 720px) {
-  .summary-sep { display: none; }
-  .summary-bar { gap: 8px 16px; }
-}
 @media (prefers-reduced-motion: reduce) {
   .course-card, .next-arrow, .mastery-fill { transition: none; }
   .next:hover .next-arrow { transform: none; }
 }
 @media (max-width: 560px) {
   .lib-head { gap: 10px; margin-bottom: 14px; }
-  .head-actions { width: 100%; }
+  .head-actions { width: 100%; justify-content: space-between; }
+  .desk-hide-switcher { display: none; }
   .dash-toolbar { flex-direction: column; align-items: stretch; gap: 6px; }
-  .dash-tabs { width: 100%; gap: 14px; border-bottom: 1px solid var(--rule); }
-  .dash-controls { justify-content: space-between; padding-bottom: 8px; width: 100%; }
+  .dash-tabs { width: 100%; flex-wrap: wrap; }
+  .dash-tab { flex: 1 0 auto; justify-content: center; padding-inline: 5px; }
+  .dash-controls { justify-content: space-between; padding-bottom: 0; width: 100%; }
   .dash-sort { flex: 1; min-width: 0; max-width: 180px; }
   .card-main { padding: 14px; gap: 12px; }
   .top { gap: 10px; }
-  .list-cards .card-main { flex-direction: column; align-items: stretch; }
+  .list-cards .card-main { flex-flow: column nowrap; align-items: stretch; }
+  .list-cards .top, .list-cards .foot { flex: auto; }
   .list-cards .facts { width: 100%; }
+  .list-cards .foot { padding-top: 10px; border-top: 1px solid var(--rule); }
+}
+@media (max-width: 380px) {
+  .dash-tab { flex-basis: 45%; }
+  .head-actions > * { font-size: var(--fs-xs); padding-inline: 7px; }
 }
 </style>

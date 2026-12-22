@@ -126,7 +126,7 @@ function onLineKeydown(ev: KeyboardEvent, pos: number) {
             <UIcon name="i-lucide-grip-vertical" class="size-3.5" aria-hidden="true" />
           </span>
           <span class="p-n num">{{ pos + 1 }}</span>
-          <code class="p-code"><Tx :t="opts[entry.line]" v-bind="tp" /></code>
+          <code class="p-code"><Tx literal :t="opts[entry.line]" v-bind="tp" /></code>
           <span class="p-acts" data-no-drag>
             <UButton color="neutral" variant="ghost" square size="xs" icon="i-lucide-chevron-up" :disabled="pos === 0" :aria-label="$t('exam.moveUp')" @click="moveLine(pos, -1)" />
             <UButton color="neutral" variant="ghost" square size="xs" icon="i-lucide-chevron-down" :disabled="pos === placed.length - 1" :aria-label="$t('exam.moveDown')" @click="moveLine(pos, 1)" />
@@ -174,7 +174,7 @@ function onLineKeydown(ev: KeyboardEvent, pos: number) {
           >
             <UIcon name="i-lucide-grip-vertical" class="size-3.5" />
           </span>
-          <code class="p-code"><Tx :t="opts[oi]" v-bind="tp" /></code>
+          <code class="p-code"><Tx literal :t="opts[oi]" v-bind="tp" /></code>
           <UIcon name="i-lucide-plus" class="p-plus size-3.5" aria-hidden="true" />
         </button>
       </div>

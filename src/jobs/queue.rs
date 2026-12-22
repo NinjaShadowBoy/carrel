@@ -210,6 +210,7 @@ impl JobRuntime {
         job.finished = Some(now_iso());
         let finished = self.save_final(&job);
         self.store.remove_cancel(&finished.id);
+        #[cfg(feature = "analytics")]
         super::analytics::record_job_event(&finished);
         if let Some(result) = &finished.result {
             self.publish_changed(&finished, &result.changed, exam_written);

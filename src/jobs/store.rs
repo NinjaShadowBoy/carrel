@@ -546,6 +546,16 @@ impl JobStore {
         self.persist_current();
     }
 
+    /// One snapshot for the whole library, including jobs older than the UI list.
+    pub(crate) fn active_counts(&self) -> HashMap<String, i64> {
+        let jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut counts = HashMap::new();
+        for job in jobs.iter().filter(|j| j.status.is_active()) {
+            *counts.entry(job.course.clone()).or_default() += 1;
+        }
+        counts
+    }
+
     pub fn list(&self) -> Vec<Job> {
         self.jobs
             .lock()
@@ -1006,6 +1016,61 @@ mod tests {
         job.id = id.to_owned();
         job.status = status;
         job
+    }
+
+    #[test]
+    fn active_counts_include_old_jobs_and_ignore_completed_jobs() {
+        let store = JobStore::default();
+        store.insert(make_job("old", JobStatus::Running));
+        for n in 0..105 {
+            store.insert(make_job(&n.to_string(), JobStatus::Done));
+        }
+        store.insert(make_job("new", JobStatus::Queued));
+        assert_eq!(store.active_counts()["C"], 2);
+    }
+
+    #[test]
+    #[ignore = "manual course-card CPU benchmark"]
+    fn bench_dashboard_job_counts() {
+        use std::{hint::black_box, time::Instant};
+        let store = JobStore::default();
+        for n in 0..100 {
+            let mut job = make_job(
+                &n.to_string(),
+                if n % 10 == 0 {
+                    JobStatus::Running
+                } else {
+                    JobStatus::Done
+                },
+            );
+            job.course = format!("C{}", n % 40);
+            store.insert(job);
+        }
+        let courses: Vec<_> = (0..40).map(|i| format!("C{i}")).collect();
+        let start = Instant::now();
+        for _ in 0..100 {
+            for id in &courses {
+                black_box(
+                    store
+                        .list()
+                        .iter()
+                        .filter(|j| &j.course == id && j.status.is_active())
+                        .count(),
+                );
+            }
+        }
+        let old = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..100 {
+            let counts = store.active_counts();
+            for id in &courses {
+                black_box(counts.get(id).copied().unwrap_or_default());
+            }
+        }
+        eprintln!(
+            "40 cards x 100 jobs x 100 refreshes, old: {old:?}, grouped: {:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

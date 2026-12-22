@@ -3,13 +3,10 @@
 //! Exposed through `api::package_routes`; all package internals stay here.
 
 use crate::api::ApiError;
-use crate::model::{Inspected, OfflineManifest, PendingImportRequest};
+use crate::model::{Inspected, PendingImportRequest};
 use serde::Deserialize;
-use std::collections::HashMap;
 use std::fmt;
 use std::io;
-use std::path::Path;
-use std::sync::{Mutex, OnceLock};
 
 pub(crate) const FORMAT: i64 = 1;
 pub(crate) const MANIFEST_NAME: &str = "carrel-package.json";
@@ -19,7 +16,6 @@ pub(crate) const MAX_ENTRIES: usize = 20_000;
 pub(crate) mod export;
 pub(crate) mod import;
 pub(crate) mod inspect;
-pub(crate) mod offline;
 pub(crate) mod pending;
 pub(crate) mod util;
 
@@ -95,22 +91,8 @@ impl From<PackageError> for ApiError {
 
 use crate::fsutil;
 
-/// The active library root, as seen by the process.
-pub(crate) fn root(state: &crate::app::AppState) -> &Path {
-    // shortcut: package callers hold a &Path, so one root is leaked per distinct
-    // library; change root() to PathBuf if switches ever become frequent.
-    static ROOTS: OnceLock<Mutex<HashMap<String, &'static Path>>> = OnceLock::new();
-    let roots = ROOTS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut roots = roots
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let display = state.library_root_display();
-    if let Some(root) = roots.get(&display) {
-        return root;
-    }
-    let root: &'static Path = Path::new(Box::leak(display.clone().into_boxed_str()));
-    roots.insert(display, root);
-    root
+pub(crate) fn root(state: &crate::app::AppState) -> std::path::PathBuf {
+    state.library_root_display().into()
 }
 
 #[derive(Deserialize)]
@@ -154,10 +136,6 @@ impl Input {
             overwrite: matches!(overwrite.as_deref(), Some("1" | "true")),
         }
     }
-}
-
-pub(crate) fn offline(state: &crate::app::AppState, id: &str) -> PResult<OfflineManifest> {
-    offline::offline(state, id)
 }
 
 pub(crate) fn export(

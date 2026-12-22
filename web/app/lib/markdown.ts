@@ -1,20 +1,23 @@
 // Carrel Markdown (docs/formats.md): GFM + KaTeX + alerts + source: links +
-// ```diagram and ```quiz fenced JSON blocks.
+// ```diagram ```quiz and ```anatomy fenced JSON blocks.
 //
 // Rendering returns HTML with placeholders for the interactive blocks
-// (<div data-carrel-block="quiz|diagram" data-index="N">) plus the parsed
+// (<div data-carrel-block="quiz|diagram|anatomy" data-index="N">) plus the parsed
 // blocks, which CarrelMarkdown.vue mounts as Vue components.
 import markdownit from 'markdown-it'
 import type { MarkdownIt, Token } from 'markdown-it'
 import DOMPurify from 'dompurify'
 import { mathReady, loadMath, loadedPlugin, needsMath } from './mathAssets'
 import { courseFileUrl, lessonAssetUrl } from '../api/client'
+import { isAnatomyModel, type AnatomyModel } from './anatomy/model'
+import { validChallenge } from '../components/lesson/quiz'
 import type { DiagramBlock, QuizBlock } from '../api/types'
 
 export type AlertType = 'note' | 'tip' | 'warning' | 'exam' | 'source' | 'important' | 'caution'
 const ALERT_RE = /^\[!(NOTE|TIP|WARNING|EXAM|SOURCE|IMPORTANT|CAUTION)\][ \t]*/i
 
 export type ParsedBlock =
+  | { type: 'anatomy'; data: AnatomyModel }
   | { type: 'quiz'; data: QuizBlock }
   | { type: 'diagram'; data: DiagramBlock }
   | { type: 'error'; kind: string; message: string; raw: string }
@@ -27,6 +30,8 @@ export interface TocEntry {
 }
 
 export interface RenderEnv {
+  /** Static, non-navigable content, also safe in a choice button or exam. */
+  question?: boolean
   course: string
   lesson?: string
   alertLabel: (t: AlertType) => string
@@ -281,12 +286,18 @@ function fenceRules(md: MarkdownIt) {
     const tok: Token = tokens[idx]
     const info = tok.info.trim().split(/\s+/)[0]
     if (MATH_FENCES.has(info)) return defaultFence(tokens, idx, options, envIn, self)
-    if (info !== 'quiz' && info !== 'diagram') return codeBlock(tok.content, info, env.copyLabel ?? 'Copy')
+    if (env.question || !['quiz', 'diagram', 'anatomy'].includes(info)) return codeBlock(tok.content, info, env.copyLabel ?? 'Copy')
     let block: ParsedBlock
     try {
       const data = JSON.parse(tok.content)
-      if (info === 'quiz') {
+      if (info === 'anatomy') {
+        if (!isAnatomyModel(data)) throw new Error('Expected title, unit, 2–6 channels and 2–12 steps with one value per channel')
+        block = { type: 'anatomy', data }
+      } else if (info === 'quiz') {
         if (!data || typeof data.id !== 'string' || typeof data.prompt !== 'string') throw new Error('quiz needs id and prompt')
+        if (['order', 'match', 'estimate'].includes(data.format) && !validChallenge(data)) {
+          throw new Error('Invalid quiz options, range or key')
+        }
         block = { type: 'quiz', data }
       } else {
         if (!data || typeof data.src !== 'string') throw new Error('diagram needs src')
@@ -353,18 +364,21 @@ const PURIFY = {
 
 export function renderCarrel(
   source: string,
-  ctx: { course: string; lesson?: string; alertLabel: (t: AlertType) => string; copyLabel?: string; collapseSectionLabel?: string; sections?: string },
+  ctx: { question?: boolean; allowSources?: boolean; course: string; lesson?: string; alertLabel: (t: AlertType) => string; copyLabel?: string; collapseSectionLabel?: string; sections?: string },
 ): { html: string; blocks: ParsedBlock[]; toc: TocEntry[] } {
   startMath(source ?? '')
   const env: RenderEnv = { ...ctx, blocks: [], toc: [] }
   const raw = md().render(source ?? '', env as unknown as MdEnv)
-  const html = DOMPurify.sanitize(raw, PURIFY) as string
+  // No nested buttons, external requests or links to study materials in an exam.
+  const html = DOMPurify.sanitize(raw, ctx.question
+    ? { ...PURIFY, FORBID_TAGS: ctx.allowSources ? ['button', 'img'] : ['button', 'a', 'img'] }
+    : PURIFY) as string
   return { html, blocks: env.blocks, toc: env.toc }
 }
 
 /** Inline-only rendering for short texts (quiz prompts, options, glossary). */
-export function renderInline(source: string, course = ''): string {
+export function renderInline(source: string, course = '', links = true): string {
   startMath(source ?? '')
   const env: RenderEnv = { course, alertLabel: () => '', blocks: [], toc: [] }
-  return DOMPurify.sanitize(md().renderInline(source ?? '', env as unknown as MdEnv), PURIFY) as string
+  return DOMPurify.sanitize(md().renderInline(source ?? '', env as unknown as MdEnv), { ...PURIFY, FORBID_TAGS: links ? ['img'] : ['a', 'img'] }) as string
 }
