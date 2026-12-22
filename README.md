@@ -82,7 +82,7 @@ Run `./scripts/check.sh` on Linux or `./scripts/check.ps1` on Windows. Use `./sc
 
 ### Choose a build
 
-The default build includes all nine optional features (`0x01ff`). Select a subset by name or hexadecimal mask. Both scripts put versioned binaries in `dist/` with the mask at the end of the name. For example, `carrel-v0.2.0-linux-amd64-0x0021` includes the assistant and rewards.
+The default build includes all nine optional features (`0x01ff`). Select a subset by name or hexadecimal mask. Both scripts put versioned binaries in `dist/` with the mask at the end of the name. For example, `carrel-v0.3.0-linux-amd64-0x0021` includes the assistant and rewards.
 
 ```sh
 ./scripts/build.sh --slices=assistant,rewards

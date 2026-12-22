@@ -29,7 +29,7 @@ describe('study interface', () => {
     expect(useUiStore().dashboardView).toBe('list')
   })
 
-  it('reflects both the first selection and confidence immediately on a new exam', async () => {
+  it('keeps selection and confidence while replacing each exam sheet in one render', async () => {
     const attempt: Attempt = {
       id: 'qa', course: 'sample', mode: 'screen', kind: 'sprint', status: 'in_progress',
       created: '2026-01-01', started: '2026-01-01', finished: null, limit_min: 5, bank_version: 1, lang: 'en',
@@ -39,13 +39,18 @@ describe('study interface', () => {
         q: { id: 'q1', format: 'mcq', prompt: 'Choose a **unit** of time', options: ['Second', 'Hertz'] },
       }],
     }
+    attempt.items.push({
+      ...attempt.items[0]!, n: 2,
+      q: { id: 'q2', format: 'mcq', prompt: 'Choose a frequency', options: ['Hertz', 'Second'] },
+    })
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
     vi.spyOn(api, 'updateAttemptDraft').mockResolvedValue(attempt)
     const view = render(ExamRunner, {
       props: { attempt },
       global: {
         plugins: [createPinia(), createI18n({ legacy: false, locale: 'en', messages: { en } })],
         stubs: {
-          ExamTimer: true, DiagramFigure: true, UBadge: true, UAlert: true, UIcon: true, UButton: true,
+          transition: false, ExamTimer: true, DiagramFigure: true, UBadge: true, UAlert: true, UIcon: true, UButton: true,
           QuestionInputs: {
             props: ['answer'],
             template: '<button @click="answer.choice = 0">{{ answer.choice === 0 ? "Selected" : "Choose" }}</button>',
@@ -57,9 +62,21 @@ describe('study interface', () => {
     expect(view.container.querySelector('.prompt strong')?.textContent).toBe('unit')
     await fireEvent.click(view.getByText('Choose'))
     expect(view.getByText('Selected')).toBeTruthy()
-    expect(view.getByText('0 of 1 answered')).toBeTruthy()
+    expect(view.getByText('0 of 2 answered')).toBeTruthy()
     await fireEvent.click(view.getByText('Sure'))
-    expect(view.getByText('1 of 1 answered')).toBeTruthy()
+    expect(view.getByText('1 of 2 answered')).toBeTruthy()
+    const jump = async (n: number) => {
+      await fireEvent.click(view.container.querySelectorAll('.qnav button')[n - 1]!)
+      await nextTick()
+      expect(view.container.querySelectorAll('article.q')).toHaveLength(1)
+      expect(document.activeElement?.id).toBe('qh-' + n)
+      expect(scroll).toHaveBeenLastCalledWith({ top: 0, behavior: 'instant' })
+    }
+    await jump(2)
+    expect(view.queryByText('Selected')).toBeNull()
+    await jump(1)
+    expect(view.getByText('Selected')).toBeTruthy()
+    expect(view.getByText('1 of 2 answered')).toBeTruthy()
     view.unmount()
   })
 })

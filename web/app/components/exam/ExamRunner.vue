@@ -178,8 +178,9 @@ function go(i: number) {
   cur.value = i
   draft.cur = i
   save()
-  window.scrollTo(0, 0)
   void nextTick(() => {
+    if (cur.value !== i) return
+    window.scrollTo({ top: 0, behavior: 'instant' })
     const q = items.value[i]
     if (q) document.getElementById(`qh-${q.n}`)?.focus({ preventScroll: true })
   })
@@ -258,7 +259,6 @@ async function submit(auto: boolean) {
         </nav>
       </div>
 
-      <Transition name="crl-tab">
       <article :key="it.n" class="q sheet" :aria-labelledby="`qh-${it.n}`">
         <header :id="`qh-${it.n}`" class="qhead" tabindex="-1">
           <span>{{ $t('exam.questionOf', { n: it.n, total: items.length }) }} · {{ $t(`exam.format.${it.q.format}`) }}</span>
@@ -297,7 +297,6 @@ async function submit(auto: boolean) {
           />
         </div>
       </article>
-      </Transition>
 
       <div class="nav row">
         <UButton class="nav-step" icon="i-lucide-arrow-left" :disabled="cur === 0" :aria-label="$t('common.previous')" @click="go(cur - 1)"><span class="nav-lbl">{{ $t('common.previous') }}</span></UButton>
@@ -320,7 +319,7 @@ async function submit(auto: boolean) {
 </template>
 
 <style scoped>
-.runner { max-width: 820px; margin: 8px auto 0; min-width: 0; width: 100%; transition: max-width var(--t) var(--ease); }
+.runner { max-width: 820px; margin: 8px auto 0; min-width: 0; width: 100%; }
 .runner.wide { max-width: 960px; }
 .runner-top { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; margin-bottom: 18px; }
 .draft-status { display: inline-flex; align-items: center; gap: 4px; min-height: 20px; }

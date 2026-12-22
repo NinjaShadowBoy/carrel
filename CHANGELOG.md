@@ -3,8 +3,10 @@
 What changed in each version of Carrel, newest first. Carrel shows this
 page once after an update, and in Settings.
 
-## Unreleased
+## 0.3.0 (2026-12-22)
 
+- Switch tabs and exam questions without seeing the previous content flash or stretch. Practice questions now change in place too.
+- Butler rests his hands at his sides, waves with relaxed shoulders and lands on two rounded feet.
 - Set a daily goal, track your streak and practise up to five questions at a time. Butler reacts to your answers. Sound effects and focus music are optional.
 - Try ordering, pairing and numerical questions. Compare changing quantities in a lesson with movable faders or stacks of individual items.
 - Read formatted questions, feedback and notifications. Course transitions start on navigation, and dialogs and practice feedback animate in both directions.

@@ -416,6 +416,15 @@ first, then new round-robin across topics, then weakest.
   the desk illustration in `web/public/study-window.svg`. Appearance controls
   visibility with `settings.show_butler`, falling back to the browser preference (`carrel.mascot.enabled`, on by default).
   The figure stays out of exams. Reduced motion keeps the expressions still.
+  The jacket covers the sleeve roots. Gloves hang at the sides, pivot at the
+  wrists and open inward during the wave. The arms settle independently.
+  Two rounded feet sit beneath the coat without visible legs and stay
+  planted during the crouch and landing.
+- **Navigation motion**: Route changes replace content in place. Course and
+  analytics panels use a 90 ms opacity change on the incoming panel alone,
+  skipped with reduced motion. Exam and quick-practice questions swap without
+  animation. Exam navigation moves focus and resets scroll after the new
+  question mounts. Code questions can use a wider sheet immediately.
   The optional rewards feature draws Butler on Canvas and synthesizes short feedback cues and opt-in focus music with Web Audio. DailyGoal reads [saved activity](api.md) independently of the analytics dashboard.
 - **Live agent activity**: Persistent wrapping `TaskQueueBar.vue`
   (`min-height: 36px; height: auto`) while jobs run

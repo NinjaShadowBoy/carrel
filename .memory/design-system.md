@@ -4,7 +4,7 @@ description: "Canonical Carrel desk logo, crisp porcelain/obsidian-zinc color to
 metadata:
   type: decision
   status: active
-  updated: 2026-12-21
+  updated: 2026-12-22
 ---
 
 # Design System — Logo & Surface Palette
@@ -123,8 +123,8 @@ All readable tokens meet **WCAG AA+ (≥ 4.5:1)** on `--bg`, `--surface`, and `-
   - `web/app/app.vue` binds `<UApp :locale="uiLocale">` (`@nuxt/ui/locale` `en`/`fr`) to vue-i18n.
 - **Curated motion & non-blocking FLIP morph (`web/app/assets/css/motion.css`):**
   - `motion.css` is imported **unlayered** in `main.css` so origin-aware Reka popper animations (`cubic-bezier(0.22, 1, 0.36, 1)`, gated on explicit `[data-side="top|bottom|left|right"]` with matching `transform-origin`) override Nuxt UI's utility defaults across Firefox, Chromium, Safari, and WebKitGTK without switching `animation-name` mid-flight.
-  - Page/tab enter transitions (`crl-page-in`, `crl-tab-in`) settle from `opacity: 0.92..0.94` (never `0`) without `animation-fill-mode: both` so `<KeepAlive>` swaps never flash blank.
-  - Course card ↔ course header morphing (`web/app/composables/useCourseMorph.ts` + `web/app/plugins/03.view-transitions.client.ts`) uses **non-blocking Web Animations API FLIP** (`data-morph-shell`, `data-morph-icon`, `data-morph-title`) with a transparent hairline ghost (`z-index: 45`) and sets `html.crl-morphing` to suppress stacked `crl-page-in`/`crl-tab-in` animations during the `200ms` morph. Never blocks `router.beforeResolve` on `document.startViewTransition` (which froze navigation in Firefox). Respects `prefers-reduced-motion: reduce`; covered by `web/tests/course-morph.test.ts`.
+  - Keep outgoing tabs and exam sheets out of the next render. An absolute 100%-width leave layer stretched the prior exam sheet to viewport width and showed two sets of text. Use only the incoming tab opacity rule in `web/app/assets/css/motion.css`. See [navigation motion](../docs/design.md) and `web/app/components/exam/ExamRunner.vue`.
+  - Course card ↔ course header morphing (`web/app/composables/useCourseMorph.ts` + `web/app/plugins/03.view-transitions.client.ts`) uses **non-blocking Web Animations API FLIP** (`data-morph-shell`, `data-morph-icon`, `data-morph-title`) with a transparent hairline ghost (`z-index: 45`) during the `200ms` morph. Never blocks `router.beforeResolve` on `document.startViewTransition` (which froze navigation in Firefox). Respects `prefers-reduced-motion: reduce`; covered by `web/tests/course-morph.test.ts`.
 - **Release build scripts (`scripts/build.sh`, `scripts/build.ps1`):**
   - Support `--tauri` / `-Tauri` (Tauri desktop shell only) and `--all` / `-All` (both `carrel-rs` and `carrel-tauri` release binaries embedding `web/dist/`).
 - **i18n parity contract test (`web/tests/i18n-parity.test.ts`):** Guards identical EN/FR key sets, placeholders, plural branch counts, static `t(...)` references, `aiSetup.about.*` coverage for every provider icon + `http`, and `settings.jobType.*` task coverage.
@@ -146,4 +146,4 @@ All readable tokens meet **WCAG AA+ (≥ 4.5:1)** on `--bg`, `--surface`, and `-
 - `web/app/assets/css/tokens.css` loads Inter for controls and Source Serif 4 for editorial text from the Latin WOFF2 subsets in `web/public/fonts/`. Retain the licenses, system fallbacks and offline service-worker precache. The font packages are not runtime dependencies.
 - In `web/app/assets/css/main.css`, rebind `--ui-primary` on `.accent-scope` so Nuxt buttons see each course's local accent. Solid buttons use `--primary-ink`; translucent hover backgrounds can break contrast.
 - `AppHeader.vue` exposes the navigation menu on desktop focus routes when the sidebar is hidden. `AppSidebar.vue` and `stores/ui.ts` remember collapse and dashboard view per browser. The wizard preview and course shelf both show the labeled mastery bar.
-- The study window illustration is shared by the dashboard and completion screen. Keep the actual Butler SVG separate so its poses and motion preference remain independent.
+- The study window illustration is shared by the dashboard and completion screen. Keep the Butler Canvas separate so its poses and motion preference remain independent.

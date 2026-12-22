@@ -31,17 +31,6 @@ const MORPH_MS = 200
 const SNAPSHOT_TTL_MS = 240
 
 let pendingSnapshot: MorphSnapshot | null = null
-let morphClassTimer: number | null = null
-
-function markMorphActive(): void {
-  if (typeof document === 'undefined' || typeof window === 'undefined') return
-  document.documentElement.classList.add('crl-morphing')
-  if (morphClassTimer !== null) window.clearTimeout(morphClassTimer)
-  morphClassTimer = window.setTimeout(() => {
-    document.documentElement.classList.remove('crl-morphing')
-    morphClassTimer = null
-  }, MORPH_MS + 60)
-}
 
 function readRect(el: Element | null): MorphRect | null {
   if (!el || typeof el.getBoundingClientRect !== 'function') return null
@@ -59,8 +48,7 @@ function escapeAttr(val: string): string {
 
 function findPart(courseId: string, part: 'shell' | 'icon' | 'title'): HTMLElement | null {
   if (typeof document === 'undefined') return null
-  const parts = document.querySelectorAll<HTMLElement>(`[data-morph-${part}="${escapeAttr(courseId)}"]`)
-  return Array.from(parts).find(el => !el.closest('.crl-page-leave-active')) ?? null
+  return document.querySelector<HTMLElement>(`[data-morph-${part}="${escapeAttr(courseId)}"]`)
 }
 
 export function prefersReducedMotion(): boolean {
@@ -87,7 +75,6 @@ export function captureCourseMorph(courseId: string, direction: 'enter' | 'exit'
     radius: direction === 'enter' ? cs.borderRadius || '14px' : '0px',
     capturedAt: Date.now(),
   }
-  markMorphActive()
 }
 
 export function consumeMorphSnapshot(courseId: string): MorphSnapshot | null {
@@ -201,7 +188,6 @@ export function playCourseMorph(courseId?: string): void {
   if (snap.direction === 'exit') shell.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
   const rect = readRect(shell)
   if (!rect) return
-  markMorphActive()
   spawnShellGhost(snap, rect)
   animateFlip(findPart(snap.courseId, 'icon'), snap.icon)
   animateFlip(findPart(snap.courseId, 'title'), snap.title, 180)

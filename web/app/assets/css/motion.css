@@ -1,73 +1,28 @@
-/* Curated motion system (transform and opacity for movement, fixed blur for dialogs so animations stay crisp at 60fps on WebKitGTK/Tauri,
-   Firefox, Chromium, and Safari).
-   Never starts page/tab swaps at opacity: 0 so KeepAlive/SPA switches never
-   flash blank. All motion respects prefers-reduced-motion: reduce. */
-
+/* Keep navigation in normal flow. Floating surfaces have their own motion. */
 :root {
   --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in-soft: cubic-bezier(0.4, 0, 1, 1);
   --t-pop-in: 120ms;
   --t-pop-out: 80ms;
-  --t-page: 190ms;
-  --t-tab: 160ms;
   --t-morph: 200ms;
 }
 
-/* ------------------------------------------- App-wide page & tab transitions
-   Take the outgoing page out of flow while both routes move together.
-   Enter settles gently from a slight vertical offset and high opacity so no
-   frame ever flashes blank or leaves a lingering transform containing block. */
-@keyframes crl-page-in {
-  from {
-    opacity: 0.92;
-    transform: translate3d(0, 5px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes crl-tab-in {
-  from {
-    opacity: 0.94;
-    transform: translate3d(0, 3px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-.crl-page-enter-active {
-  animation: crl-page-in var(--t-page) var(--ease-out-quint);
-}
-
+/* KeepAlive swaps panels in one render. Only the newly attached panel
+   changes opacity, so outgoing text cannot show through or change width. */
 #main, .tab-page { position: relative; }
-.crl-page-leave-active, .crl-tab-leave-active {
-  position: absolute !important;
-  inset: 0 0 auto;
-  width: 100%;
-  pointer-events: none;
-  user-select: none;
-  transition: opacity 115ms var(--ease-in-soft), transform 115ms var(--ease-in-soft);
+@keyframes crl-tab-in {
+  from { opacity: .84; }
+  to { opacity: 1; }
 }
-.crl-page-leave-to, .crl-tab-leave-to { opacity: 0; transform: translateY(-4px); }
-html.crl-morphing .crl-page-leave-active { visibility: hidden; transition: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .tab-page > *,
+  .analytics-page > :not(header) {
+    animation: crl-tab-in 90ms ease-out;
+  }
+}
+
 .crl-scrim { backdrop-filter: blur(4px); }
 @media (prefers-reduced-transparency: reduce) { .crl-scrim { backdrop-filter: none; } }
-
-.crl-tab-enter-active {
-  animation: crl-tab-in var(--t-tab) var(--ease-out-quint);
-}
-
-
-
-/* Avoid double/triple animation when the course card <-> header FLIP morph plays. */
-html.crl-morphing .crl-page-enter-active,
-html.crl-morphing .crl-tab-enter-active {
-  animation: none;
-}
 
 /* ------------------------------------------- Origin-aware menu/popover motion */
 @keyframes crl-pop-in-down {
@@ -251,9 +206,7 @@ html.crl-sorting * {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .crl-page-leave-active, .crl-tab-leave-active, [data-slot="panel"][data-ending-style], .adv-panel[data-ending-style],
-  .crl-page-enter-active,
-  .crl-tab-enter-active,
+  [data-slot="panel"][data-ending-style], .adv-panel[data-ending-style],
   .crl-asst-pane-enter-active,
   .crl-asst-pane-leave-active,
   .crl-asst-fade-enter-active,
