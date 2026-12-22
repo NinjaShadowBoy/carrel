@@ -7,6 +7,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+#[cfg(not(windows))]
 use std::time::{Duration, Instant};
 
 /// Cooperative cancellation token shared between job cancellation and child watchdogs.
