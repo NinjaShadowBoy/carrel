@@ -35,6 +35,8 @@ Verified build, toolchain, testing, and runtime traps in `_carrel-rs`. For the f
 
 ## Testing & Runtime Traps
 
+- **Temporary paths in isolation tests** (2026-12-22). `fsutil::safe_join` returns canonical paths. Resolve the expected temporary root before checking containment because macOS can alias the temporary directory and Windows can add a path prefix. A symlinked `TMPDIR` reproduces this on Linux. See `src/fsutil.rs`, `tests/chat_contract.rs` and `tests/scenario_api.rs`.
+
 - **Integration test seams must stay `pub` without `#[cfg(test)]`**: Files under `tests/*.rs` link the `carrel_rs` library crate without `cfg(test)`, so gating shared test seams behind `#[cfg(test)]` breaks integration tests [docs/engineering-guide.md:L184].
 - **Startup recovery order**: `run_startup_recovery` (`cleanup_stale_temps`) must run only after `LibraryLock`, `ConfigLock`, and `TcpListener::bind` succeed, or a second launch will wipe an active instance's in-flight temp files [AGENTS.md:L79] [docs/engineering-guide.md:L111].
 - **Module layering (zero upward `crate::api` imports)**: `src/event_hub.rs`, `src/telemetry.rs`, `src/analytics.rs`, `src/tutor.rs`, and `src/jobs/store.rs` live below `api/`. Run `grep -rn "crate::api" src/ --exclude-dir=api` to confirm zero upward imports [AGENTS.md:L68].
