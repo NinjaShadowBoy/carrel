@@ -335,13 +335,14 @@ async fn workspace_materialize_excludes_private_and_diff_detects_edits() {
     assert!(created["editors"].is_array());
 
     let ws_path = PathBuf::from(created["path"].as_str().unwrap());
-    let study_dir = h.lib.path().join("C").join("study");
+    let study_dir = h.lib.path().canonicalize().unwrap().join("C/study");
+    let config_root = cfg.path().canonicalize().unwrap();
     assert!(
         !ws_path.starts_with(&study_dir),
         "workspace must live outside study/: {}",
         ws_path.display()
     );
-    assert!(ws_path.starts_with(cfg.path().join("carrel-workspaces")));
+    assert!(ws_path.starts_with(config_root.join("carrel-workspaces")));
     assert!(ws_path.join("repo/app.py").is_file());
     assert!(ws_path.join("public_tests/test_pub.py").is_file());
     assert!(ws_path.join(".devcontainer/devcontainer.json").is_file());
