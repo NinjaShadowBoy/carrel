@@ -46,6 +46,10 @@ cargo check -p carrel-tauri
 
 Run `cargo fmt --all` before `./scripts/check.ps1`. If you edit `web/`, rebuild `web/dist` with `bun --cwd=web run build` (or `./scripts/build.ps1`) so the embedded SPA matches the source. The Tauri shell serves `web/dist` from the in-process server, so a rebuilt SPA is picked up by both entry points.
 
+## Finishing changes
+
+For completed Carrel changes, commit the work, build the release binaries, push the branch, and publish the versioned GitHub release unless the user directs otherwise. Follow the [release workflow](docs/engineering-guide.md#releasing-carrel) and verify the downloads.
+
 ## Project Memory & Living Documentation (Auto-Maintenance)
 
 The Markdown files in this repo are the project's persistent filesystem memory for both humans and future agents. Keep them accurate so the next agent does not repeat investigations or violate settled invariants.

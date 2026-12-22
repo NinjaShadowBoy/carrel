@@ -214,6 +214,12 @@ Local packages include the mask after the platform. Release CI reads the built U
 
 Development builds report `<workspace version>+git.<short HEAD>` through the CLI and app. With changelog enabled, the build prepends up to 30 non-merge commit subjects since the matching version tag, or recent history if that tag is unavailable. A matching tag at HEAD or an export without Git uses the workspace version and checked-in notes. No build rewrites manifests, creates tags or edits library data. The signed updater uses the release version.
 
+### Releasing Carrel
+
+Choose a fresh workspace version and align the web manifest, Cargo lockfile and changelog. Increment the patch number for follow-up fixes. Run the verification gate and commit the changes. Build the matching release locally with `./scripts/build.sh --all` on Linux or `./scripts/build.ps1 -All` on Windows. Push the branch and its matching `v<version>` tag. The branch triggers CI on main. The tag starts the release workflow.
+
+The Tauri jobs attach signed desktop builds to a draft. The publish job checksums the final desktop filenames together with the masked CLI archives, uploads the archives and checksum list, then publishes the draft. Check the workflow result, updater metadata, asset digests and platform downloads before reporting success. Keep GitHub Actions pinned to full commit hashes and use supported hosted runners.
+
 ## 7. Health Checks / Ratchets
 
 `./scripts/check.ps1` (Windows) and `./scripts/check.sh` (Linux) run the mandatory gate (stopping at first failure); `./scripts/build.ps1` / `./scripts/build.sh` build release binaries and `./scripts/dev.sh` runs full-stack hot reload (compile-then-swap Rust + Nuxt HMR):
