@@ -836,7 +836,9 @@ async fn chat_cli_session_resumes_reuses_course_dir_and_separates_work_dir() {
         assert_eq!(recorded[1].session, "claude-sess-1");
         assert_eq!(recorded[0].course_dir, recorded[1].course_dir);
         assert_ne!(recorded[0].work_dir, recorded[1].work_dir);
-        assert!(recorded[0].course_dir.starts_with(runtime.path()));
+        // safe_join resolves symlinks and Windows path prefixes.
+        let runtime_root = runtime.path().canonicalize().unwrap();
+        assert!(recorded[0].course_dir.starts_with(runtime_root));
         assert!(recorded[1].prompt.contains("<carrel_context>"));
         assert!(recorded[1].prompt.contains("exam_active"));
         assert!(recorded[1].prompt.contains("Follow up"));
