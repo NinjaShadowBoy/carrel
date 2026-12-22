@@ -373,24 +373,51 @@ pub(crate) fn find_node_dir() -> Option<PathBuf> {
     shim.and_then(|path| path.parent().map(Path::to_path_buf))
 }
 
+/// The desktop executable can be found under the same name as the CLI.
+fn is_opencode_desktop(path: &Path) -> bool {
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    path.components().any(|component| {
+        let name = component.as_os_str().to_string_lossy().to_ascii_lowercase();
+        matches!(name.as_str(), "opencode.app" | "opencode desktop.app")
+            || name.starts_with("opencode-desktop")
+            || name.ends_with(".appimage")
+            || name.ends_with(".desktop")
+    })
+}
+
+fn can_probe_opencode(bin: &Path) -> bool {
+    super::opencode::is_managed(bin)
+        && bin
+            .symlink_metadata()
+            .is_ok_and(|metadata| metadata.is_file())
+        && !is_opencode_desktop(bin)
+}
+
 /// Go's `FindBinary`: `$CARREL_<ID>`, PATH, common folders, managed copy.
 /// If the PATH/candidate hit is a `#!/usr/bin/env node` wrapper while `node`
 /// is absent, prefers Carrel's standalone managed binary when present.
 pub fn find_binary(id: &str) -> Option<PathBuf> {
+    let candidate_ok = |path: &Path| id != "opencode" || !is_opencode_desktop(path);
     let override_key = format!("CARREL_{}", id.to_uppercase());
     if let Some(path) = env_dir(&override_key)
         && is_file(&path)
+        && candidate_ok(&path)
     {
         return Some(path);
     }
     let managed = super::opencode::managed_path_for(id).filter(|path| is_file(path));
+    if id == "opencode" && managed.as_deref().is_some_and(can_probe_opencode) {
+        return managed;
+    }
     let names = names(id);
     let mut shim = None;
     let mut found = None;
     if let Some(path_env) = env::var_os("PATH") {
         for dir in env::split_paths(&path_env) {
             for name in &names {
-                if let Some(path) = crate::procutil::check_executable(&dir, name, &mut shim) {
+                if let Some(path) = crate::procutil::check_executable(&dir, name, &mut shim)
+                    && candidate_ok(&path)
+                {
                     found = Some(path);
                     break;
                 }
@@ -403,7 +430,9 @@ pub fn find_binary(id: &str) -> Option<PathBuf> {
     if found.is_none() {
         for dir in candidate_dirs() {
             for name in &names {
-                if let Some(path) = crate::procutil::check_executable(&dir, name, &mut shim) {
+                if let Some(path) = crate::procutil::check_executable(&dir, name, &mut shim)
+                    && candidate_ok(&path)
+                {
                     found = Some(path);
                     break;
                 }
@@ -413,14 +442,14 @@ pub fn find_binary(id: &str) -> Option<PathBuf> {
             }
         }
     }
-    let candidate = found.or(shim);
+    let candidate = found.or(shim.filter(|path| candidate_ok(path)));
     if let Some(path) = candidate {
         if uses_env_node(&path) && find_node_dir().is_none() && managed.is_some() {
             return managed;
         }
         return Some(path);
     }
-    managed
+    managed.filter(|path| candidate_ok(path))
 }
 
 /// Extracts the first numeric version from `--version` output.
@@ -639,9 +668,20 @@ pub fn default_models(id: &str) -> Vec<String> {
 pub trait DetectProbe: Send + Sync {
     fn find(&self, id: &str) -> Option<PathBuf>;
     fn version(&self, bin: &Path) -> String;
+    fn version_for(&self, _id: &str, bin: &Path) -> String {
+        self.version(bin)
+    }
     fn models(&self, id: &str) -> Vec<String>;
     fn models_for(&self, id: &str, _bin: Option<&Path>, _live: bool, _force: bool) -> Vec<String> {
         self.models(id)
+    }
+    #[cfg(feature = "quotas")]
+    fn quota_observations(&self) -> Result<super::quota::Quotas, super::quota::ExportError> {
+        Ok(super::quota::observations())
+    }
+    #[cfg(feature = "quotas")]
+    fn refresh_quota(&self, _id: &str) -> Vec<super::quota::QuotaWindow> {
+        Vec::new()
     }
     fn test(&self, id: &str) -> TestOutcome {
         TestOutcome::not_installed(id)
@@ -678,6 +718,13 @@ impl DetectProbe for RealProbe {
         version(bin)
     }
 
+    fn version_for(&self, id: &str, bin: &Path) -> String {
+        if id == "opencode" && !can_probe_opencode(bin) {
+            return String::new();
+        }
+        self.version(bin)
+    }
+
     fn models(&self, id: &str) -> Vec<String> {
         let bin = find_binary(id);
         self.models_for(id, bin.as_deref(), true, false)
@@ -685,8 +732,12 @@ impl DetectProbe for RealProbe {
 
     fn models_for(&self, id: &str, bin: Option<&Path>, live: bool, force: bool) -> Vec<String> {
         if matches!(id, "opencode" | "antigravity" | "kilo" | "cursor" | "kiro") {
-            if !live {
-                if let Some(cached) = super::opencode::cached_live_models_for(id, bin, true)
+            // Only Carrel's downloaded executable is safe for automatic
+            // metadata probes. An arbitrary PATH entry might open the GUI.
+            let unattended_opencode = id == "opencode" && !bin.is_some_and(can_probe_opencode);
+            if !live || unattended_opencode {
+                if let Some(cached) =
+                    super::opencode::cached_live_models_for(id, bin, !unattended_opencode)
                     && !cached.is_empty()
                 {
                     return cached;
@@ -701,6 +752,20 @@ impl DetectProbe for RealProbe {
             }
         }
         default_models(id)
+    }
+
+    #[cfg(feature = "quotas")]
+    fn quota_observations(&self) -> Result<super::quota::Quotas, super::quota::ExportError> {
+        let live = super::quota::observations();
+        let Some(file) = std::env::var_os("CARREL_QUOTA_FILE") else {
+            return Ok(live);
+        };
+        super::quota::with_export(live, Path::new(&file), crate::timeutil::now_unix_secs())
+    }
+
+    #[cfg(feature = "quotas")]
+    fn refresh_quota(&self, id: &str) -> Vec<super::quota::QuotaWindow> {
+        super::quota::refresh(id)
     }
 
     fn test(&self, id: &str) -> TestOutcome {
@@ -822,7 +887,7 @@ fn build_provider_info(
     // stays bounded by the worker pool.
     let (version, models) = if with_version {
         if let Some(bin_ref) = bin.as_deref() {
-            let found = probe.version(bin_ref);
+            let found = probe.version_for(id, bin_ref);
             let ver = (!found.is_empty()).then_some(found);
             let mods = probe.models_for(id, Some(bin_ref), true, force_models);
             (ver, mods)
@@ -1232,6 +1297,35 @@ mod tests {
 
         fn models(&self, id: &str) -> Vec<String> {
             vec![format!("{id}-model")]
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unmanaged_opencode_is_never_run_for_detection() {
+        use super::{DetectProbe as _, RealProbe};
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let launch = dir.path().join("launch");
+        let binary = dir.path().join("opencode");
+        std::fs::write(
+            &binary,
+            format!("#!/bin/sh\ntouch '{}'\nexit 1\n", launch.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(RealProbe.version_for("opencode", &binary).is_empty());
+        assert!(
+            !launch.exists(),
+            "version discovery ran an unverified binary"
+        );
+        // Both normal background detection and a forced Settings refresh.
+        for force in [false, true] {
+            let models = RealProbe.models_for("opencode", Some(&binary), true, force);
+            assert!(!models.is_empty());
+            assert!(!launch.exists(), "model discovery ran an unverified binary");
         }
     }
 

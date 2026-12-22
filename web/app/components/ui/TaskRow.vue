@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineText from '~/components/ui/InlineText.vue'
 // A status row that expands to show details. Visual port of Beautiful UI's
 // TaskRows (MIT, beautifului.dev): status badge, label, meta, status pill,
 // chevron, and a detail panel that slides open under a guide line. The
@@ -66,7 +67,7 @@ const C = 2 * Math.PI * R
 
       <!-- an open row shows the whole title; a closed one keeps to one line -->
       <span class="flex min-w-0 flex-1 flex-col">
-        <span class="text-[13px] leading-snug font-medium text-highlighted" :class="open ? 'break-words' : 'truncate'" :title="open ? undefined : label">{{ label }}</span>
+        <span class="text-[13px] leading-snug font-medium text-highlighted" :class="open ? 'break-words' : 'truncate'" :title="open ? undefined : label"><InlineText :text="label" /></span>
         <!-- phones put the detail on its own line, wider screens after the meta -->
         <span v-if="meta || detail" class="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-[12px] leading-snug text-muted sm:flex-nowrap">
           <span v-if="metaDot" aria-hidden="true" class="size-1.5 shrink-0 rounded-full" :style="{ background: metaDot }"></span>
@@ -79,7 +80,7 @@ const C = 2 * Math.PI * R
                 class="min-w-0 truncate max-sm:basis-full"
                 :class="{ 'text-error': detailTone === 'error', 'text-toned': detailTone === 'live' }"
                 :title="detail"
-              >{{ detail }}</span>
+              ><InlineText :text="detail" /></span>
             </Transition>
           </template>
         </span>

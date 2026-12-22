@@ -1,4 +1,7 @@
 <script setup lang="ts">
+// #slice rewards
+import { cue } from '~/lib/rewards/audio'
+// #end rewards
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -6,7 +9,7 @@ import ExamTimer from './ExamTimer.vue'
 import QuestionInputs from './QuestionInputs.vue'
 import DiagramFigure from '~/components/lesson/DiagramFigure.vue'
 import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
-import Tx from '~/components/Tx.vue'
+import QuestionText from '../QuestionText.vue'
 import { api } from '~/api/client'
 import type { Attempt, Confidence, ItemAnswer } from '~/api/types'
 import { CONFIDENCE, isAnswered, txProps } from './common'
@@ -87,7 +90,12 @@ function save() {
 }
 
 const confidenceItems = computed(() => CONFIDENCE.map((c) => ({ label: t(`confidence.${c}`), value: c })))
-const ans = (n: number): ItemAnswer => (draft.answers[n] ??= {})
+function ans(n: number): ItemAnswer {
+  // Read back Vue’s proxy. Returning a newly assigned plain object leaves
+  // the first choice and confidence invisible to the progress counter.
+  draft.answers[n] ??= {}
+  return draft.answers[n]!
+}
 const it = computed(() => items.value[cur.value] ?? null)
 const x = computed<ItemAnswer>(() => (it.value ? ans(it.value.n) : {}))
 const answeredCount = computed(() => items.value.filter((i) => isAnswered(i, draft.answers[i.n])).length)
@@ -207,6 +215,9 @@ async function submit(auto: boolean) {
     const a = await api.submitAttempt(ctx.id.value, props.attempt.id, buildSubmitBody())
     store.del(key)
     emit('update', a)
+    // #slice rewards
+    cue('complete')
+    // #end rewards
   } catch (e) {
     submitting.value = false
     reportError(e, t('exam.submitFailed'))
@@ -245,10 +256,9 @@ async function submit(auto: boolean) {
             {{ o.n }}
           </button>
         </nav>
-        <span class="qnav-count small muted num" :aria-label="$t('ux.answeredOf', { done: answeredCount, total: items.length })">{{ answeredCount }}/{{ items.length }}</span>
       </div>
 
-      <Transition name="fade" mode="out-in">
+      <Transition name="crl-tab">
       <article :key="it.n" class="q sheet" :aria-labelledby="`qh-${it.n}`">
         <header :id="`qh-${it.n}`" class="qhead" tabindex="-1">
           <span>{{ $t('exam.questionOf', { n: it.n, total: items.length }) }} · {{ $t(`exam.format.${it.q.format}`) }}</span>
@@ -265,7 +275,7 @@ async function submit(auto: boolean) {
           class="mb-4"
           @select-region="(regionId: string) => { if (it!.q.format === 'hotspot') { x.choice = regionId; save() } }"
         />
-        <p class="prompt"><Tx :t="it.q.prompt" v-bind="tp" /></p>
+        <div class="prompt"><QuestionText :t="it.q.prompt" v-bind="tp" /></div>
         <QuestionInputs
           :key="it.n"
           :q="it.q"
@@ -312,33 +322,35 @@ async function submit(auto: boolean) {
 <style scoped>
 .runner { max-width: 820px; margin: 8px auto 0; min-width: 0; width: 100%; transition: max-width var(--t) var(--ease); }
 .runner.wide { max-width: 960px; }
-.runner-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.runner-top { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; margin-bottom: 18px; }
 .draft-status { display: inline-flex; align-items: center; gap: 4px; min-height: 20px; }
 .qnav-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin: 4px 0 18px; }
 .qnav { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
-.qnav-count { flex: none; padding-top: 8px; white-space: nowrap; }
+
 .qnav button {
   display: inline-flex; align-items: center; justify-content: center;
-  min-width: 36px; height: 34px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--rule);
+  min-width: 38px; height: 38px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--rule);
   background: var(--surface); cursor: pointer;
   font: 500 var(--fs-sm) var(--sans); color: var(--muted);
   transition: border-color var(--t-fast), background-color var(--t-fast), color var(--t-fast);
 }
 .qnav button:hover { border-color: var(--rule-strong); background: var(--surface-2); color: var(--ink); }
 .qnav button.done { background: var(--primary-soft); border-color: var(--primary-line); color: var(--primary); font-weight: 600; }
-.qnav button.cur { border-color: var(--ink); background: var(--ink); color: var(--bg); font-weight: 600; }
-@media (pointer: coarse) { .qnav { gap: 8px; } .qnav button { min-width: 44px; height: 44px; } .qnav-count { padding-top: 13px; } }
-.q { padding: 24px clamp(16px, 3.5vw, 32px); border-radius: 12px; width: 100%; min-width: 0; }
+.qnav button.cur { border-color: var(--primary); background: var(--primary); color: var(--primary-ink); font-weight: 600; }
+@media (pointer: coarse) { .qnav { gap: 8px; } .qnav button { min-width: 44px; height: 44px; } }
+.q { padding: 24px clamp(16px, 3.5vw, 32px); border-radius: var(--radius-xl); box-shadow: var(--shadow-s); width: 100%; min-width: 0; }
 .qhead { display: flex; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; font-size: var(--fs-sm); color: var(--muted); margin-bottom: 16px; padding-bottom: 11px; border-bottom: 1px solid var(--rule); font-variant-numeric: tabular-nums; }
+.qhead > :first-child { font-weight: 600; color: var(--primary); }
 .qhead:focus { outline: none; }
-.prompt { font: 400 clamp(1.06rem, 1rem + 0.35vw, 1.2rem)/1.6 var(--serif); white-space: pre-wrap; margin: 0 0 20px; color: var(--ink); }
+.prompt { font: 550 clamp(1.14rem, 1rem + 0.55vw, 1.4rem)/1.45 var(--serif); overflow-wrap: anywhere; white-space: pre-wrap; margin: 0 0 20px; color: var(--ink); }
 .conf { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--rule); }
 .conf .label { margin: 0; }
-.nav { margin-top: 18px; }
+.nav { margin-top: 20px; }
+.nav .nav-step, .nav .nav-submit { min-height: 40px; padding-inline: 14px; }
 .nav-progress { display: none; white-space: nowrap; }
 .nav-hint { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-left: 6px; font-size: var(--fs-xs); }
 .nav-hint .sep { color: var(--faint); margin: 0 2px; }
-@media (max-width: 720px) { .nav-hint { display: none; } }
+@media (max-width: 860px) { .nav-hint { display: none; } }
 @media (max-width: 640px) {
   .q { padding: 16px 14px; }
   .nav {
@@ -349,12 +361,14 @@ async function submit(auto: boolean) {
     border-top: 1px solid var(--rule);
   }
   .nav-progress { display: inline-block; min-width: 34px; text-align: center; }
-  .nav-step, .nav-submit { min-height: 44px; flex: none; }
+  .nav .nav-step, .nav .nav-submit { min-height: 44px; flex: none; padding-inline: 9px; }
   .nav-submit { margin-left: auto; }
   .nav .spacer { display: none; }
 }
 @media (max-width: 480px) {
   .nav-step { min-width: 44px; justify-content: center; }
+  .draft-status { font-size: var(--fs-xs); }
+  .draft-status:empty { display: none; }
   .nav-lbl { display: none; }
 }
 </style>

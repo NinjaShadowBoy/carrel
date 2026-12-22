@@ -1,7 +1,13 @@
 <script setup lang="ts">
-import { watch } from 'vue'
+import InlineText from './ui/InlineText.vue'
+import { h, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUiStore, type Toast } from '~/stores/ui'
+
+function message(text?: string) {
+  if (!text) return text
+  return () => h(InlineText, { text })
+}
 
 const router = useRouter()
 const nuxt = useToast()
@@ -23,8 +29,8 @@ watch(
       shown.add(x.id)
       nuxt.add({
         id: x.id,
-        title: x.title,
-        description: x.body,
+        title: message(x.title),
+        description: message(x.body),
         color: x.kind === 'error' ? 'error' : x.kind === 'ok' ? 'success' : 'neutral',
         icon:
           x.kind === 'error'

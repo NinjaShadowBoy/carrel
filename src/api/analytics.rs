@@ -7,6 +7,8 @@
 pub use crate::analytics::AnalyticsEvent;
 pub use crate::jobs::analytics::{event_from_job, record_job_event};
 
+use super::activity::Activity;
+pub use super::activity::LearningActivityDay;
 use crate::api::ApiError;
 use crate::app::AppState;
 use crate::exam::summary::{
@@ -639,16 +641,6 @@ pub struct LearningAttemptPoint {
     pub max: f64,
 }
 
-#[derive(Debug, Default, Serialize)]
-pub struct LearningActivityDay {
-    pub date: String,
-    pub reviews: i64,
-    pub lessons_opened: i64,
-    pub lessons_completed: i64,
-    pub quiz_answers: i64,
-    pub total: i64,
-}
-
 #[derive(Debug, Serialize)]
 pub struct LearningWeakConcept {
     pub course: String,
@@ -684,20 +676,6 @@ pub struct LearningAnalyticsReport {
     pub courses: Vec<LearningCourseRef>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct LessonQuizMeta {
-    at: String,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct LessonProgressMeta {
-    opened: Option<String>,
-    completed: Option<String>,
-    quiz: BTreeMap<String, LessonQuizMeta>,
-}
-
 fn round3(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0
 }
@@ -727,22 +705,6 @@ fn mean(values: &[f64]) -> Option<f64> {
         return None;
     }
     Some(round3(values.iter().sum::<f64>() / values.len() as f64))
-}
-
-fn active_streak(active_days: &BTreeSet<i64>, today_days: i64) -> i64 {
-    let mut cursor = if active_days.contains(&today_days) {
-        today_days
-    } else if active_days.contains(&(today_days - 1)) {
-        today_days - 1
-    } else {
-        return 0;
-    };
-    let mut streak = 0;
-    while active_days.contains(&cursor) {
-        streak += 1;
-        cursor -= 1;
-    }
-    streak
 }
 
 #[derive(Default)]
@@ -866,33 +828,6 @@ fn read_attempt_points(course_id: &str, exam_dir: &Path) -> Vec<LearningAttemptP
     out
 }
 
-fn record_activity(
-    map: &mut BTreeMap<String, LearningActivityDay>,
-    active_days: &mut BTreeSet<i64>,
-    raw_ts: &str,
-    start_day: i64,
-    today_days: i64,
-    apply: impl FnOnce(&mut LearningActivityDay),
-) {
-    let Some(day) = date_prefix(raw_ts) else {
-        return;
-    };
-    let Some(day_num) = parse_date(day).map(days_from_date) else {
-        return;
-    };
-    active_days.insert(day_num);
-    if day_num < start_day || day_num > today_days {
-        return;
-    }
-    let entry = map
-        .entry(day.to_owned())
-        .or_insert_with(|| LearningActivityDay {
-            date: day.to_owned(),
-            ..Default::default()
-        });
-    apply(entry);
-}
-
 #[derive(Default)]
 struct LearningAggInput {
     pub course_id: String,
@@ -908,7 +843,6 @@ fn aggregate_learning(
 ) -> LearningAnalyticsReport {
     let days = days.clamp(7, 365);
     let today_days = parse_date(today).map(days_from_date).unwrap_or(0);
-    let start_day = today_days - (days - 1);
 
     let mut overview = LearningOverview::default();
     let mut retrievabilities = Vec::new();
@@ -919,8 +853,7 @@ fn aggregate_learning(
     let mut diff_counts = [0_i64; 5];
     let mut cal_sums: BTreeMap<&'static str, (i64, f64)> = BTreeMap::new();
     let mut attempts = Vec::new();
-    let mut activity_map: BTreeMap<String, LearningActivityDay> = BTreeMap::new();
-    let mut active_days: BTreeSet<i64> = BTreeSet::new();
+    let mut activity = Activity::default();
     let mut weak: Vec<LearningWeakConcept> = Vec::new();
 
     for input in inputs {
@@ -942,48 +875,7 @@ fn aggregate_learning(
                         overview.lessons_done += 1;
                     }
                 }
-                if !fsutil::valid_name(&lesson.id) {
-                    continue;
-                }
-                let Ok(progress_path) = fsutil::safe_join(
-                    &input.course_dir,
-                    &format!("study/lessons/{}/progress.json", lesson.id),
-                ) else {
-                    continue;
-                };
-                let Ok(Some(lp)) = fsutil::read_json::<LessonProgressMeta>(&progress_path) else {
-                    continue;
-                };
-                if let Some(opened) = lp.opened.as_deref() {
-                    record_activity(
-                        &mut activity_map,
-                        &mut active_days,
-                        opened,
-                        start_day,
-                        today_days,
-                        |d| d.lessons_opened += 1,
-                    );
-                }
-                if let Some(completed) = lp.completed.as_deref() {
-                    record_activity(
-                        &mut activity_map,
-                        &mut active_days,
-                        completed,
-                        start_day,
-                        today_days,
-                        |d| d.lessons_completed += 1,
-                    );
-                }
-                for quiz in lp.quiz.values() {
-                    record_activity(
-                        &mut activity_map,
-                        &mut active_days,
-                        &quiz.at,
-                        start_day,
-                        today_days,
-                        |d| d.quiz_answers += 1,
-                    );
-                }
+                activity.lesson(&input.course_dir, &lesson.id);
             }
         }
 
@@ -1058,14 +950,7 @@ fn aggregate_learning(
             }
 
             for entry in &state.history {
-                record_activity(
-                    &mut activity_map,
-                    &mut active_days,
-                    &entry.date,
-                    start_day,
-                    today_days,
-                    |d| d.reviews += 1,
-                );
+                activity.review(&entry.date);
                 if let Some(label) = confidence_label(&entry.confidence) {
                     let bucket = cal_sums.entry(label).or_insert((0, 0.0));
                     bucket.0 += 1;
@@ -1106,7 +991,7 @@ fn aggregate_learning(
     overview.overdue = overdue_count;
     overview.mean_retrievability = mean(&retrievabilities);
     overview.median_stability = median(&mut stabilities);
-    overview.active_streak_days = active_streak(&active_days, today_days);
+    overview.active_streak_days = activity.streak(today_days);
 
     attempts.sort_by(|a, b| a.date.cmp(&b.date).then_with(|| a.id.cmp(&b.id)));
     overview.attempts_finished = attempts.len() as i64;
@@ -1157,19 +1042,7 @@ fn aggregate_learning(
         })
         .collect();
 
-    let activity = (start_day..=today_days)
-        .filter_map(|day_num| {
-            let date = format_date(date_from_days(day_num)?);
-            let mut row = activity_map
-                .remove(&date)
-                .unwrap_or_else(|| LearningActivityDay {
-                    date,
-                    ..Default::default()
-                });
-            row.total = row.reviews + row.lessons_opened + row.lessons_completed + row.quiz_answers;
-            Some(row)
-        })
-        .collect();
+    let activity = activity.recent(today_days, days);
 
     weak.sort_by(|a, b| {
         b.confident_error
@@ -1524,9 +1397,9 @@ mod tests {
             lesson_dir.join("progress.json"),
             serde_json::to_vec(&json!({
                 "status": "done",
-                "opened": "2026-05-09T08:00:00Z",
+                "opened": "2026-05-08T08:00:00Z",
                 "completed": "2026-05-10T08:00:00Z",
-                "quiz": {"q1": {"answer": "A", "correct": true, "at": "2026-05-11T08:00:00Z"}}
+                "quiz": {"q1": {"answer": "A", "correct": true, "at": "2026-05-11T08:00:00Z", "prior_days": ["2026-05-09"]}}
             }))
             .unwrap(),
         )
@@ -1568,6 +1441,8 @@ mod tests {
         assert_eq!(report.overview.overdue, 1);
         assert_eq!(report.overview.due_today, 0);
         assert_eq!(report.overview.median_stability, Some(16.0));
+        assert_eq!(report.activity[3].lessons_opened, 1);
+        assert_eq!(report.activity[4].quiz_answers, 1);
         assert_eq!(report.overview.active_streak_days, 3);
         assert_eq!(report.overview.lessons_done, 1);
         assert_eq!(report.overview.lessons_total, 1);

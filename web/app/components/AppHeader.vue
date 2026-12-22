@@ -24,6 +24,9 @@ onBeforeUnmount(() => window.removeEventListener('scroll', onScroll))
 // Loaded on first open: it carries the QR encoder.
 const PhoneAccess = defineAsyncComponent(() => import('./PhoneAccess.vue'))
 const ReportDialog = defineAsyncComponent(() => import('./ReportDialog.vue'))
+// #slice rewards
+const SoundMenu = defineAsyncComponent(() => import('./rewards/SoundMenu.vue'))
+// #end rewards
 const phoneOpen = ref(false)
 const phoneMounted = ref(false)
 watch(phoneOpen, (o) => o && (phoneMounted.value = true))
@@ -56,7 +59,9 @@ const mobItems = computed<MobItem[]>(() => {
     ...(dev
       ? [{ k: 'p', i: 'i-lucide-smartphone', l: t('phone.thisDevice'), a: r === 'pair', fn: () => router.push('/pair') }]
       : [
+          // #slice analytics
           { k: 'a', i: 'i-lucide-bar-chart-2', l: t('sidebar.analytics'), a: r === 'analytics', fn: () => router.push('/analytics') },
+          // #end analytics
           { k: 'l', i: 'i-lucide-folder-sync', l: t('home.library'), a: r === 'library', fn: () => router.push('/library') },
           { k: 'p', i: 'i-lucide-smartphone', l: t('phone.button'), fn: () => { phoneOpen.value = true } },
         ]),
@@ -70,7 +75,9 @@ function runMob(fn: () => unknown) {
 }
 const pageCrumb = computed(() => {
   if (route.name === 'settings') return t('settings.title')
+  // #slice analytics
   if (route.name === 'analytics') return t('analytics.title')
+  // #end analytics
   if (route.name === 'new') return t('home.newCourse')
   if (route.name === 'library') return t('home.library')
   return ''
@@ -88,7 +95,7 @@ async function toggleTheme() {
 
 <template>
   <header class="app-header noprint" :class="{ scrolled }">
-    <div class="bar-inner">
+    <div class="bar-inner" :class="{ 'at-home': route.name === 'home' }">
       <RouterLink to="/" class="brand desk-hide-dup" :aria-label="$t('app.home')">
         <span class="mark" aria-hidden="true"><Icon name="logo" /></span>
         <span class="word">Carrel</span>
@@ -136,7 +143,12 @@ async function toggleTheme() {
         <span class="cmd-btn-label">{{ $t('command.trigger') }}</span>
         <kbd class="cmd-btn-kbd">{{ kbdLabel }}</kbd>
       </UButton>
+      <!-- #slice rewards -->
+      <SoundMenu v-if="app.info?.library" />
+      <!-- #end rewards -->
+      <!-- #slice assistant -->
       <UButton
+        v-if="!uiStore.activeExamInProgress"
         class="asst-trigger-btn desk-hide-dup"
         variant="ghost"
         color="neutral"
@@ -147,6 +159,7 @@ async function toggleTheme() {
         :title="$t('assistant.title')"
         @click="uiStore.assistantOpen = !uiStore.assistantOpen"
       />
+      <!-- #end assistant -->
       <UButton
         class="jobs-btn"
         :class="{ 'is-running': running > 0 }"
@@ -206,6 +219,7 @@ async function toggleTheme() {
             :title="$t('phone.button')"
             @click="phoneOpen = true"
           />
+          <!-- #slice analytics -->
           <UButton
             to="/analytics"
             variant="ghost"
@@ -217,6 +231,7 @@ async function toggleTheme() {
             :aria-label="$t('analytics.title')"
             :title="$t('analytics.title')"
           />
+          <!-- #end analytics -->
           <UButton
             to="/settings"
             variant="ghost"
@@ -232,7 +247,7 @@ async function toggleTheme() {
       </div>
       <UPopover v-model:open="menuOpen" :content="{ side: 'bottom', align: 'end', sideOffset: 6 }">
         <UButton
-          class="desk-hide-dup mobile-menu-btn"
+          class="desk-hide-dup mobile-menu-btn" :class="{ 'focus-menu': route.meta.bare }"
           variant="ghost"
           color="neutral"
           square
@@ -267,12 +282,12 @@ async function toggleTheme() {
 <style scoped>
 .app-header {
   position: sticky; top: 0; z-index: 30;
-  background: color-mix(in srgb, var(--bg) 96%, transparent);
+  background: var(--surface);
   border-bottom: 1px solid var(--rule);
-  transition: border-color 140ms var(--ease-out-quint);
+  transition: box-shadow var(--t), border-color var(--t);
 }
 .app-header.scrolled {
-  box-shadow: 0 1px 10px -4px rgb(0 0 0 / 8%);
+  box-shadow: var(--shadow-s);
   border-bottom-color: var(--rule-strong);
 }
 .bar-inner {
@@ -313,13 +328,19 @@ async function toggleTheme() {
 .nav-icon.is-active { background: var(--surface-2); color: var(--ink); }
 @media (min-width: 960px) {
   .desk-hide-dup { display: none; }
+  .mobile-menu-btn.focus-menu { display: inline-flex; }
+  .at-home .crumbs { display: none; }
+  .at-home .cmd-btn { margin-right: auto; }
+  .cmd-btn { width: clamp(190px, 20vw, 286px); min-height: 34px; font-size: var(--fs-sm); }
+  .cmd-btn-kbd { margin-left: auto; }
+  .util-group > button { min-width: 32px; min-height: 32px; justify-content: center; }
 }
 .jobs-btn[aria-expanded="true"] { background: var(--surface-2); color: var(--ink); }
 .jobs-btn.is-running { background: var(--primary-soft); color: var(--primary); }
 .jobs-btn .spin { color: var(--primary); }
 .count { background: var(--primary); color: var(--primary-ink); border-radius: 999px; padding: 0 7px; font-size: var(--fs-sm); line-height: 19px; font-weight: 600; }
 .offline { flex: none; }
-.cmd-btn { gap: 8px; color: var(--muted); padding-inline: 10px 7px; background: var(--surface); }
+.cmd-btn { gap: 8px; color: var(--muted); padding-inline: 10px 7px; background: var(--bg); }
 .cmd-btn:hover { color: var(--ink); }
 .cmd-btn-kbd {
   padding: 1px 6px;
@@ -327,7 +348,7 @@ async function toggleTheme() {
   border: 1px solid var(--rule);
   background: var(--surface-2);
   color: var(--muted);
-  font: 500 var(--fs-sm)/1.3 var(--sans);
+  font: 500 var(--fs-xs)/1.3 var(--sans);
 }
 @media (max-width: 820px) {
   .cmd-btn-label, .cmd-btn-kbd { display: none; }
@@ -335,11 +356,13 @@ async function toggleTheme() {
 }
 @media (max-width: 560px) {
   .crumb.lib, .crumb.lib + .sep, .crumbs > .sep:first-child { display: none; }
+  .cmd-btn { justify-content: center; padding-inline: 6px; }
   .jobs-label { display: none; }
   .word { display: none; }
-  .bar-inner { gap: 4px; padding-inline: max(8px, var(--gutter)); }
+  .bar-inner { gap: 2px; padding-inline: 8px; }
   .crumbs { flex: 1 1 24px; overflow: hidden; }
   .extra { flex: none; }
+  .bar-inner:has(.extra:not(:empty)) .theme-btn { display: none; }
   .hide-sm { display: none; }
 }
 @media (max-width: 440px) {
@@ -349,6 +372,8 @@ async function toggleTheme() {
   .crumb-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 .mob-nav {
+  max-height: calc(100dvh - var(--header-h) - 24px);
+  overflow-y: auto;
   min-width: 210px;
   max-width: calc(100vw - 24px);
   padding: 5px;

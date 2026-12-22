@@ -15,7 +15,14 @@ import { app, loadApp } from '../stores/app'
 import { reportError, toast } from '../stores/toasts'
 import { installErrorFor, installFree, installStepFor, installingFor, signIn, testProvider, testing, tests, type FreeProvider } from '../stores/aiSetup'
 
-const { t, te } = useI18n()
+// #slice quotas
+import { onMounted, onUnmounted } from 'vue'
+import type { QuotaWindow } from '../api/types'
+import { onDevice } from '../stores/app'
+// #end quotas
+
+const i18n = useI18n()
+const { t, te } = i18n
 const props = defineProps<{ modelValue?: ProviderId }>()
 const emit = defineEmits<{ 'update:modelValue': [ProviderId] }>()
 const pick = computed(() => props.modelValue !== undefined)
@@ -35,6 +42,79 @@ const free = (p: ProviderInfo) => p.id as FreeProvider
 const state = (p: ProviderInfo) => (tests[p.id]?.ok ? 'works' : p.available ? 'installed' : 'missing')
 const hasAvailable = computed(() => providers.value.some((p) => p.available))
 const removing = ref('')
+// #slice quotas
+const { locale } = i18n
+const quotas = ref<Partial<Record<ProviderId, QuotaWindow[]>>>({})
+const quotaLoading = ref(false)
+const quotaRefreshing = ref<Partial<Record<ProviderId, boolean>>>({})
+const quotaRequested = ref<Partial<Record<ProviderId, boolean>>>({})
+const canRefreshQuota = (id: ProviderId) => id === 'codex' || id === 'copilot' || id === 'opencode'
+const quotaDate = (seconds: number) => new Intl.DateTimeFormat(locale.value, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+}).format(new Date(seconds * 1000))
+const quotaPct = (value: number) => new Intl.NumberFormat(locale.value, {
+  style: 'percent',
+  maximumFractionDigits: 1,
+}).format(value / 100)
+
+function quotaLabel(window: QuotaWindow) {
+  const titleKey = `aiSetup.quota.windows.${window.id}`
+  if (!window.name && te(titleKey)) return t(titleKey)
+  const minutes = window.duration_minutes
+  const period = minutes
+    ? minutes % 1440 === 0
+      ? t('aiSetup.quota.days', { n: minutes / 1440 })
+      : minutes % 60 === 0
+        ? t('aiSetup.quota.hours', { n: minutes / 60 })
+        : t('aiSetup.quota.minutes', { n: minutes })
+    : ''
+  return [window.name, period].filter(Boolean).join(' · ') || t('aiSetup.quota.plan')
+}
+
+let expiry: ReturnType<typeof setInterval> | undefined
+onUnmounted(() => clearInterval(expiry))
+onMounted(async () => {
+  if (!pick.value || onDevice()) return
+  expiry = setInterval(() => {
+    const now = Date.now() / 1000
+    for (const { id } of providers.value) {
+      const windows = quotas.value[id]
+      if (windows?.some(w => w.resets_at && w.resets_at <= now)) {
+        quotas.value[id] = windows.filter(w => !w.resets_at || w.resets_at > now)
+      }
+    }
+  }, 15_000)
+  quotaLoading.value = true
+  try {
+    quotas.value = await api.providerQuotas()
+  } catch (error) {
+    reportError(error)
+  } finally {
+    quotaLoading.value = false
+  }
+})
+
+async function refreshQuota(id: ProviderId) {
+  if (quotaRefreshing.value[id]) return
+  quotaRefreshing.value[id] = true
+  try {
+    if (!canRefreshQuota(id)) {
+      quotas.value = await api.providerQuotas()
+    } else {
+      const live = await api.refreshProviderQuota(id)
+      // A local export can still cover this agent without a signed-in CLI.
+      quotas.value[id] = live.length ? live : (await api.providerQuotas())[id] ?? []
+      quotaRequested.value[id] = true
+    }
+  } catch (error) {
+    reportError(error)
+  } finally {
+    quotaRefreshing.value[id] = false
+  }
+}
+// #end quotas
+
 async function uninstallManaged(p: ProviderInfo) {
   removing.value = p.id
   try {
@@ -92,6 +172,21 @@ async function uninstallManaged(p: ProviderInfo) {
           <p v-if="installingFor(free(p))" class="small muted" role="status">{{ installStepFor(free(p)) || $t('aiSetup.starting') }}</p>
           <p v-if="installErrorFor(free(p))" class="small text-error" role="alert">{{ installErrorFor(free(p)) }}</p>
         </template>
+        <!-- #slice quotas -->
+        <div v-if="pick && (p.available || p.id === 'opencode' || quotas[p.id]?.length) && !onDevice()" class="small muted" aria-live="polite">
+          <ul v-if="quotas[p.id]?.length" class="m-0 list-none p-0">
+            <li v-for="window in quotas[p.id]" :key="window.id">
+              {{ $t('aiSetup.quota.remaining', { name: quotaLabel(window), percent: quotaPct(window.remaining_percent) }) }}
+              <span v-if="window.resets_at"> · {{ $t('aiSetup.quota.resets', { at: quotaDate(window.resets_at) }) }}</span>
+              <span> · {{ $t('aiSetup.quota.updated', { at: quotaDate(window.observed_at) }) }}</span>
+            </li>
+          </ul>
+          <p v-else-if="!quotaLoading" class="small muted">
+            {{ $t(p.id === 'opencode' ? 'aiSetup.quota.goHint' : p.id === 'claude' ? 'aiSetup.quota.claudePending' :
+              canRefreshQuota(p.id) && !quotaRequested[p.id] ? 'aiSetup.quota.pending' : 'aiSetup.quota.unavailable') }}
+          </p>
+        </div>
+        <!-- #end quotas -->
         <p v-if="tests[p.id]" class="small" :class="tests[p.id].ok ? 'text-success' : 'text-error'" role="status">
           <template v-if="tests[p.id].ok">{{ $t('aiSetup.works', { model: tests[p.id].model || p.name, s: Math.round(tests[p.id].seconds) }) }}</template>
           <template v-else>{{ tests[p.id].message }}</template>
@@ -112,6 +207,17 @@ async function uninstallManaged(p: ProviderInfo) {
           {{ $t('aiSetup.guide') }}
         </UButton>
         <UButton v-if="p.available && p.login_cmd" size="sm" icon="i-lucide-log-in" @click="signIn(p.id)">{{ $t('aiSetup.signIn') }}</UButton>
+        <!-- #slice quotas -->
+        <UButton
+          v-if="pick && (p.available || p.id === 'opencode' || quotas[p.id]?.length) && !onDevice()"
+          size="sm"
+          variant="ghost"
+          icon="i-lucide-gauge"
+          :disabled="quotaLoading"
+          :loading="quotaRefreshing[p.id]"
+          @click="refreshQuota(p.id)"
+        >{{ $t(p.id === 'opencode' ? 'aiSetup.quota.checkGo' : canRefreshQuota(p.id) ? 'aiSetup.quota.check' : 'aiSetup.quota.reload') }}</UButton>
+        <!-- #end quotas -->
         <UButton v-if="p.available" size="sm" icon="i-lucide-activity" :loading="testing[p.id]" @click="testProvider(p.id)">
           {{ $t('aiSetup.test') }}
         </UButton>
@@ -151,10 +257,10 @@ async function uninstallManaged(p: ProviderInfo) {
 .prov { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-start; justify-content: space-between; padding: 12px 0; border-top: 1px solid var(--rule); }
 .prov:last-child { border-bottom: 1px solid var(--rule); }
 /* picker rows: radio, then the text; the chosen one is tinted */
-.prov.pick { flex-wrap: nowrap; gap: 12px; padding: 13px 14px; margin: 0 -14px; border-radius: var(--radius-l); transition: background-color var(--t-fast) var(--ease); }
+.prov.pick { flex-wrap: nowrap; gap: 12px; padding: 13px 14px; margin: 0; border-radius: var(--radius-l); transition: background-color var(--t-fast) var(--ease); }
 .prov.pick:hover:not(.on) { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
 .prov.pick + .prov.pick { border-top-color: var(--rule); }
-.prov.on { background: var(--surface-2); border-top-color: transparent; }
+.prov.on { background: var(--primary-soft); box-shadow: inset 0 0 0 1px var(--primary-line); border-top-color: transparent; }
 .prov.on + .prov { border-top-color: transparent; }
 .prov.pick .prov-main { display: flex; flex-direction: column; }
 .prov.pick .prov-actions { margin-left: auto; }

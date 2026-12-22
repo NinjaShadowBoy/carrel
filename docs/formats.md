@@ -35,6 +35,23 @@ integer `"schema_version": 1`:
 - **Corrupt JSON**: backed up to `<dir>/.carrel-backups/<name>.corrupt-<ts>.bak`
   and recovered cleanly without panicking.
 
+### External quota snapshots
+
+With the `quotas` feature, `CARREL_QUOTA_FILE` may point to an absolute path
+to a regular JSON file up to 64 KiB. An external tool owns and updates it.
+Carrel only reads it. Use [registered CLI IDs](provider-fallbacks.md) as keys.
+
+```json
+{"cursor":[{"id":"monthly","name":"Pro","remaining_percent":72,"observed_at":1797811200,"resets_at":1798761600}]}
+```
+
+Each window requires a unique nonblank `id` (up to 80 bytes), a percentage
+from 0 to 100 and a positive observation time no later than now. Optional
+fields are `name` (up to 120 bytes), positive integer `duration_minutes` and
+`resets_at` after observation. Times are integer Unix seconds. Replace sample
+times with the provider's timestamps. Expired windows disappear. Omit
+unsupported windows instead of estimating from token counts.
+
 ### Runtime state & safety files
 
 Carrel keeps transient crash-safety state in hidden dotfiles that are excluded
@@ -358,7 +375,34 @@ GitHub-flavoured Markdown plus:
    `model_answer` instead, the learner reveals it and rates themself, or asks
    the AI to check). Every quiz has `explanation` or `model_answer`.
 
-6. **Lesson end**: the last section is `## Check yourself` with 2 to 4 quiz
+   Additional automatically scored lesson formats (examples omit common fields):
+   - `order` uses 2–8 scrambled text `options`. The `key` lists every zero-based
+     index once, in correct order, e.g. `"options":["send","build"],"key":[1,0]`.
+   - `match` adds one `terms` entry per option. The permutation maps term
+     position to option index, e.g. `"terms":["FIFO","LIFO"],"options":["stack","queue"],"key":[1,0]`.
+   - `estimate` uses safe integers `min < max`, an in-range integer `key` and
+     optional integer `tolerance` from zero (default) to less than the range.
+     Accept an absolute error at most that tolerance. Put units in the prompt.
+   Save the submitted index array or integer in the existing quiz answer field.
+   Prompts, options and explanations support Markdown, fenced code, tables and
+   KaTeX. Escape backslashes and newlines in JSON. Put citations in explanations.
+
+6. **Interactive comparisons** use a self-contained `anatomy` fence in lesson
+   Markdown. Supply 2–6 short channel names and 2–12 steps. Each step has a
+   label, a brief Markdown explanation and one finite nonnegative number per
+   channel, in order. All values use one unit and scale. The optional `view` defaults to
+   `mixer`. Choose `stacks` for integer counts from 0 to 12 inclusive.
+   Builds without interactive diagrams display the same steps in a table.
+
+   ````markdown
+   ```anatomy
+   {"view":"stacks","title":"Work stealing","unit":"jobs","channels":["A","B"],
+    "steps":[{"label":"Start","values":[8,0],"detail":"Worker B is idle."},
+             {"label":"Transfer","values":[4,4],"detail":"B takes half of A’s pending jobs."}]}
+   ```
+   ````
+
+7. **Lesson end**: the last section is `## Check yourself` with 2 to 4 quiz
    blocks, then `## Next` with one sentence and the primary source.
 
 Quiz ids are unique within a lesson and identical across language files, so
@@ -397,6 +441,8 @@ Learner questions and highlights on a lesson.
 { "status": "done", "opened": "...", "completed": "...",
   "quiz": {"q1": {"answer": 1, "correct": true, "at": "..."}} }
 ```
+
+Quiz entries may include `prior_days`, a sorted array of distinct earlier UTC answer dates (`YYYY-MM-DD`). A retry keeps the latest answer and timestamp and retains earlier dates only. The optional field is shared across builds, including those without rewards. Switching masks requires no migration. Partial settings updates preserve other keys, including `daily_goal` (default 3) and `study_sounds` (default off) in `<config>/config.json`.
 
 ## Exam
 

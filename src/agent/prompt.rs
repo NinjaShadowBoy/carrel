@@ -5,20 +5,13 @@
 //! `internal/app/icongen.go`, and `internal/app/polish.go`.
 
 use crate::fsutil;
-use rust_embed::RustEmbed;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-#[derive(RustEmbed)]
-#[folder = "agent"]
-struct EmbeddedAgent;
-
-#[derive(RustEmbed)]
-#[folder = "docs"]
-struct EmbeddedDocs;
+include!(concat!(env!("OUT_DIR"), "/agent.rs"));
 
 const JOB_DOC_MAX_BYTES: usize = 20 * 1024;
 const JOB_GLOSS_MAX_BYTES: usize = 12 * 1024;
@@ -99,29 +92,18 @@ fn valid_template_name(name: &str) -> bool {
 }
 
 fn read_agent_file(path: &str) -> Option<String> {
-    let file = EmbeddedAgent::get(path)?;
-    Some(String::from_utf8_lossy(file.data.as_ref()).replace("\r\n", "\n"))
-}
-
-fn read_docs_file(path: &str) -> Option<String> {
-    let file = EmbeddedDocs::get(path)?;
-    Some(String::from_utf8_lossy(file.data.as_ref()).replace("\r\n", "\n"))
+    embedded_agent(path).map(|s| s.replace("\r\n", "\n"))
 }
 
 /// Returns the relevant `## ` sections of `docs/formats.md` for `job_type`, or
 /// an empty string if the doc is absent or the job has no listed sections.
 pub fn formats_for_job(job_type: &str) -> String {
-    let Some(doc) = read_docs_file("formats.md") else {
-        return String::new();
-    };
-    formats_for_job_in(&doc, job_type)
-}
-
-fn formats_for_job_in(doc: &str, job_type: &str) -> String {
+    static SECTIONS: std::sync::LazyLock<HashMap<String, String>> =
+        std::sync::LazyLock::new(|| format_sections(include_str!("../../docs/formats.md")));
     let Some(want) = formats_sections_for(job_type) else {
         return String::new();
     };
-    let sections = format_sections(doc);
+    let sections = &*SECTIONS;
     let mut out = String::new();
     for title in want {
         if let Some(section) = sections.get(*title) {
@@ -204,21 +186,21 @@ pub fn schema_for(job_type: &str) -> Option<String> {
         return None;
     }
     let path = format!("schemas/{job_type}.json");
-    let file = EmbeddedAgent::get(&path)?;
-    String::from_utf8(file.data.into_owned()).ok()
+    embedded_agent(&path).map(str::to_owned)
 }
 
 /// Embedded system prompt for `POST /api/chat/turn`.
+#[cfg(feature = "assistant")]
 pub fn chat_system_prompt() -> String {
-    EmbeddedAgent::get("app.chat.md")
-        .and_then(|file| String::from_utf8(file.data.into_owned()).ok())
+    embedded_agent("app.chat.md")
+        .map(str::to_owned)
         .unwrap_or_else(|| "You are Carrel's study assistant. Use only declared tools.".to_owned())
 }
 
 /// Embedded JSON schema for the isolated CLI fallback of `POST /api/chat/turn`.
+#[cfg(feature = "assistant")]
 pub fn chat_schema() -> String {
-    EmbeddedAgent::get("schemas/app.chat.json")
-        .and_then(|file| String::from_utf8(file.data.into_owned()).ok())
+    embedded_agent("schemas/app.chat.json").map(str::to_owned)
         .unwrap_or_else(|| {
             r#"{"type":"object","additionalProperties":false,"required":["reply","tool_calls"],"properties":{"reply":{"type":"string"},"tool_calls":{"type":"array"}}}"#.to_owned()
         })

@@ -677,7 +677,7 @@ fn prepend_path_dir(command: &mut Command, dir: &Path) {
     }
 }
 
-fn provider_env(command: &mut Command, spec: &Spec) {
+pub(super) fn provider_env(command: &mut Command, spec: &Spec) {
     apply_managed_env(command, &spec.provider, &spec.bin);
     command.env("PWD", path_text(&spec.course_dir));
     // Provider self-updaters spawn detached child processes that can flash a console window.

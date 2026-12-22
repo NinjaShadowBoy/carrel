@@ -790,6 +790,10 @@ impl Parser for ClaudeParser {
                 self.handle_stream_event(&ev);
             }
             "rate_limit_event" => {
+                #[cfg(feature = "quotas")]
+                if let Some(info) = ev.get("rate_limit_info") {
+                    super::quota::observe_claude(info);
+                }
                 if let Some(status) = ev
                     .get("rate_limit_info")
                     .and_then(|v| v.get("status"))

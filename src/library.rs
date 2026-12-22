@@ -2,6 +2,7 @@
 
 pub mod exam_bank;
 pub mod merge;
+#[cfg(feature = "notebook")]
 pub mod notebook_export;
 pub mod validate;
 

@@ -3,6 +3,14 @@
 What changed in each version of Carrel, newest first. Carrel shows this
 page once after an update, and in Settings.
 
+## Unreleased
+
+- Set a daily goal, track your streak and practise up to five questions at a time. Butler reacts to your answers. Sound effects and focus music are optional.
+- Try ordering, pairing and numerical questions. Compare changing quantities in a lesson with movable faders or stacks of individual items.
+- Read formatted questions, feedback and notifications. Course transitions start on navigation, and dialogs and practice feedback animate in both directions.
+- Fixed the Codex assistant response format and accidental message recall with Up. Provider detection avoids launching unmanaged OpenCode installations.
+- Check reported subscription limits in Settings. Choose which optional features to include when building Carrel.
+
 ## 0.2.0 (2026-11-29)
 
 ### New

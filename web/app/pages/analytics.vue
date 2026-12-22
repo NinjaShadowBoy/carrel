@@ -94,24 +94,23 @@ function refreshActive() {
 
 <style scoped>
 .analytics-page {
+  container: analytics / inline-size;
   min-width: 0;
   padding-bottom: 32px;
 }
 .a-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px 16px;
-  margin: 18px 0 18px;
+  margin: 6px 0 20px;
 }
 .a-title-wrap {
   min-width: 0;
 }
 .a-head h1 {
   margin: 0 0 2px;
-  font-size: var(--fs-h1);
-  font-weight: 650;
 }
 .a-head p {
   margin: 0;
@@ -147,7 +146,53 @@ function refreshActive() {
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
-@media (max-width: 640px) {
+/* Shared report layout responds to the available space beside the assistant. */
+.analytics-page :deep(.panel-card),
+.analytics-page :deep(.kpi-grid) {
+  min-width: 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
+.analytics-page :deep(.panel-card) {
+  padding: clamp(14px, 2cqi, 22px);
+}
+.analytics-page :deep(.filters-card) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  min-width: 0;
+}
+.analytics-page :deep(.kpi-grid) {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  overflow: hidden;
+  gap: 1px;
+  background: var(--rule);
+}
+.analytics-page :deep(.learning-tab .kpi-grid) {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+@container analytics (max-width: 920px) {
+  .analytics-page :deep(.learning-tab .kpi-grid) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .analytics-page :deep(.learning-tab .kpi-grid > *) { grid-column: span 2; }
+  .analytics-page :deep(.learning-tab .kpi-grid > :nth-child(n+4)) { grid-column: span 3; }
+}
+@container analytics (max-width: 820px) {
+  .analytics-page :deep(.usage-tab .kpi-grid) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container analytics (max-width: 540px) {
+  .analytics-page :deep(.learning-tab .kpi-grid > *) { grid-column: span 3; }
+  .analytics-page :deep(.learning-tab .kpi-grid > :last-child) { grid-column: 1 / -1; }
+}
+@container analytics (max-width: 640px) {
   .a-head {
     margin: 12px 0 14px;
   }

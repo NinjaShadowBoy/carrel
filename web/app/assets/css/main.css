@@ -30,7 +30,7 @@
   --ui-border-accented: var(--rule-strong);
   --ui-border-inverted: var(--ink);
   --ui-text: var(--ink-2);
-  --ui-text-dimmed: var(--faint);
+  --ui-text-dimmed: var(--muted);
   --ui-text-muted: var(--muted);
   --ui-text-toned: var(--ink-2);
   --ui-text-highlighted: var(--ink);
@@ -54,7 +54,7 @@
   --ui-border-accented: var(--rule-strong);
   --ui-border-inverted: var(--ink);
   --ui-text: var(--ink-2);
-  --ui-text-dimmed: var(--faint);
+  --ui-text-dimmed: var(--muted);
   --ui-text-muted: var(--muted);
   --ui-text-toned: var(--ink-2);
   --ui-text-highlighted: var(--ink);
@@ -63,6 +63,14 @@
   --ui-info: var(--info);
   --ui-warning: var(--warn);
   --ui-error: var(--bad);
+}
+
+/* The Nuxt variables resolve at the element that declares them. Rebind
+   inside course previews so a button takes its local, contrast-checked ink. */
+.accent-scope { --ui-primary: var(--primary); }
+@theme inline {
+  --font-sans: var(--sans);
+  --font-serif: var(--serif);
 }
 
 /* Shared @ui-sdk/vue visual skin matching Carrel's Nuxt UI v4 aesthetic */

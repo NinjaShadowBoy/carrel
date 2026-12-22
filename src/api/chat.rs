@@ -218,6 +218,7 @@ pub const ALLOWED_TOOLS: &[&str] = &[
     "inspect_app",
     "inspect_course",
     "search_course",
+    #[cfg(feature = "analytics")]
     "inspect_usage",
     "inspect_jobs",
     "update_settings",
@@ -549,7 +550,7 @@ fn build_cli_prompt(
     prompt.push_str("\n\n## Conversation\n\n");
     prompt.push_str(&history_json);
     prompt.push_str(
-        "\n\nRespond ONLY with a JSON object matching {\"reply\": string, \"tool_calls\": [{\"id\": string, \"name\": string, \"arguments\": object}]}. Use only tool names listed under Allowed tools.",
+        "\n\nRespond ONLY with a JSON object matching {\"reply\": string, \"tool_calls\": [{\"id\": string, \"name\": string, \"arguments\": string}]}. Set arguments to a JSON-encoded object string, using \"{}\" for an empty object. Use only tool names listed under Allowed tools.",
     );
     prompt
 }
@@ -558,7 +559,7 @@ fn build_cli_resume_prompt(context: &Value, messages: &[ChatMessage]) -> String 
     let ctx_json = serde_json::to_string(context).unwrap_or_else(|_| "{}".to_owned());
     let history_json = serde_json::to_string_pretty(messages).unwrap_or_else(|_| "[]".to_owned());
     format!(
-        "<carrel_context>\n{ctx_json}\n</carrel_context>\n\n## New messages\n\n{history_json}\n\nRespond ONLY with a JSON object matching {{\"reply\": string, \"tool_calls\": [{{\"id\": string, \"name\": string, \"arguments\": object}}]}}. Use only previously allowed tools."
+        "<carrel_context>\n{ctx_json}\n</carrel_context>\n\n## New messages\n\n{history_json}\n\nRespond ONLY with a JSON object matching {{\"reply\": string, \"tool_calls\": [{{\"id\": string, \"name\": string, \"arguments\": string}}]}}. Set arguments to a JSON-encoded object string, using \"{{}}\" for an empty object. Use only previously allowed tools."
     )
 }
 
@@ -923,11 +924,16 @@ fn run_cli_fallback(
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                     .map_or_else(|| format!("call-{idx}"), str::to_owned);
-                let arguments = tc
-                    .get("arguments")
-                    .filter(|v| v.is_object())
-                    .cloned()
-                    .unwrap_or_else(|| json!({}));
+                let arguments = match tc.get("arguments") {
+                    Some(Value::String(raw)) => match serde_json::from_str::<Value>(raw) {
+                        Ok(object) if object.is_object() => object,
+                        _ => continue,
+                    },
+                    // Some CLI versions ignore the requested output schema.
+                    Some(object) if object.is_object() => object.clone(),
+                    None => json!({}),
+                    _ => continue,
+                };
                 if !send_stream_event(
                     tx,
                     ChatStreamEvent::ToolCall {

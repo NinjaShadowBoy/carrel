@@ -1,8 +1,16 @@
+// #slice quotas
+import quota from './quotas.fr'
+// #end quotas
+// #slice packages
+import pkg from './packages.fr'
+// #end packages
+import practice from './practice.fr'
 // Chaînes françaises. Syntaxe vue-i18n : {nom} interpole, « a | b » est un pluriel.
 //   = espace insécable (avant « : »),   = espace fine insécable (avant ? ! ;).
 import type en from './en'
 
 const fr: typeof en = {
+  // #slice analytics
   analytics: {
     title: 'Statistiques', subtitle: 'Coût, utilisation et réussite des tâches IA', subtitleLearning: 'Révisions à venir, mémoire et résultats aux examens', refresh: 'Actualiser', tabUsage: 'Usage IA', tabLearning: 'Apprentissage', range: 'Période', r7: '7 j', r30: '30 j', r90: '90 j', custom: 'Personnalisé', all: 'Tout', from: 'Du', to: 'Au', resetFilters: 'Réinitialiser',
     metric: 'Mesure', stackBy: 'Empiler par', cumulative: 'Cumulé', chartCost: 'Dépenses au fil du temps', chartTime: 'Temps de traitement', chartTokens: 'Volume au fil du temps', chartRuns: 'Tâches au fil du temps', chartTokenSplit: 'Entrée vs réponse', dailyTotals: 'Totaux par jour', cumulativeTotals: 'Total cumulé',
@@ -15,6 +23,7 @@ const fr: typeof en = {
     breakdown: 'Répartition', tabByCategory: 'Catégorie', tabByTask: 'Tâche', tabByTier: 'Taille', tabRecentRuns: 'Tâches récentes', name: 'Nom', runCount: 'Tâches', avgCost: 'Coût moy.', avgMin: 'Min. moy.', avgTime: 'Temps moy.', avgTokens: 'Volume moy.', cacheHit: 'Réutilisé', totalCost: 'Coût total', failRate: 'Taux d’échec', colDate: 'Date', colCourse: 'Cours', colModel: 'Modèle', colStatus: 'Statut', colDuration: 'Durée', noData: 'Aucune tâche sur cette période', noDataHint: 'Essayez une période plus longue ou effacez les filtres.', loadFailed: 'Impossible de charger les statistiques.',
     activityWindow: 'Période', kpiDueToday: 'À réviser', overdueBadge: 'en retard', conceptsUnit: 'notions', kpiMeanR: 'Chance de rappel', onTarget: 'Dans la cible', belowTarget: 'Sous l’objectif', target90: 'Objectif : 90 %', kpiMedianS: 'Solidité mémoire', matureLabel: 'solides', newLabel: 'nouvelles', kpiStreak: 'Série active', lessonsUnit: 'leçons', kpiMeanScore: 'Moyenne examen', finishedUnit: 'terminés', forecastTitle: 'Prévision des révisions (30 j)', forecastHint: 'Révisions prévues et en retard', dueSeries: 'À réviser', noDueCards: 'Aucune révision prévue dans les 30 prochains jours', trajectoryTitle: 'Trajectoire des examens', trajectoryHint: 'Notes sur 20 (moyenne à 10)', scoreLabel: 'Note', noAttemptsYet: 'Aucune tentative notée pour l’instant', studyHeatmapTitle: 'Régularité d’étude', studyHeatmapHint: 'Vos révisions, leçons et exercices du jour', actionsUnit: 'actions', reviewsUnit: 'révisions', quizzesUnit: 'quiz', stabilityDist: 'Solidité mémoire', stabilityDistHint: 'Jours avant d’oublier chaque notion', difficultyDist: 'Difficulté des notions', difficultyDistHint: 'Échelle de 1 (facile) à 10 (difficile)', cardsUnit: 'cartes', noCardsYet: 'Aucune carte révisée pour l’instant', calibrationTitle: 'Confiance vs réussite', calibrationHint: 'Votre taux de réussite selon votre confiance', calGuess: 'Au hasard', calUnsure: 'Hésitant', calSure: 'Sûr', accuracyLabel: 'Précision', overconfident: 'Surconfiance', underconfident: 'Sous-confiance', noCalibration: 'Pas assez de réponses évaluées', weakConceptsTitle: 'Notions à revoir en priorité', weakConceptsHint: 'Erreurs sûres et notions oubliées en premier', colConcept: 'Notion', colLapses: 'Oublis', colFlag: 'Priorité', colRetention: 'Rappel', colStability: 'Solidité', colDue: 'Échéance', confidentError: 'Erreur sûre', openLesson: 'Revoir la leçon', practiceNow: 'S’entraîner', noWeakConcepts: 'Aucune notion urgente à revoir', loadLearningFailed: 'Impossible de charger les statistiques d’apprentissage.',
   },
+  // #end analytics
   ux: {
     copy: 'Copier',
     copied: 'Copié',
@@ -35,7 +44,9 @@ const fr: typeof en = {
     selectNone: 'Effacer',
     advancedAi: 'Modèles et IA de secours',
     localTools: 'Outils de schémas et PDF',
+    // #slice analytics
     viewAnalytics: 'Voir les statistiques',
+    // #end analytics
     confirmLeaveUnsaved: 'Vous avez des réglages non enregistrés. Quitter sans sauvegarder ?',
     confirmSkipPart: 'Passer cette leçon ? Vous pourrez toujours la rouvrir plus tard.',
     skip: 'Passer',
@@ -117,11 +128,13 @@ const fr: typeof en = {
     sources: 'Sources',
     settings: 'Réglages',
   },
+  // #slice changelog
   whatsNew: {
     title: 'Nouveautés de Carrel {version}',
     link: 'Nouveautés',
     loadFailed: 'Impossible de charger les notes de version',
   },
+  // #end changelog
   update: {
     check: 'Vérifier les mises à jour',
     checking: 'Vérification…',
@@ -269,56 +282,25 @@ const fr: typeof en = {
     sections: 'Sections du cours',
   },
   share: {
+    // #slice packages
     menu: 'Partager',
     hint: 'Partage les leçons et les questions, sans votre progression ni vos PDF.',
     course: 'Partager ce cours', exam: 'Partager les questions d’examen',
     lesson: 'Partager cette leçon',
-    notebook: { title: 'Gemini Notebook', export: 'Exporter pour Gemini Notebook', section: 'Export', carrelTitle: 'Paquet Carrel', carrelCourse: 'Exporter le cours (.carrel)', carrelExam: 'Exporter les questions (.carrel)', btnTxt: 'Télécharger .txt', btnMd: 'Télécharger .md', hint: 'Regroupe tout le cours dans un seul fichier. Les diapos et exercices servent de référence, vos notes d’indices et vos réponses d’entraînement.', sectionHint: 'Un seul fichier prêt à importer dans Gemini Notebook.', done: '{file} téléchargé', failed: 'Impossible d’exporter pour Gemini Notebook', restricted: 'Les cours restreints ne peuvent pas être exportés automatiquement.' },
+    // #end packages
+    notebook: {
+      // #slice packages
+      carrelTitle: 'Paquet Carrel', carrelCourse: 'Exporter le cours (.carrel)', carrelExam: 'Exporter les questions (.carrel)',
+      // #end packages
+      // #slice notebook
+      title: 'Gemini Notebook', export: 'Exporter pour Gemini Notebook', section: 'Export',
+      btnTxt: 'Télécharger .txt', btnMd: 'Télécharger .md', hint: 'Regroupe tout le cours dans un seul fichier. Les diapos et exercices servent de référence, vos notes d’indices et vos réponses d’entraînement.', sectionHint: 'Un seul fichier prêt à importer dans Gemini Notebook.', done: '{file} téléchargé', failed: 'Impossible d’exporter pour Gemini Notebook', restricted: 'Les cours restreints ne peuvent pas être exportés automatiquement.',
+      // #end notebook
+    },
   },
-  pkg: {
-    title: 'Importer un cours partagé',
-    noFile: 'Aucun paquet à importer',
-    loading: 'Lecture du paquet…',
-    inspectFailed: 'Ce fichier ne peut pas être importé\u00a0: {error}',
-    unknown: 'Inconnu',
-    kindLabel: 'Contenu',
-    kind: { course: 'Cours complet', lesson: 'Une leçon', exam: 'Questions d’examen' },
-    courseLabel: 'Cours',
-    lessonLabel: 'Leçon',
-    createdLabel: 'Partagé le',
-    lessonsLabel: 'Leçons',
-    filesLabel: 'Fichiers',
-    targetLabel: 'Destination',
-    newCourse: 'Un nouveau cours',
-    folder: 'Dossier\u00a0: {name}',
-    nameLabel: 'Nom du dossier',
-    namePh: 'Dossier du cours',
-    lessonId: 'Elle deviendra la leçon {id}',
-    noTarget: 'Rien ici ne peut recevoir ce paquet. Créez d’abord un cours, puis copiez le fichier dans le dossier de la bibliothèque.',
-    noProgress: 'Votre progression et vos propres fichiers de cours restent tels quels.',
-    overwrite: 'Remplacer ce qui existe',
-    overwriteHint: 'Remplace les fichiers de même nom dans ce cours. Votre progression et vos questions restent.',
-    action: 'Importer',
-    importFailed: 'Échec de l’import',
-    createdCourse: 'Cours {course} créé',
-    addedTo: 'Ajouté à {course}',
-    added: '{terms} termes, {concepts} concepts et {topics} questions d’examen ajoutés',
-    renamed: 'La leçon {from} existait déjà\u00a0: elle est maintenant {id}.',
-    lessonImported: 'Leçon {id} importée.',
-    moduleAdded: 'Ajoutée au module {module}.',
-    module: 'Module {module}.',
-    pendingDone: 'Le fichier reste dans la bibliothèque sous {name}.',
-    missingTitle: 'Placez vos propres copies de ces fichiers de cours dans le dossier du cours\u00a0:',
-    foundTitle: 'Déjà présents\u00a0:',
-    validationErrors: 'Problèmes détectés\u00a0:',
-    validationWarnings: 'Avertissements\u00a0:',
-    pendingTitle: 'Paquets prêts à importer',
-    pendingHint: 'Fichiers .carrel trouvés dans votre bibliothèque.',
-    pendingImport: 'Importer',
-    pendingError: 'Paquet invalide',
-    importButton: 'Importer un paquet',
-    dropHint: 'Déposez un fichier .carrel n’importe où sur cette page pour l’importer.',
-  },
+  // #slice packages
+  pkg,
+  // #end packages
   courseIcon: {
     label: 'Icône',
     auto: 'Automatique',
@@ -413,6 +395,9 @@ const fr: typeof en = {
     signIn: 'Se connecter',
     test: 'Tester',
     works: 'Fonctionne : {model} a répondu en {s} s',
+    // #slice quotas
+    quota,
+    // #end quotas
     state: { works: 'Fonctionne', installed: 'Installé', missing: 'Non installé' },
     about: {
       opencode: 'Modèles gratuits, sans compte ni clé d’API.',
@@ -657,31 +642,7 @@ const fr: typeof en = {
     selectHint: 'Astuce : sélectionnez un passage pour poser une question dessus.',
     saveFailed: 'Impossible d’enregistrer votre réponse',
   },
-  quiz: {
-    format: {
-      mcq: 'Vérifiez',
-      multi: 'Plusieurs réponses',
-      truefalse: 'Vrai ou faux',
-      short: 'Avec vos mots',
-    },
-    correct: 'Juste',
-    incorrect: 'Pas tout à fait',
-    yourAnswer: 'Votre réponse',
-    missed: 'oubliée',
-    check: 'Vérifier',
-    true: 'Vrai',
-    false: 'Faux',
-    shortPlaceholder: 'Écrivez votre réponse avant de voir la réponse modèle.',
-    reveal: 'Voir la réponse',
-    askTutor: 'Demander au tuteur de vérifier',
-    askedTutor: 'Envoyé au tuteur',
-    modelAnswer: 'Réponse modèle',
-    selfRate: 'Par rapport à elle, votre réponse était…',
-    gotIt: 'Juste',
-    notQuite: 'Pas tout à fait',
-    why: 'Pourquoi',
-    again: 'Recommencer',
-  },
+  ...practice,
   threads: {
     toolbar: 'Questionner la sélection',
     ask: 'Demander',
@@ -1498,7 +1459,9 @@ const fr: typeof en = {
     actions: 'Actions',
     home: 'Bibliothèque',
     newCourse: 'Nouveau cours',
+    // #slice analytics
     analytics: 'Statistiques',
+    // #end analytics
     settings: 'Réglages',
     tasks: 'Ouvrir les tâches',
     toggleTheme: 'Basculer le thème clair ou sombre',
@@ -1507,8 +1470,12 @@ const fr: typeof en = {
     hintClose: 'Fermer',
     switchLibrary: 'Changer de bibliothèque',
     refreshTools: 'Vérifier les outils et IA',
+    // #slice assistant
     askCarrel: 'Demander à Carrel…',
+    // #end assistant
+    // #slice assistant
     askCarrelHint: 'Assistant',
+    // #end assistant
   },
   lifecycle: {
     delete: 'Supprimer',
@@ -1582,15 +1549,22 @@ const fr: typeof en = {
     switch: 'Changer',
     courses: 'Cours',
     dueReviews: 'À revoir',
+    // #slice analytics
     analytics: 'Statistiques',
+    // #end analytics
     settings: 'Réglages',
+    // #slice assistant
     assistantTitle: 'Assistant',
+    // #end assistant
+    // #slice assistant
     assistantIdle: 'Poser une question',
+    // #end assistant
     scope: {
       read: 'Appareil lecture seule',
       study: 'Appareil étude',
     },
   },
+  // #slice assistant
   assistant: {
     title: 'Assistant',
     ephemeralHint: 'Non enregistré',
@@ -1666,7 +1640,11 @@ const fr: typeof en = {
     cmdSettings: 'Ouvrir les Paramètres',
     cmdClear: 'Nouvelle discussion',
   },
+  // #end assistant
   dashboard: {
+    quickReview: 'Révision express · 5 min',
+    resumeLesson: 'Reprendre la leçon',
+    openLesson: 'Ouvrir la leçon',
     kpiLabel: 'Vue d’ensemble',
     dueToday: 'à revoir | à revoir',
     reviewNow: 'Réviser',

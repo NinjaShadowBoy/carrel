@@ -459,18 +459,6 @@ const flatRadius: [number, number, number, number] = [0, 0, 0, 0]
   gap: 16px;
   min-width: 0;
 }
-.filters-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  padding: 12px 14px;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-xl);
-  background: var(--surface);
-  box-shadow: var(--shadow-xs);
-}
 .f-group {
   display: flex;
   align-items: center;
@@ -487,25 +475,11 @@ const flatRadius: [number, number, number, number] = [0, 0, 0, 0]
   min-width: 160px;
   max-width: 260px;
 }
-.kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
-  gap: 12px;
-  min-width: 0;
-}
 .two-col {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
   gap: 16px;
   min-width: 0;
-}
-.panel-card {
-  min-width: 0;
-  padding: 18px 20px;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-xl);
-  background: var(--surface);
-  box-shadow: var(--shadow-xs);
 }
 .panel-head {
   display: flex;

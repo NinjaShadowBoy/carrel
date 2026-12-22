@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, getCurrentInstance, onBeforeUnmount, reactive, ref } from 'vue'
-import type { RouteLocationRaw } from 'vue-router'
+import { jobTarget } from '~/lib/jobTarget'
+export { jobTarget }
 import { api, clearPrefetchCache, EVENTS_URL } from '~/api/client'
 import type { ChangedWhat, Job, JobLogEntry, JobType, LiveJobUsage, ServerEvent } from '~/api/types'
 import { i18n } from '~/i18n'
@@ -27,34 +28,6 @@ let listenersBound = false
 let boundOnline: (() => void) | null = null
 let boundOffline: (() => void) | null = null
 let boundVisibility: (() => void) | null = null
-
-export function jobTarget(j: Job): RouteLocationRaw | null {
-  const id = j.course
-  const p = j.params ?? {}
-  switch (j.type) {
-    case 'course.plan':
-      return { name: 'learn', params: { id } }
-    case 'lesson.create': {
-      const lid = p.lesson
-        ? String(p.lesson)
-        : j.result?.changed.map((c) => /^lessons\/([^/]+)\//.exec(c)?.[1]).find(Boolean)
-      return lid ? { name: 'lesson', params: { id, lid } } : { name: 'learn', params: { id } }
-    }
-    case 'lesson.translate':
-    case 'thread.answer':
-      return p.lesson ? { name: 'lesson', params: { id, lid: String(p.lesson) } } : null
-    case 'exam.grade':
-      return p.attempt ? { name: 'attempt', params: { id, aid: String(p.attempt) } } : { name: 'practice', params: { id } }
-    case 'bank.build':
-    case 'bank.extend':
-      return { name: 'practice', params: { id } }
-    case 'reference.create':
-      return { name: 'reference', params: { id } }
-    case 'resources.find':
-      return { name: 'sources', params: { id } }
-  }
-  return null
-}
 
 const firstLine = (s: string) => s.trim().split('\n')[0] ?? ''
 
@@ -175,7 +148,9 @@ export const useJobsStore = defineStore('jobs', () => {
       } else if (ev.what === 'settings') {
         void useAppStore().loadApp()
       } else if (ev.what === 'jobs') {
+        // #slice analytics
         useDataCacheStore().invalidatePrefix('analytics:usage:')
+        // #end analytics
         void loadJobs()
       } else {
         if (ev.course) {
@@ -183,7 +158,9 @@ export const useJobsStore = defineStore('jobs', () => {
           useDataCacheStore().invalidatePrefix(`course:${ev.course}:`)
         }
         if (ev.what === 'course' || ev.what === 'syllabus' || ev.what === 'lesson' || ev.what === 'exam') {
+          // #slice analytics
           useDataCacheStore().invalidatePrefix('analytics:learning:')
+          // #end analytics
           void useLibraryStore().loadCourses()
         }
       }

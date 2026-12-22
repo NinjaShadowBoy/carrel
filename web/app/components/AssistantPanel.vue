@@ -482,6 +482,7 @@ async function submit(text?: string) {
 }
 
 function onKeydown(ev: KeyboardEvent) {
+  if (ev.defaultPrevented || ev.isComposing) return
   const state = menuState.value
   if (state) {
     if (ev.key === 'ArrowDown') {
@@ -682,12 +683,15 @@ const canDeleteCurrentThread = computed(
 
     <div ref="listEl" class="asst-body">
       <section v-if="!chatStore.visibleMessages.length" class="asst-empty">
+        <span class="asst-mark" aria-hidden="true">
+          <UIcon name="i-lucide-sparkles" class="size-5" />
+        </span>
         <p class="asst-empty-lead">{{ t('assistant.welcome') }}</p>
         <ul v-if="chips.length" class="asst-chips">
           <li v-for="chip in chips" :key="chip.id">
             <button type="button" class="asst-chip" @click="submit(chip.prompt)">
               <UIcon :name="chip.icon" class="size-3.5 shrink-0 text-muted" aria-hidden="true" />
-              <span class="flex-1 truncate">{{ chip.label }}</span>
+              <span class="flex-1">{{ chip.label }}</span>
               <UIcon name="i-lucide-arrow-right" class="size-3.5 shrink-0 asst-chip-arr" aria-hidden="true" />
             </button>
           </li>
@@ -986,7 +990,7 @@ const canDeleteCurrentThread = computed(
 .asst-resize:focus-visible { outline: none; }
 .asst-backdrop { display: none; }
 @media (max-width: 1200px) {
-  .asst-backdrop { display: block; position: fixed; inset: 0; z-index: 870; background: rgb(0 0 0 / 36%); }
+  .asst-backdrop { display: block; position: fixed; inset: 0; z-index: 870; background: var(--scrim); }
   .asst-dock { position: fixed; top: 0; bottom: 0; right: 0; width: min(100vw, var(--asst-w, 420px)); height: 100vh; height: 100dvh; z-index: 880; }
   .asst-pane { width: 100%; box-shadow: var(--shadow-pop); }
   .asst-resize { display: none; }
@@ -998,8 +1002,9 @@ const canDeleteCurrentThread = computed(
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 44px;
-  padding: 0 10px 0 12px;
+  height: 52px;
+  background: var(--surface);
+  padding: 0 12px;
   flex: none;
   border-bottom: 1px solid var(--rule);
 }
@@ -1050,18 +1055,58 @@ const canDeleteCurrentThread = computed(
   gap: 18px;
 }
 
-.asst-empty { margin-top: clamp(24px, 10dvh, 120px); display: grid; gap: 14px; padding: 0 2px; }
-.asst-empty-lead { margin: 0; font: 500 14px/1.45 var(--sans); color: var(--ink-2); max-width: 32ch; }
-.asst-chips { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.asst-chip {
-  display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 6px;
-  border: 0; border-radius: 6px; background: transparent; color: var(--ink-2);
-  font: 400 13px/1.3 var(--sans); text-align: left; cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
+.asst-empty {
+  width: min(100%, 360px);
+  margin: clamp(12px, 8dvh, 84px) auto 0;
+  display: grid;
+  gap: 16px;
 }
-.asst-chip:hover { background: var(--surface-2); color: var(--ink); }
-.asst-chip-arr { color: var(--muted); opacity: 0; transform: translateX(-2px); transition: opacity 120ms ease, transform 120ms ease; }
-.asst-chip:hover .asst-chip-arr { opacity: 1; transform: translateX(0); }
+.asst-mark {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-l);
+  background: var(--primary-soft);
+  color: var(--primary);
+  border: 1px solid var(--primary-line);
+}
+.asst-empty-lead {
+  margin: 0 0 6px;
+  font: 500 1.5rem/1.2 var(--serif);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.asst-chips {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  box-shadow: var(--shadow-xs);
+}
+.asst-chips li + li { border-top: 1px solid var(--rule); }
+.asst-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: 500 var(--fs-sm)/1.4 var(--sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--t-fast), color var(--t-fast);
+}
+.asst-chips li:first-child .asst-chip { border-radius: var(--radius-l) var(--radius-l) 0 0; }
+.asst-chips li:last-child .asst-chip { border-bottom-left-radius: var(--radius-l); border-bottom-right-radius: var(--radius-l); }
+.asst-chip:is(:hover, :focus-visible) { background: var(--primary-soft); color: var(--ink); }
+.asst-chip-arr { color: var(--muted); transition: transform var(--t-fast); }
+.asst-chip:is(:hover, :focus-visible) .asst-chip-arr { transform: translateX(2px); color: var(--primary); }
 
 .asst-turn { display: flex; flex-direction: column; gap: 8px; }
 .asst-turn.is-user { align-items: flex-end; }
@@ -1235,15 +1280,15 @@ const canDeleteCurrentThread = computed(
 .asst-composer {
   display: flex;
   flex-direction: column;
-  border-radius: 11px;
+  border-radius: var(--radius-xl);
   border: 1px solid var(--rule);
   background: var(--surface);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--shadow-s);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 .asst-composer:focus-within {
-  border-color: var(--rule-strong);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft), var(--shadow-s);
 }
 .asst-ctx-row { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 10px 0; }
 .asst-ctx-pill {
@@ -1290,17 +1335,17 @@ const canDeleteCurrentThread = computed(
 .asst-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; padding: 4px 8px 7px; }
 .asst-bar-right { display: flex; align-items: center; gap: 4px; flex: none; }
 .asst-ico-btn {
-  display: inline-grid; place-items: center; width: 28px; height: 28px;
-  border: 1px solid var(--rule); border-radius: 7px;
-  background: var(--surface-2); color: var(--ink-2); cursor: pointer;
+  display: inline-grid; place-items: center; width: 32px; height: 32px;
+  border: 1px solid transparent; border-radius: var(--radius-m);
+  background: transparent; color: var(--ink-2); cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 .asst-ico-btn :deep(svg),
 .asst-ico-btn :deep(.iconify) { color: currentColor; }
 .asst-ico-btn:hover { background: var(--surface-3); border-color: var(--rule-strong); color: var(--ink); }
 .asst-send {
-  display: inline-grid; place-items: center; width: 28px; height: 28px;
-  border: 0; border-radius: 7px; background: var(--primary); color: var(--primary-ink); cursor: pointer;
+  display: inline-grid; place-items: center; width: 32px; height: 32px;
+  border: 0; border-radius: 50%; background: var(--primary); color: var(--primary-ink); cursor: pointer;
   margin-left: 2px; transition: opacity 120ms ease;
 }
 .asst-send:disabled { opacity: 0.35; cursor: not-allowed; }

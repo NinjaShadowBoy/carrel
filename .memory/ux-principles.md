@@ -35,3 +35,9 @@ Synthesized from UX Peak's psychology breakdowns, Nielsen Norman Group (NN/g) fo
 - Inline validation on blur/submit or invalid characters — never silently disable submit buttons without explaining why (e.g. invalid folder name or 0 selected topics).
 - Progressive disclosure for optional/advanced fields (e.g. optional mission templates, clearly labeled optional secondary glossary language and slug).
 - Preserve user input on errors; autofocus the first actionable input when revealing inline forms.
+
+## Study feedback (2026-12-21)
+
+- [Study engagement evidence](../docs/study-engagement.md) informed the course recommendation in `web/app/components/StudyStart.vue` and focused practice in `web/app/components/lesson/PracticeRound.vue`. Rounds use up to five eligible inline questions and let learners retry misses. Quiz answers update lesson progress only. A successful retry is not evidence of durable mastery.
+- The Phase 0 removal of the roaming Butler still stands. The replacement in `web/app/components/ui/ButlerFigure.vue` uses event-driven SVG poses, follows reduced motion and honors the original `carrel.mascot.enabled` browser preference. No pointer tracking or animation timers.
+- In `web/app/components/exam/ExamRunner.vue`, read an initialized draft answer back through the reactive record. Returning an assignment expression passes a raw object to the input on first use and prevents the selected state and completion count from updating together. Completion still requires confidence.

@@ -4,7 +4,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Toggle, ToggleGroup } from '@ui-sdk/vue/toggle'
-import Tx from '../Tx.vue'
+import QuestionText from '../QuestionText.vue'
 import CarrelSegmented from '../ui/CarrelSegmented.vue'
 import CodeEditor from './CodeEditor.vue'
 import ExecResultsPanel from './ExecResultsPanel.vue'
@@ -237,7 +237,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcutKey))
       <template #label="{ item }">
         <span class="opt-label">
           <kbd class="l">{{ item.label }}</kbd>
-          <span class="o"><Tx :t="opts[item.value]" v-bind="tp" /></span>
+          <span class="o"><QuestionText :t="opts[item.value]" v-bind="tp" /></span>
         </span>
       </template>
     </URadioGroup>
@@ -253,7 +253,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcutKey))
         >
           <template #label>
             <kbd class="l">{{ LETTERS[i] }}</kbd>
-            <span class="o"><Tx :t="o" v-bind="tp" /></span>
+            <span class="o"><QuestionText :t="o" v-bind="tp" /></span>
           </template>
         </UCheckbox>
       </li>
@@ -262,7 +262,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcutKey))
     <ul v-else-if="q.format === 'justify_options'" class="opts">
       <li v-for="(o, i) in opts" :key="i" class="tf">
         <kbd class="l">{{ LETTERS[i] }}</kbd>
-        <span class="o"><Tx :t="o" v-bind="tp" /></span>
+        <span class="o"><QuestionText :t="o" v-bind="tp" /></span>
         <CarrelSegmented
           :model-value="tfValue(i)"
           :items="tfItems"
@@ -286,7 +286,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcutKey))
       <ol v-if="opts.length" type="A" class="word-bank">
         <li v-for="(o, i) in opts" :key="i">
           <span class="l">{{ LETTERS[i] }}</span>
-          <span class="o"><Tx :t="o" v-bind="tp" /></span>
+          <span class="o"><QuestionText :t="o" v-bind="tp" /></span>
         </li>
       </ol>
       <div class="pin-grid">
@@ -447,17 +447,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcutKey))
 .opt {
   display: flex; gap: 12px; align-items: flex-start; width: 100%; padding: 12px 15px;
   border: 1px solid var(--rule); border-radius: 10px; background: var(--surface);
-  cursor: pointer; font: 400 1.02rem/1.5 var(--sans);
+  cursor: pointer; font: 450 .97rem/1.55 var(--sans);
   transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
 }
 .opt:hover { border-color: var(--primary-line); background: color-mix(in srgb, var(--primary-soft) 50%, var(--surface)); }
 .opt.sel { border-color: var(--primary); background: var(--primary-soft); }
 .opt.static { cursor: default; flex: 1; }
-.opt-label { display: flex; gap: 12px; align-items: flex-start; width: 100%; min-width: 0; font: 400 1.02rem/1.5 var(--sans); color: var(--ink); }
+.opt-label { display: flex; gap: 12px; align-items: flex-start; width: 100%; min-width: 0; font: 450 .97rem/1.55 var(--sans); color: var(--ink); }
 .l {
   display: inline-grid; place-items: center;
-  min-width: 24px; height: 24px; padding: 0 6px; margin-top: 1px; flex: none;
-  border-radius: 6px; border: 1px solid var(--rule-strong); background: var(--surface-2);
+  min-width: 26px; height: 26px; padding: 0 6px; flex: none;
+  border-radius: 7px; border: 1px solid var(--rule-strong); background: var(--surface-2);
+  transition: color var(--t-fast), background-color var(--t-fast), border-color var(--t-fast);
   font: 600 12px/1 var(--sans); color: var(--muted); box-shadow: 0 1px 0 var(--rule);
 }
 .opt.sel .l,
@@ -468,8 +469,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcutKey))
   color: var(--primary-ink);
   box-shadow: none;
 }
-.o { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: break-word; }
-.tf { display: flex; gap: 12px; align-items: center; padding: 11px 14px; border: 1px solid var(--rule); border-radius: 10px; background: var(--surface); font: 400 1.02rem/1.5 var(--sans); flex-wrap: wrap; }
+.o { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tf { display: flex; gap: 12px; align-items: center; padding: 11px 14px; border: 1px solid var(--rule); border-radius: 10px; background: var(--surface); font: 450 .97rem/1.55 var(--sans); flex-wrap: wrap; }
 .tf-choices { flex: 0 0 auto; }
 /* Phone: the statement gets the full width, True/False goes under it. */
 @media (max-width: 640px) {

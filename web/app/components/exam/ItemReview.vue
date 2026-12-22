@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import InlineText from '~/components/ui/InlineText.vue'
 // One reviewed exam item (port of v1 itemReview): verdict, options with key,
 // written answer, feedback, marking scheme, model answer and sources, contest.
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import QuestionText from '../QuestionText.vue'
 import Tx from '../Tx.vue'
 import Disclosure from '../ui/Disclosure.vue'
 import DiagramFigure from '../lesson/DiagramFigure.vue'
@@ -112,12 +114,12 @@ function send() {
       :correct-region="q.format === 'hotspot' && typeof q.key === 'string' ? q.key : null"
       class="mb-3"
     />
-    <p class="prompt"><Tx :t="q.prompt" v-bind="tp" /></p>
+    <div class="prompt"><QuestionText :t="q.prompt" v-bind="tp" /></div>
 
     <ul v-if="['mcq', 'pick_false', 'multi'].includes(q.format)" class="opts">
       <li v-for="(o, i) in opts" :key="i" class="opt" :class="{ key: keySet.has(i), wrong: !keySet.has(i) && mine.has(i) }">
         <span class="l">{{ LETTERS[i] }}</span>
-        <span class="o"><Tx :t="o" v-bind="tp" /></span>
+        <span class="o"><QuestionText :t="o" v-bind="tp" /></span>
         <UBadge v-if="mine.has(i)" color="neutral">{{ $t('exam.yourChoice') }}</UBadge>
         <UBadge v-if="keySet.has(i)" color="success">{{ q.format === 'pick_false' ? $t('exam.falseOne') : $t('exam.correct') }}</UBadge>
       </li>
@@ -125,7 +127,7 @@ function send() {
     <ul v-else-if="q.format === 'justify_options'" class="opts">
       <li v-for="(o, i) in opts" :key="i" class="opt" :class="boolMine[i] === boolKey[i] ? 'key' : 'wrong'">
         <span class="l">{{ LETTERS[i] }}</span>
-        <span class="o"><Tx :t="o" v-bind="tp" /></span>
+        <span class="o"><QuestionText :t="o" v-bind="tp" /></span>
         <UBadge color="neutral">{{ $t('exam.you') }}: {{ boolMine[i] == null ? '–' : boolMine[i] ? $t('quiz.true') : $t('quiz.false') }}</UBadge>
         <UBadge color="success">{{ boolKey[i] ? $t('quiz.true') : $t('quiz.false') }}</UBadge>
       </li>
@@ -135,7 +137,7 @@ function send() {
         {{ $t('exam.yourOrder') }}: <span class="mono">{{ orderMine.map((i) => LETTERS[i]).join(' ') || '–' }}</span> ·
         {{ $t('exam.correctOrder') }}: <span class="mono">{{ orderKey.map((i) => LETTERS[i]).join(' ') }}</span>
       </p>
-      <ol type="A" class="small olist"><li v-for="(o, i) in opts" :key="i"><Tx :t="o" v-bind="tp" /></li></ol>
+      <ol type="A" class="small olist"><li v-for="(o, i) in opts" :key="i"><QuestionText :t="o" v-bind="tp" /></li></ol>
     </template>
     <ul v-else-if="q.format === 'label_diagram'" class="opts">
       <li
@@ -147,12 +149,12 @@ function send() {
         <span class="l">{{ pinIdx + 1 }}</span>
         <span class="o">
           <template v-if="orderMine[pinIdx] != null && opts[orderMine[pinIdx]]">
-            <b>{{ LETTERS[orderMine[pinIdx]] }}</b> · <Tx :t="opts[orderMine[pinIdx]]" v-bind="tp" />
+            <b>{{ LETTERS[orderMine[pinIdx]] }}</b> · <QuestionText :t="opts[orderMine[pinIdx]]" v-bind="tp" />
           </template>
           <span v-else class="muted">–</span>
         </span>
         <UBadge color="success">
-          {{ LETTERS[ki] }}<template v-if="opts[ki]"> · <Tx :t="opts[ki]" v-bind="tp" no-tag /></template>
+          {{ LETTERS[ki] }}<template v-if="opts[ki]"> · <QuestionText :t="opts[ki]" v-bind="tp" no-tag /></template>
         </UBadge>
       </li>
     </ul>
@@ -194,7 +196,7 @@ function send() {
           :style="{ paddingLeft: `${q.indent ? e.indent * 20 : 0}px` }"
         >
           <span class="p-n num">{{ pos + 1 }}</span>
-          <code class="p-code"><Tx :t="opts[e.line]" v-bind="tp" /></code>
+          <code class="p-code"><Tx literal :t="opts[e.line]" v-bind="tp" /></code>
           <span class="p-check">{{ parsonsMatch(pos, e) ? '✓' : '✗' }}</span>
         </li>
       </ol>
@@ -208,7 +210,7 @@ function send() {
           :style="{ paddingLeft: `${q.indent ? e.indent * 20 : 0}px` }"
         >
           <span class="p-n num">{{ pos + 1 }}</span>
-          <code class="p-code"><Tx :t="opts[e.line]" v-bind="tp" /></code>
+          <code class="p-code"><Tx literal :t="opts[e.line]" v-bind="tp" /></code>
         </li>
       </ol>
       <p v-else class="muted small">–</p>
@@ -238,8 +240,9 @@ function send() {
       class="mb-3"
     />
 
-    <p v-if="it.grading?.status === 'error'" class="err small">{{ it.grading.error }}</p>
-    <div v-if="graded?.feedback" class="feedback"><b>{{ $t('exam.feedback') }}</b> {{ graded.feedback }}</div>
+    <p v-if="it.grading?.status === 'error'" class="err small"><InlineText :text="it.grading.error ?? ''" /></p>
+    <div v-if="graded?.feedback" class="feedback"><b>{{ $t('exam.feedback') }}</b><QuestionText :t="graded.feedback" /></div>
+    <div v-if="q.explanation" class="feedback"><b>{{ $t('quiz.why') }}</b><QuestionText :t="q.explanation" v-bind="tp" /></div>
 
     <Disclosure v-if="rubric.length" :open="done" tone="primary" class="disc">
       <template #label>{{ $t('exam.markingScheme') }}<span v-if="graded?.pts != null" class="muted num"> · {{ fmtNumber(graded.pts, 2) }}/{{ graded.max }}</span></template>
@@ -247,9 +250,9 @@ function send() {
         <li v-for="{ rb, p } in rubric" :key="rb.id" :class="{ got: p && p.award === 1, half: p && p.award === 0.5, miss: p && p.award === 0 }">
           <span class="aw num">{{ p ? fmtNumber(p.award * rb.pts, 2) : '?' }}/{{ rb.pts }}</span>
           <span class="pt">
-            <Tx :t="rb.point" v-bind="tp" />
+            <QuestionText :t="rb.point" v-bind="tp" />
             <q v-if="p?.evidence" class="ev">{{ p.evidence }}</q>
-            <span v-if="p?.comment" class="cm">{{ p.comment }}</span>
+            <span v-if="p?.comment" class="cm"><QuestionText :t="p.comment" /></span>
           </span>
         </li>
       </ul>
@@ -271,7 +274,7 @@ function send() {
         :filename="q.filename"
         :min-rows="4"
       />
-      <p v-else class="model"><Tx :t="q.model_answer" v-bind="tp" /></p>
+      <div v-else class="model"><QuestionText :t="q.model_answer" v-bind="tp" /></div>
       <p v-if="it.sources?.length" class="small srcs">
         <template v-for="(s, i) in it.sources" :key="s">
           <a v-if="sourceHref(s)" :href="sourceHref(s)!" target="_blank" rel="noopener">{{ s }}</a><span v-else>{{ s }}</span><template v-if="i < it.sources.length - 1"> · </template>

@@ -222,14 +222,6 @@ const activeTrackerDay = computed(() =>
   gap: 16px;
   min-width: 0;
 }
-.panel-card {
-  min-width: 0;
-  padding: 18px 20px;
-  border: 1px solid var(--rule);
-  border-radius: 12px;
-  background: var(--surface);
-  box-shadow: var(--shadow-xs);
-}
 .panel-head {
   display: flex;
   align-items: center;

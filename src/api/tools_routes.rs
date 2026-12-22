@@ -4,6 +4,8 @@
 use crate::agent::detect::{
     DetectProbe, OfflineProbe, SignInLauncher, TestOutcome, valid_provider,
 };
+#[cfg(feature = "quotas")]
+use crate::agent::quota::{QuotaWindow, Quotas, observations};
 use crate::app::AppState;
 use crate::config::config_dir;
 use crate::fsutil;
@@ -22,14 +24,19 @@ use super::event_hub::EventHub;
 use super::jobs::{Job, JobExecutor};
 
 pub fn router() -> Router<AppState> {
-    Router::new()
+    let router = Router::new()
         .route("/tools/d2/install", post(install_d2_route))
         .route("/tools/pdf/install", post(install_pdf_route))
         .route("/tools/opencode/install", post(install_opencode))
         .route("/tools/sandbox/pull", post(pull_sandbox_preset))
         .route("/tools/{name}", delete(uninstall_tool))
         .route("/providers/{id}/test", post(test_provider))
-        .route("/providers/{id}/signin", post(signin))
+        .route("/providers/{id}/signin", post(signin));
+    #[cfg(feature = "quotas")]
+    let router = router
+        .route("/providers/quotas", axum::routing::get(provider_quotas))
+        .route("/providers/{id}/quota", post(refresh_provider_quota));
+    router
 }
 
 /// Build the Go-shaped job and hand it to the shared queue; no CLI runs here.
@@ -79,6 +86,46 @@ async fn install_opencode(Extension(executor): Extension<Arc<dyn JobExecutor>>) 
         Map::new(),
         "opencode",
     ))
+}
+
+#[cfg(feature = "quotas")]
+async fn provider_quotas(
+    probe: Option<Extension<Arc<dyn DetectProbe>>>,
+) -> Result<Json<Quotas>, ApiError> {
+    let Some(Extension(probe)) = probe else {
+        return Ok(Json(observations()));
+    };
+    tokio::task::spawn_blocking(move || probe.quota_observations())
+        .await
+        .map_err(|_| ApiError::BadRequest("Quota read failed".into()))?
+        .map(Json)
+        .map_err(|error| ApiError::BadRequest(error.to_string()))
+}
+
+#[cfg(feature = "quotas")]
+async fn refresh_provider_quota(
+    Path(id): Path<String>,
+    probe: Option<Extension<Arc<dyn DetectProbe>>>,
+) -> Result<Json<Vec<QuotaWindow>>, ApiError> {
+    if !valid_provider(&id) {
+        return Err(ApiError::BadRequest(format!("unknown provider {id}")));
+    }
+    let Some(Extension(probe)) = probe else {
+        return Ok(Json(Vec::new()));
+    };
+    if !matches!(id.as_str(), "codex" | "copilot" | "opencode") {
+        return Ok(Json(Vec::new()));
+    }
+    static PROBES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let permit = PROBES
+        .try_acquire()
+        .map_err(|_| ApiError::Conflict("provider quota check is busy".into()))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        Json(probe.refresh_quota(&id))
+    })
+    .await
+    .map_err(|error| ApiError::BadRequest(format!("provider quota check failed: {error}")))
 }
 
 async fn test_provider(

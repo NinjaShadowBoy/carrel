@@ -48,7 +48,8 @@ Then run `validate` and stop; skip the steps below.
    source first.
 3. Write `syllabus.json`. Modules follow the course's own structure when it
    has one (chapters, lectures, TPs). Each lesson teaches one tightly scoped
-   thing in about 10 to 20 minutes and lists the concepts it teaches
+   skill in about 5 to 9 minutes including practice. Give it a specific outcome
+   the learner can demonstrate and list the concepts it teaches
    (kebab-case ids, unique in the course) and its sources with pages. Order
    lessons so prerequisites come first. Aim for 4 to 8 lessons per module.
    If `syllabus.json` already exists, keep the ids of existing lessons and

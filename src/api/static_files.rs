@@ -6,13 +6,48 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
-use rust_embed::RustEmbed;
+use std::io::Read;
 use std::path::PathBuf;
 use tower_http::services::{ServeDir, ServeFile};
 
-#[derive(RustEmbed)]
-#[folder = "web/dist"]
-struct EmbeddedWeb;
+struct Asset {
+    name: &'static str,
+    start: usize,
+    end: usize,
+    len: usize,
+}
+include!(concat!(env!("OUT_DIR"), "/web.rs"));
+static DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/web.bin"));
+
+fn find_asset(name: &str) -> Option<&'static Asset> {
+    ASSETS
+        .binary_search_by_key(&name, |a| a.name)
+        .ok()
+        .map(|i| &ASSETS[i])
+}
+
+fn accepts_gzip(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|encoding| {
+            let mut fields = encoding.split(';').map(str::trim);
+            fields
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case("gzip"))
+                && fields.all(|param| {
+                    param.split_once('=').is_some_and(|(key, value)| {
+                        key.trim().eq_ignore_ascii_case("q")
+                            && value
+                                .trim()
+                                .parse::<f32>()
+                                .is_ok_and(|q| q > 0.0 && q <= 1.0)
+                    })
+                })
+        })
+}
 
 pub fn service(web_dir: PathBuf) -> Router {
     let root = (!web_dir.as_os_str().is_empty()).then(|| web_dir.clone());
@@ -88,7 +123,7 @@ async fn reject_missing_files(
         if looks_like_file(&rel) {
             let present = match &root.0 {
                 Some(dir) => web_dir_contains_file(dir, &rel),
-                None => EmbeddedWeb::get(&rel).is_some(),
+                None => find_asset(&rel).is_some(),
             };
             if !present {
                 tracing::warn!(path, "static file missing from the build");
@@ -116,31 +151,40 @@ async fn serve_embedded(request: Request<Body>) -> Response {
     if raw.contains("..") || raw.contains('\\') || raw.starts_with('.') {
         return (StatusCode::NOT_FOUND, "not found").into_response();
     }
-    let (served_path, asset) = if !raw.is_empty() {
-        match EmbeddedWeb::get(raw) {
-            Some(found) => (raw, found),
-            None => match EmbeddedWeb::get("index.html") {
-                Some(index) => ("index.html", index),
-                None => return (StatusCode::NOT_FOUND, "web UI not built").into_response(),
-            },
-        }
-    } else {
-        match EmbeddedWeb::get("index.html") {
-            Some(index) => ("index.html", index),
-            None => return (StatusCode::NOT_FOUND, "web UI not built").into_response(),
-        }
+    let Some(asset) = find_asset(raw).or_else(|| find_asset("index.html")) else {
+        return (StatusCode::NOT_FOUND, "web UI not built").into_response();
     };
-    let bytes = asset.data.into_owned();
-    let len = bytes.len();
+    let bytes = &DATA[asset.start..asset.end];
+    let compressed = bytes.len() < asset.len;
+    let gzip = compressed && accepts_gzip(request.headers());
+    let mut response = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime_for_path(asset.name))
+        .header(
+            header::CONTENT_LENGTH,
+            if gzip { bytes.len() } else { asset.len },
+        );
+    if compressed {
+        response = response.header(header::VARY, "Accept-Encoding");
+    }
+    if gzip {
+        response = response.header(header::CONTENT_ENCODING, "gzip");
+    }
     let body = if is_head {
         Body::empty()
+    } else if compressed && !gzip {
+        let mut decoded = Vec::with_capacity(asset.len);
+        if flate2::read::GzDecoder::new(bytes)
+            .read_to_end(&mut decoded)
+            .is_err()
+        {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        Body::from(decoded)
     } else {
         Body::from(bytes)
     };
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, mime_for_path(served_path))
-        .header(header::CONTENT_LENGTH, len.to_string())
+    response
         .body(body)
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
@@ -228,7 +272,10 @@ mod tests {
             root_body
         );
 
-        let asset_name = EmbeddedWeb::iter().find(|name| name.starts_with("assets/"));
+        let asset_name = ASSETS
+            .iter()
+            .map(|a| a.name)
+            .find(|name| name.starts_with("assets/"));
         if let Some(asset_name) = asset_name {
             let asset_res = app
                 .clone()
@@ -290,6 +337,43 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(post_res.status(), StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    #[tokio::test]
+    async fn negotiated_asset_roundtrips_and_respects_q_zero() {
+        let app = service(PathBuf::new());
+        let mut bodies = Vec::new();
+        for (enc, gzip) in [("br, gzip", true), ("gzip;q=0, *", false)] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri("/")
+                        .header(header::ACCEPT_ENCODING, enc)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                response.headers().contains_key(header::CONTENT_ENCODING),
+                gzip
+            );
+            assert_eq!(response.headers()[header::VARY], "Accept-Encoding");
+            let len = response.headers()[header::CONTENT_LENGTH]
+                .to_str()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            assert_eq!(bytes.len(), len);
+            bodies.push(bytes);
+        }
+        let mut decoded = Vec::new();
+        flate2::read::GzDecoder::new(&bodies[0][..])
+            .read_to_end(&mut decoded)
+            .unwrap();
+        assert_eq!(decoded, bodies[1]);
     }
 
     #[tokio::test]

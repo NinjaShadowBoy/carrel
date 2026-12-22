@@ -411,6 +411,8 @@ function onKeydown(ev: KeyboardEvent) {
     }
   }
   emit('keydown', ev)
+  // Keep vertical caret navigation local without canceling the browser action.
+  if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') ev.stopPropagation()
 }
 
 function onDragOver(ev: DragEvent) {

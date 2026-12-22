@@ -1,5 +1,6 @@
 //! Composition of config, library and the response models.
 
+#[cfg(feature = "assistant")]
 use crate::agent::{
     detect as agent_detect,
     http::HttpConfig,
@@ -15,6 +16,7 @@ use crate::model::{
 };
 use crate::sandbox::{OfflineSandbox, SandboxRuntime};
 use serde_json::{Value, json};
+#[cfg(feature = "assistant")]
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -76,113 +78,119 @@ impl MaterialPreparer for DefaultMaterialPreparer {
 
 pub type CliFinder = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
 
-/// Injectable backend for `POST /api/chat/turn` so contract tests run
-/// deterministically against a loopback HTTP stub or scripted CLI runner.
-#[derive(Clone)]
-pub struct ChatBackend {
-    pub http_config: Option<HttpConfig>,
-    pub cli_runner: Arc<dyn Runner>,
-    pub cli_finder: CliFinder,
-}
+#[cfg(feature = "assistant")]
+mod sessions {
+    use super::*;
+    /// Injectable backend for `POST /api/chat/turn` so contract tests run
+    /// deterministically against a loopback HTTP stub or scripted CLI runner.
+    #[derive(Clone)]
+    pub struct ChatBackend {
+        pub http_config: Option<HttpConfig>,
+        pub cli_runner: Arc<dyn Runner>,
+        pub cli_finder: CliFinder,
+    }
 
-impl Default for ChatBackend {
-    fn default() -> Self {
-        Self {
-            http_config: None,
-            cli_runner: Arc::new(RealRunner),
-            cli_finder: Arc::new(agent_detect::find_binary),
+    impl Default for ChatBackend {
+        fn default() -> Self {
+            Self {
+                http_config: None,
+                cli_runner: Arc::new(RealRunner),
+                cli_finder: Arc::new(agent_detect::find_binary),
+            }
+        }
+    }
+
+    /// Key identifying one resumable CLI chat session slot.
+    #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+    pub struct ChatSessionKey {
+        pub owner: String,
+        pub thread_id: String,
+        pub provider: String,
+    }
+
+    #[derive(Default)]
+    struct ChatSessionInner {
+        sessions: HashMap<ChatSessionKey, String>,
+        active: HashSet<ChatSessionKey>,
+    }
+
+    /// Server-side registry binding resumable CLI chat sessions to their owning
+    /// client scope (`owner` or `device:<id>`) and preventing concurrent turns on
+    /// the same `(owner, thread_id, provider)` from corrupting CLI session state.
+    #[derive(Default)]
+    pub struct ChatSessionStore {
+        inner: Mutex<ChatSessionInner>,
+    }
+
+    /// RAII guard releasing an active chat session slot on drop.
+    pub struct ActiveChatGuard {
+        store: Arc<ChatSessionStore>,
+        key: ChatSessionKey,
+    }
+
+    impl Drop for ActiveChatGuard {
+        fn drop(&mut self) {
+            let mut inner = self.store.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.active.remove(&self.key);
+        }
+    }
+
+    impl ChatSessionStore {
+        pub fn try_acquire(self: &Arc<Self>, key: ChatSessionKey) -> Option<ActiveChatGuard> {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if !inner.active.insert(key.clone()) {
+                return None;
+            }
+            Some(ActiveChatGuard {
+                store: Arc::clone(self),
+                key,
+            })
+        }
+
+        pub fn get(&self, key: &ChatSessionKey) -> Option<String> {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.sessions.get(key).cloned()
+        }
+
+        /// True if `session_id` is currently bound to a different owner scope.
+        pub fn is_owned_by_other(&self, owner: &str, session_id: &str) -> bool {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner
+                .sessions
+                .iter()
+                .any(|(k, sid)| sid == session_id && k.owner != owner)
+        }
+
+        pub fn set(&self, key: ChatSessionKey, session_id: String) {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.sessions.insert(key, session_id);
+        }
+
+        pub fn remove(&self, key: &ChatSessionKey) {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.sessions.remove(key);
+        }
+
+        /// Drop all session bindings for `(owner, thread_id)`. Returns `false` if
+        /// any provider on that thread currently has a turn in flight.
+        pub fn remove_thread(&self, owner: &str, thread_id: &str) -> bool {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if inner
+                .active
+                .iter()
+                .any(|k| k.owner == owner && k.thread_id == thread_id)
+            {
+                return false;
+            }
+            inner
+                .sessions
+                .retain(|k, _| !(k.owner == owner && k.thread_id == thread_id));
+            true
         }
     }
 }
-
-/// Key identifying one resumable CLI chat session slot.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct ChatSessionKey {
-    pub owner: String,
-    pub thread_id: String,
-    pub provider: String,
-}
-
-#[derive(Default)]
-struct ChatSessionInner {
-    sessions: HashMap<ChatSessionKey, String>,
-    active: HashSet<ChatSessionKey>,
-}
-
-/// Server-side registry binding resumable CLI chat sessions to their owning
-/// client scope (`owner` or `device:<id>`) and preventing concurrent turns on
-/// the same `(owner, thread_id, provider)` from corrupting CLI session state.
-#[derive(Default)]
-pub struct ChatSessionStore {
-    inner: Mutex<ChatSessionInner>,
-}
-
-/// RAII guard releasing an active chat session slot on drop.
-pub struct ActiveChatGuard {
-    store: Arc<ChatSessionStore>,
-    key: ChatSessionKey,
-}
-
-impl Drop for ActiveChatGuard {
-    fn drop(&mut self) {
-        let mut inner = self.store.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.active.remove(&self.key);
-    }
-}
-
-impl ChatSessionStore {
-    pub fn try_acquire(self: &Arc<Self>, key: ChatSessionKey) -> Option<ActiveChatGuard> {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !inner.active.insert(key.clone()) {
-            return None;
-        }
-        Some(ActiveChatGuard {
-            store: Arc::clone(self),
-            key,
-        })
-    }
-
-    pub fn get(&self, key: &ChatSessionKey) -> Option<String> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.sessions.get(key).cloned()
-    }
-
-    /// True if `session_id` is currently bound to a different owner scope.
-    pub fn is_owned_by_other(&self, owner: &str, session_id: &str) -> bool {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner
-            .sessions
-            .iter()
-            .any(|(k, sid)| sid == session_id && k.owner != owner)
-    }
-
-    pub fn set(&self, key: ChatSessionKey, session_id: String) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.sessions.insert(key, session_id);
-    }
-
-    pub fn remove(&self, key: &ChatSessionKey) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.sessions.remove(key);
-    }
-
-    /// Drop all session bindings for `(owner, thread_id)`. Returns `false` if
-    /// any provider on that thread currently has a turn in flight.
-    pub fn remove_thread(&self, owner: &str, thread_id: &str) -> bool {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner
-            .active
-            .iter()
-            .any(|k| k.owner == owner && k.thread_id == thread_id)
-        {
-            return false;
-        }
-        inner
-            .sessions
-            .retain(|k, _| !(k.owner == owner && k.thread_id == thread_id));
-        true
-    }
-}
+#[cfg(feature = "assistant")]
+pub use sessions::*;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -195,8 +203,11 @@ pub struct AppState {
     switch_lock: Arc<Mutex<()>>,
     providers: InfoDetector,
     tools: Option<InfoDetector>,
+    #[cfg(feature = "assistant")]
     chat_backend: Arc<ChatBackend>,
+    #[cfg(feature = "assistant")]
     chat_sessions: Arc<ChatSessionStore>,
+    #[cfg(feature = "assistant")]
     chat_runtime_dir: Option<PathBuf>,
     sandbox: Arc<dyn SandboxRuntime>,
     pub version: String,
@@ -219,8 +230,11 @@ impl AppState {
             switch_lock: Arc::new(Mutex::new(())),
             providers: offline_providers(),
             tools: None,
+            #[cfg(feature = "assistant")]
             chat_backend: Arc::new(ChatBackend::default()),
+            #[cfg(feature = "assistant")]
             chat_sessions: Arc::new(ChatSessionStore::default()),
+            #[cfg(feature = "assistant")]
             chat_runtime_dir: None,
             sandbox: Arc::new(OfflineSandbox::unavailable()),
             version: version.to_owned(),
@@ -245,8 +259,11 @@ impl AppState {
             switch_lock: Arc::new(Mutex::new(())),
             providers: offline_providers(),
             tools: None,
+            #[cfg(feature = "assistant")]
             chat_backend: Arc::new(ChatBackend::default()),
+            #[cfg(feature = "assistant")]
             chat_sessions: Arc::new(ChatSessionStore::default()),
+            #[cfg(feature = "assistant")]
             chat_runtime_dir: None,
             sandbox: Arc::new(OfflineSandbox::unavailable()),
             version: version.to_owned(),
@@ -320,11 +337,13 @@ impl AppState {
 
     /// Override the chat relay backend (used by offline contract tests).
     #[allow(dead_code)]
+    #[cfg(feature = "assistant")]
     pub fn with_chat_backend(mut self, backend: ChatBackend) -> Self {
         self.chat_backend = Arc::new(backend);
         self
     }
 
+    #[cfg(feature = "assistant")]
     pub fn chat_backend(&self) -> Arc<ChatBackend> {
         Arc::clone(&self.chat_backend)
     }
@@ -332,17 +351,20 @@ impl AppState {
     /// Override the chat session runtime directory (used by offline tests so
     /// isolated CLI session dirs stay inside a tempdir).
     #[allow(dead_code)]
+    #[cfg(feature = "assistant")]
     pub fn with_chat_runtime_dir(mut self, dir: PathBuf) -> Self {
         self.chat_runtime_dir = Some(dir);
         self
     }
 
+    #[cfg(feature = "assistant")]
     pub fn chat_runtime_dir(&self) -> PathBuf {
         self.chat_runtime_dir
             .clone()
             .unwrap_or_else(|| crate::config::config_dir().join("runtime").join("chat"))
     }
 
+    #[cfg(feature = "assistant")]
     pub fn chat_sessions(&self) -> Arc<ChatSessionStore> {
         Arc::clone(&self.chat_sessions)
     }
@@ -573,12 +595,20 @@ impl AppState {
     }
 
     pub fn courses(&self) -> Result<Vec<CourseCard>, FsError> {
-        // Exam-derived stats (due, mastery, last_score, daily target) are not ported yet.
+        self.courses_with(|_, _| {})
+    }
+
+    pub(crate) fn courses_with(
+        &self,
+        mut enrich: impl FnMut(&mut CourseCard, &Syllabus),
+    ) -> Result<Vec<CourseCard>, FsError> {
         let library = self.library();
         let mut cards = Vec::new();
         for course in library.courses()? {
             let syllabus = library.syllabus(&course.id)?;
-            cards.push(self.card(course, &syllabus));
+            let mut card = self.card(course, &syllabus);
+            enrich(&mut card, &syllabus);
+            cards.push(card);
         }
         Ok(cards)
     }

@@ -489,7 +489,7 @@ fn grade_missing_items_use_go_spacing() {
 fn version_subcommand_parses() {
     let cli = Cli::try_parse_from(["carrel-rs", "version"]).unwrap();
     assert!(matches!(cli.command, Commands::Version));
-    assert_eq!(version_output(), env!("CARGO_PKG_VERSION"));
+    assert_eq!(version_output(), env!("CARREL_VERSION"));
     assert!(is_version_alias(std::ffi::OsStr::new("--version")));
     assert!(is_version_alias(std::ffi::OsStr::new("-v")));
     assert!(!is_version_alias(std::ffi::OsStr::new("serve")));

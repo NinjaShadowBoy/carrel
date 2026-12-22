@@ -1565,3 +1565,46 @@ async fn empty_materials_digest_plan_skips_work_pdfs() {
         .collect();
     assert_eq!(paths, ["notes.pdf"], "work PDF leaked into the digest plan");
 }
+
+#[cfg(feature = "rewards")]
+#[tokio::test]
+async fn study_days_only_counts_saved_work_and_excludes_restricted_courses() {
+    let (dir, root) = build_library();
+    write(&root, "carrel.json", r#"{"restricted_folders":["R"]}"#);
+    write(
+        &root,
+        "R/study/course.json",
+        r#"{"title":"R","languages":["en"]}"#,
+    );
+    let today = carrel_rs::timeutil::today_date();
+    let review = serde_json::json!({"concepts":{"c":{"history":[{"date":today}]}}}).to_string();
+    write(&root, "R/study/exam/progress.json", &review);
+    let router = router(app_state(dir.path()));
+    let lesson = "/api/courses/C/lessons/0001-a";
+    let (status, _, _) = request(&router, "GET", lesson, &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let (status, body, _) = request(&router, "GET", "/api/study-days", &[], "").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(json(&body)["streak"], 0);
+    write(&root, "C/study/exam/progress.json", &review);
+    for _ in 0..2 {
+        let (status, _, _) = request(
+            &router,
+            "PUT",
+            &format!("{lesson}/progress"),
+            JSON,
+            r#"{"status":"done","quiz":{"q1":{"answer":"personal","correct":false}}}"#,
+        )
+        .await;
+        assert_eq!(status, axum::http::StatusCode::OK);
+    }
+    let (_, body, _) = request(&router, "GET", "/api/study-days", &[], "").await;
+    let report = json(&body);
+    assert_eq!(report["streak"], 1);
+    assert_eq!(report["days"].as_array().unwrap().len(), 7);
+    assert_eq!(
+        report["days"][6],
+        serde_json::json!({"date":today,"count":3})
+    );
+    assert!(!report.to_string().contains("personal"));
+}

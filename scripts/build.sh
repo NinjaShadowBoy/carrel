@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the Nuxt web UI (unless --skip-web) and compile release binary/binaries into dist/.
-# Usage: scripts/build.sh [--skip-web] [--force-web] [--tauri] [--all]
+# Usage: scripts/build.sh [--skip-web] [--force-web] [--tauri] [--all] [--slices=LIST]
 set -euo pipefail
 
 skip_web=0
@@ -11,12 +11,13 @@ selected_target=0
 
 usage() {
     cat <<'EOF'
-Usage: scripts/build.sh [--skip-web] [--force-web] [--tauri] [--all]
+Usage: scripts/build.sh [--skip-web] [--force-web] [--tauri] [--all] [--slices=LIST]
 
 Options:
-  --skip-web   Reuse existing web/dist/ without rebuilding the Nuxt SPA.
-  --force-web  Rebuild web/dist/ even if the input hash is unchanged.
-  --tauri      Build only the Tauri desktop shell (dist/carrel-desktop-v<version>-linux-<arch>).
+  --slices=LIST  all (default), none, 0xNNNN, or comma-separated names from slices.txt.
+  --skip-web   Reuse the selected web build without rebuilding the Nuxt SPA.
+  --force-web  Rebuild the selected web UI even if the input hash is unchanged.
+  --tauri      Build only the Tauri desktop shell (dist/carrel-desktop-v<version>-linux-<arch>-<mask>).
   --all        Build both the headless server (carrel-rs) and Tauri desktop shell (carrel-tauri).
   -h, --help   Show this help message.
 EOF
@@ -24,6 +25,7 @@ EOF
 
 for arg in "$@"; do
     case "$arg" in
+        --slices=*) export CARREL_SLICES="${arg#*=}" ;;
         --skip-web) skip_web=1 ;;
         --force-web) force_web=1 ;;
         --tauri)
@@ -59,7 +61,7 @@ export CI="${CI:-1}"
 export NUXT_TELEMETRY_DISABLED="${NUXT_TELEMETRY_DISABLED:-1}"
 
 get_web_stamp() {
-    local files=()
+    local files=("$root/slices.txt")
     for rel in package.json nuxt.config.ts tsconfig.json; do
         [[ -f "$web_root/$rel" ]] && files+=("$web_root/$rel")
     done
@@ -88,9 +90,11 @@ get_web_stamp() {
     done | sha256sum | awk '{print $1}'
 }
 
-dist_web="$web_root/dist"
+variant="$(bun "$root/scripts/slices.ts")"
+read -r mask features web_path <<< "$variant"
+dist_web="$web_root/$web_path"
 stamp="$dist_web/.build-stamp"
-hash="$(get_web_stamp)"
+hash="$mask-$(get_web_stamp)"
 unchanged=0
 if [[ "$force_web" -eq 0 && -f "$stamp" && "$(tr -d '[:space:]' < "$stamp")" == "$hash" ]]; then
     unchanged=1
@@ -121,7 +125,9 @@ if [[ "$build_tauri" -eq 1 ]]; then
 fi
 
 echo "Building release target(s): ${cargo_pkgs[*]}"
-cargo build --release "${cargo_pkgs[@]}"
+feature_args=(--no-default-features)
+if [[ $features != "-" ]]; then feature_args+=(--features "$features"); fi
+cargo build --release "${cargo_pkgs[@]}" "${feature_args[@]}"
 
 case "$(uname -m)" in
     x86_64|amd64) arch="amd64" ;;
@@ -155,8 +161,8 @@ if [[ -z "$version" ]]; then
 fi
 
 if [[ "$build_headless" -eq 1 ]]; then
-    copy_bin "carrel-rs" "carrel-v${version}-linux-${arch}"
+    copy_bin "carrel-rs" "carrel-v${version}-linux-${arch}-${mask}"
 fi
 if [[ "$build_tauri" -eq 1 ]]; then
-    copy_bin "carrel-tauri" "carrel-desktop-v${version}-linux-${arch}"
+    copy_bin "carrel-tauri" "carrel-desktop-v${version}-linux-${arch}-${mask}"
 fi
