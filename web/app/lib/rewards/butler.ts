@@ -1,11 +1,10 @@
 export type Mood = 'ready' | 'thinking' | 'retry' | 'success' | 'complete'
-export interface Pose { look: number; pitch: number; raise: number; ponder: number; tilt: number; grin: number }
+export interface Pose { look: number; pitch: number; raise: number; leftRaise: number; ponder: number; tilt: number; grin: number }
 
 const clamp = (x: number) => Math.min(1, Math.max(0, x))
 const pulse = (x: number) => Math.sin(Math.PI * clamp(x)) ** 2
 
-// Seconds since the expression changed. Knees compress before liftoff and
-// absorb the landing. The shoes stay planted during both compressions.
+// The coat dips before liftoff and on landing while the feet stay planted.
 export function jump(t: number) {
   const phase = clamp((t - .16) / .42)
   return {
@@ -66,15 +65,52 @@ export function paintButler(c: CanvasRenderingContext2D, p: Pose, mood: Mood, t:
 
   c.save()
   c.translate(80, 0)
-  oval(0, 146, 44 - height * .7, 5, '#251e3944')
+  oval(0, 146, 36 - height * .48, 4, '#251e3938')
   mirror(side => {
-    c.translate(17 + bend * .35, 139 - height * (1 - side * .24))
-    c.rotate(height * (.023 + side * .017))
-    box(-8, -24, 16, 24, 6, '#313144', ink)
-    box(-10, -8, 25, 16, 8, gradient(-8, 12, '#525675', ink), ink)
-    oval(7, -4, 4, 1.4, '#a8afc4')
+    const air = height / 13
+    const floor = 146 - height + air * (1.2 + side * .9)
+    c.translate(15 + air * 1.5, floor)
+    c.rotate(air * (.15 + side * .06))
+    c.beginPath()
+    c.moveTo(-9, -4)
+    c.bezierCurveTo(-10, -16, 3, -17, 10, -10)
+    c.bezierCurveTo(16, -3, 12, 0, 7, 0)
+    c.lineTo(-4, 0)
+    c.quadraticCurveTo(-9, 0, -9, -4)
+    draw(gradient(-14, 14, '#525675', ink), ink)
+    curve(2, -10, 5, -10, 7, -8, '#969bb6', 1.8)
   })
   c.translate(0, -lift)
+  function arm(side: number) {
+    const right = side > 0
+    const raised = right ? Math.max(wave, p.raise) : p.leftRaise
+    const thinking = right ? p.ponder : 0
+    const wag = right ? sin(13 * t) * wave : 0
+    // Relax the wrists downward. Swing out to wave, or inward to the chin.
+    const x = 40 + raised * 23 + 4 * sin(Math.PI * raised) - thinking * 19 + wag
+    const y = 116 - raised * 33 - thinking * 12 - bend * .55 + breath * .45
+    const angle = Math.PI + .12 - raised * 3.13 + thinking * 2.25 + wag * .2
+    return { x, y, angle, raised, thinking }
+  }
+
+  function sleeve(path: () => void) {
+    c.beginPath()
+    path()
+    draw('', ink, 14)
+    draw('', '#424862', 10)
+  }
+
+  // The sleeve starts under the lapel. The jacket masks the shoulder seam.
+  mirror(side => {
+    const { x, y, angle, thinking, raised } = arm(side)
+    const reach = 12 + raised * 5 + thinking * 6
+    sleeve(() => {
+      c.moveTo(22, 98)
+      c.bezierCurveTo(39 + raised * 11, 100 + raised * 12,
+        x - reach * sin(angle) + thinking * 13, y + reach * cos(angle), x, y)
+    })
+  })
+
   // Tailcoat, satin lapels and shirt.
   box(-34, 79, 68, 51, 15, gradient(88, 42, '#505371', ink), ink)
   mirror(() => {
@@ -162,25 +198,36 @@ export function paintButler(c: CanvasRenderingContext2D, p: Pose, mood: Mood, t:
   c.restore()
 
   mirror(side => {
-    // Each local +x points outward. The glove's thumb is on its medial edge.
-    const right = side > 0
-    const raised = right ? Math.max(wave, p.raise) : mood === 'complete' ? p.grin : 0
-    const thinking = right ? p.ponder : 0
-    const wag = right ? sin(17 * t) * wave : 0
-    const x = 39 + raised * 22 + wag * 4 - thinking * 29
-    const y = 112 - raised * 44 - thinking * 21 + breath - bend * .54
-    const elbow = 54 + raised * 11
-    curve(30, 103, elbow, 134 - raised * 35, x, y, ink, 15)
-    curve(30, 103, elbow, 134 - raised * 35, x, y, '#424862', 11)
+    const { x, y, angle, raised, thinking } = arm(side)
+    // Only the forearm crosses the jacket when he rests a hand at his chin.
+    if (thinking > 0) {
+      sleeve(() => {
+        c.moveTo(x + 16 * thinking, y + 10 * thinking)
+        c.quadraticCurveTo(x + 13 * thinking, y + 14 * thinking, x, y)
+      })
+    }
     c.translate(x, y)
-    c.rotate(.28 + wag * .42 - thinking * .67)
-    box(-8, 4, 16, 8, 3, '#d6d9e8', ink)
-    box(-9, -10 - 4 * raised, 18, 20 + 4 * raised, 8, gradient(-7, 16, white, '#e1e6f4'), ink)
-    curve(-8, 5, -19, -4, -10, -4, ink, 9)
-    curve(-7, 4, -17, -4, -10, -4, white, 6)
-    if (raised > .5) {
-      curve(-3, -12, -3, -10, -3, -7, '#c5c6db', 1.6)
-      curve(3, -12, 3, -10, 3, -7, '#c5c6db', 1.6)
+    c.rotate(angle)
+
+    // A tucked thumb at rest opens toward the face when the palm turns up.
+    const tucked = clamp(1 - 2 * raised - thinking)
+    const open = clamp(2 * raised - 1)
+    const tip = -16 - raised * 4
+    c.beginPath()
+    c.moveTo(-5, 1)
+    c.bezierCurveTo(-8, -3, -8 - open * 7, -9, -7 - open * 4, -12)
+    if (open > 0) c.quadraticCurveTo(-7 - open * 2, -12 - open * 3, -7, -12 + open)
+    c.bezierCurveTo(-7, tip + 1, -4, tip, 0, tip)
+    c.bezierCurveTo(6, tip, 8, -12, 8 - tucked, -9)
+    const thumb = 2.8 * tucked
+    c.bezierCurveTo(8 + thumb, -8, 8 + thumb, -5, 5, 1)
+    c.closePath()
+    draw(gradient(tip, -tip, white, '#e1e6f4'), ink)
+    if (raised > 0) {
+      c.globalAlpha = raised
+      for (const finger of [-2, 3]) {
+        curve(finger, tip + 1, finger, tip + 2, finger, tip + 5, '#c5c6db', 1.4)
+      }
     }
   })
   c.restore()

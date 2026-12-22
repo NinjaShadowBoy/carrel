@@ -291,7 +291,7 @@ const fileEvents = {
         </nav>
       </header>
       <div class="page tab-page">
-        <NuxtPage v-if="course" :key="id" :keepalive="{ max: 8 }" :transition="{ name: 'crl-tab' }" />
+        <NuxtPage v-if="course" :key="id" :keepalive="{ max: 8 }" :transition="false" />
         <div v-else class="space-y-4">
           <USkeleton class="h-24 w-full rounded-[10px]" />
           <USkeleton class="h-48 w-full rounded-[10px]" />

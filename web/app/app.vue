@@ -166,7 +166,7 @@ onBeforeUnmount(() => {
             </UAlert>
             <UAlert v-else color="error" icon="i-lucide-circle-alert" :title="t('app.backendDown')" :description="appStore.error" />
           </div>
-          <NuxtPage v-else :transition="{ name: 'crl-page' }" />
+          <NuxtPage v-else :transition="false" />
         </main>
       </div>
       <!-- #slice assistant -->

@@ -104,50 +104,48 @@ function advance() {
             <span v-for="(q, i) in queue" :key="q.id" :class="{ active: index === i, hit: answers[q.id]?.correct, miss: answers[q.id]?.correct === false }" />
           </div>
           <div class="round-body">
-            <Transition name="round-step">
-              <div v-if="current" :key="current.id" ref="stage" class="stage" @keydown="question?.onOptionKey($event)" tabindex="-1" role="group"
-                :aria-label="$t('round.step', { n: index + 1, total: queue.length })">
-                <div class="step">
-                  <span>{{ $t('round.step', { n: index + 1, total: queue.length }) }}</span>
-                  <span>{{ $t(`quiz.format.${current.format}`) }}</span>
-                </div>
-                <QuizBlockView ref="question" round :quiz="current" :ctx="session" :course="course" :lang="lang">
-                  <!-- #slice rewards -->
-                  <template v-if="showButler" #companion>
-                    <ButlerFigure :size="108" :mood="result ? (result.correct ? 'success' : 'retry') : 'thinking'" />
-                  </template>
-                  <!-- #end rewards -->
-                </QuizBlockView>
-                <div v-if="result" ref="actions" class="round-actions">
-                  <UButton color="primary" variant="solid" size="lg" trailing-icon="i-lucide-arrow-right" @click="advance">
-                    {{ $t(index + 1 === queue.length ? 'round.finish' : 'round.next') }}
-                  </UButton>
-                </div>
+            <div v-if="current" :key="current.id" ref="stage" class="stage" @keydown="question?.onOptionKey($event)" tabindex="-1" role="group"
+              :aria-label="$t('round.step', { n: index + 1, total: queue.length })">
+              <div class="step">
+                <span>{{ $t('round.step', { n: index + 1, total: queue.length }) }}</span>
+                <span>{{ $t(`quiz.format.${current.format}`) }}</span>
               </div>
-              <div v-else ref="stage" class="recap" tabindex="-1" role="status">
+              <QuizBlockView ref="question" round :quiz="current" :ctx="session" :course="course" :lang="lang">
                 <!-- #slice rewards -->
-                <div v-if="showButler" class="study-window">
-                  <ButlerFigure :size="146" mood="complete" />
-                </div>
+                <template v-if="showButler" #companion>
+                  <ButlerFigure :size="108" :mood="result ? (result.correct ? 'success' : 'retry') : 'thinking'" />
+                </template>
                 <!-- #end rewards -->
-                <h2>{{ $t('round.complete') }}</h2>
-                <p>{{ $t('round.score', { right: queue.length - missed.length, total: queue.length }) }}</p>
-                <!-- #slice rewards -->
-                <DailyGoal class="recap-goal" />
-                <!-- #end rewards -->
-                <div class="round-actions">
-                  <UButton v-if="missed.length" color="primary" variant="solid" size="lg" icon="i-lucide-rotate-ccw" @click="begin(missed, true)">
-                    {{ $t('round.retry', missed.length) }}
-                  </UButton>
-                  <UButton v-if="rest.length" color="primary" :variant="missed.length ? 'outline' : 'solid'" size="lg" trailing-icon="i-lucide-arrow-right" @click="begin(rest)">
-                    {{ $t('round.another') }}
-                  </UButton>
-                  <UButton size="lg" color="primary" :variant="missed.length || rest.length ? 'ghost' : 'solid'" @click="open = false">
-                    {{ $t('round.back') }}
-                  </UButton>
-                </div>
+              </QuizBlockView>
+              <div v-if="result" ref="actions" class="round-actions">
+                <UButton color="primary" variant="solid" size="lg" trailing-icon="i-lucide-arrow-right" @click="advance">
+                  {{ $t(index + 1 === queue.length ? 'round.finish' : 'round.next') }}
+                </UButton>
               </div>
-            </Transition>
+            </div>
+            <div v-else ref="stage" class="recap" tabindex="-1" role="status">
+              <!-- #slice rewards -->
+              <div v-if="showButler" class="study-window">
+                <ButlerFigure :size="146" mood="complete" />
+              </div>
+              <!-- #end rewards -->
+              <h2>{{ $t('round.complete') }}</h2>
+              <p>{{ $t('round.score', { right: queue.length - missed.length, total: queue.length }) }}</p>
+              <!-- #slice rewards -->
+              <DailyGoal class="recap-goal" />
+              <!-- #end rewards -->
+              <div class="round-actions">
+                <UButton v-if="missed.length" color="primary" variant="solid" size="lg" icon="i-lucide-rotate-ccw" @click="begin(missed, true)">
+                  {{ $t('round.retry', missed.length) }}
+                </UButton>
+                <UButton v-if="rest.length" color="primary" :variant="missed.length ? 'outline' : 'solid'" size="lg" trailing-icon="i-lucide-arrow-right" @click="begin(rest)">
+                  {{ $t('round.another') }}
+                </UButton>
+                <UButton size="lg" color="primary" :variant="missed.length || rest.length ? 'ghost' : 'solid'" @click="open = false">
+                  {{ $t('round.back') }}
+                </UButton>
+              </div>
+            </div>
           </div>
         </div>
       </template>
@@ -169,7 +167,6 @@ function advance() {
 .track .active::before { transform: scaleX(.16); }
 .track .hit::before { background: var(--ok); transform: scaleX(1); }
 .track .miss::before { background: var(--warn); transform: scaleX(1); }
-.round-body { position: relative; }
 .stage, .recap { outline: none; }
 .step { margin: clamp(28px, 7vh, 84px) 0 12px; font: 550 var(--fs-sm)/1.4 var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
 .step span:first-child { color: var(--primary); font-weight: 650; }
@@ -196,10 +193,6 @@ function advance() {
 }
 @media (prefers-reduced-motion: no-preference) {
   .track span::before { transition: transform 320ms var(--ease-out-quint), background-color 140ms; }
-  .round-step-enter-active, .round-step-leave-active { transition: opacity 150ms ease, transform 170ms var(--ease-out-quint); }
-  .round-step-leave-active { position: absolute; inset: 0 0 auto; pointer-events: none; }
-  .round-step-enter-from { opacity: 0; transform: translateX(12px); }
-  .round-step-leave-to { opacity: 0; transform: translateX(-12px); }
 }
 
 </style>

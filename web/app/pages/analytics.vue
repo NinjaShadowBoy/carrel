@@ -83,12 +83,10 @@ function refreshActive() {
       </div>
     </header>
 
-    <Transition name="crl-tab">
-      <KeepAlive>
-        <UsageAnalyticsTab v-if="tab === 'usage'" key="usage" ref="usageRef" />
-        <LearningAnalyticsTab v-else key="learning" ref="learningRef" />
-      </KeepAlive>
-    </Transition>
+    <KeepAlive>
+      <UsageAnalyticsTab v-if="tab === 'usage'" key="usage" ref="usageRef" />
+      <LearningAnalyticsTab v-else key="learning" ref="learningRef" />
+    </KeepAlive>
   </div>
 </template>
 

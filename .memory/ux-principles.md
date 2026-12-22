@@ -2,7 +2,7 @@
 name: ux-principles
 description: Behavioral UX psychology (UX Peak) and SOTA form design rules (NN/g, Adam Silver) applied ethically to Carrel's local-first study flows and forms.
 type: decision
-date: 2026-12-21
+date: 2026-12-22
 ---
 
 # Behavioral UX & Form Design Playbook
@@ -39,5 +39,5 @@ Synthesized from UX Peak's psychology breakdowns, Nielsen Norman Group (NN/g) fo
 ## Study feedback (2026-12-21)
 
 - [Study engagement evidence](../docs/study-engagement.md) informed the course recommendation in `web/app/components/StudyStart.vue` and focused practice in `web/app/components/lesson/PracticeRound.vue`. Rounds use up to five eligible inline questions and let learners retry misses. Quiz answers update lesson progress only. A successful retry is not evidence of durable mastery.
-- The Phase 0 removal of the roaming Butler still stands. The replacement in `web/app/components/ui/ButlerFigure.vue` uses event-driven SVG poses, follows reduced motion and honors the original `carrel.mascot.enabled` browser preference. No pointer tracking or animation timers.
+- The fixed Canvas companion in `web/app/components/ui/ButlerFigure.vue` follows the pointer within its own bounds and pauses offscreen. See the [study companion](../docs/design.md) for preferences and reduced motion.
 - In `web/app/components/exam/ExamRunner.vue`, read an initialized draft answer back through the reactive record. Returning an assignment expression passes a raw object to the input on first use and prevents the selected state and completion count from updating together. Completion still requires confidence.

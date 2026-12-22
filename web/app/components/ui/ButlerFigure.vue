@@ -5,7 +5,7 @@ import { cue } from '~/lib/rewards/audio'
 
 const props = withDefaults(defineProps<{ mood?: Mood; size?: number }>(), { mood: 'ready', size: 88 })
 const canvas = ref<HTMLCanvasElement>()
-const pose: Pose = { look: 0, pitch: 0, raise: 0, ponder: 0, tilt: 0, grin: 0 }
+const pose: Pose = { look: 0, pitch: 0, raise: 0, leftRaise: 0, ponder: 0, tilt: 0, grin: 0 }
 let frame = 0, start = 0, last = 0, look = 0, pitch = 0
 let visible = true
 let motion: MediaQueryList | undefined
@@ -32,6 +32,7 @@ function draw(now: number) {
   pose.look = ease(pose.look, (!still && look) || (thinking ? .65 : 0))
   pose.pitch = ease(pose.pitch, (!still && pitch) || (thinking ? -.4 : 0))
   pose.raise = ease(pose.raise, +happy)
+  pose.leftRaise = ease(pose.leftRaise, +(mood === 'complete'))
   pose.ponder = ease(pose.ponder, +thinking)
   pose.tilt = ease(pose.tilt, mood === 'retry' ? -.13 : thinking ? .085 : 0)
   pose.grin = ease(pose.grin, +happy)
