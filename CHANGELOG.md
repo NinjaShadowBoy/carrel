@@ -3,6 +3,10 @@
 What changed in each version of Carrel, newest first. Carrel shows this
 page once after an update, and in Settings.
 
+## 0.3.1 (2026-12-23)
+
+- Carrel Assistant keeps your question visible when looking up large lessons. If a conversation grows too large to continue, it explains what happened instead of answering from dashboard data alone.
+
 ## 0.3.0 (2026-12-22)
 
 - Switch tabs and exam questions without seeing the previous content flash or stretch. Practice questions now change in place too.

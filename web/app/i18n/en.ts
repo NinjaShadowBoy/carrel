@@ -1564,6 +1564,7 @@ export default {
   },
   // #slice assistant
   assistant: {
+    turnTooLarge: 'This turn exceeds the chat limit. Try a shorter message or fewer lessons at once.',
     title: 'Assistant',
     ephemeralHint: 'Not saved',
     clear: 'Clear',

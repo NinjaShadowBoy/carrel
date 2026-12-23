@@ -16,6 +16,9 @@ import {
   type ActionTier,
   type ToolProposalMeta,
 } from '~/lib/actions'
+import { i18n } from '~/i18n'
+import { CHAT_MAX_THREADS, fitsHistory, trimChatHistory, trimLiveHistory, trimThreads } from '~/lib/chatHistory'
+export { CHAT_MAX_BYTES, CHAT_MAX_MESSAGES, CHAT_MAX_THREADS, trimChatHistory } from '~/lib/chatHistory'
 import { buildContextSnapshot } from '~/lib/proactiveContext'
 import { useAppStore } from './app'
 import { useJobsStore } from './jobs'
@@ -25,9 +28,6 @@ import { useUiStore } from './ui'
 export const CHAT_STORAGE_KEY = 'carrel.assistant.chat'
 export const CHAT_THREADS_KEY = 'carrel.assistant.threads'
 export const CHAT_PREFS_KEY = 'carrel.assistant.prefs'
-export const CHAT_MAX_MESSAGES = 24
-export const CHAT_MAX_THREADS = 8
-export const CHAT_MAX_BYTES = 50 * 1024
 export const CHAT_MAX_AUTO_HOPS = 5
 
 export interface ChatToolLog {
@@ -123,11 +123,6 @@ const uid = (prefix: string) => `${prefix}_${Date.now()}_${++msgSeq}`
 // Runtime-only undo handlers (functions cannot be serialized to sessionStorage).
 const undoHandlers = new Map<string, () => Promise<void>>()
 
-function byteLength(s: string): number {
-  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(s).length
-  return s.length * 2
-}
-
 function previewText(raw: unknown, max = 1200): string {
   try {
     const s = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2)
@@ -135,26 +130,6 @@ function previewText(raw: unknown, max = 1200): string {
   } catch {
     return ''
   }
-}
-
-/** Enforce both 24-message cap and 50 KB serialized byte cap, keeping newest messages. */
-export function trimChatHistory(list: ChatMessage[]): ChatMessage[] {
-  let out = list.length > CHAT_MAX_MESSAGES ? list.slice(-CHAT_MAX_MESSAGES) : [...list]
-  while (out.length > 0 && byteLength(JSON.stringify(out)) > CHAT_MAX_BYTES) {
-    out = out.slice(1)
-  }
-  return out
-}
-
-function trimThreads(list: ChatThread[]): ChatThread[] {
-  let out = list.slice(0, CHAT_MAX_THREADS).map((t) => ({
-    ...t,
-    messages: trimChatHistory(t.messages),
-  }))
-  while (out.length > 1 && byteLength(JSON.stringify(out)) > CHAT_MAX_BYTES) {
-    out = out.slice(0, -1)
-  }
-  return out
 }
 
 function makeThread(messages: ChatMessage[] = []): ChatThread {
@@ -194,7 +169,8 @@ function readThreads(): ChatThread[] {
 function writeThreads(list: ChatThread[], activeId: string) {
   if (typeof window === 'undefined' || !window.sessionStorage) return
   try {
-    const trimmed = trimThreads(list)
+    const activeFirst = list.filter((t) => t.id === activeId).concat(list.filter((t) => t.id !== activeId))
+    const trimmed = trimThreads(activeFirst)
     window.sessionStorage.setItem(CHAT_THREADS_KEY, JSON.stringify(trimmed))
     const active = trimmed.find((t) => t.id === activeId) ?? trimmed[0]
     if (active) {
@@ -341,12 +317,9 @@ export const useChatStore = defineStore('chat', () => {
   })
 
   function persist() {
-    activeThread.value.messages = trimChatHistory(activeThread.value.messages)
+    activeThread.value.messages = trimLiveHistory(activeThread.value.messages)
     activeThread.value.updatedAt = new Date().toISOString()
-    threads.value = trimThreads(threads.value)
-    if (!threads.value.some((t) => t.id === activeThreadId.value)) {
-      activeThreadId.value = threads.value[0]!.id
-    }
+    threads.value = threads.value.slice(0, CHAT_MAX_THREADS)
     writeThreads(threads.value, activeThreadId.value)
   }
 
@@ -485,6 +458,11 @@ export const useChatStore = defineStore('chat', () => {
       for (let hop = 0; hop < CHAT_MAX_AUTO_HOPS; hop++) {
         const currentThread = getThread()
         if (!currentThread) return
+
+        if (!fitsHistory(currentThread.messages)) {
+          error.value = i18n.global.t('assistant.turnTooLarge')
+          return
+        }
 
         const snapshot = buildContextSnapshot({
           routeName: String(ctx.routeName ?? ''),
