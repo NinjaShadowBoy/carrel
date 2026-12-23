@@ -13,6 +13,13 @@ export default {
   // #end anatomy
   // #slice rewards
   rewards: {
+    piano: 'Soft piano',
+    ambient: 'Ambient music',
+    white: 'White noise',
+    pink: 'Pink noise',
+    brown: 'Brown noise',
+    failed: 'Unable to play this track.',
+    edited: 'Edited for looping',
     showButler: 'Show Butler while studying',
     greet: 'High five Butler',
     audio: 'Study audio',

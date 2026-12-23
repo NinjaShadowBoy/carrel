@@ -3,6 +3,14 @@
 What changed in each version of Carrel, newest first. Carrel shows this
 page once after an update, and in Settings.
 
+## 0.3.2 (2026-12-23)
+
+- Keep chat messages when looking up large lessons. Approved actions resume automatically, and follow-up messages wait their turn.
+- Copy or reuse a question, press Up in an empty composer to recall it, and jump back to the latest reply.
+- Scan or copy a private phone link, refresh the code, and get help setting up Tailscale.
+- Choose soft piano, ambient music or white, pink and brown noise. New sound effects and music are bundled for offline use.
+- Scroll chat independently and use better aligned controls on small screens.
+
 ## 0.3.1 (2026-12-23)
 
 - Carrel Assistant keeps your question visible when looking up large lessons. If a conversation grows too large to continue, it explains what happened instead of answering from dashboard data alone.

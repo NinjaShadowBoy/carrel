@@ -4,7 +4,7 @@ description: "Complete inventory of backend and frontend state machines in _carr
 metadata:
   type: fact
   status: active
-  updated: 2026-12-19
+  updated: 2026-12-23
 ---
 
 # State Machines in `_carrel-rs`
@@ -58,7 +58,7 @@ Current inventory of backend (`src/`) and frontend (`web/`) state machines after
 1. **Exam Flow & Code Editor** (`ExamRunner.vue`, `CodeEditor.vue`, `ExecResultsPanel.vue`, `ExamReview.vue`): `loading` -> `start` -> `runner` | `paper` -> `review` (`submitted` <-> `graded`). Hydrates server drafts on load, ignores unmodified `starter_code` for `isAnswered`, guards `Alt+Arrow` inside `.cm-editor`, shows sample test runs via `ExecResultsPanel.vue`.
 2. **SSE, Job Store & TaskQueueBar** (`web/app/stores/jobs.ts`, `TaskQueueBar.vue`, `JobLog.vue`): `disconnected` -> `connected` <-> `reconnecting` (`1s..30s` + jitter). Server sends `event: ping\ndata: {}\n\n` every 20 s and `{"type":"resync"}` on lag (1024-cap `EventHub`). `loadJobs()` routes through `upsert()`; `job.usage` streams live token/elapsed metrics into `TaskQueueBar.vue`.
 3. **Destructive Deletes** (`ConfirmHost.vue`): Simple confirm modal + `HAS_DEPENDENTS` cascade confirm (no 15 s staged undo toast queue, no `useLifecycle.ts`).
-4. **In-App Assistant & Proactive Context** (`web/app/stores/chat.ts`, `AssistantPanel.vue`, `web/app/lib/actions.ts`, `proactiveContext.ts`): Ephemeral `sessionStorage` history (max 24 msgs / 50 KB). 3 confirmation tiers: Tier 0 (auto read/nav), Tier 1 (auto reversible + undo pill), Tier 2 (Proposal Card requiring explicit `[Approve]`). Hard-disables `search_course`/lesson-reading while an `in_progress` exam is active.
+4. **In-App Assistant & Proactive Context** (`web/app/stores/chat.ts`, `AssistantPanel.vue`, `web/app/lib/actions.ts`, `proactiveContext.ts`): Ephemeral `sessionStorage` history with separate outgoing request budgeting in `web/app/lib/chatHistory.ts` and queued sends after approvals. 3 confirmation tiers: Tier 0 (auto read/nav), Tier 1 (auto reversible + undo pill), Tier 2 (Proposal Card requiring explicit `[Approve]`). Hard-disables `search_course`/lesson-reading while an `in_progress` exam is active.
 5. **Lesson Selection & Threads** (`useLessonAnchors.ts`, `DiagramFigure.vue`): Sanitizes SVG *after* KaTeX hydration; shared refcounted timer in `web/app/lib/now.ts`.
 6. **Boot, Auth & Library Gate** (`auth-library.global.ts`, `stores/app.ts`, `02.boot.client.ts`): boot -> `unpaired` (`/pair`) | `no library` (`/welcome`) | `ready` (`owner` / `study` / `read`). `<NuxtPage :key="id">` prevents stale child views when switching courses.
 7. **Service Worker & Offline Sync** (`web/pwa/sw.js`, `stores/offline.ts`, `api/client.ts`): SW throws on `502` so offline cache fallback works; browser `online` event clears `net.offline`.

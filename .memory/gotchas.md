@@ -4,7 +4,7 @@ description: "Build, test, toolchain, and runtime traps in _carrel-rs (embedded 
 metadata:
   type: note
   status: active
-  updated: 2026-12-22
+  updated: 2026-12-23
 ---
 
 # Gotchas
@@ -43,6 +43,7 @@ Verified build, toolchain, testing, and runtime traps in `_carrel-rs`. For the f
 - **OpenCode CLI flag & `yargs` help dumps**: OpenCode 1.19.6 removed `--standalone` (fixed in `15e2d19` with `--pure`); when given an unknown/removed flag, `yargs` exits `1` after printing 35 lines of `--help` to stderr with no error line. `src/agent/run.rs` (`stderr_tail`, `looks_like_usage_help`) now detects usage dumps, preserves any `Error:`/`Unknown argument:` line (or explains that the CLI rejected its flags), keeps the *tail* of long non-help stderr (not the head), and prioritizes non-zero exit status over the generic `"ended without an answer"` error. Also note that on 2026-12-20, `opencode/glm-5.3-flash-free` returned `Unexpected server error` and `big-pickle`/`hy4-flash-free`/`deepseek-v4.1-flash-free` timed out (>8s), while `opencode/subq-savant-1.4-free` responded cleanly.
 - **Do NOT call `env_clear()` on OCI runtime client invocations**: Stripping host env broke `kiri`, `docker --context kiri`, and rootless `podman` (they need `HOME`, `XDG_RUNTIME_DIR`, `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`). Container isolation lives strictly in `--env` args (`harness::build_run_args`). On Kiri unknown-flag rejection, drop **only** `--memory-swap=...` — never drop core security flags [src/sandbox/mod.rs].
 - **Never fabricate `@sha256:` image digests**: `src/sandbox/presets.rs` keeps official multi-arch tags with explicit `TODO(digest-pinning)` until resolved on a networked host. `sql-postgres` stays deferred (needs separate `UID 70` + `--shm-size` daemon profile).
+- **Pairing on first load** (2026-12-23). A 401 can arrive before route resolution. Capture the fragment or search query in `web/app/lib/pairing.ts` before the boot redirect. Test both formats with a fresh browser session on the phone listener.
 - **Chat turn retention** (2026-12-22). In `web/app/stores/chat.ts`, trimming a large tool result one message at a time erased the current question and sent an empty conversation with dashboard context. Keep storage pruning separate from live turns. Regression coverage in `web/tests/app-chat.test.ts` exercises the second request after a large lesson lookup.
 - **Sandbox & chat isolation**: `POST /api/courses/{id}/exam/attempts/{aid}/run` is strictly localhost-owner (`Scope::Owner`), opt-in (`settings.practical_runner_enabled: true`), zero host fallback, and zero bind mounts. `POST /api/chat/turn` CLI fallback runs `codex`/`opencode` inside an empty temp `cwd` and caps request bodies at `64 KiB` [src/api/chat.rs:L30] [src/sandbox/mod.rs:L1-L40].
 - **Restricted parent folders**: `../SSI` and `../5MMRAS-TP1` in the parent workspace are strictly off limits for autonomous listing, grepping, globbing, or reading [AGENTS.md:L16].

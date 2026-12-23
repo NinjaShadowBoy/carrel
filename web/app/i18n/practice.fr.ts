@@ -13,6 +13,13 @@ export default {
   // #end anatomy
   // #slice rewards
   rewards: {
+    piano: 'Piano doux',
+    ambient: 'Musique d’ambiance',
+    white: 'Bruit blanc',
+    pink: 'Bruit rose',
+    brown: 'Bruit brun',
+    failed: 'Lecture impossible.',
+    edited: 'Adapté pour la lecture en boucle',
     showButler: 'Afficher Butler pendant les révisions',
     greet: 'Taper dans la main de Butler',
     audio: 'Ambiance sonore',

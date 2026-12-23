@@ -14,7 +14,7 @@ import {
 } from '~/lib/actions'
 import { buildContextSnapshot, buildProactiveChips } from '~/lib/proactiveContext'
 import { useAppStore } from '~/stores/app'
-import { CHAT_MAX_BYTES, CHAT_MAX_MESSAGES, CHAT_PREFS_KEY, CHAT_STORAGE_KEY, trimChatHistory, useChatStore, type ChatMessage } from '~/stores/chat'
+import { CHAT_PREFS_KEY, CHAT_THREADS_KEY, useChatStore } from '~/stores/chat'
 import { useLibraryStore } from '~/stores/library'
 import { useUiStore } from '~/stores/ui'
 import en from '~/i18n/en'
@@ -139,7 +139,7 @@ describe('Phase 3 proactive app chat & security guards', () => {
       expect(new TextEncoder().encode(JSON.stringify(body)).length).toBeLessThan(64 * 1024)
     }
     expect(chat.visibleMessages[0]?.content).toBe(question)
-    expect(window.sessionStorage.getItem(CHAT_STORAGE_KEY)).toContain(question)
+    expect(window.sessionStorage.getItem(CHAT_THREADS_KEY)).toContain(question)
   })
 
   it('keeps an oversized question visible and stops before calling the provider', async () => {
@@ -147,7 +147,7 @@ describe('Phase 3 proactive app chat & security guards', () => {
     const chat = useChatStore()
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
-    const question = 'é'.repeat(CHAT_MAX_BYTES)
+    const question = 'é'.repeat(65536)
     await chat.sendMessage(question, { router: mockRouter(), routeName: 'home', scope: 'owner' })
     expect(fetchMock).not.toHaveBeenCalled()
     expect(chat.visibleMessages[0]?.content).toBe(question)
@@ -324,6 +324,7 @@ describe('Phase 3 proactive app chat & security guards', () => {
     const saveSpy = vi.spyOn(appStore, 'saveSettings').mockImplementation(async (patch) => {
       if (appStore.info) appStore.info.settings = { ...appStore.info.settings, ...patch }
     })
+    vi.spyOn(libStore, 'loadCourses').mockResolvedValue([])
     const delSpy = vi.spyOn(api, 'deleteCourse').mockResolvedValue({ ok: true })
 
     // Turn 1: LLM emits Tier 1 update_settings + Tier 2 delete_entity.
@@ -361,40 +362,56 @@ describe('Phase 3 proactive app chat & security guards', () => {
     expect(assistantMsg.proposal?.steps[0]?.meta.danger).toBe(true)
 
     // Approving executes the checked Tier 2 step with force: false.
+    fetchMock.mockResolvedValueOnce(mockSseResponse([
+      'event: delta\ndata: {"text":"Finished the approved step."}\n\n', 'event: done\ndata: {}\n\n',
+    ]))
     await chatStore.approveProposal(assistantMsg.proposal!.id, ctx)
+    expect(chatStore.visibleMessages.at(-1)?.content).toBe('Finished the approved step.')
+    const continued = JSON.parse(fetchMock.mock.calls[1]![1].body)
+    expect(continued.messages.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'tc2' })
     expect(delSpy).toHaveBeenCalledWith('gdge', { force: false })
     expect(assistantMsg.proposal?.status).toBe('approved')
     expect(uiStore.assistantOpen).toBe(false)
   })
 
-  it('caps sessionStorage history at 24 messages and 50 KB', () => {
-    const many: ChatMessage[] = Array.from({ length: 32 }, (_, i) => ({
-      id: `m${i}`,
-      role: i % 2 === 0 ? 'user' : 'assistant',
-      content: `Message ${i}`,
-      at: '2026-12-19T00:00:00Z',
-    }))
-    const trimmed = trimChatHistory(many)
-    expect(trimmed).toHaveLength(CHAT_MAX_MESSAGES)
-    expect(trimmed[0]?.id).toBe('m8')
-    expect(trimmed[trimmed.length - 1]?.id).toBe('m31')
-
-    const huge: ChatMessage[] = Array.from({ length: 10 }, (_, i) => ({
-      id: `h${i}`,
-      role: 'assistant',
-      content: 'x'.repeat(12_000),
-      at: '2026-12-19T00:00:00Z',
-    }))
-    const trimmedBytes = trimChatHistory(huge)
-    expect(new TextEncoder().encode(JSON.stringify(trimmedBytes)).length).toBeLessThanOrEqual(CHAT_MAX_BYTES)
-
-    // Store persistence test.
-    const chatStore = useChatStore()
-    for (let i = 0; i < 30; i++) {
-      chatStore.messages.push({ id: `s${i}`, role: 'user', content: `hi ${i}`, at: '2026-12-19T00:00:00Z' })
+  it('retains the transcript beyond 24 messages and 50 KiB across reloads while bounding the wire', async () => {
+    useAppStore().info = mockAppInfo()
+    const chat = useChatStore()
+    for (let i = 0; i < 32; i++) {
+      chat.messages.push({ id: String(i), role: i % 2 ? 'assistant' : 'user', content: i % 2 ? 'é'.repeat(5000) : 'Question ' + i, at: '' })
     }
-    chatStore.clearChat()
-    expect(window.sessionStorage.getItem(CHAT_STORAGE_KEY)).toBeNull()
+    const fetchMock = vi.fn().mockResolvedValueOnce(mockSseResponse(['event: done\ndata: {}\n\n']))
+    vi.stubGlobal('fetch', fetchMock)
+    await chat.sendMessage('Remember my last question?', { router: mockRouter(), routeName: 'home', scope: 'owner' })
+    const body = fetchMock.mock.calls[0]![1].body
+    expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(65536)
+    expect(body).toContain('Question 30')
+    expect(body).toContain('Question 0')
+    chat.reloadFromSession()
+    expect(chat.messages).toHaveLength(34)
+    expect(chat.messages[1]?.content).toHaveLength(5000)
+  })
+
+  it('sends follow-ups in order, preserving the previous reply and allowing removal', async () => {
+    useAppStore().info = mockAppInfo()
+    const chat = useChatStore()
+    const ctx: ActionContext = { router: mockRouter(), routeName: 'home', scope: 'owner' }
+    let finish!: (response: Response) => void
+    const fetchMock = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve }))
+      .mockImplementation(() => mockSseResponse(['event: done\ndata: {}\n\n']))
+    vi.stubGlobal('fetch', fetchMock)
+    const running = chat.sendMessage('First', ctx)
+    await chat.sendMessage('Second', ctx)
+    await chat.sendMessage('Remove', ctx)
+    await chat.sendMessage('Third', ctx)
+    chat.removeQueued(chat.queue[1]!.id)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    finish(mockSseResponse(['event: delta\ndata: {"text":"First reply"}\n\n', 'event: done\ndata: {}\n\n']))
+    await running
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(fetchMock.mock.calls[1]![1].body).toContain('First reply')
+    expect(chat.queue).toHaveLength(0)
+    expect(chat.messages.filter(m => m.role === 'user').map(m => m.content)).toEqual(['First', 'Second', 'Third'])
   })
 
   it('parses streamChatTurn SSE events and rejects when offline', async () => {

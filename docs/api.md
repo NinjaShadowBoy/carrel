@@ -276,7 +276,12 @@ interface Pairing { code: string; scope: "read" | "study"; expires: ISO }
 | DELETE | `/remote/session` | learn-read | | `204` (the calling device unpairs itself) |
 
 Pairing uses a single-use 16-byte base32 code valid 5 minutes, shown as a QR
-code with the code in the URL fragment (`/#/pair?code=<code>`). Redeeming it
+code and a copyable private link with the code in the URL fragment
+(`/#/pair?code=<code>`). The phone also accepts a query before the fragment.
+The owner can generate a replacement, which invalidates the previous code.
+Closing the pairing window cancels the invitation. Tailscale is optional
+on trusted home Wi-Fi. The setup section links to [Tailscale downloads](https://tailscale.com/download)
+and explains how to connect from another network. Redeeming the code
 sets `carrel_device=<id>.<secret>` (`HttpOnly`, `SameSite=Strict`, 30 days).
 Only the SHA-256 hash is stored in `<config dir>/devices.json`. After 10 wrong
 codes in 10 minutes pairing locks and the active code is burned.
