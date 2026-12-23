@@ -48,7 +48,7 @@ Run `cargo fmt --all` before `./scripts/check.ps1`. If you edit `web/`, rebuild 
 
 ## Finishing changes
 
-For completed Carrel changes, commit the work, build the release binaries, push the branch, and publish the versioned GitHub release unless the user directs otherwise. Follow the [release workflow](docs/engineering-guide.md#releasing-carrel) and verify the downloads.
+For completed Carrel changes, commit the work, build the release binaries, push the branch, and publish the versioned GitHub release unless the user directs otherwise. Follow the [release workflow](docs/engineering-guide.md#releasing-carrel) and verify the downloads. Linux and Windows are sufficient for publication. Never retry macOS jobs. If only macOS jobs fail, use the successful build artifacts as described in the release guide.
 
 ## Project Memory & Living Documentation (Auto-Maintenance)
 
