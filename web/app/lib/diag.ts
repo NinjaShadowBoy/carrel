@@ -36,6 +36,8 @@ function shouldSend(key: string, now: number): boolean {
 }
 
 export function reportClientError(payload: ClientErrorPayload): void {
+  const redact = (s: string) => s.replace(/([?&]code=)[^&#\s]*/gi, '$1[redacted]')
+  payload = { ...payload, message: redact(payload.message), stack: payload.stack && redact(payload.stack) }
   console.error('[carrel:diag]', payload.kind, payload.message, payload.request_id || '')
 
   const now = Date.now()
@@ -47,7 +49,7 @@ export function reportClientError(payload: ClientErrorPayload): void {
   const body: ClientErrorPayload = {
     kind: payload.kind,
     message: payload.message,
-    url: payload.url ?? (typeof window !== 'undefined' ? window.location.href : undefined),
+    url: redact(payload.url ?? (typeof window !== 'undefined' ? window.location.href : '')),
     stack: payload.stack,
     request_id: payload.request_id,
   }

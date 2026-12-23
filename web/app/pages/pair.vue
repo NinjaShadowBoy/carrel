@@ -3,7 +3,8 @@ definePageMeta({ name: 'pair' })
 // Phone side of pairing. The PC's QR code opens /#/pair?code=...; redeeming
 // the code sets an HttpOnly device cookie, then the app restarts paired.
 // On a paired phone the same screen shows the pairing and lets you unpair.
-import { computed, ref } from 'vue'
+import { pairingCode, takePairingCode } from '~/lib/pairing'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, ApiError } from '~/api/client'
@@ -14,8 +15,15 @@ import { installApp, onUnpairedDevice, pwa } from '~/lib/pwa'
 const { t } = useI18n()
 const route = useRoute()
 
-const code = ref(typeof route.query.code === 'string' ? route.query.code : '')
-const fromQr = !!code.value
+const initial = takePairingCode()
+const code = ref(pairingCode(location.href) || initial)
+const fromQr = ref(!!code.value)
+watch(() => route.query.code, value => {
+  if (typeof value !== 'string' || !value.trim()) return
+  code.value = value.trim()
+  fromQr.value = true
+  error.value = ''
+})
 const name = ref(guessName())
 const busy = ref(false)
 const error = ref('')
@@ -37,21 +45,16 @@ function restart() {
   location.reload()
 }
 
-/** The code typed, or taken from a whole invite link pasted in the field. */
-function codeOf(s: string) {
-  const m = /[?&]code=([^&#\s]+)/.exec(s)
-  return (m ? decodeURIComponent(m[1]) : s).trim()
-}
-
 async function pair() {
-  if (!code.value.trim()) return
+  if (busy.value || !code.value.trim()) return
   busy.value = true
   error.value = ''
   try {
-    await api.pair(codeOf(code.value), name.value.trim())
+    await api.pair(pairingCode(code.value) || code.value.trim(), name.value.trim())
     restart()
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : String(e)
+    fromQr.value = false
     busy.value = false
   }
 }
@@ -103,7 +106,8 @@ async function unpair() {
 
     <template v-else>
       <h1>{{ $t('phone.pairTitle') }}</h1>
-      <p v-if="!fromQr">{{ $t('phone.scanHint') }}</p>
+      <p v-if="fromQr">{{ $t('phone.codeReady') }}</p>
+      <p v-else>{{ $t('phone.scanHint') }}</p>
       <form class="pair-form" @submit.prevent="pair">
         <label v-if="!fromQr" class="field">
           <span class="label">{{ $t('phone.code') }}</span>

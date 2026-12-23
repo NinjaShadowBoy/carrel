@@ -20,8 +20,11 @@ Evaluate ease of starting and completion separately from delayed, unaided perfor
 
 ## Audio
 
-The optional rewards feature synthesizes short feedback tones and a focus loop
-locally in `web/app/lib/rewards/audio.ts`. Both start off. This keeps practice
-offline and avoids a download on first play. Two CC0 alternatives considered
-for recorded assets were [Pocket Blips](https://sheetwise.itch.io/pocket-blips-sfx)
-and [Saucer Lane](https://sheetwise.itch.io/saucer-lane-cafe-bgm-loops).
+The rewards feature bundles five selectable tracks and four cues in
+`web/app/lib/rewards/audio/`. Both music and effects start off. The last track
+selection stays on this device. Web Audio loads the selected recording from the
+embedded SPA. No external audio service is required.
+
+- [Meditation Impromptu 01](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100163) and [Fluidscape](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100393) by Kevin MacLeod (incompetech.com), licensed under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/). The piano recording and a 210-second excerpt of Fluidscape were faded and re-encoded as MP3 for looping.
+- [Interface Sounds](https://kenney.nl/assets/interface-sounds) by Kenney, [CC0](https://creativecommons.org/publicdomain/zero/1.0/). The files `pluck_001`, `back_001`, `confirmation_002` and `confirmation_004` from the [WAV mirror](https://github.com/Calinou/kenney-interface-sounds) were converted to mono MP3 for greeting, retry, correct answer and completion.
+- White, pink and brown noise loops use 32 seconds of locally generated, level-normalized noise each.

@@ -61,35 +61,35 @@ describe('study feedback', () => {
     view.unmount()
   })
 
-  it('keeps sound opt-in, plays distinct bells and stops scheduling the score on mute', async () => {
+  it('keeps cues opt-in, plays recordings and cancels pending starts', async () => {
     session()
-    vi.useFakeTimers()
     const start = vi.fn()
-    class Synth {
+    const stop = vi.fn()
+    class Player {
       currentTime = 0
-      createOscillator() {
-        return { frequency: { value: 0 }, start, stop: vi.fn(), connect: (node: unknown) => node }
+      decodeAudioData = vi.fn()
+      createBufferSource() {
+        return { start, stop, connect: (node: unknown) => node }
       }
       createGain() {
-        return { connect: vi.fn(), disconnect: vi.fn(), gain: {
-          setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(), setTargetAtTime: vi.fn(),
-        } }
+        return { connect: vi.fn(), gain: { value: 0, setTargetAtTime: vi.fn() } }
       }
     }
-    vi.stubGlobal('AudioContext', Synth)
+    vi.stubGlobal('AudioContext', Player)
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('audio')))
     const audio = await import('~/lib/rewards/audio')
-    audio.cue('correct')
+    await audio.cue('correct')
     expect(start).not.toHaveBeenCalled()
     app.info!.settings.study_sounds = true
-    audio.cue('correct')
-    expect(start).toHaveBeenCalledTimes(4)
-    audio.startMusic()
+    await audio.cue('correct')
+    expect(start).toHaveBeenCalledTimes(1)
+    await audio.startMusic()
     expect(audio.playing.value).toBe(true)
+    audio.selectTrack('brown')
+    expect(stop).toHaveBeenCalledOnce()
     audio.stopMusic()
-    const played = start.mock.calls.length
-    expect(played).toBeGreaterThan(4)
-    vi.advanceTimersByTime(5000)
-    expect(start).toHaveBeenCalledTimes(played)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(start).toHaveBeenCalledTimes(2)
     expect(audio.playing.value).toBe(false)
   })
 })

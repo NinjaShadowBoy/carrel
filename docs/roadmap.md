@@ -114,7 +114,7 @@ Roughly 40% of [archive/roadmap-learning-and-programming.md](archive/roadmap-lea
   - Executes client-side through existing `web/app/api/client.ts` + Pinia stores + router so `src/api/listener.rs` phone scopes, `fsutil`, `course.restricted`, and SSE `changed` broadcasts apply automatically with zero parallel backend RPC surface.
   - Adds only 2 thin backend endpoints (~65L): `GET /api/courses/{id}/search?q=&k=` (wrapping `src/search.rs` with `search::restricted_error()` returning `403` on restricted courses) and `PUT /api/courses/{id}/syllabus/order` (atomic ID-permutation reorder).
 - **Streaming Transport & Safe CLI Fallback (`POST /api/chat/turn` in `src/api/chat.rs`, ~300L, 0 new crates):**
-  - Primary path streams via Phase 1's `ureq` HTTP runner (`delta`, `tool_call`, `usage`, `done`, `error` SSE frames; 64 KiB body cap; server-owned `agent/app.chat.md` + static tool allowlist; max 5 auto tool hops + Stop).
+  - Primary path streams via Phase 1's `ureq` HTTP runner (`delta`, `tool_call`, `usage`, `done`, `error` SSE frames; 64 KiB body cap; server-owned `agent/app.chat.md` + static tool allowlist; bounded automatic rounds + Stop, see [chat behavior](design.md)).
   - Zero-config CLI fallback when no HTTP endpoint is configured: routes to `claude` (`--tools "" --setting-sources "" --strict-mcp-config --json-schema`), or `codex`/`opencode` executed strictly inside an **empty temporary `cwd`** with read-only sandbox so prompt injection cannot read/write `<library>` or `<course_dir>` even when a CLI ignores `no_tools`.
 - **Zero-Token Proactive Objective Engine (`web/app/lib/proactiveContext.ts`, ~140L):**
   - Never polls an LLM on page load. Surfaces deterministic ranked 1-click chips on drawer open (exam urgency / overdue confident errors, submitted ungraded attempts, failed jobs, new undigested PDFs on non-restricted courses, next planned lesson) and injects a compact ~400–550 token `<carrel_context>` snapshot per turn (for `restricted: true` courses, emits only `{ id, restricted: true }`).
@@ -122,7 +122,7 @@ Roughly 40% of [archive/roadmap-learning-and-programming.md](archive/roadmap-lea
   - **3 Confirmation Tiers** enforced in `actions.ts`: **Tier 0** (read/nav: auto), **Tier 1** (reversible UI/settings/progress: auto + 1-click `[Undo]` pill), **Tier 2** (file/syllabus writes, AI job launches, deletes: pauses loop and renders an inline Action Proposal Card with per-step checkboxes + `[Approve]`/`[Cancel]`, never auto-`force`).
   - **Active Exam Integrity Guard:** Hard-disables `search_course` and lesson-reading tools while an `in_progress` attempt is open.
   - **Tailscale Phone Scopes:** `POST /api/chat/turn` at `Scope::Study`, `GET /api/courses/{id}/search` at `Scope::Read`; owner routes fail closed with `403`.
-  - **Prompt-Injection & Storage Rules:** Wrap all retrieved course text in `<untrusted_course_data>...</untrusted_course_data>`; zero shell/file tools; keep chat history strictly ephemeral in browser `sessionStorage` (capped at 24 messages / 50 KB — never written into `<library>`).
+  - **Prompt-Injection & Storage Rules:** Wrap all retrieved course text in `<untrusted_course_data>...</untrusted_course_data>`; zero shell/file tools; keep chat history strictly ephemeral in browser `sessionStorage` (see [chat behavior](design.md)).
 
 ---
 

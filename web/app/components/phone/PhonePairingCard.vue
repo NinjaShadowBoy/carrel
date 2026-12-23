@@ -1,18 +1,21 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import DOMPurify from 'dompurify'
-import LoadingState from '../ui/LoadingState.vue'
+import CopyButton from '../ui/CopyButton.vue'
 
 const props = defineProps<{
   justPaired: string
   pairUrl: string
+  seconds: number
+  code: string
+  refreshing: boolean
   qrSvg: string
   via: string
   readOnly: boolean
   hasAddress: boolean
   lan: boolean
 }>()
-const emit = defineEmits<{ pairAnother: [] }>()
+const emit = defineEmits<{ pairAnother: []; refresh: [] }>()
 const safeQrSvg = computed(() =>
   props.qrSvg ? DOMPurify.sanitize(props.qrSvg, { USE_PROFILES: { svg: true } }) : '',
 )
@@ -32,15 +35,28 @@ const safeQrSvg = computed(() =>
     <div class="qr-side">
       <p class="lead">{{ $t('phone.scanSimple') }}</p>
       <p v-if="via" class="small muted">{{ via }}</p>
+      <p class="small muted">{{ $t('phone.privateLink') }}</p>
+      <div class="pair-line">
+        <span class="mono">{{ pairUrl }}</span>
+        <CopyButton :text="pairUrl" :aria-label="$t('phone.copyLink')" />
+      </div>
+      <div class="pair-line">
+        <strong class="mono">{{ code }}</strong>
+        <CopyButton :text="code" :aria-label="$t('phone.copyCode')" />
+      </div>
+      <span class="small muted">{{ $t('phone.validFor', { time: Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') }) }}</span>
+      <UButton class="justify-self-start" variant="outline" color="neutral" size="sm" icon="i-lucide-refresh-cw" :loading="refreshing" @click="emit('refresh')">{{ $t('phone.newCode') }}</UButton>
       <p v-if="readOnly" class="small muted">{{ $t('phone.scopeReadHint') }}</p>
     </div>
   </section>
   <UAlert v-else-if="!hasAddress" color="error" icon="i-lucide-circle-alert" :description="lan ? $t('phone.noAddress') : $t('phone.noAddressLocal')" />
-  <div v-else class="loading-wrap"><LoadingState :label="$t('common.loading')" /></div>
+  <UButton v-else :loading="refreshing" @click="emit('refresh')">{{ $t('phone.newCode') }}</UButton>
 </template>
 
 <style scoped>
-.loading-wrap { padding: 12px 0; }
+.pair-line { display: flex; align-items: center; gap: 6px; justify-content: space-between; background: var(--surface); border-radius: var(--radius); padding: 5px 8px; min-width: 0; }
+.pair-line .mono { user-select: all; overflow-wrap: anywhere; font-size: var(--fs-sm); }
+.qr-side { grid-template-columns: minmax(0, 1fr); }
 .paired-ok { display: flex; align-items: center; gap: 12px; padding: 14px; background: var(--ok-soft); border: 1px solid color-mix(in srgb, var(--ok) 30%, var(--rule)); border-radius: var(--radius-l); }
 .paired-ok p { margin: 0; color: var(--ink); }
 .paired-ok .ok { color: var(--ok); width: 20px; height: 20px; flex: none; }

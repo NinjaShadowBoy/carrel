@@ -524,8 +524,8 @@ defineExpose({
   content: attr(data-placeholder);
   color: var(--muted);
   pointer-events: none;
-  float: left;
-  height: 0;
+  display: block;
+  white-space: normal;
 }
 
 .ic-editor :deep(.ic-chip) {

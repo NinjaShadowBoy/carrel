@@ -1,3 +1,4 @@
+import { pairingCode } from '~/lib/pairing'
 import { watchEffect } from 'vue'
 import { createAgent, registerTools } from '@ui-sdk/vue/agent'
 import { setUnpairedHandler } from '~/api/client'
@@ -27,7 +28,7 @@ export default defineNuxtPlugin((nuxtApp) => {
     appStore.info = null
     void onUnpairedDevice()
     const cur = router.currentRoute.value
-    if (cur.matched.length && cur.name !== 'pair') void router.push({ name: 'pair' })
+    if (cur.matched.length && cur.name !== 'pair') void router.replace({ name: 'pair', query: { code: pairingCode(location.href) || undefined } })
   })
 
   // Register @ui-sdk/vue agent handle + WebMCP tools (gates destructive actions via confirmDialog).

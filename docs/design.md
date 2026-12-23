@@ -373,11 +373,21 @@ first, then new round-robin across topics, then weakest.
   (`mod+k`), and a compact static `Carrel Assistant` card opening lazy
   `AssistantPanel.vue` (`<=1200px` overlay; backed by `web/app/lib/actions.ts`
   17-tool registry, `proactiveContext.ts`, and streaming `POST /api/chat/turn`
-  with `sessionStorage`-only history). The assistant budgets 24 messages and
-  50 KiB, prioritizing the active thread. It evicts older turns before
-  shortening tool results inside the course-data fence. If the current turn
-  still cannot fit, it stays visible, follow-up requests stop with an error,
-  and only the question is saved if it fits. Layout uses `100dvh` and `overflow-x: clip`;
+  with `sessionStorage`-only history). The live transcript retains all turns. Browser
+  storage retains the conversation with bounded tool previews and falls back
+  to a smaller snapshot without reasoning or activity logs on quota pressure.
+  Only the request copy is fitted to the [API budget](api.md). Resumable
+  sessions send new messages. For oversized requests, Carrel drops historical
+  tool exchanges, excerpts current tool data within the untrusted-data fence
+  and shortens older replies before selecting recent exchanges. If a single
+  request still cannot fit, the question stays visible with a send error.
+  Approved actions feed their results back into the assistant automatically.
+  Follow-ups wait in memory in FIFO order until the reply and any pending
+  approvals finish. Stop or switching threads cancels pending sends. Each loop
+  pauses after 16 provider rounds to avoid runaway calls. Press Up in an empty
+  composer to recall your last message, or use the copy and edit controls.
+  Chat scrolling stays local and pauses auto-follow while reading older turns.
+  Layout uses `100dvh` and `overflow-x: clip`;
   `ToastHost.vue` keeps `error` toasts persistent (`duration: 0`) and
   auto-dismisses `ok`/`info` after `4500 ms`. Owner-only **Quit Carrel** is
   exposed via `useQuitApp.ts` in the `AppSidebar.vue` footer, the `<960px`
@@ -429,7 +439,7 @@ first, then new round-robin across topics, then weakest.
   skipped with reduced motion. Exam and quick-practice questions swap without
   animation. Exam navigation moves focus and resets scroll after the new
   question mounts. Code questions can use a wider sheet immediately.
-  The optional rewards feature draws Butler on Canvas and synthesizes short feedback cues and opt-in focus music with Web Audio. DailyGoal reads [saved activity](api.md) independently of the analytics dashboard.
+  The optional rewards feature draws Butler on Canvas and plays [bundled audio](study-engagement.md#audio) with Web Audio. DailyGoal reads [saved activity](api.md) independently of the analytics dashboard.
 - **Live agent activity**: Persistent wrapping `TaskQueueBar.vue`
   (`min-height: 36px; height: auto`) while jobs run
   plus upgraded `JobLog.vue` rendering typed `ActivityDetail` cards, collapsible

@@ -115,12 +115,24 @@ async function setEnabled(on: boolean) {
   }
 }
 
+const refreshing = ref(false)
 async function showCode() {
+  if (refreshing.value) return
+  refreshing.value = true
+  const requested = scope.value
   try {
-    pairing.value = await api.newPairing(scope.value)
+    const next = await api.newPairing(requested)
+    if (!open.value || !status.value?.running) {
+      await api.cancelPairing()
+      return
+    }
+    pairing.value = next
     now.value = Date.now()
   } catch (e) {
     reportError(e)
+  } finally {
+    refreshing.value = false
+    if (open.value && requested !== scope.value) void showCode()
   }
 }
 
@@ -234,6 +246,10 @@ const readOnly = computed({
           <PhonePairingCard
             :just-paired="justPaired"
             :pair-url="pairUrl"
+            :code="pairing?.code || ''"
+            :seconds="secondsLeft"
+            :refreshing="refreshing"
+            @refresh="showCode"
             :qr-svg="qrSvg"
             :via="via"
             :read-only="readOnly"

@@ -122,10 +122,10 @@ async function toggleTheme() {
       <div id="header-extra" class="extra"></div>
 
       <UBadge v-if="net.offline || net.browserOffline" color="warning" class="offline" role="status">{{ $t('offline.badge') }}</UBadge>
-      <UBadge v-else-if="sse.reconnecting" color="warning" variant="soft" class="offline" role="status">
+      <UBadge v-else-if="!app.unpaired && sse.reconnecting" color="warning" variant="soft" class="offline" role="status">
         {{ $t('lifecycle.reconnecting') }}
       </UBadge>
-      <UBadge v-else-if="sse.everConnected && !sse.connected" color="warning" class="offline" role="status">
+      <UBadge v-else-if="!app.unpaired && sse.everConnected && !sse.connected" color="warning" class="offline" role="status">
         {{ $t('app.offline') }}
       </UBadge>
 
@@ -350,14 +350,23 @@ async function toggleTheme() {
   color: var(--muted);
   font: 500 var(--fs-xs)/1.3 var(--sans);
 }
+@media (max-width: 959px) {
+  .bar-inner { gap: 4px; padding-inline: 10px; }
+  .bar-inner > button, .util-group > :is(button, a) {
+    flex: none; min-width: 36px; min-height: 38px; padding-inline: 6px;
+    align-items: center; justify-content: center;
+  }
+}
 @media (max-width: 820px) {
   .cmd-btn-label, .cmd-btn-kbd { display: none; }
+  .bar-inner > .cmd-btn { gap: 0; }
   .header-sep { display: none; }
 }
 @media (max-width: 560px) {
   .crumb.lib, .crumb.lib + .sep, .crumbs > .sep:first-child { display: none; }
   .cmd-btn { justify-content: center; padding-inline: 6px; }
   .jobs-label { display: none; }
+  .bar-inner > .jobs-btn:not(.is-running) { gap: 0; }
   .word { display: none; }
   .bar-inner { gap: 2px; padding-inline: 8px; }
   .crumbs { flex: 1 1 24px; overflow: hidden; }

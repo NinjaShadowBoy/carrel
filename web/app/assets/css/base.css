@@ -7,8 +7,6 @@ html {
   color: var(--ink);
   caret-color: var(--primary);
   accent-color: var(--primary);
-  scrollbar-color: var(--rule-strong) transparent;
-  scrollbar-width: thin;
 }
 body {
   margin: 0;
@@ -23,15 +21,23 @@ body {
   -moz-osx-font-smoothing: grayscale;
   overflow-x: clip;
 }
-::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--rule-strong) 80%, transparent);
-  border-radius: 999px;
-  border: 2px solid transparent;
-  background-clip: padding-box;
+/* Use native scrolling and preserve platform high-contrast settings. */
+@media (forced-colors: none) {
+  * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 55%, transparent) transparent; }
+  @supports selector(::-webkit-scrollbar) {
+    * { scrollbar-width: auto; scrollbar-color: auto; }
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+    ::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--muted) 48%, transparent);
+      border: 1px solid transparent;
+      background-clip: padding-box;
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
+    ::-webkit-scrollbar-thumb:active { background-color: var(--ink-2); }
+  }
 }
-::-webkit-scrollbar-thumb:hover { background: var(--muted); border: 2px solid transparent; background-clip: padding-box; }
 img, svg { max-width: 100%; }
 button, input, select, textarea { font: inherit; color: inherit; }
 :where(button, a, [role="button"], summary) { touch-action: manipulation; }
