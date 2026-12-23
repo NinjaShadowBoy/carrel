@@ -2,13 +2,14 @@
 // Renders a Text value (string | {fr, en}) in the course's content language,
 // with a small language tag when it falls back to another language.
 // `both` shows the two versions, primary first.
+import InlineText from './ui/InlineText.vue'
 import { computed } from 'vue'
 import type { Lang, Text } from '../api/types'
 import { bothTexts, resolveText } from '../lib/text'
 import { useCourseOptional } from '../stores/course'
 import { app } from '../stores/app'
 
-const props = defineProps<{ t: Text | null | undefined; lang?: Lang; both?: boolean; noTag?: boolean }>()
+const props = defineProps<{ t: Text | null | undefined; lang?: Lang; both?: boolean; noTag?: boolean; literal?: boolean }>()
 const ctx = useCourseOptional()
 
 const primary = computed<Lang>(() => ctx?.primary.value ?? app.info?.settings.ui_lang ?? 'en')
@@ -21,11 +22,11 @@ const showTag = computed(() => !props.noTag && r.value.fallback && r.value.lang 
 <template>
   <template v-if="both && pair.length > 1">
     <span class="tx-both">
-      <span v-for="(p, i) in pair" :key="i" :lang="p.lang ?? undefined" :class="{ 'tx-alt': i > 0 }">{{ p.text }}</span>
+      <span v-for="(p, i) in pair" :key="i" :lang="p.lang ?? undefined" :class="{ 'tx-alt': i > 0 }"><InlineText :text="p.text" :literal="literal" /></span>
     </span>
   </template>
   <template v-else>
-    <span :lang="r.lang ?? undefined">{{ r.text }}</span><UBadge v-if="showTag" as="abbr" variant="outline" size="sm" class="ms-1 align-middle uppercase tracking-[0.06em] no-underline" :title="r.lang ?? ''">{{ r.lang }}</UBadge>
+    <span :lang="r.lang ?? undefined"><InlineText :text="r.text" :literal="literal" /></span><UBadge v-if="showTag" as="abbr" variant="outline" size="sm" class="ms-1 align-middle uppercase tracking-[0.06em] no-underline" :title="r.lang ?? ''">{{ r.lang }}</UBadge>
   </template>
 </template>
 

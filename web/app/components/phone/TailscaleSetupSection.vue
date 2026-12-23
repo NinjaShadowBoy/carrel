@@ -26,18 +26,19 @@ function selectAll(event: Event) { (event.target as HTMLInputElement).select() }
     <template #label>{{ $t('phone.tsTitle') }}<span v-if="ts.serving" class="small muted"> · {{ $t('phone.tsOn') }}</span></template>
     <div class="ts">
       <p v-if="!ts.serving" class="small muted">{{ $t('phone.tsWhy') }}</p>
+      <UButton to="https://tailscale.com/download" target="_blank" rel="noopener noreferrer" color="neutral" variant="outline" size="sm" trailing-icon="i-lucide-external-link">{{ $t('phone.download') }}</UButton>
       <ol class="steps">
         <li :class="{ done: ts.running }"><UIcon :name="ts.running ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="mark" /><div><strong>{{ $t('phone.tsStepPc') }}</strong><p v-if="ts.running && ts.account" class="small muted">{{ $t('phone.tsSignedInAs', { account: ts.account }) }}</p><p v-else-if="ts.installed && !ts.running" class="small muted">{{ $t('phone.tsInstalledNotSigned') }}</p></div></li>
         <li :class="{ done: ts.serving }"><UIcon :name="ts.serving ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="mark" /><div><strong>{{ $t('phone.tsStepHttps') }}</strong><p v-if="ts.serving" class="small muted mono url">{{ ts.url }}</p></div></li>
         <li :class="{ done: ts.phones.length > 0 }"><UIcon :name="ts.phones.length ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="mark" /><div><strong>{{ $t('phone.tsStepPhone') }}</strong><p v-if="ts.phones.length" class="small muted">{{ phoneNames }}</p><div v-else-if="ts.running" class="phone-app"><!-- eslint-disable-next-line vue/no-v-html -- sanitised with DOMPurify --><div class="qr small-qr" role="img" :aria-label="$t('phone.tsAppQr')" v-html="safeAppQr"></div><p class="small muted">{{ $t('phone.tsPhoneSteps', { account: ts.account || '' }) }}</p></div></div></li>
       </ol>
-      <div v-if="!ts.serving" class="manual small">
+      <div v-if="!ts.serving && ts.running" class="manual small">
         <p>{{ $t('phone.tsRun') }}</p>
         <UInput v-if="ts.command" :model-value="ts.command" readonly class="w-full" :ui="{ base: 'font-mono text-xs pe-10' }" :aria-label="$t('phone.tsRun')" @focus="selectAll">
           <template #trailing><CopyButton :text="ts.command ?? ''" :aria-label="$t('phone.copy')" size="xs" /></template>
         </UInput>
-        <UButton color="neutral" size="xs" icon="i-lucide-refresh-cw" :loading="checking" @click="checkTailscale">{{ $t('phone.checkAgain') }}</UButton>
       </div>
+      <UButton color="neutral" size="xs" icon="i-lucide-refresh-cw" :loading="checking" @click="checkTailscale">{{ $t('phone.checkAgain') }}</UButton>
     </div>
   </Disclosure>
 </template>

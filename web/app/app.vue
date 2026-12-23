@@ -8,7 +8,9 @@ import TaskQueueBar from '~/components/TaskQueueBar.vue'
 import ConfirmHost from '~/components/ConfirmHost.vue'
 import JobsDrawer from '~/components/JobsDrawer.vue'
 import ToastHost from '~/components/ToastHost.vue'
+// #slice changelog
 import WhatsNew from '~/components/WhatsNew.vue'
+// #end changelog
 import { net } from '~/api/client'
 import { useAppStore } from '~/stores/app'
 import { useLibraryStore } from '~/stores/library'
@@ -17,7 +19,9 @@ import { registerShortcut } from '@ui-sdk/core/shortcuts'
 import { store } from '~/lib/storage'
 import { installApp, pwa, wasPairedDevice } from '~/lib/pwa'
 
+// #slice assistant
 const AssistantPanel = defineAsyncComponent(() => import('~/components/AssistantPanel.vue'))
+// #end assistant
 const CommandPalette = defineAsyncComponent(() => import('~/components/CommandPalette.vue'))
 
 const { t, locale } = useI18n()
@@ -28,9 +32,12 @@ const libraryStore = useLibraryStore()
 const uiStore = useUiStore()
 const pairedBefore = wasPairedDevice()
 const retrying = ref(false)
+// #slice assistant
 const assistantMounted = ref(false)
+// #end assistant
 const commandMounted = ref(false)
 
+// #slice assistant
 watch(
   () => uiStore.assistantOpen,
   (isOpen) => {
@@ -38,6 +45,7 @@ watch(
   },
   { immediate: true },
 )
+// #end assistant
 watch(
   () => uiStore.commandPaletteOpen,
   (isOpen) => {
@@ -82,20 +90,26 @@ function dismissInstall() {
   store.set(INSTALL_DISMISSED, true)
 }
 
+// #slice assistant
 let offAssistantShortcut: (() => void) | null = null
+// #end assistant
 let offCommandShortcut: (() => void) | null = null
 onMounted(() => {
   void appStore.loadApp()
+  // #slice assistant
   offAssistantShortcut = registerShortcut('mod+j', () => {
     if (!showSidebar.value) return
     uiStore.assistantOpen = !uiStore.assistantOpen
   })
+  // #end assistant
   offCommandShortcut = registerShortcut('mod+k', () => {
     uiStore.commandPaletteOpen = !uiStore.commandPaletteOpen
   })
 })
 onBeforeUnmount(() => {
+  // #slice assistant
   offAssistantShortcut?.()
+  // #end assistant
   offCommandShortcut?.()
 })
 </script>
@@ -152,14 +166,18 @@ onBeforeUnmount(() => {
             </UAlert>
             <UAlert v-else color="error" icon="i-lucide-circle-alert" :title="t('app.backendDown')" :description="appStore.error" />
           </div>
-          <NuxtPage v-else :transition="{ name: 'crl-page' }" />
+          <NuxtPage v-else :transition="false" />
         </main>
       </div>
+      <!-- #slice assistant -->
       <AssistantPanel v-if="assistantMounted" />
+      <!-- #end assistant -->
     </div>
     <CommandPalette v-if="commandMounted" />
     <JobsDrawer />
+    <!-- #slice changelog -->
     <WhatsNew />
+    <!-- #end changelog -->
     <ConfirmHost />
     <ToastHost />
   </UApp>

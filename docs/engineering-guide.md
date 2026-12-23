@@ -143,7 +143,7 @@ Plain `println!`/`eprintln!` disappear on Windows or corrupt stdout that AI agen
 - **Course file & asset boundaries:** `GET /api/courses/:id/file` blocks top-level `study/`; lesson `/asset` blocks `progress.json` and `threads.json`; inline `.svg`/`.xml` responses set restrictive CSP headers (`default-src 'none'; sandbox` on `.xml`). `--web-dir` rejects encoded absolute and traversal paths.
 - **Streaming uploads, packages & NotebookLM export:** `/import` and `/import/inspect` stream up to 300 MiB via `TempUploadSpill` and single-pass SHA-256 verification; `export.rs` streams `.carrel` ZIPs without 300 MiB RAM buffering; package import invalidates the `search` cache. `src/library/notebook_export.rs` (`GET /api/courses/:id/export/notebook?format=txt|md`, `Scope::Owner`) emits a trust-tiered single-file context dump, refusing restricted courses (`403`) and redacting `in_progress` attempts plus bank prompts/secrets during active exams.
 - **SSE (`GET /api/events`):** `src/event_hub.rs` (capacity `1024`) emits `: connected`, 20 s `event: ping\ndata: {}\n\n`, live `job`, `job.log` (with `ActivityDetail`), `job.usage`, `changed`, and explicit `{"type":"resync"}` on subscriber lag. `EventHub::close()` signals a `tokio::sync::watch` channel during graceful shutdown so open SSE streams end immediately instead of hanging `axum::serve`.
-- **Embedded assets:** `rust-embed` embeds `./web/dist`, `./agent`, and `./docs` (`build.rs` verifies all 3 and emits recursive `rerun-if-changed` directives).
+- **Embedded assets:** `build.rs` sorts selected SPA files into one byte array with an offset table and compresses text if gzip saves space. See [build variants](#build-variants). Agent templates are selected separately. Rust includes `docs/formats.md` for prompt assembly.
 - **CLI retrieval & tools:** `src/cli/` exposes `serve` (default; supports `--library`, `--no-library`, `--port`, `--web-dir`, `--no-browser`, `--lan`), `doctor`, `validate`, `search`, `pages`, `recompute`, `pending`, `grade`, `render`, `crop`, `guide`, `visual guide`, `glossary add`, `bank add`, `tools status|install`, `sandbox status|pull`, and `version`.
 
 ---
@@ -193,6 +193,34 @@ The frontend is a standalone Nuxt 4 SPA (`ssr: false`, hash mode, Pinia, `@nuxt/
 | Leaving docs out of sync after changes | Next agent acts on stale memory | Update the owning doc in the same commit |
 
 ---
+
+### Build variants
+
+`slices.txt` assigns permanent bit numbers. Bits 0 through 8 select `assistant`, `analytics`, `packages`, `notebook`, `changelog`, `rewards`, `quotas`, `rounds` and `anatomy` respectively. The last two select quick practice and interactive comparison figures. A reader without them still renders quizzes inline and shows saved comparisons as accessible tables. Append new bits and mirror them in both Cargo manifests. The study reader, quizzes, exams, progress, provider execution and offline reader remain shared.
+
+The [build scripts](../README.md#choose-a-build) accept `all` (default), `none`, comma-separated names or a hex mask. They pass matching Cargo features to the server and shell. For direct builds, generate the matching UI first. For example, on Linux:
+
+```sh
+CARREL_SLICES=rewards,assistant bun --cwd=web run build
+cargo test --no-default-features --features rewards,assistant --test slice_contract
+CARREL_SLICES=none bun --cwd=web run build
+cargo test --no-default-features --test slice_contract
+bun --cwd=web run build
+```
+
+Full output lives in `web/dist/`. For a subset, Nuxt prepares `web/.variants/<mask>/app/` before discovery. The `includeSource` filter in `web/scripts/slices.ts` excludes disabled modules from typechecking and auto-imports. Paired, standalone `#slice name` and `#end name` comments delimit conditional TypeScript, template and CSS sections. The service worker builder writes the mask into the selected `dist/slices.txt`. Cargo rejects a missing or mismatched stamp. Run builds sequentially because Nuxt shares intermediate caches.
+
+Local packages include the mask after the platform. Release CI reads the built UI stamp and places the mask before the platform suffix in CLI archives so existing updaters can still match them. Signed Tauri installers retain their platform naming and use the full build.
+
+Development builds report `<workspace version>+git.<short HEAD>` through the CLI and app. With changelog enabled, the build prepends up to 30 non-merge commit subjects since the matching version tag, or recent history if that tag is unavailable. A matching tag at HEAD or an export without Git uses the workspace version and checked-in notes. No build rewrites manifests, creates tags or edits library data. The signed updater uses the release version.
+
+### Releasing Carrel
+
+Choose a fresh workspace version and align the web manifest, Cargo lockfile and changelog. Increment the patch number for follow-up fixes. Run the verification gate and commit the changes. Build the matching release locally with `./scripts/build.sh --all` on Linux or `./scripts/build.ps1 -All` on Windows. Push the branch and its matching `v<version>` tag. The branch triggers CI on main. The tag starts the release workflow.
+
+The Tauri jobs attach signed desktop builds to a draft. The publish job checksums the final desktop filenames together with the masked CLI archives, uploads the archives and checksum list, then publishes the draft. Check the workflow result, updater metadata, asset digests and platform downloads before reporting success. Keep GitHub Actions pinned to full commit hashes and use supported hosted runners.
+
+If the publish job is skipped solely because macOS jobs failed or were cancelled, follow the platform policy in [AGENTS.md](../AGENTS.md#finishing-changes). Download the signed draft assets and successful standalone archives from the same tag run. Verify Linux and Windows installers, updater entries and signatures. Use the publish job’s checksum and release notes steps with the available archives, omit unavailable downloads from the notes, upload the archives and checksum list, then publish the draft and verify the downloads. When retrying other failures, target the individual Linux or Windows job ID.
 
 ## 7. Health Checks / Ratchets
 

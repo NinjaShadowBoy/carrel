@@ -544,6 +544,52 @@ fn fenced_blocks(md: &str) -> Vec<Fence> {
     out
 }
 
+fn nonblank(value: &Value) -> bool {
+    value.as_str().is_some_and(|s| !s.trim().is_empty())
+}
+
+fn valid_anatomy(model: &Value) -> bool {
+    let Some(channels) = model["channels"].as_array() else {
+        return false;
+    };
+    let Some(steps) = model["steps"].as_array() else {
+        return false;
+    };
+    let stacks = match model.get("view") {
+        None => false,
+        Some(v) => match v.as_str() {
+            Some("mixer") => false,
+            Some("stacks") => true,
+            _ => return false,
+        },
+    };
+    nonblank(&model["title"])
+        && nonblank(&model["unit"])
+        && (2..=6).contains(&channels.len())
+        && channels.iter().all(nonblank)
+        && (2..=12).contains(&steps.len())
+        && steps.iter().all(|step| {
+            nonblank(&step["label"])
+                && nonblank(&step["detail"])
+                && step["values"].as_array().is_some_and(|values| {
+                    values.len() == channels.len()
+                        && values.iter().all(|v| {
+                            v.as_f64().is_some_and(|n| {
+                                n.is_finite()
+                                    && n >= 0.0
+                                    && (!stacks || (n.fract() == 0.0 && n <= 12.0))
+                            })
+                        })
+                })
+        })
+}
+
+// Lesson quizzes are graded by JavaScript. Keep the integer domain identical.
+fn safe_integer(value: &Value) -> Option<i64> {
+    let n = value.as_f64()?;
+    (n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0).then_some(n as i64)
+}
+
 fn validate_quiz(quiz: &Value) -> Vec<String> {
     let mut errors = Vec::new();
     let id = quiz.get("id").and_then(Value::as_str).unwrap_or("");
@@ -583,6 +629,47 @@ fn validate_quiz(quiz: &Value) -> Vec<String> {
                 errors.push("multi key must be a list of option indexes".to_owned());
             }
         }
+        "order" | "match" => {
+            let valid = (2..=8).contains(&count)
+                && options.is_some_and(|items| items.iter().all(nonblank))
+                && key.and_then(Value::as_array).is_some_and(|items| {
+                    let mut seen = HashSet::new();
+                    items.len() == count
+                        && items.iter().all(|n| {
+                            safe_integer(n)
+                                .is_some_and(|i| (0..count as i64).contains(&i) && seen.insert(i))
+                        })
+                });
+            if !valid {
+                errors.push(
+                    "order and match need 2–8 options and a permutation of their indexes"
+                        .to_owned(),
+                );
+            }
+            if quiz["format"] == "match"
+                && !quiz["terms"]
+                    .as_array()
+                    .is_some_and(|terms| terms.len() == count && terms.iter().all(nonblank))
+            {
+                errors.push("match needs one term per option".to_owned());
+            }
+        }
+        "estimate" => {
+            let valid = match (
+                safe_integer(&quiz["min"]),
+                safe_integer(&quiz["max"]),
+                safe_integer(&quiz["key"]),
+                quiz.get("tolerance").map_or(Some(0), safe_integer),
+            ) {
+                (Some(lo), Some(hi), Some(k), Some(tol)) => {
+                    (lo..=hi).contains(&k) && (0..hi - lo).contains(&tol)
+                }
+                _ => false,
+            };
+            if !valid {
+                errors.push("estimate needs integer min < max, a key in range and optional nonnegative tolerance smaller than the range".to_owned());
+            }
+        }
         "truefalse" => {
             if !key.is_some_and(|value| value.as_bool().is_some()) {
                 errors.push("truefalse key must be true or false".to_owned());
@@ -594,7 +681,7 @@ fn validate_quiz(quiz: &Value) -> Vec<String> {
             }
         }
         other => errors.push(format!(
-            "bad format {other:?} (mcq, multi, truefalse, short)"
+            "bad format {other:?} (mcq, multi, truefalse, short, order, match, estimate)"
         )),
     }
     if text_empty(quiz.get("explanation")) && text_empty(quiz.get("model_answer")) {
@@ -860,7 +947,7 @@ fn validate_lesson(
                 continue;
             }
             let at = format!("{where_}:{}", fence.line);
-            if fence.inner && matches!(kind, "quiz" | "diagram") {
+            if fence.inner && matches!(kind, "quiz" | "diagram" | "anatomy") {
                 out.errors.push(format!("{at}: unterminated {kind} block"));
                 continue;
             }
@@ -888,6 +975,13 @@ fn validate_lesson(
                         ids.push(id.to_owned());
                     }
                 }
+                "anatomy" => match serde_json::from_str::<Value>(&fence.body) {
+                    Err(error) => out.errors.push(format!("{at}: anatomy block is not valid JSON: {error}")),
+                    Ok(model) if !valid_anatomy(&model) => out.errors.push(format!(
+                        "{at}: anatomy needs title, unit, 2–6 channels and 2–12 steps, each with a label, detail and one nonnegative value per channel. Use view mixer or stacks (integers 0–12)"
+                    )),
+                    Ok(_) => {}
+                },
                 "diagram" => {
                     let diagram: Value = match serde_json::from_str(&fence.body) {
                         Ok(diagram) => diagram,
@@ -998,4 +1092,50 @@ pub fn lesson_report(course_dir: &Path, lid: &str) -> Validation {
 pub fn lesson_problems(course_dir: &Path, lid: &str) -> Option<Vec<String>> {
     let report = lesson_report(course_dir, lid);
     (!report.errors.is_empty()).then_some(report.errors)
+}
+
+#[cfg(test)]
+mod learning_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn quiz_keys_match_the_interaction() {
+        let mut q = json!({"id":"q", "prompt":"Sort", "format":"order", "options":["B","A"], "key":[1,0], "explanation":"A first."});
+        assert!(validate_quiz(&q).is_empty());
+        q["format"] = json!("match");
+        assert!(!validate_quiz(&q).is_empty());
+        q["terms"] = json!(["first", "second"]);
+        assert!(validate_quiz(&q).is_empty());
+        for key in [json!([1, 1]), json!([1, 0.2]), json!([0]), json!([-1, 1])] {
+            q["key"] = key;
+            assert!(!validate_quiz(&q).is_empty());
+        }
+        let mut q = json!({"id":"q", "prompt":"Estimate", "format":"estimate", "min":-2, "max":2, "key":0, "explanation":"Equal."});
+        assert!(validate_quiz(&q).is_empty());
+        q["tolerance"] = json!(-1);
+        assert!(!validate_quiz(&q).is_empty());
+    }
+
+    #[test]
+    fn anatomy_preserves_channel_alignment() {
+        let step = json!({"label":"Start","detail":"Two jobs.","values":[2,0]});
+        let mut model =
+            json!({"title":"Load","unit":"jobs","channels":["A","B"],"steps":[step,step]});
+        assert!(valid_anatomy(&model));
+        model["view"] = json!("invalid");
+        assert!(!valid_anatomy(&model));
+        model["view"] = json!("stacks");
+        assert!(valid_anatomy(&model));
+        for values in [
+            json!([1]),
+            json!([1, -1]),
+            json!([1, "2"]),
+            json!([13, 0]),
+            json!([1.5, 0]),
+        ] {
+            model["steps"][1]["values"] = values;
+            assert!(!valid_anatomy(&model));
+        }
+    }
 }

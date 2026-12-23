@@ -293,15 +293,16 @@ const sourceHref = (s: string) => {
 </template>
 
 <style scoped>
-.glossary { min-width: 0; }
+.glossary { min-width: 0; container-type: inline-size; }
 .g-head { display: flex; align-items: center; gap: 12px 16px; justify-content: space-between; flex-wrap: wrap; margin-bottom: 14px; }
 .g-head .row { flex-wrap: wrap; }
 .search { position: relative; flex: 1; max-width: 420px; min-width: min(100%, 200px); }
-.gl th { padding: 0 10px 8px; }
+.table-scroll { border: 1px solid var(--rule); border-radius: var(--radius-xl); background: var(--surface); box-shadow: var(--shadow-xs); }
+.gl th { padding: 12px 16px; background: color-mix(in srgb, var(--surface-2) 60%, var(--surface)); }
 .gl tbody tr { transition: background-color var(--t-fast); }
 .gl tbody tr:hover { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
-.gl td { padding: 13px 10px; border-top: 1px solid var(--rule); vertical-align: top; text-align: left; }
-.term { font: 400 1.05rem/1.35 var(--serif); white-space: nowrap; }
+.gl td { padding: 16px; overflow-wrap: anywhere; border-top: 1px solid var(--rule); vertical-align: top; text-align: left; }
+.term { font: 400 1.05rem/1.35 var(--serif); max-width: 24ch; }
 .term.first { font-weight: 600; }
 .def { font: 400 1rem/1.5 var(--serif); min-width: 280px; }
 .refs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; font-family: var(--sans); }
@@ -315,15 +316,17 @@ a.src:hover { background: color-mix(in srgb, var(--primary) 16%, var(--surface))
 tr.highlighted { background: var(--primary-soft); }
 /* Phone: each term becomes a card (terms side by side with their
    language, then the definition), so nothing scrolls sideways. */
-@media (max-width: 640px) {
+@container (max-width: 680px) {
+  .search { flex-basis: 100%; max-width: none; }
   .gl thead { display: none; }
   .gl, .gl tbody { display: block; }
-  .gl tr { display: flex; flex-wrap: wrap; gap: 2px 18px; padding: 14px 2px; border-top: 1px solid var(--rule); }
+  .gl tr { display: flex; flex-wrap: wrap; gap: 2px 18px; padding: 16px; }
+  .gl tr + tr { border-top: 1px solid var(--rule); }
   .gl td { display: block; padding: 0; border: 0; }
-  .term { white-space: normal; }
+  .term { max-width: 100%; }
   .term::before { content: attr(data-lang); display: block; font: 500 11px/1.4 var(--sans); color: var(--muted); }
   .def { flex-basis: 100%; min-width: 0; margin-top: 6px; }
-  .g-acts { flex-basis: 100%; display: flex; justify-content: flex-end; gap: 4px; margin-top: 6px; }
+  .gl .g-acts { flex-basis: 100%; display: flex; justify-content: flex-end; gap: 4px; margin-top: 6px; }
   .refs a { padding: 6px 0; }
 }
 @media (pointer: coarse) {

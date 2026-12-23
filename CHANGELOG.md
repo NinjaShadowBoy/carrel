@@ -3,6 +3,28 @@
 What changed in each version of Carrel, newest first. Carrel shows this
 page once after an update, and in Settings.
 
+## 0.3.2 (2026-12-23)
+
+- Keep chat messages when looking up large lessons. Approved actions resume automatically, and follow-up messages wait their turn.
+- Copy or reuse a question, press Up in an empty composer to recall it, and jump back to the latest reply.
+- Scan or copy a private phone link, refresh the code, and get help setting up Tailscale.
+- Choose soft piano, ambient music or white, pink and brown noise. New sound effects and music are bundled for offline use.
+- Scroll chat independently and use better aligned controls on small screens.
+
+## 0.3.1 (2026-12-23)
+
+- Carrel Assistant keeps your question visible when looking up large lessons. If a conversation grows too large to continue, it explains what happened instead of answering from dashboard data alone.
+
+## 0.3.0 (2026-12-22)
+
+- Switch tabs and exam questions without seeing the previous content flash or stretch. Practice questions now change in place too.
+- Butler rests his hands at his sides, waves with relaxed shoulders and lands on two rounded feet.
+- Set a daily goal, track your streak and practise up to five questions at a time. Butler reacts to your answers. Sound effects and focus music are optional.
+- Try ordering, pairing and numerical questions. Compare changing quantities in a lesson with movable faders or stacks of individual items.
+- Read formatted questions, feedback and notifications. Course transitions start on navigation, and dialogs and practice feedback animate in both directions.
+- Fixed the Codex assistant response format and accidental message recall with Up. Provider detection avoids launching unmanaged OpenCode installations.
+- Check reported subscription limits in Settings. Choose which optional features to include when building Carrel.
+
 ## 0.2.0 (2026-11-29)
 
 ### New

@@ -410,11 +410,11 @@ const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'pract
 
 <style scoped>
 .review { max-width: 780px; margin: 0 auto; }
-.r-head { margin: 12px 0 20px; }
-.score { font-size: clamp(2.6rem, 2rem + 3vw, 4rem); margin: 0 0 8px; font-weight: 500; letter-spacing: -0.03em; }
+.r-head { margin: 12px 0 24px; }
+.score { font-size: clamp(2.6rem, 2rem + 3vw, 4rem); margin: 0 0 8px; font-weight: 620; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
 .score.pending { font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2rem); font-weight: 600; }
 .over { font-size: .42em; color: var(--muted); margin-left: 4px; font-weight: 400; }
-.score-bar { width: min(260px, 100%); height: 4px; border-radius: 999px; background: var(--surface-3); overflow: hidden; margin: 0 0 12px; }
+.score-bar { width: min(300px, 100%); height: 7px; border-radius: 999px; background: var(--surface-3); overflow: hidden; margin: 0 0 12px; }
 .score-bar-fill { display: block; height: 100%; border-radius: 999px; transition: width 420ms var(--ease); }
 .score-bar-fill.ok { background: var(--ok); }
 .score-bar-fill.warn { background: var(--warn); }

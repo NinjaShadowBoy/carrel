@@ -29,7 +29,7 @@ const examDays = computed(() => (props.examDate ? daysUntilDate(props.examDate) 
     <div class="card-main">
       <div class="top">
         <span class="card-icon-wrap">
-          <CourseIcon :course="{ title: displayTitle, short, icon }" :size="32" />
+          <CourseIcon :course="{ title: displayTitle, short, icon }" :size="38" />
         </span>
         <div class="titles">
           <p class="title">{{ displayTitle }}</p>
@@ -38,6 +38,7 @@ const examDays = computed(() => (props.examDate ? daysUntilDate(props.examDate) 
           </p>
         </div>
         <div class="mastery-chip">
+          <span class="mastery-label">{{ $t('home.mastery') }}</span>
           <span class="mastery-val num">{{ fmtPct(0) }}</span>
           <span class="mastery-track">
             <span class="mastery-fill" style="width: 0%"></span>
@@ -90,24 +91,24 @@ const examDays = computed(() => (props.examDate ? daysUntilDate(props.examDate) 
 .card-main {
   flex: 1;
   min-width: 0;
-  padding: 16px;
+  padding: 18px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 18px;
 }
-.top { display: flex; gap: 11px; justify-content: space-between; align-items: flex-start; min-height: 40px; }
+.top { display: flex; gap: 11px; justify-content: space-between; align-items: flex-start; min-height: 40px; flex-wrap: wrap; }
 .card-icon-wrap { display: inline-flex; flex: none; }
 .titles { min-width: 0; flex: 1; }
-.title { margin: 0; font-family: var(--sans); font-size: 0.95rem; font-weight: 600; line-height: 1.3; letter-spacing: -0.015em; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title { margin: 0; font-family: var(--sans); font-size: 1rem; font-weight: 620; line-height: 1.3; letter-spacing: -0.015em; color: var(--ink); overflow-wrap: anywhere; }
 .subline { margin: 2px 0 0; font: 500 var(--fs-xs)/1.3 var(--sans); color: var(--muted); }
-.mastery-chip { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; flex: none; padding-top: 2px; }
-.mastery-val { font: 600 var(--fs-xs)/1 var(--sans); color: var(--muted); }
-.mastery-track { display: block; width: 48px; height: 4px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.mastery-chip { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; width: 100%; font: 500 var(--fs-xs)/1.3 var(--sans); color: var(--muted); }
+.mastery-val { font: 600 var(--fs-xs)/1 var(--sans); color: var(--ink); }
+.mastery-track { grid-column: 2; grid-row: 1; height: 5px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
 .mastery-fill { display: block; height: 100%; border-radius: 999px; background: var(--course-deco); }
 .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
 .facts dt { font: 500 var(--fs-xs)/1.25 var(--sans); color: var(--muted); }
-.facts dd { margin: 2px 0 0; font: 600 0.95rem/1.2 var(--sans); color: var(--ink); }
-.foot { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.facts dd { margin: 5px 0 0; font: 600 1rem/1.2 var(--sans); color: var(--ink); }
+.foot { display: flex; flex-direction: column; gap: 6px; padding-top: 14px; border-top: 1px solid var(--rule); }
 .meta-line { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font: 500 var(--fs-xs)/1.35 var(--sans); color: var(--muted); }
 .meta-line > span:not(:last-child)::after { content: "·"; margin-left: 10px; color: var(--faint); }
 .meta-warn { color: var(--warn); }

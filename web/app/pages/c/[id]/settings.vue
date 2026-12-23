@@ -1,4 +1,10 @@
 <script setup lang="ts">
+// #slice packages
+import { downloadUrl, exportUrl } from '~/api/client'
+// #end packages
+// #slice notebook
+import { downloadNotebookExport, type NotebookExportFormat } from '~/api/client'
+// #end notebook
 definePageMeta({ name: 'course-settings', tab: true })
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
@@ -7,7 +13,7 @@ import CarrelSegmented from '~/components/ui/CarrelSegmented.vue'
 import { confirmDependents, confirmDialog } from '~/stores/confirm'
 import JobButton from '~/components/JobButton.vue'
 import MaterialsBrowser from '~/components/MaterialsBrowser.vue'
-import { api, ApiError, downloadNotebookExport, downloadUrl, exportUrl, type NotebookExportFormat } from '~/api/client'
+import { api, ApiError } from '~/api/client'
 import type { Course, Lang } from '~/api/types'
 import { onDevice } from '~/stores/app'
 import { useCourse } from '~/stores/course'
@@ -42,7 +48,9 @@ const f = reactive({
 })
 const saving = ref(false)
 const deleting = ref(false)
+// #slice notebook
 const exportingNotebook = ref<NotebookExportFormat | null>(null)
+// #end notebook
 const deleteFolderAlso = ref(false)
 const instructions = ref('')
 const showBrowser = ref(false)
@@ -201,6 +209,7 @@ async function replan() {
   if (instructions.value.trim()) p.instructions = instructions.value.trim()
   if (await startJob('course.plan', id.value, ctx.withAttach(p))) instructions.value = ''
 }
+// #slice notebook
 async function exportNotebook(format: NotebookExportFormat) {
   if (exportingNotebook.value) return
   exportingNotebook.value = format
@@ -213,6 +222,7 @@ async function exportNotebook(format: NotebookExportFormat) {
     exportingNotebook.value = null
   }
 }
+// #end notebook
 </script>
 
 <template>
@@ -324,6 +334,7 @@ async function exportNotebook(format: NotebookExportFormat) {
       <JobButton :job="planJob" :label="$t('courseSettings.replanBtn')" :running-label="$t('learn.planning')" icon="refresh" @start="replan" />
     </section>
 
+    <!-- #slice notebook -->
     <section v-if="!onDevice()" class="grp">
       <h2 class="h">{{ $t('share.notebook.section') }}</h2>
       <div class="export-card">
@@ -338,6 +349,10 @@ async function exportNotebook(format: NotebookExportFormat) {
           <UButton type="button" variant="ghost" size="sm" icon="i-lucide-file-text" :loading="exportingNotebook === 'md'" :disabled="!!exportingNotebook" @click="exportNotebook('md')">{{ $t('share.notebook.btnMd') }}</UButton>
         </div>
       </div>
+    </section>
+    <!-- #end notebook -->
+    <!-- #slice packages -->
+    <section v-if="!onDevice()" class="grp">
       <div class="export-card">
         <strong>{{ $t('share.notebook.carrelTitle') }}</strong>
         <p class="small muted">{{ $t('share.hint') }}</p>
@@ -347,6 +362,7 @@ async function exportNotebook(format: NotebookExportFormat) {
         </div>
       </div>
     </section>
+    <!-- #end packages -->
 
     <section v-if="!onDevice()" class="grp danger-zone">
       <h2 class="h text-error">{{ $t('lifecycle.deleteCourse') }}</h2>
@@ -362,9 +378,9 @@ async function exportNotebook(format: NotebookExportFormat) {
 </template>
 
 <style scoped>
-.cs { max-width: 760px; }
+.cs { max-width: 860px; margin-inline: auto; }
 .grp { padding: 4px 0 22px; border-bottom: 1px solid var(--rule); margin-bottom: 22px; }
-.h { font-size: 1.25rem; margin: 0 0 14px; }
+.h { font: 600 1.45rem/1.2 var(--serif); margin: 0 0 14px; }
 .section-title { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
 .section-title .h { margin-bottom: 10px; }
 .label-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }
@@ -378,11 +394,11 @@ fieldset.field { border: 0; padding: 0; }
 .ro p { margin: 0; }
 .mono-ish :deep(textarea) { font: 400 .95rem/1.55 var(--mono); }
 .savebar {
-  position: sticky; bottom: 0; z-index: 5; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
-  padding: 12px 0 max(12px, env(safe-area-inset-bottom)); margin: -10px 0 26px;
-  background: var(--bg); border-top: 1px solid var(--rule);
+  position: sticky; bottom: 10px; z-index: 5; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  padding: 12px 16px max(12px, env(safe-area-inset-bottom)); margin: 0 0 26px;
+  background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius-xl); box-shadow: var(--shadow-s);
 }
-.savebar.dirty { border-top-color: var(--primary-line); }
+.savebar.dirty { border-color: var(--primary-line); box-shadow: var(--shadow-m); }
 .export-card { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 10px; background: var(--surface); }
 .export-card + .export-card { margin-top: 12px; }
 .export-card p { margin: 0; line-height: 1.45; }

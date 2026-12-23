@@ -247,20 +247,21 @@ async function create() {
             <span v-else class="hint">{{ $t('wizard.folder.nameHint') }}</span>
           </label>
           <UAlert v-if="restricted" color="warning" icon="i-lucide-lock" class="my-3.5" :description="$t('wizard.folder.restrictedNote')" />
-          <CourseCardPreview
-            v-if="canNext"
-            class="pv-card"
-            :title="f.title || folderName"
-            :short="f.short || suggestShortCode(f.title || folderName)"
-            :color="f.color"
-            :icon="f.icon"
-            :languages="languages"
-            :restricted="restricted"
-            :exam-date="f.examDate"
-          />
-          <p v-if="canNext" class="small muted quick-hint">
-            {{ isNewEmpty ? $t('wizard.quick.hintSources', { title: f.title || folderName }) : $t('wizard.quick.hint') }}
-          </p>
+          <div v-if="canNext" class="quick-preview">
+            <CourseCardPreview
+              class="pv-card"
+              :title="f.title || folderName"
+              :short="f.short || suggestShortCode(f.title || folderName)"
+              :color="f.color"
+              :icon="f.icon"
+              :languages="languages"
+              :restricted="restricted"
+              :exam-date="f.examDate"
+            />
+            <p class="small muted quick-hint">
+              {{ isNewEmpty ? $t('wizard.quick.hintSources', { title: f.title || folderName }) : $t('wizard.quick.hint') }}
+            </p>
+          </div>
         </template>
 
         <!-- 2. identity -->
@@ -430,27 +431,34 @@ async function create() {
 
 <style scoped>
 .w-head { margin: 8px 0 18px; }
-.pv-card { margin-top: 16px; }
-.quick-hint { margin: 10px 0 0; }
+.pv-card { margin: 16px auto 0; box-shadow: var(--shadow-s); }
+.quick-preview {
+  display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-top: 20px;
+  padding: 16px; background: var(--surface-2); border-radius: var(--radius-l);
+}
+.quick-preview .pv-card { flex: 1 1 280px; min-width: 0; margin: 0 auto; }
+.quick-hint { flex: 1 1 200px; margin: 0; text-wrap: pretty; }
 .preset-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 16px; }
 .back { margin-left: -8px; margin-bottom: 10px; }
-.panel { padding: 26px clamp(16px, 4vw, 36px) 20px; }
-.step h2 { margin-top: 0; }
+.panel { border-radius: var(--radius-xl); box-shadow: var(--shadow-s); padding: 26px clamp(16px, 4vw, 36px) 20px; }
+.step h2 { margin-top: 0; font: 600 1.45rem/1.2 var(--serif); letter-spacing: -.02em; }
 .two-col { display: grid; gap: 0 18px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
 .label-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }
 .fade-enter-active, .fade-leave-active { transition: opacity 120ms ease; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
 .cands { margin: 20px 0 0; }
-.cn { flex: 1; font-weight: 500; }
+.cn { flex: 1; overflow-wrap: anywhere; font-weight: 500; }
 fieldset.field { border: 0; padding: 0; margin: 0 0 18px; }
 .globs :deep(textarea) { font-family: var(--mono); font-size: var(--fs-sm); min-height: 80px; }
 .review { display: grid; grid-template-columns: max-content 1fr; gap: 10px 22px; margin: 0 0 24px; }
 .review dt { font: 500 var(--fs-sm) var(--sans); color: var(--muted); padding-top: 3px; }
 .review dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .review { grid-template-columns: 1fr; gap: 2px; } .review dd { margin-bottom: 10px; } }
-@media (min-width: 640px) {
+@media (max-width: 520px) {
+  .nav .spacer { display: none; }
+  .nav > button { justify-content: center; flex: 1 0 auto; }
+  .quick-preview { padding: 10px; gap: 12px; }
 }
 .plan { padding: 14px; border: 1px solid var(--primary-line); background: var(--primary-soft); border-radius: var(--radius); }
 .nav { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; border-top: 1px solid var(--rule); margin-top: 20px; padding-top: 16px; }
-.quick-hint { margin: 18px 0 0; }
 </style>

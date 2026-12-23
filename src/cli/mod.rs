@@ -144,7 +144,7 @@ pub(super) enum MergeAction {
 }
 
 pub(super) fn version_output() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+    env!("CARREL_VERSION")
 }
 
 pub(super) fn is_version_alias(arg: &std::ffi::OsStr) -> bool {

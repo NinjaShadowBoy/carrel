@@ -51,6 +51,7 @@ async fn analytics_zeroed_on_fresh_library() {
     }
 }
 
+#[cfg(feature = "changelog")]
 #[tokio::test]
 async fn changelog_contract() {
     let (dir, _) = build_library();
@@ -59,5 +60,12 @@ async fn changelog_contract() {
     assert_eq!(status, StatusCode::OK);
     let changelog = value(&body);
     assert_eq!(changelog["version"], "test");
-    assert_eq!(changelog["markdown"], include_str!("../CHANGELOG.md"));
+    let actual = changelog["markdown"].as_str().unwrap();
+    let released = include_str!("../CHANGELOG.md");
+    if env!("CARREL_VERSION") == env!("CARGO_PKG_VERSION") {
+        assert_eq!(actual, released);
+    } else {
+        assert!(actual.contains(&format!("\n## {}\n", env!("CARREL_VERSION"))));
+        assert!(actual.ends_with(&released[released.find("\n## ").unwrap()..]));
+    }
 }

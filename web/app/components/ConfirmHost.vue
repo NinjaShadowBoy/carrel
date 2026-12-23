@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineText from '~/components/ui/InlineText.vue'
 import {
   AlertDialog,
   AlertDialogBackdrop,
@@ -19,7 +20,7 @@ const TypedContent = AlertDialogContent<ConfirmRequest>
       <div class="confirm-body">
         <AlertDialogTitle class="confirm-title">{{ state.payload?.title ?? '' }}</AlertDialogTitle>
         <AlertDialogDescription v-if="state.payload?.description" class="confirm-desc">
-          {{ state.payload.description }}
+          <InlineText :text="state.payload.description" />
         </AlertDialogDescription>
       </div>
       <div class="confirm-actions">
@@ -45,7 +46,8 @@ const TypedContent = AlertDialogContent<ConfirmRequest>
   inset: 0;
   z-index: 980;
   background: var(--scrim);
-  animation: confirm-fade 120ms var(--ease-out-quint);
+  backdrop-filter: blur(4px);
+  transition: opacity 130ms var(--ease-out-quint);
 }
 .confirm-dialog {
   position: fixed;
@@ -62,11 +64,11 @@ const TypedContent = AlertDialogContent<ConfirmRequest>
   box-shadow: var(--shadow-pop);
   display: grid;
   gap: 18px;
-  animation: confirm-pop 180ms var(--ease);
+  transition: transform 170ms var(--ease-out-quint), opacity 140ms var(--ease);
 }
-@keyframes confirm-fade { from { opacity: 0; } }
-@keyframes confirm-pop {
-  from { opacity: 0; transform: translate(-50%, -48%) scale(0.975); }
+.confirm-backdrop:is([data-starting-style], [data-ending-style]) { opacity: 0; }
+.confirm-dialog:is([data-starting-style], [data-ending-style]) {
+  opacity: 0; transform: translate(-50%, -48%) scale(0.975);
 }
 .confirm-body { display: grid; gap: 8px; }
 .confirm-title { margin: 0; font: 600 1.02rem/1.38 var(--sans); color: var(--ink); letter-spacing: -0.015em; }
@@ -104,6 +106,6 @@ const TypedContent = AlertDialogContent<ConfirmRequest>
   .confirm-btn { min-height: 44px; padding: 10px 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .confirm-backdrop, .confirm-dialog { animation: none; }
+  .confirm-backdrop, .confirm-dialog { transition: none; }
 }
 </style>

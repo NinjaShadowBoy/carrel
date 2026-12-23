@@ -46,9 +46,9 @@ pub(crate) fn export(
         .library()
         .course(id)?
         .ok_or(PackageError::NotFound("unknown course"))?;
-    let course_dir = util::jailed(super::root(state), id)?;
+    let course_dir = util::jailed(&super::root(state), id)?;
     if course.restricted
-        || util::restricted_folders(super::root(state)).contains(&id.to_ascii_lowercase())
+        || util::restricted_folders(&super::root(state)).contains(&id.to_ascii_lowercase())
     {
         return Err(PackageError::BadRequest(
             "restricted courses cannot be shared".to_owned(),

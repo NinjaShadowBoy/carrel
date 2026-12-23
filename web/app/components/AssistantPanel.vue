@@ -2,6 +2,7 @@
 // Docked, drag-resizable agentic side panel (inspired by Cursor, Zed, Claude Code, Antigravity).
 // Lazy-loaded (0 kB added to entryJsGzip). Markdown & icons are DOMPurify-sanitized.
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import CopyButton from './ui/CopyButton.vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import type { MaterialRole, ProviderId } from '~/api/types'
@@ -446,10 +447,25 @@ watch(
     chatStore.visibleMessages
       .map((m) => `${m.id}:${m.content.length}:${m.thinking?.length ?? 0}:${m.activities?.length ?? 0}`)
       .join('|'),
-  () => scrollToBottom(),
+  () => { if (follow.value) scrollToBottom() },
 )
 
+const follow = ref(true)
+function onListScroll() {
+  const el = listEl.value
+  if (el) follow.value = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+}
+function recall(text: string) {
+  if (!draftEmpty.value || pendingFiles.value.length) return
+  composerRef.value?.setText(text)
+  composerRef.value?.focus()
+}
+watch(() => chatStore.activeThreadId, () => scrollToBottom())
+watch(() => [chatStore.error, chatStore.queue.length], () => {
+  if (chatStore.error || follow.value) scrollToBottom()
+})
 function scrollToBottom() {
+  follow.value = true
   void nextTick(() => {
     if (listEl.value) listEl.value.scrollTop = listEl.value.scrollHeight
   })
@@ -459,7 +475,8 @@ async function submit(text?: string) {
   const snap = text ? null : composerRef.value?.getSnapshot()
   const prompt = (text ?? snap?.text ?? draft.value).trim()
   const atts = text ? [] : [...pendingFiles.value]
-  if ((!prompt && !atts.length) || chatStore.streaming) return
+  if (!prompt && !atts.length) return
+  follow.value = true
   menuForce.value = null
   inlineTrigger.value = null
   const wireAppend = await buildAttachmentWireText(atts)
@@ -482,6 +499,7 @@ async function submit(text?: string) {
 }
 
 function onKeydown(ev: KeyboardEvent) {
+  if (ev.defaultPrevented || ev.isComposing) return
   const state = menuState.value
   if (state) {
     if (ev.key === 'ArrowDown') {
@@ -509,6 +527,11 @@ function onKeydown(ev: KeyboardEvent) {
   if (ev.key === 'Escape') {
     ev.preventDefault()
     open.value = false
+    return
+  }
+  if (ev.key === 'ArrowUp' && draftEmpty.value && !pendingFiles.value.length) {
+    const previous = chatStore.visibleMessages.findLast(m => m.role === 'user' && m.content)
+    if (previous) { ev.preventDefault(); recall(previous.content) }
     return
   }
   if (ev.key === 'Enter' && !ev.shiftKey) {
@@ -680,14 +703,17 @@ const canDeleteCurrentThread = computed(
       <span>{{ t('assistant.examGuard') }}</span>
     </div>
 
-    <div ref="listEl" class="asst-body">
+    <div ref="listEl" class="asst-body" @scroll.passive="onListScroll">
       <section v-if="!chatStore.visibleMessages.length" class="asst-empty">
+        <span class="asst-mark" aria-hidden="true">
+          <UIcon name="i-lucide-sparkles" class="size-5" />
+        </span>
         <p class="asst-empty-lead">{{ t('assistant.welcome') }}</p>
         <ul v-if="chips.length" class="asst-chips">
           <li v-for="chip in chips" :key="chip.id">
             <button type="button" class="asst-chip" @click="submit(chip.prompt)">
               <UIcon :name="chip.icon" class="size-3.5 shrink-0 text-muted" aria-hidden="true" />
-              <span class="flex-1 truncate">{{ chip.label }}</span>
+              <span class="flex-1">{{ chip.label }}</span>
               <UIcon name="i-lucide-arrow-right" class="size-3.5 shrink-0 asst-chip-arr" aria-hidden="true" />
             </button>
           </li>
@@ -731,6 +757,8 @@ const canDeleteCurrentThread = computed(
               </div>
               <div v-else-if="msg.content" class="asst-wa-text">{{ msg.content }}</div>
               <div class="asst-wa-foot">
+                <CopyButton v-if="msg.content" :text="msg.content" :aria-label="t('assistant.copy')" />
+                <UButton v-if="msg.content && draftEmpty && !pendingFiles.length" size="xs" square color="neutral" variant="ghost" icon="i-lucide-pencil" :aria-label="t('assistant.reuse')" :title="t('assistant.reuse')" @click="recall(msg.content)" />
                 <span class="asst-wa-time tabular-nums">{{ fmtMsgTime(msg.at) }}</span>
               </div>
             </div>
@@ -883,8 +911,17 @@ const canDeleteCurrentThread = computed(
         </div>
       </template>
 
-      <UAlert v-if="chatStore.error" color="error" icon="i-lucide-circle-alert" :description="chatStore.error" class="mt-2" />
+      <UAlert v-if="chatStore.error" color="error" icon="i-lucide-circle-alert" :description="chatStore.error" class="asst-error" />
+      <div v-if="chatStore.queue.length" class="asst-queued" aria-live="polite">
+        <strong>{{ t('assistant.queued') }}</strong>
+        <div v-for="item in chatStore.queue" :key="item.id" class="flex items-center gap-2">
+          <span class="truncate flex-1">{{ item.args[0] || item.args[3]?.[0]?.name }}</span>
+          <UButton variant="ghost" color="neutral" size="xs" square icon="i-lucide-x" :aria-label="t('assistant.unqueue')" @click="chatStore.removeQueued(item.id)" />
+        </div>
+        <UButton v-if="chatStore.error" size="xs" @click="chatStore.drain(true)">{{ t('assistant.send') }}</UButton>
+      </div>
     </div>
+    <UButton v-if="!follow" class="self-center" size="xs" color="neutral" variant="soft" icon="i-lucide-arrow-down" @click="scrollToBottom">{{ t('assistant.latest') }}</UButton>
 
     <footer class="asst-foot">
       <div class="asst-composer-wrap">
@@ -963,7 +1000,7 @@ const canDeleteCurrentThread = computed(
               <button v-if="chatStore.streaming" type="button" class="asst-send is-stop" :aria-label="t('assistant.stop')" @click="chatStore.stop()">
                 <UIcon name="i-lucide-square" class="size-3" aria-hidden="true" />
               </button>
-              <button v-else type="submit" class="asst-send" :disabled="draftEmpty && !pendingFiles.length" :aria-label="t('assistant.send')">
+              <button type="submit" class="asst-send" :disabled="draftEmpty && !pendingFiles.length" :aria-label="t(chatStore.streaming || chatStore.hasPendingProposal ? 'assistant.enqueue' : 'assistant.send')">
                 <UIcon name="i-lucide-arrow-up" class="size-3.5" aria-hidden="true" />
               </button>
             </div>
@@ -976,340 +1013,4 @@ const canDeleteCurrentThread = computed(
   </Transition>
 </template>
 
-<style scoped>
-.asst-dock { position: sticky; top: 0; flex: 0 0 var(--asst-w, 420px); width: var(--asst-w, 420px); height: 100vh; height: 100dvh; z-index: 40; }
-.asst-dock.is-resizing, .asst-dock.is-resizing .asst-pane { transition: none !important; }
-.asst-pane { position: relative; width: var(--asst-w, 420px); height: 100%; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); border-left: 1px solid var(--rule); }
-.asst-resize { position: absolute; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; z-index: 50; touch-action: none; }
-.asst-resize::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; background: transparent; transition: background-color 120ms ease; }
-.asst-resize:hover::after, .asst-resize:focus-visible::after, .asst-resize.is-dragging::after { background: var(--primary); }
-.asst-resize:focus-visible { outline: none; }
-.asst-backdrop { display: none; }
-@media (max-width: 1200px) {
-  .asst-backdrop { display: block; position: fixed; inset: 0; z-index: 870; background: rgb(0 0 0 / 36%); }
-  .asst-dock { position: fixed; top: 0; bottom: 0; right: 0; width: min(100vw, var(--asst-w, 420px)); height: 100vh; height: 100dvh; z-index: 880; }
-  .asst-pane { width: 100%; box-shadow: var(--shadow-pop); }
-  .asst-resize { display: none; }
-}
-@media (max-width: 640px) { .asst-dock { width: 100vw; } .asst-pane { width: 100%; border-left: 0; } }
-
-.asst-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  height: 44px;
-  padding: 0 10px 0 12px;
-  flex: none;
-  border-bottom: 1px solid var(--rule);
-}
-.asst-thread-btn { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; max-width: min(260px, 100%); min-width: 0; padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); cursor: pointer; }
-.asst-thread-btn:hover { background: var(--surface-2); }
-.asst-title { font: 600 13px/1.2 var(--sans); min-width: 0; }
-.asst-head-actions { display: flex; align-items: center; gap: 2px; flex: none; }
-.asst-jobs-dot {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--primary-soft);
-  color: var(--primary);
-  font: 600 11px/1.3 var(--sans);
-  cursor: pointer;
-  margin-right: 4px;
-}
-
-.asst-thr-pop { width: 250px; padding: 4px; display: grid; gap: 3px; background: var(--surface); border-radius: 8px; }
-.asst-thr-new {
-  display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 8px;
-  border: 0; border-radius: 6px; background: transparent; color: var(--primary);
-  font: 500 12px/1.3 var(--sans); cursor: pointer; text-align: left;
-}
-.asst-thr-new:hover { background: var(--primary-soft); }
-.asst-thr-list { display: grid; gap: 1px; max-height: 220px; overflow-y: auto; border-top: 1px solid var(--rule); padding-top: 3px; }
-.asst-thr-row { display: flex; align-items: center; gap: 2px; border-radius: 6px; }
-.asst-thr-row.is-active { background: var(--surface-2); }
-.asst-thr-item { flex: 1; min-width: 0; padding: 6px 8px; border: 0; background: transparent; color: var(--ink); font: 400 12px/1.3 var(--sans); text-align: left; cursor: pointer; }
-.asst-thr-del { padding: 5px 6px; border: 0; background: transparent; color: var(--muted); cursor: pointer; border-radius: 5px; }
-.asst-thr-del:hover { color: var(--bad); background: var(--bad-soft); }
-
-.asst-guard {
-  display: flex; align-items: center; gap: 7px; padding: 6px 14px;
-  background: var(--warn-soft); color: var(--warn); font-size: 11.5px;
-  border-bottom: 1px solid var(--rule);
-}
-
-.asst-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 18px 16px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.asst-empty { margin-top: clamp(24px, 10dvh, 120px); display: grid; gap: 14px; padding: 0 2px; }
-.asst-empty-lead { margin: 0; font: 500 14px/1.45 var(--sans); color: var(--ink-2); max-width: 32ch; }
-.asst-chips { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.asst-chip {
-  display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 6px;
-  border: 0; border-radius: 6px; background: transparent; color: var(--ink-2);
-  font: 400 13px/1.3 var(--sans); text-align: left; cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-.asst-chip:hover { background: var(--surface-2); color: var(--ink); }
-.asst-chip-arr { color: var(--muted); opacity: 0; transform: translateX(-2px); transition: opacity 120ms ease, transform 120ms ease; }
-.asst-chip:hover .asst-chip-arr { opacity: 1; transform: translateX(0); }
-
-.asst-turn { display: flex; flex-direction: column; gap: 8px; }
-.asst-turn.is-user { align-items: flex-end; }
-.asst-wa-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: 88%; }
-.asst-wa-bubble {
-  position: relative;
-  min-width: 68px;
-  padding: 7px 11px 5px;
-  border-radius: 14px 14px 3px 14px;
-  background: color-mix(in srgb, var(--primary) 15%, var(--surface));
-  color: var(--ink);
-  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.06);
-  overflow-wrap: anywhere;
-}
-.asst-wa-bubble::after {
-  content: '';
-  position: absolute;
-  right: -6px;
-  bottom: 0;
-  width: 7px;
-  height: 10px;
-  background: color-mix(in srgb, var(--primary) 15%, var(--surface));
-  clip-path: polygon(0 0, 0 100%, 100% 100%);
-}
-.asst-wa-text { font: 400 13.5px/1.45 var(--sans); white-space: pre-wrap; }
-.asst-wa-foot { display: flex; justify-content: flex-end; margin-top: 2px; }
-.asst-wa-time { font: 400 10px/1 var(--sans); color: var(--muted); opacity: 0.85; }
-.asst-msg-atts { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 5px; }
-.asst-att-thumb { max-width: 180px; max-height: 140px; border-radius: 9px; object-fit: cover; display: block; }
-.asst-att-chip {
-  display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
-  padding: 4px 7px; border-radius: 7px; background: var(--surface);
-  color: var(--ink-2); font: 500 11.5px/1.2 var(--sans);
-}
-.asst-att-chip.is-in-bubble { background: color-mix(in srgb, var(--surface) 75%, transparent); }
-.asst-att-size { font-size: 10.5px; color: var(--muted); flex: none; }
-.asst-att-save-row { display: flex; justify-content: flex-end; }
-.asst-save-btn {
-  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
-  border: 1px solid var(--primary-line); border-radius: 999px;
-  background: var(--primary-soft); color: var(--primary);
-  font: 500 11px/1.4 var(--sans); cursor: pointer;
-}
-.asst-save-btn:hover { background: color-mix(in srgb, var(--primary) 18%, var(--surface)); }
-.asst-save-btn:disabled { opacity: 0.5; cursor: wait; }
-.asst-saved-tag { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--ok); font-weight: 500; }
-
-.asst-drop-veil {
-  position: absolute; inset: 8px; z-index: 60;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
-  border: 2px dashed var(--primary); border-radius: 12px;
-  background: color-mix(in srgb, var(--primary-soft) 92%, var(--surface));
-  color: var(--primary); font: 600 13.5px/1.2 var(--sans); pointer-events: none;
-}
-.asst-pending-atts {
-  display: flex; flex-direction: column; gap: 5px;
-  padding: 8px 10px 4px; border-bottom: 1px solid var(--rule);
-}
-.asst-pend-item {
-  display: flex; align-items: center; gap: 6px; padding: 3px 6px;
-  border-radius: 6px; background: var(--surface-2); font-size: 11.5px; color: var(--ink-2);
-}
-.asst-pend-thumb { width: 26px; height: 26px; border-radius: 4px; object-fit: cover; flex: none; }
-.asst-pend-name { flex: 1; min-width: 0; font-weight: 500; }
-.asst-pend-actions { display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
-.asst-role-sel {
-  padding: 2px 6px; border-radius: 5px; border: 1px solid var(--rule);
-  background: var(--bg); color: var(--ink-2); font: 500 11px/1.3 var(--sans);
-}
-
-.asst-think-head {
-  display: inline-flex; align-items: center; gap: 4px; padding: 2px 0;
-  border: 0; background: transparent; color: var(--muted);
-  font: 500 12px/1.3 var(--sans); cursor: pointer;
-}
-.asst-think-head:hover { color: var(--ink); }
-.asst-think-body {
-  margin: 4px 0 0 5px; padding: 2px 0 2px 11px;
-  border-left: 1.5px solid var(--rule-strong);
-  max-height: 200px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere;
-  font: 400 11.5px/1.5 var(--mono); color: var(--muted);
-}
-
-.asst-acts { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.asst-act-line { display: flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--muted); }
-
-.asst-tools { display: grid; gap: 3px; }
-.asst-tool.is-err .asst-tool-row { color: var(--bad); }
-.asst-tool-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); padding: 1px 0; }
-.asst-tool-name { color: var(--ink-2); font-weight: 500; flex: 1; min-width: 0; }
-.asst-tool-sum { flex: 0 1 auto; min-width: 0; color: var(--bad); }
-.asst-det-meta { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-.asst-link-btn {
-  flex: none; padding: 0 3px; border: 0; background: transparent;
-  color: var(--primary); font: 500 11px/1.3 var(--sans); cursor: pointer;
-}
-.asst-link-btn.muted { color: var(--muted); }
-.asst-link-btn:hover { text-decoration: underline; }
-.asst-muted-it { flex: none; font-size: 11px; font-style: italic; color: var(--muted); }
-.asst-tool-det { margin: 4px 0 2px 6px; padding-left: 10px; border-left: 1.5px solid var(--rule); display: grid; gap: 4px; }
-.asst-det-pre {
-  margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--surface-2);
-  max-height: 150px; overflow: auto; font: 400 11px/1.45 var(--mono); color: var(--ink-2);
-}
-
-.asst-md { font: 400 13.5px/1.6 var(--sans); color: var(--ink); overflow-wrap: anywhere; }
-.asst-md :deep(p:first-child) { margin-top: 0; }
-.asst-md :deep(p:last-child) { margin-bottom: 0; }
-.asst-md :deep(a) { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
-.asst-md :deep(a:hover) { opacity: 0.85; }
-.asst-md :deep(h1),
-.asst-md :deep(h2),
-.asst-md :deep(h3) { margin: 14px 0 6px; font-weight: 600; line-height: 1.3; color: var(--ink); }
-.asst-md :deep(h1) { font-size: 1.15em; }
-.asst-md :deep(h2) { font-size: 1.05em; }
-.asst-md :deep(h3) { font-size: 1em; }
-.asst-md :deep(ul),
-.asst-md :deep(ol) { margin: 6px 0; padding-left: 20px; }
-.asst-md :deep(li) { margin: 2px 0; }
-.asst-md :deep(blockquote) { margin: 8px 0; padding: 2px 0 2px 12px; border-left: 2px solid var(--rule-strong); color: var(--ink-2); }
-.asst-md :deep(hr) { margin: 12px 0; border: 0; border-top: 1px solid var(--rule); }
-.asst-md :deep(table) { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 12.5px; display: block; overflow-x: auto; }
-.asst-md :deep(th),
-.asst-md :deep(td) { padding: 5px 8px; border: 1px solid var(--rule); text-align: left; }
-.asst-md :deep(th) { background: var(--surface-2); font-weight: 600; }
-.asst-md :deep(:not(pre) > code) {
-  padding: 1px 5px; border-radius: 4px; background: var(--surface-2);
-  font: 500 0.88em/1.3 var(--mono); color: var(--ink);
-}
-.asst-md :deep(.code-block) { margin: 8px 0; border-radius: 8px; border: 1px solid var(--rule); overflow: hidden; }
-.asst-md :deep(pre) { margin: 0; overflow-x: auto; font: 400 12px/1.5 var(--mono); }
-
-.asst-prop {
-  border-left: 2px solid var(--primary);
-  background: var(--surface);
-  padding: 10px 12px;
-  border-radius: 0 7px 7px 0;
-  display: grid;
-  gap: 8px;
-}
-.asst-prop.is-danger { border-left-color: var(--bad); background: var(--bad-soft); }
-.asst-prop.is-resolved { opacity: 0.72; }
-.asst-prop-head { display: flex; align-items: center; gap: 8px; font: 600 12.5px/1.2 var(--sans); color: var(--ink); }
-.asst-prop.is-danger .asst-prop-head { color: var(--bad); }
-.asst-prop-state { margin-left: auto; font: 500 11px/1 var(--sans); color: var(--muted); }
-.asst-prop-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.asst-step-label { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
-.asst-step-label input { margin-top: 2px; }
-.asst-step-name { display: block; font: 500 12.5px/1.3 var(--sans); color: var(--ink); }
-.asst-step-name.is-danger { color: var(--bad); }
-.asst-step-detail { display: block; font-size: 12px; color: var(--ink-2); }
-.asst-step-meta { display: block; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-.asst-prop-actions { display: flex; align-items: center; gap: 6px; }
-
-.asst-meta {
-  display: flex; align-items: center; gap: 5px;
-  font: 400 11px/1.2 var(--sans); color: var(--muted);
-  opacity: 0.75; transition: opacity 120ms ease;
-}
-.asst-turn:hover .asst-meta { opacity: 1; }
-.asst-copy {
-  margin-left: auto; padding: 2px 4px; border: 0; border-radius: 4px;
-  background: transparent; color: var(--muted); cursor: pointer;
-}
-.asst-copy:hover { color: var(--ink); background: var(--surface-2); }
-
-.asst-typing { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
-
-.asst-foot { padding: 8px 12px 12px; flex: none; }
-.asst-composer-wrap { position: relative; }
-.asst-composer {
-  display: flex;
-  flex-direction: column;
-  border-radius: 11px;
-  border: 1px solid var(--rule);
-  background: var(--surface);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-  transition: border-color 140ms ease, box-shadow 140ms ease;
-}
-.asst-composer:focus-within {
-  border-color: var(--rule-strong);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
-}
-.asst-ctx-row { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 10px 0; }
-.asst-ctx-pill {
-  display: inline-flex; align-items: center; gap: 3px; max-width: 100%;
-  padding: 1px 6px; border-radius: 5px; background: var(--surface-2);
-  color: var(--ink-2); font: 500 11px/1.5 var(--sans);
-}
-.asst-ctx-lesson { color: var(--muted); }
-.asst-ctx-x { display: inline-grid; place-items: center; margin-left: 2px; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
-.asst-ctx-x:hover { color: var(--ink); }
-.asst-input {
-  width: 100%; min-width: 0; resize: none; max-height: 180px;
-  padding: 10px 12px 6px; border: 0; background: transparent;
-  color: var(--ink); font: 400 13.5px/1.45 var(--sans); outline: none;
-}
-.asst-inline-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 5px;
-  margin: 0 1px;
-  border-radius: 5px;
-  font: 500 12px/1.45 var(--sans);
-  vertical-align: baseline;
-  white-space: nowrap;
-}
-.asst-inline-chip.is-course {
-  background: color-mix(in srgb, var(--chip-accent, var(--primary)) 18%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--chip-accent, var(--primary)) 40%, var(--rule));
-  color: var(--ink);
-}
-.asst-inline-chip.is-file {
-  background: var(--surface);
-  border: 1px solid var(--rule-strong);
-  color: var(--ink);
-}
-.asst-pend-thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
-.asst-pend-thumb-wrap { position: relative; }
-.asst-thumb-x {
-  position: absolute; top: -4px; right: -4px;
-  width: 16px; height: 16px; border-radius: 999px;
-  background: var(--surface); border: 1px solid var(--rule-strong); color: var(--ink);
-}
-.asst-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; padding: 4px 8px 7px; }
-.asst-bar-right { display: flex; align-items: center; gap: 4px; flex: none; }
-.asst-ico-btn {
-  display: inline-grid; place-items: center; width: 28px; height: 28px;
-  border: 1px solid var(--rule); border-radius: 7px;
-  background: var(--surface-2); color: var(--ink-2); cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
-}
-.asst-ico-btn :deep(svg),
-.asst-ico-btn :deep(.iconify) { color: currentColor; }
-.asst-ico-btn:hover { background: var(--surface-3); border-color: var(--rule-strong); color: var(--ink); }
-.asst-send {
-  display: inline-grid; place-items: center; width: 28px; height: 28px;
-  border: 0; border-radius: 7px; background: var(--primary); color: var(--primary-ink); cursor: pointer;
-  margin-left: 2px; transition: opacity 120ms ease;
-}
-.asst-send:disabled { opacity: 0.35; cursor: not-allowed; }
-.asst-send.is-stop { background: var(--bad); color: var(--bg); }
-@media (pointer: coarse) {
-  .asst-ico-btn, .asst-send { width: 40px; height: 40px; }
-  .asst-thread-btn { min-height: 40px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .asst-resize::after, .asst-chip, .asst-chip-arr { transition: none; }
-}
-</style>
+<style scoped src="./assistant/panel.css"></style>

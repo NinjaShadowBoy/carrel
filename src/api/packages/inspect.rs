@@ -303,7 +303,7 @@ fn verify_and_collect<R: Read + Seek>(
 }
 
 fn targets(state: &AppState, manifest: &PackageManifest) -> PResult<Vec<ImportTarget>> {
-    let root = super::root(state);
+    let root = &super::root(state);
     let mut out = Vec::new();
     if manifest.kind == "course" {
         out.push(ImportTarget {

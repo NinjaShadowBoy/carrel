@@ -40,37 +40,45 @@ proximal development: build on what they know, one step further.
 
 Create `lessons/<id>/lesson.json` and `lessons/<id>/lesson.{{primary_language}}.md`.
 
-A lesson gives one tangible win in 10 to 20 minutes. Its shape:
+Aim for one useful decision, calculation or explanation in 5 to 9 minutes,
+including practice. Set `minutes` accordingly. Usually 350–650 words of
+prose suffice. Stop earlier when the skill is secure. Split a broader scope
+in the syllabus and write the first part. Preserve the reasoning and sources.
 
-1. `# Title`, then two or three sentences: what you will be able to do after
-   this lesson, and why it matters for the mission.
-2. The knowledge, kept to what the skill needs. Short sections. Concrete
-   before abstract: start from an example or a scenario, then name the
-   concept. Use a worked example for every procedure or calculation, with the
-   steps shown. Cite the source page for every claim that comes from the
-   course or a reference.
-3. At least one diagram when the topic has structure, flow, timelines,
-   hierarchies, or key slides (see Diagrams). Pick the engine that fits: `d2`
-   by default for CS architectures, C4, UML, sequences, ER, state machines,
-   protocol flows, comparison/memory grids (`d2/grid`), and animated step
-   walkthroughs (`d2/steps`); `structure` for timelines, pyramids, stacks, or
-   strata; and `crop` for irreplaceable PDF figures with vector callouts. Put
-   the diagram next to the text that explains it.
-4. One or two `quiz` blocks in the middle, right after the idea they test
-   (retrieval while learning). Then `## Check yourself` with 2 to 4 quiz
-   blocks that mix formats and require telling close ideas apart, not
-   recognising a sentence from the text. MCQ distractors are real
-   misconceptions; options have similar length; wording does not give the
-   answer away. Each quiz has an `explanation` that says why the right answer
-   is right and why the tempting wrong one is wrong.
-5. `> [!EXAM]` alert when the course materials or past threads show how this
-   is examined.
-6. `## Next`: one sentence on what comes next, and the primary source to read
-   or watch (the best one you found, with pages).
-
-Keep it short: 800 to 1400 words of prose plus diagrams and quizzes. Working
-memory is small: no tangents. If the planned scope needs more, split it into
-two lessons in the syllabus and write the first.
+1. Open with `# Title` and a concrete puzzle from the mission. Give the
+   learner a reason to predict an outcome in the first two sentences.
+2. Use two or three short, descriptive sections. Carry one worked example
+   through them. Show the decisive steps, units and assumptions. State the
+   general rule, then change one input to show where it stops applying.
+   Define technical terms once, including the French exam term. Cite source
+   pages beside the claims they support. Use a table for a close comparison,
+   math for equations and fenced code for runnable snippets. Keep paragraphs
+   short. Cut repeated definitions, warm-up chatter and recap paragraphs.
+3. Put a diagram beside any mechanism, structure, flow or key slide it makes
+   easier to understand.
+<!-- #slice anatomy -->
+   For quantities changing together (queue sizes,
+   memory, latency), prefer the interactive `anatomy` block in the lesson
+   format. Use a single unit, verified values and a short cause for each
+   change. Use `"view":"stacks"` for small discrete counts (integers 0–12,
+   e.g. jobs moving between queues), otherwise use `"view":"mixer"`.
+   Ask the reader to pin the starting step and predict a specific change.
+<!-- #end anatomy -->
+   For connections use D2,
+   for timelines or layers use structure, and for irreplaceable figures use
+   crop. Give colors consistent meanings. Point out exactly what to follow.
+4. Insert one `quiz` after the decisive idea. End with `## Check yourself`
+   and 2–3 short quizzes that apply it to fresh cases. Mix interactions to
+   suit the skill. Use `order` for a procedure, `match` for distinctions,
+   `estimate` for a bounded integer prediction. Scramble options, recompute
+   keys, and use plausible distractors of similar length. Explain the
+   deciding clue and the likely mistake in one or two sentences. Each
+   question must stand alone in quick practice. These three new interaction
+   names apply to lesson quizzes only. Follow the exam spec for the bank.
+5. Where evidence shows a common exam trap, add one `> [!EXAM]` alert
+   beside the relevant step.
+6. Close with `## Next`, one sentence linking the skill to the next task and
+   the primary source with pages.
 
 ## Connect it to exams
 
@@ -102,6 +110,6 @@ Leave hidden `carrel:...` Markdown footers and generated SVG comments in place.
 ## Finish
 
 1. When needed, run independent WebSearches in parallel in one turn. Load all needed visual guides in one `{{carrel}} visual guide <path>...` call.
-2. Render all diagrams with one `{{carrel}} render --validate "{{course_dir}}" lessons/<id>/diagrams` call; fix every WARN.
+2. Render file-based diagrams (skip inline `anatomy` blocks) with one `{{carrel}} render --validate "{{course_dir}}" lessons/<id>/diagrams` call; fix every WARN.
 3. Write a learning record only if this lesson changed the plan (for example
    you split a planned lesson in two, or found a prerequisite gap).

@@ -1,7 +1,12 @@
+#[cfg(any(feature = "rewards", feature = "analytics"))]
+mod activity;
+#[cfg(feature = "analytics")]
 pub mod analytics;
 pub mod app;
 pub mod authoring_routes;
+#[cfg(feature = "changelog")]
 pub mod changelog;
+#[cfg(feature = "assistant")]
 pub mod chat;
 pub mod content_routes;
 pub mod course_cards;
@@ -16,13 +21,20 @@ pub mod lesson_detail;
 pub mod lessons;
 pub mod lifecycle_routes;
 pub mod listener;
+#[cfg(feature = "notebook")]
+mod notebook;
+mod offline;
+#[cfg(feature = "packages")]
 pub mod package_routes;
 pub mod remote_routes;
+#[cfg(feature = "rewards")]
+mod rewards;
 pub mod scenarios;
 pub mod static_files;
 pub mod system_routes;
 pub mod tools_routes;
 pub mod upload;
+#[cfg(feature = "analytics")]
 pub mod usage;
 
 use crate::app::AppState;
@@ -155,21 +167,35 @@ pub fn app_with_shared_parts(
         .route("/jobs/{id}", get(jobs::get).delete(jobs::delete_one))
         .route("/jobs/{id}/cancel", post(jobs::cancel))
         .route("/jobs/{id}/resume", post(jobs::resume))
-        .route("/usage", get(usage::summary))
-        .route("/analytics", get(analytics::report))
-        .route("/learning-analytics", get(analytics::learning_analytics))
-        .route("/changelog", get(changelog::get))
         .route("/events", get(events::stream))
         .merge(content_routes::router())
         .merge(exam_extra_routes::router())
-        .merge(package_routes::router())
         .merge(system_routes::router())
         .merge(authoring_routes::router())
         .merge(lifecycle_routes::router())
         .merge(remote_routes::router())
         .merge(scenarios::router())
         .merge(tools_routes::router())
-        .merge(chat::router())
+        .route("/courses/{id}/offline", get(offline::manifest));
+    #[cfg(feature = "analytics")]
+    let api = api
+        .route("/usage", get(usage::summary))
+        .route("/analytics", get(analytics::report))
+        .route("/learning-analytics", get(analytics::learning_analytics));
+    #[cfg(feature = "rewards")]
+    let api = api.route("/study-days", get(rewards::study_days));
+    #[cfg(feature = "changelog")]
+    let api = api.route("/changelog", get(changelog::get));
+    #[cfg(feature = "assistant")]
+    let api = api.merge(chat::router());
+    #[cfg(feature = "packages")]
+    let api = api.merge(package_routes::router());
+    #[cfg(feature = "notebook")]
+    let api = api.route(
+        "/courses/{id}/export/notebook",
+        get(notebook::export_notebook),
+    );
+    let api = api
         .fallback(api_not_found)
         .layer(Extension(store))
         .layer(Extension(executor))
@@ -497,15 +523,7 @@ fn library_free(method: &Method, path: &str) -> bool {
     (read_only
         && matches!(
             path,
-            "/app"
-                | "/jobs"
-                | "/report"
-                | "/events"
-                | "/usage"
-                | "/analytics"
-                | "/changelog"
-                | "/workspace/editors"
-                | "/update/check"
+            "/app" | "/jobs" | "/report" | "/events" | "/workspace/editors" | "/update/check"
         ))
         || matches!(
             (method, path),
@@ -517,12 +535,16 @@ fn library_free(method: &Method, path: &str) -> bool {
                 | (&Method::DELETE, "/app/library/recent")
                 | (&Method::DELETE, "/jobs")
                 | (&Method::POST, "/debug/client-error")
-                | (&Method::POST, "/chat/turn")
                 | (&Method::POST, "/sandbox/recheck")
         )
         || (*method == Method::POST && path.starts_with("/jobs/") && path.ends_with("/cancel"))
         || (*method == Method::DELETE && path.starts_with("/jobs/"))
-        || (*method == Method::DELETE && path.starts_with("/chat/threads/"))
+        || (cfg!(feature = "assistant")
+            && *method == Method::DELETE
+            && path.starts_with("/chat/threads/"))
+        || (cfg!(feature = "assistant") && *method == Method::POST && path == "/chat/turn")
+        || (cfg!(feature = "changelog") && read_only && path == "/changelog")
+        || (cfg!(feature = "analytics") && read_only && matches!(path, "/usage" | "/analytics"))
         || matches!(path, "/fs/dirs" | "/remote" | "/debug/logs")
         || path.starts_with("/remote/")
         || path.starts_with("/tools/")
