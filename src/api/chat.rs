@@ -1039,6 +1039,11 @@ pub async fn turn(
         }
     })?;
 
+    if req.messages.is_empty() {
+        return Err(ApiError::BadRequest(
+            "chat requires at least one message".to_owned(),
+        ));
+    }
     for msg in &req.messages {
         if !matches!(msg.role.as_str(), "user" | "assistant" | "tool") {
             return Err(ApiError::BadRequest(format!(

@@ -47,7 +47,7 @@ export function stripSlices(text: string, names: string[], file: string) {
 // Skip entire modules before Nuxt scans pages, components and composables.
 // Paths are relative to app/. Keep data readers shared between builds.
 const owners: Record<string, string[]> = {
-  assistant: ['components/AssistantPanel.vue', 'components/assistant', 'stores/chat.ts', 'lib/proactiveContext.ts'],
+  assistant: ['components/AssistantPanel.vue', 'components/assistant', 'stores/chat.ts', 'lib/chatHistory.ts', 'lib/proactiveContext.ts'],
   analytics: ['pages/analytics.vue', 'components/analytics'],
   packages: ['components/PackageImportDialog.vue', 'i18n/packages.en.ts', 'i18n/packages.fr.ts'],
   changelog: ['components/WhatsNew.vue', 'stores/whatsnew.ts'],

@@ -1566,6 +1566,7 @@ const fr: typeof en = {
   },
   // #slice assistant
   assistant: {
+    turnTooLarge: 'Cet échange dépasse la limite du chat. Essayez un message plus court ou moins de leçons à la fois.',
     title: 'Assistant',
     ephemeralHint: 'Non enregistré',
     clear: 'Effacer',

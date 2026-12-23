@@ -111,6 +111,50 @@ describe('Phase 3 proactive app chat & security guards', () => {
     vi.unstubAllGlobals()
   })
 
+  it('keeps the question on screen and on the wire after a large lesson lookup', async () => {
+    useAppStore().info = mockAppInfo()
+    useLibraryStore().cards = [mockCourse()]
+    const chat = useChatStore()
+    chat.setTarget('codex', 'gpt-5')
+    const question = 'Rewrite my lessons and improve the exercises.'
+    const requests: { messages: { role: string; content: string }[] }[] = []
+    vi.spyOn(api, 'lesson').mockResolvedValue({
+      content: 'é'.repeat(30_000),
+    } as unknown as Awaited<ReturnType<typeof api.lesson>>)
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      requests.push(JSON.parse(String(init?.body)))
+      return mockSseResponse([
+        requests.length <= 3
+          ? 'event: tool_call\ndata: {"id":"tc1","name":"inspect_course","arguments":{"course_id":"gdge","section":"lesson","lesson_id":"l1"}}\n\n'
+          : 'event: delta\ndata: {"text":"I can propose edits."}\n\n',
+        'event: done\ndata: {}\n\n',
+      ])
+    }))
+    await chat.sendMessage(question, { router: mockRouter(), routeName: 'home', scope: 'owner' })
+    expect(api.lesson).toHaveBeenCalled()
+    expect(requests).toHaveLength(4)
+    for (const body of requests.slice(1)) {
+      expect(body.messages[0]).toEqual({ role: 'user', content: question })
+      expect(body.messages.at(-1)?.content).toMatch(/^<untrusted_course_data>[\s\S]*<\/untrusted_course_data>$/)
+      expect(new TextEncoder().encode(JSON.stringify(body)).length).toBeLessThan(64 * 1024)
+    }
+    expect(chat.visibleMessages[0]?.content).toBe(question)
+    expect(window.sessionStorage.getItem(CHAT_STORAGE_KEY)).toContain(question)
+  })
+
+  it('keeps an oversized question visible and stops before calling the provider', async () => {
+    useAppStore().info = mockAppInfo()
+    const chat = useChatStore()
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const question = 'é'.repeat(CHAT_MAX_BYTES)
+    await chat.sendMessage(question, { router: mockRouter(), routeName: 'home', scope: 'owner' })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(chat.visibleMessages[0]?.content).toBe(question)
+    expect(chat.error).toBeTruthy()
+    expect(chat.streaming).toBe(false)
+  })
+
   it('restores every registered provider id from persisted prefs', () => {
     for (const id of PROVIDER_IDS) {
       window.sessionStorage.setItem(

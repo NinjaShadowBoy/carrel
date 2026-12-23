@@ -748,7 +748,7 @@ can be resumed.
   (`course` | `exercise` | `notes`), publishes SSE `changed` (`what:
   "materials"`), and returns `{ files: [{ path, size }] }`.
 - `POST /chat/turn` (`Scope::Study`, `64 KiB` body limit) streams an assistant
-turn as SSE (`text/event-stream`) with events: `thinking`, `activity`,
+turn as SSE (`text/event-stream`). An empty `messages` list returns `400` before provider dispatch. Events include `thinking`, `activity`,
 `delta`, `tool_call`, `usage`, `session`, `done`, `error`.
 
 - `thinking` carries `{text, delta, duration_ms}` from OpenAI-compatible

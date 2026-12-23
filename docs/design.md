@@ -373,7 +373,11 @@ first, then new round-robin across topics, then weakest.
   (`mod+k`), and a compact static `Carrel Assistant` card opening lazy
   `AssistantPanel.vue` (`<=1200px` overlay; backed by `web/app/lib/actions.ts`
   17-tool registry, `proactiveContext.ts`, and streaming `POST /api/chat/turn`
-  with `sessionStorage`-only history). Layout uses `100dvh` and `overflow-x: clip`;
+  with `sessionStorage`-only history). The assistant budgets 24 messages and
+  50 KiB, prioritizing the active thread. It evicts older turns before
+  shortening tool results inside the course-data fence. If the current turn
+  still cannot fit, it stays visible, follow-up requests stop with an error,
+  and only the question is saved if it fits. Layout uses `100dvh` and `overflow-x: clip`;
   `ToastHost.vue` keeps `error` toasts persistent (`duration: 0`) and
   auto-dismisses `ok`/`info` after `4500 ms`. Owner-only **Quit Carrel** is
   exposed via `useQuitApp.ts` in the `AppSidebar.vue` footer, the `<960px`

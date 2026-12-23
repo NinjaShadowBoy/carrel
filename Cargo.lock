@@ -374,7 +374,7 @@ dependencies = [
 
 [[package]]
 name = "carrel-rs"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -411,7 +411,7 @@ dependencies = [
 
 [[package]]
 name = "carrel-tauri"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "carrel-rs",
  "serde_json",
