@@ -23,6 +23,7 @@ import { elapsed, fmtClock, fmtCompact } from '~/lib/format'
 import { useNow } from '~/lib/now'
 import { useResizable } from '~/composables/useResizable'
 import ProviderIcon from './ProviderIcon.vue'
+import ButlerSpot from './ButlerSpot.vue'
 import JobLog from './JobLog.vue'
 
 const dockResize = useResizable({
@@ -164,12 +165,14 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
         :style="{ background: courseColor(currentJob.course) || 'var(--primary)' }"
         aria-hidden="true"
       />
-      <UIcon
-        :name="currentJob.status === 'running' ? 'i-lucide-loader-circle' : 'i-lucide-clock'"
-        class="size-3.5 shrink-0 tb-spin-icon"
-        :class="{ 'animate-spin motion-reduce:animate-none': currentJob.status === 'running' }"
-        aria-hidden="true"
-      />
+      <ButlerSpot bust :size="32" class="tb-butler" :job="currentJob.status === 'running' ? currentJob.type : null">
+        <UIcon
+          :name="currentJob.status === 'running' ? 'i-lucide-loader-circle' : 'i-lucide-clock'"
+          class="size-3.5 shrink-0 tb-spin-icon"
+          :class="{ 'animate-spin motion-reduce:animate-none': currentJob.status === 'running' }"
+          aria-hidden="true"
+        />
+      </ButlerSpot>
       <span class="tb-title"><InlineText :text="currentJob.title" /></span>
 
       <span class="tb-prov" :class="{ failover: !!failover }">
@@ -246,7 +249,9 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
     </div>
 
     <div v-else-if="graceJob" class="task-bar grace">
-      <UIcon name="i-lucide-check-circle-2" class="size-3.5 shrink-0 tb-ok-ico" aria-hidden="true" />
+      <ButlerSpot bust act="cheer" :size="32" class="tb-butler">
+        <UIcon name="i-lucide-check-circle-2" class="size-3.5 shrink-0 tb-ok-ico" aria-hidden="true" />
+      </ButlerSpot>
       <span class="tb-title"><InlineText :text="graceJob.title" /></span>
       <span v-if="graceJob.result?.summary" class="tb-step"><InlineText :text="graceJob.result.summary" /></span>
       <div class="tb-right">
@@ -342,6 +347,7 @@ const visible = computed(() => !!currentJob.value || !!graceJob.value)
   border-radius: 999px;
   flex: none;
 }
+.tb-butler { margin-block: -2px; }
 .tb-spin-icon { color: var(--primary); }
 .tb-ok-ico { color: var(--ok); }
 .tb-title {

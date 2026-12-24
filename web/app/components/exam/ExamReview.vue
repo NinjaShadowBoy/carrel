@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Review (port of v1 reviewView): score, confident errors, relearn, items with
 // marking scheme, contest. Adds live grading state, "Grade now" and scan upload.
+import ButlerNote from '~/components/ButlerNote.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -218,6 +219,14 @@ const backTo = computed(() => (a.value.kind === 'lesson' ? null : { name: 'pract
         {{ $t('exam.duration', { used: dur ?? '?', limit: a.limit_min }) }}
       </p>
     </header>
+
+    <ButlerNote
+      v-if="a.status === 'graded'"
+      class="my-4"
+      :act="sc.on20 >= 14 ? 'cheer' : sc.on20 >= 10 ? 'greet' : 'comfort'"
+      :says="$t(sc.on20 >= 14 ? 'butler.score.high' : sc.on20 >= 10 ? 'butler.score.fair' : 'butler.score.low')"
+    />
+    <ButlerNote v-else-if="gradeJob?.status === 'running'" class="my-4" act="grade" :says="$t('butler.work.grade')" />
 
     <!-- grading state -->
     <UAlert

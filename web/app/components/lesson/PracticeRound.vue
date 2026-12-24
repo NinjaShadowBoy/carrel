@@ -2,10 +2,9 @@
 import { computed, nextTick, ref, shallowRef } from 'vue'
 import type { Lang, QuizBlock, QuizProgress } from '~/api/types'
 // #slice rewards
-import { useUiStore } from '~/stores/ui'
-import { app } from '~/stores/app'
 import { cue } from '~/lib/rewards/audio'
-import ButlerFigure from '../ui/ButlerFigure.vue'
+import { useButlerVisible } from '~/lib/rewards/butler/visible'
+import ButlerSpot from '../ButlerSpot.vue'
 import SoundMenu from '../rewards/SoundMenu.vue'
 import DailyGoal from '../rewards/DailyGoal.vue'
 // #end rewards
@@ -20,8 +19,7 @@ const props = defineProps<{
   ctx: QuizCtx
 }>()
 // #slice rewards
-const ui = useUiStore()
-const showButler = computed(() => app.info?.settings.show_butler ?? ui.mascotEnabled)
+const showButler = useButlerVisible()
 // #end rewards
 const limit = 5
 const available = computed(() => practiceQuestions(props.questions, props.ctx.progress))
@@ -113,7 +111,7 @@ function advance() {
               <QuizBlockView ref="question" round :quiz="current" :ctx="session" :course="course" :lang="lang">
                 <!-- #slice rewards -->
                 <template v-if="showButler" #companion>
-                  <ButlerFigure :size="108" :mood="result ? (result.correct ? 'success' : 'retry') : 'thinking'" />
+                  <ButlerSpot :act="result ? (result.correct ? 'cheer' : 'comfort') : 'think'" />
                 </template>
                 <!-- #end rewards -->
               </QuizBlockView>
@@ -126,7 +124,7 @@ function advance() {
             <div v-else ref="stage" class="recap" tabindex="-1" role="status">
               <!-- #slice rewards -->
               <div v-if="showButler" class="study-window">
-                <ButlerFigure :size="146" mood="complete" />
+                <ButlerSpot :size="146" :act="missed.length * 2 > queue.length ? 'comfort' : 'cheer'" />
               </div>
               <!-- #end rewards -->
               <h2>{{ $t('round.complete') }}</h2>
@@ -186,7 +184,7 @@ function advance() {
   .practice { padding-block: max(12px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-bottom)); }
   .step { margin: 24px 0 12px; }
   /* #slice rewards */
-  .stage .butler { width: 64px; height: 64px; }
+  .stage .butler { width: 72px; }
   /* #end rewards */
   .round-actions, .round-actions button { width: 100%; }
   .begin-round { min-height: 44px; }

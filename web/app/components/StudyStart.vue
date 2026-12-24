@@ -6,8 +6,9 @@ import { library } from '~/stores/library'
 import { accentStyle } from '~/lib/color'
 import { fmtNumber, fmtPct } from '~/lib/format'
 // #slice rewards
-import ButlerFigure from './ui/ButlerFigure.vue'
-import { useUiStore } from '~/stores/ui'
+import ButlerSpot from './ButlerSpot.vue'
+import { useButlerVisible } from '~/lib/rewards/butler/visible'
+import { useJobsStore } from '~/stores/jobs'
 import DailyGoal from './rewards/DailyGoal.vue'
 // #end rewards
 import Tx from './Tx.vue'
@@ -15,7 +16,10 @@ import Tx from './Tx.vue'
 const props = defineProps<{ topDueCourse: CourseCard | null; reviewing: boolean }>()
 defineEmits<{ review: [] }>()
 // #slice rewards
-const uiStore = useUiStore()
+const showButler = useButlerVisible()
+const jobsStore = useJobsStore()
+// At his desk he works on whatever Carrel is working on.
+const running = computed(() => jobsStore.activeJobs.find((j) => j.status === 'running')?.type)
 // #end rewards
 const studyCourse = computed(() =>
   props.topDueCourse ??
@@ -40,8 +44,8 @@ const bestExam = computed(() => {
   <section class="summary-bar" :aria-label="$t('dashboard.kpiLabel')">
     <div v-if="studyCourse" class="study-start accent-scope" :style="accentStyle(studyCourse.color)">
       <!-- #slice rewards -->
-      <div v-if="app.info?.settings.show_butler ?? uiStore.mascotEnabled" class="study-companion study-window">
-        <ButlerFigure :size="108" :mood="reviewing ? 'thinking' : 'ready'" />
+      <div v-if="showButler" class="study-companion study-window">
+        <ButlerSpot :act="reviewing ? 'plan' : 'greet'" :job="running" />
       </div>
       <!-- #end rewards -->
       <div class="study-copy">

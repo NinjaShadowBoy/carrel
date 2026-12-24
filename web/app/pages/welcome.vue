@@ -5,6 +5,8 @@ definePageMeta({ name: 'welcome' })
 // about commands when Claude Code does the work).
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import ButlerNote from '~/components/ButlerNote.vue'
+import ButlerSpot from '~/components/ButlerSpot.vue'
 import Icon from '~/components/Icon.vue'
 import AgentCommandsChoice from '~/components/AgentCommandsChoice.vue'
 import AiSetupCard from '~/components/AiSetupCard.vue'
@@ -56,6 +58,7 @@ const askCommands = computed(() => app.info?.settings.provider === 'claude' && !
     <Transition name="fade" mode="out-in">
     <section v-if="step === 'lang'" key="lang" class="lang" aria-labelledby="lang-h">
       <div class="wordmark"><Icon name="logo" /> Carrel</div>
+      <ButlerSpot act="greet" :size="168" class="host" />
       <h1 id="lang-h"><span lang="fr">Bienvenue</span> · <span lang="en">Welcome</span></h1>
       <p class="lede">Choisissez votre langue · Choose your language</p>
       <div class="langs">
@@ -79,6 +82,7 @@ const askCommands = computed(() => app.info?.settings.provider === 'claude' && !
 
     <!-- 2. library -->
     <section v-else-if="step === 'library'" key="library" aria-labelledby="lib-h">
+      <ButlerNote act="greet" :says="$t('butler.hello')" />
       <h1 id="lib-h">{{ $t('picker.welcome') }}</h1>
       <p class="lede">{{ $t('picker.explain') }}</p>
       <LibrarySetup @opened="step = 'ai'" />
@@ -87,6 +91,7 @@ const askCommands = computed(() => app.info?.settings.provider === 'claude' && !
 
     <!-- 3. AI -->
     <section v-else key="ai" aria-labelledby="ai-h">
+      <ButlerNote act="serve" :says="$t('butler.ready')" />
       <h1 id="ai-h">{{ $t('welcome.aiTitle') }}</h1>
       <p class="lede">{{ $t('welcome.aiLead') }}</p>
       <AiSetupCard v-if="needsSetup" />
@@ -103,9 +108,10 @@ const askCommands = computed(() => app.info?.settings.provider === 'claude' && !
 </template>
 
 <style scoped>
-.lang { text-align: center; padding-top: clamp(16px, 7vh, 78px); }
+.lang { text-align: center; padding-top: clamp(4px, 3vh, 40px); }
 .wordmark { display: inline-flex; gap: 10px; align-items: center; margin-bottom: 14px; font: 650 1.15rem/1 var(--sans); letter-spacing: -.025em; }
 .wordmark .ico { width: 36px; height: 36px; border-radius: var(--radius-m); color: var(--surface); background: var(--ink); box-shadow: var(--shadow-s); }
+.host { margin: 0 auto 4px; }
 .lang h1 { font-size: clamp(1.7rem, 5vw, 3rem); letter-spacing: -.035em; text-wrap: balance; }
 .lang .lede { max-width: none; text-wrap: balance; margin-bottom: 32px; }
 .lang > p { text-wrap: balance; }

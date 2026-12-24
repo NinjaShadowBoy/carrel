@@ -20,8 +20,8 @@ export default {
     brown: 'Bruit brun',
     failed: 'Lecture impossible.',
     edited: 'Adapté pour la lecture en boucle',
-    showButler: 'Afficher Butler pendant les révisions',
-    greet: 'Taper dans la main de Butler',
+    showButler: 'Afficher Butler',
+    greet: 'Saluer Butler',
     audio: 'Ambiance sonore',
     music: 'Musique de travail',
     play: 'Lancer la musique',
@@ -37,6 +37,25 @@ export default {
     rule: 'Une activité suffit pour poursuivre la série. La journée commence à minuit UTC. Les cours restreints sont exclus.',
   },
   // #end rewards
+  butler: {
+    hello: 'Bonjour, je suis Butler. Je lis vos fichiers de cours, je rédige vos leçons et je corrige vos examens blancs. Où sont vos fichiers ?',
+    ready: 'Une dernière chose : choisissez l’IA avec laquelle je travaillerai, et nous pourrons commencer.',
+    work: {
+      plan: 'J’établis le plan de votre cours.',
+      write: 'Je rédige cela pour vous.',
+      search: 'Je cherche de bonnes sources.',
+      read: 'Je lis vos fichiers de cours.',
+      sort: 'Je classe vos fichiers.',
+      grade: 'Je corrige vos réponses une par une.',
+      think: 'Un instant, je prépare votre réponse.',
+      serve: 'J’installe un outil dont vous aurez besoin.',
+    },
+    score: {
+      high: 'Excellent travail ! Vous maîtrisez bien ce sujet.',
+      fair: 'Une base solide. Les corrections ci-dessous montrent quoi réviser ensuite.',
+      low: 'Celui-ci était difficile, et nous savons maintenant quoi travailler. On le reprend ensemble ?',
+    },
+  },
   // #slice rounds
   round: {
     name: 'Entraînement rapide',

@@ -10,6 +10,9 @@ import { useI18n } from 'vue-i18n'
 import JobLog from './JobLog.vue'
 import ResumeJob from './ResumeJob.vue'
 import ProviderIcon from './ProviderIcon.vue'
+import ButlerSpot from './ButlerSpot.vue'
+import ButlerNote from './ButlerNote.vue'
+import { actForJob } from '../lib/butlerActs'
 import { openReport } from '../stores/report'
 import TaskRow from './ui/TaskRow.vue'
 import type { Job } from '../api/types'
@@ -194,7 +197,10 @@ watch(focusedJob, (jid) => {
             {{ t('lifecycle.clearFinishedJobs') }}
           </UButton>
         </div>
-        <UEmpty v-if="!jobList.length" icon="i-lucide-list-checks" :title="t('jobs.emptyTitle')" :description="t('jobs.none')" class="mt-6" />
+        <ButlerNote v-if="running[0]" :job="running[0].type" :says="t(`butler.work.${actForJob(running[0].type)}`)" class="mb-4" />
+        <UEmpty v-if="!jobList.length" :title="t('jobs.emptyTitle')" :description="t('jobs.none')" class="mt-6">
+          <template #leading><ButlerSpot act="sleep" :size="128" icon="i-lucide-list-checks" /></template>
+        </UEmpty>
         <template v-for="group in groups" :key="group.k">
           <section v-if="group.list.length" class="mt-5 first:mt-1">
             <h3 class="mb-2 flex items-center gap-2 text-sm font-semibold text-default">

@@ -20,8 +20,8 @@ export default {
     brown: 'Brown noise',
     failed: 'Unable to play this track.',
     edited: 'Edited for looping',
-    showButler: 'Show Butler while studying',
-    greet: 'High five Butler',
+    showButler: 'Show Butler',
+    greet: 'Say hello to Butler',
     audio: 'Study audio',
     music: 'Focus music',
     play: 'Play music',
@@ -37,6 +37,25 @@ export default {
     rule: 'One activity keeps your streak going. Days reset at midnight UTC. Restricted courses are excluded.',
   },
   // #end rewards
+  butler: {
+    hello: 'Good day, I’m Butler. I read your course files, write your lessons and mark your practice exams. Where are your files?',
+    ready: 'One last thing: choose the AI I should work with, and we can begin.',
+    work: {
+      plan: 'I’m drawing up your course plan.',
+      write: 'I’m writing this up for you.',
+      search: 'I’m looking for good sources.',
+      read: 'I’m reading your course files.',
+      sort: 'I’m sorting your files.',
+      grade: 'I’m marking your answers one by one.',
+      think: 'Give me a moment, I’m working out your answer.',
+      serve: 'I’m setting up a tool you’ll need.',
+    },
+    score: {
+      high: 'Splendid work! You have this well in hand.',
+      fair: 'A solid base. The corrections below show what to review next.',
+      low: 'This one was hard, and now we know what to work on. Shall we go through it together?',
+    },
+  },
   // #slice rounds
   round: {
     name: 'Quick practice',

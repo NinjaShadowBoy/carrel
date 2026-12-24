@@ -21,6 +21,8 @@ import { reportError, toast } from '~/stores/toasts'
 import { hasCourseDrag, readCourseDrag } from '~/lib/drag'
 import CarrelMarkdown from './CarrelMarkdown.vue'
 import ProviderIcon from './ProviderIcon.vue'
+import ButlerSpot from './ButlerSpot.vue'
+import { actForTool, type ButlerAct } from '~/lib/butlerActs'
 import ModelPicker from './assistant/ModelPicker.vue'
 import ComposerMenu, { type ComposerMenuItem } from './assistant/ComposerMenu.vue'
 import InlineComposer, { type InlineTrigger } from './assistant/InlineComposer.vue'
@@ -281,6 +283,18 @@ const actionCtx = computed<ActionContext>(() => ({
 
 const examGuardOn = computed(() => isInActiveExam(actionCtx.value))
 const activeJobCount = computed(() => jobsStore.activeJobs.length)
+
+// Butler stands under the latest message and does what the assistant is doing.
+const butlerAct = computed<ButlerAct>(() => {
+  if (chatStore.error) return 'comfort'
+  if (chatStore.hasPendingProposal) return 'serve'
+  if (!chatStore.streaming) return 'idle'
+  const last = chatStore.visibleMessages.at(-1)
+  if (last?.role !== 'assistant') return 'think'
+  if (last.content) return 'write'
+  const tool = last.toolLogs?.at(-1)
+  return tool ? actForTool(tool.name) : 'think'
+})
 const target = computed(() => chatStore.effectiveTarget)
 
 const chips = computed(() =>
@@ -705,9 +719,11 @@ const canDeleteCurrentThread = computed(
 
     <div ref="listEl" class="asst-body" @scroll.passive="onListScroll">
       <section v-if="!chatStore.visibleMessages.length" class="asst-empty">
-        <span class="asst-mark" aria-hidden="true">
-          <UIcon name="i-lucide-sparkles" class="size-5" />
-        </span>
+        <ButlerSpot act="greet" :size="132" class="asst-host">
+          <span class="asst-mark" aria-hidden="true">
+            <UIcon name="i-lucide-sparkles" class="size-5" />
+          </span>
+        </ButlerSpot>
         <p class="asst-empty-lead">{{ t('assistant.welcome') }}</p>
         <ul v-if="chips.length" class="asst-chips">
           <li v-for="chip in chips" :key="chip.id">
@@ -904,10 +920,14 @@ const canDeleteCurrentThread = computed(
           </template>
         </article>
 
-        <div v-if="chatStore.streaming" class="asst-typing" role="status">
-          <UIcon name="i-lucide-loader-circle" class="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-          <span>{{ t('assistant.thinking') }}</span>
-          <span v-if="liveElapsed" class="tabular-nums">{{ liveElapsed }}</span>
+        <div class="asst-typing" role="status">
+          <ButlerSpot bust :act="butlerAct" :size="44">
+            <UIcon v-if="chatStore.streaming" name="i-lucide-loader-circle" class="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          </ButlerSpot>
+          <template v-if="chatStore.streaming">
+            <span>{{ t('assistant.thinking') }}</span>
+            <span v-if="liveElapsed" class="tabular-nums">{{ liveElapsed }}</span>
+          </template>
         </div>
       </template>
 

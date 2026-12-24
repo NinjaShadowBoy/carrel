@@ -6,7 +6,7 @@ import { api } from '~/api/client'
 import type { AppInfo } from '~/api/types'
 import { app } from '~/stores/app'
 import { useUiStore } from '~/stores/ui'
-import { jump } from '~/lib/rewards/butler'
+import { jump } from '~/lib/rewards/butler/pose'
 import DailyGoal from '~/components/rewards/DailyGoal.vue'
 import en from '~/i18n/en'
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ButlerSpot from '~/components/ButlerSpot.vue'
 import { playCourseMorph } from '~/composables/useCourseMorph'
 definePageMeta({ name: 'home' })
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -368,7 +369,8 @@ function dragProps(c: CourseCard) {
       </div>
     </div>
 
-    <UEmpty v-else-if="!library.cards.length" icon="i-lucide-library-big" :title="$t('home.emptyTitle')" :description="$t('home.emptyBody')">
+    <UEmpty v-else-if="!library.cards.length" :title="$t('home.emptyTitle')" :description="$t('home.emptyBody')">
+      <template #leading><ButlerSpot act="serve" :size="128" icon="i-lucide-library-big" /></template>
       <template v-if="!onDevice()" #actions>
         <UButton to="/new" color="primary" variant="solid" icon="i-lucide-plus">{{ $t('home.newCourse') }}</UButton>
       </template>

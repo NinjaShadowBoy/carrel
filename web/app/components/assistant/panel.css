@@ -90,6 +90,7 @@
   color: var(--primary);
   border: 1px solid var(--primary-line);
 }
+.asst-host { margin: 0 0 -4px -14px; }
 .asst-empty-lead {
   margin: 0 0 6px;
   font: 500 1.5rem/1.2 var(--serif);

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Collapsible desktop navigation sidebar with a compact static Carrel Assistant card.
 // Auto-hidden on mobile and on focus routes (lesson / attempt).
+import ButlerSpot from '~/components/ButlerSpot.vue'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -166,7 +167,7 @@ async function toggleTheme() {
         :title="collapsed ? `${t('assistant.title')} (${assistantKbd})` : undefined"
         @click="openAssistant"
       >
-        <UIcon name="i-lucide-sparkles" class="size-4 shrink-0" aria-hidden="true" />
+        <ButlerSpot bust :size="28" class="sb-butler"><UIcon name="i-lucide-sparkles" class="size-4 shrink-0" aria-hidden="true" /></ButlerSpot>
         <template v-if="!collapsed">
           <span class="sb-item-label">{{ t('sidebar.assistantTitle') }}</span>
           <kbd class="sb-kbd">{{ assistantKbd }}</kbd>
@@ -322,6 +323,8 @@ async function toggleTheme() {
 .sb-item.active, .sb-assistant-row[aria-expanded="true"] { background: var(--primary-soft); color: var(--ink); font-weight: 600; }
 .sb-item.active > :first-child, .sb-assistant-row[aria-expanded="true"] > :first-child { color: var(--primary); }
 .sb-item > :first-child { width: 18px; height: 18px; }
+/* Wider than an icon, without moving the label or growing the row. */
+.sb-item > .sb-butler { width: 28px; height: 28px; margin: -5px; }
 .sb-item:active { background: var(--surface-3); }
 .sb-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-badge {

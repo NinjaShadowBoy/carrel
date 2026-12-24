@@ -39,5 +39,5 @@ Synthesized from UX Peak's psychology breakdowns, Nielsen Norman Group (NN/g) fo
 ## Study feedback (2026-12-21)
 
 - [Study engagement evidence](../docs/study-engagement.md) informed the course recommendation in `web/app/components/StudyStart.vue` and focused practice in `web/app/components/lesson/PracticeRound.vue`. Rounds use up to five eligible inline questions and let learners retry misses. Quiz answers update lesson progress only. A successful retry is not evidence of durable mastery.
-- The fixed Canvas companion in `web/app/components/ui/ButlerFigure.vue` follows the pointer within its own bounds and pauses offscreen. See the [study companion](../docs/design.md) for preferences and reduced motion.
+- Butler (redrawn as a badger on 2026-12-24) is placed only through `web/app/components/ButlerSpot.vue`, always doing the job Carrel is doing at that place. Keep him out of a running exam. See the [study companion](../docs/design.md) for acts, motion and preferences.
 - In `web/app/components/exam/ExamRunner.vue`, read an initialized draft answer back through the reactive record. Returning an assignment expression passes a raw object to the input on first use and prevents the selected state and completion count from updating together. Completion still requires confidence.
