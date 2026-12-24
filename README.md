@@ -5,6 +5,8 @@
 
 I built Carrel to study my courses (especially at Ensimag) without tying my notes, exam banks, or progress to a cloud service or database server. It compiles to one Rust/Axum binary with an embedded Nuxt 4 SPA, and everything in your library stays as plain files on disk.
 
+**[See it and download it](https://ninjashadowboy.github.io/carrel/)** on the website.
+
 ## Download and run
 
 **On Windows, use the installer:** download `Carrel_X.Y.Z_x64-setup.exe` from [GitHub Releases](https://github.com/NinjaShadowBoy/carrel/releases/latest). It installs the desktop app, which has its own window, no terminal and in-app updates.

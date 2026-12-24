@@ -78,7 +78,8 @@ function fit() {
   const el = canvas.value
   if (!el) return
   const pixels = Math.round(el.clientWidth * Math.min(3, devicePixelRatio || 1))
-  if (pixels && pixels !== el.width) {
+  // An untouched canvas is 300 by 150, so the width alone can match by chance.
+  if (pixels && (pixels !== el.width || pixels !== el.height)) {
     el.width = el.height = pixels
     resume()
   }
