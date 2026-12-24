@@ -5,16 +5,17 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ButlerAct } from '~/lib/butlerActs'
 import { cue } from '~/lib/rewards/audio'
 import { paintButler } from '~/lib/rewards/butler/figure'
+import { Manners } from '~/lib/rewards/butler/manners'
 import { Rig, stillFrame } from '~/lib/rewards/butler/rig'
 
 const props = defineProps<{ act: ButlerAct; bust?: boolean }>()
 
 const DOZES_AFTER = 150_000 // ms without a sign of the learner
-const TRICKS: ButlerAct[] = ['cheer', 'greet', 'serve']
-const TRICK_LASTS = 3
+const GREETS_FOR = 3 // seconds
 
 const canvas = ref<HTMLCanvasElement>()
 const rig = new Rig()
+const manners = new Manners()
 let context: CanvasRenderingContext2D | null = null
 let motion: MediaQueryList | undefined
 let onScreen: IntersectionObserver | undefined
@@ -25,9 +26,8 @@ let nap: ReturnType<typeof setTimeout> | undefined
 let last = 0
 let seen = 0
 let gaze: { x: number; y: number } | undefined
-let trick: ButlerAct | null = null
-let tricks = 0
 let playing: ButlerAct | undefined
+let greeted = false // one bow is polite, more is a tic
 
 const calm = () => !!motion?.matches
 
@@ -37,9 +37,12 @@ function play(act: ButlerAct) {
 }
 
 function choose(now: number) {
-  if (trick && rig.elapsed > TRICK_LASTS) trick = null
-  const dozes = !props.bust && props.act === 'idle' && now - seen > DOZES_AFTER
-  const act = trick ?? (dozes ? 'sleep' : props.act)
+  manners.settle(rig.elapsed, now)
+  if (manners.act || (playing === 'greet' && rig.elapsed > GREETS_FOR)) greeted = true
+  const usual = props.act === 'greet' && greeted ? 'idle' : props.act
+  const dozes = !props.bust && usual === 'idle' && now - seen > DOZES_AFTER
+  if (playing === 'sleep' && usual === 'idle' && !dozes && !manners.act) manners.wake()
+  const act = manners.act ?? (dozes ? 'sleep' : usual)
   if (act !== playing) play(act)
 }
 
@@ -97,18 +100,21 @@ function follow(event: PointerEvent) {
   const x = event.clientX - box.left - box.width / 2, y = event.clientY - box.top - box.height / 3
   const reach = Math.hypot(x, y) + box.width
   gaze = { x: x / reach, y: y / reach }
+  if (event.clientX > box.left && event.clientX < box.right && event.clientY > box.top && event.clientY < box.bottom) {
+    manners.stroke(event.clientX, box.width, seen)
+  }
 }
 
 function perform() {
   notice()
-  trick = TRICKS[tricks++ % TRICKS.length]!
-  play(trick)
+  play(manners.poke(playing === 'sleep'))
   resume()
   void cue('hello')
 }
 
 watch(() => [props.act, props.bust], () => {
-  trick = null
+  manners.leave()
+  greeted = false
   if (context) resume()
 })
 
@@ -117,6 +123,7 @@ onMounted(() => {
   context = canvas.value.getContext('2d')
   if (!context) return
   notice()
+  if (!props.bust) rig.enter()
   motion = matchMedia('(prefers-reduced-motion: reduce)')
   motion.addEventListener('change', resume)
   document.addEventListener('visibilitychange', resume)

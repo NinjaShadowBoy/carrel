@@ -1,11 +1,12 @@
 // Flat shapes: one fill each, no outlines and no gradients.
 export const INK = '#2a2740'
 export const COLORS = {
-  ink: INK, stripe: '#33304d', fur: '#a5a3ba', furDark: '#86849f', face: '#fffaf0', blush: '#ffb3a1',
-  coat: '#2f6690', coatDark: '#234f73', vest: '#ffb938', vestDark: '#eb9c1c', tie: '#f4544c', tieDark: '#cc3340',
-  glove: '#ffffff', gloveDark: '#cfcadf', trousers: '#4a4763', shoe: '#2f2b45', shoeLight: '#5b5775',
-  paper: '#fffdf6', paperDark: '#e2dccd', line: '#b9b4c6', wood: '#ffb938', brass: '#ffd262', brassDark: '#d99a25',
-  steel: '#dfe5f0', steelDark: '#aab4c9', green: '#36b37e', tongue: '#ff8f8a', mouth: '#7c2238',
+  ink: INK, stripe: '#3a3659', paw: '#4b4674', lid: '#47426c', fur: '#a19dbd', furDark: '#827ea3', furLight: '#c9c5de',
+  face: '#fff4e2', muzzle: '#ffffff', blush: '#ff9f93', pad: '#f7a9a8',
+  coat: '#2f76ad', coatDark: '#225a89', vest: '#ffbe3d', vestDark: '#f0a01f', shirt: '#ffffff', tie: '#ff5a52', tieDark: '#d63a45',
+  trousers: '#4a4670', shoe: '#383355',
+  paper: '#fffdf6', paperDark: '#e2dccd', line: '#b9b4c6', brass: '#ffd262', brassDark: '#d99a25',
+  steel: '#dfe5f0', steelDark: '#aab4c9', green: '#36b37e', tongue: '#ff8f8a', mouth: '#7c2238', tea: '#c9772f',
 }
 
 export class Brush {
@@ -47,6 +48,14 @@ export class Brush {
   path(d: string, color: string) {
     this.c.fillStyle = color
     this.c.fill(new Path2D(d))
+  }
+
+  /** Draw only inside an SVG path. */
+  within(d: string, draw: () => void) {
+    this.c.save()
+    this.c.clip(new Path2D(d))
+    draw()
+    this.c.restore()
   }
 
   line(d: string, color: string, width: number) {

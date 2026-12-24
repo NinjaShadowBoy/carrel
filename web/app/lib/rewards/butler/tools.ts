@@ -116,6 +116,26 @@ const tools: Record<Exclude<Tool, 'none'>, (h: Held) => void> = {
     })
   },
 
+  /** A cup of tea, for the harder moments. */
+  tea({ b, p, t }) {
+    b.at(p.rx - 1, p.ry - 13, 0, () => {
+      for (let i = 0; i < 2; i++) {
+        const u = (t * .45 + i / 2) % 1, x = i * 9 - 5
+        b.c.globalAlpha *= pulse(u) * .8
+        b.line(`M${x} ${-24 - u * 16}q${5 * Math.sin(t * 2 + i)}-5 0-10t0-9`, C.furLight, 3.4)
+        b.c.globalAlpha = 1
+      }
+      b.line('M13-15Q24-17 22-9 20-3 11-4', C.tie, 4)
+      b.path('M-16-20H16Q16 0 6 2H-6Q-16 0-16-20Z', C.tie)
+      b.path('M16-20Q16 0 6 2H0Q9-3 9-20Z', C.tieDark)
+      b.oval(0, -20, 16, 4, C.paper)
+      b.oval(0, -19.4, 13, 2.8, C.tea)
+      b.path('M0-5C-9-11-5-16 0-12 5-16 9-11 0-5Z', C.paper)
+      b.oval(0, 3, 22, 3.8, C.steelDark)
+      b.oval(0, 2, 22, 3.3, C.paper)
+    })
+  },
+
   watch({ b, p }) {
     b.line(`M17-41Q${p.rx + 3} ${p.ry + 22} ${p.rx} ${p.ry}`, C.brassDark, 2)
     b.at(p.rx - 2, p.ry - 11, 0, () => {
@@ -131,12 +151,24 @@ export function spark(b: Brush, x: number, y: number, r: number, color = C.brass
   if (r > .2) b.at(x, y, 0, () => b.path('M0-1Q.12-.12 1 0 .12.12 0 1-.12.12-1 0-.12-.12 0-1Z', color), r)
 }
 
+export function heart(b: Brush, x: number, y: number, r: number, turn = 0) {
+  if (r > .2) b.at(x, y, turn, () => b.path('M0 1C-1.5 .1-1.1-.9-.5-.9-.2-.9 0-.7 0-.5 0-.7 .2-.9 .5-.9 1.1-.9 1.5 .1 0 1Z', C.tie), r)
+}
+
+export function note(b: Brush, x: number, y: number, r: number, turn = 0) {
+  if (r > .05) b.at(x, y, turn, () => {
+    b.oval(-3, 6, 4, 3.2, C.furDark, -.3)
+    b.line('M.2 5V-8Q6-7 6-1', C.furDark, 2.4)
+  }, r)
+}
+
 export function drawTool(b: Brush, tool: Tool, p: Pose, t: number, grip: number) {
   if (tool === 'none' || grip < .02) return
   // Grow from between the hands rather than from the floor.
   const twoHanded = tool === 'book' || tool === 'papers'
-  const x = twoHanded ? 0 : tool === 'tray' || tool === 'watch' ? p.rx : p.lx
-  const y = tool === 'tray' || tool === 'watch' ? p.ry : p.ly
+  const oneHanded = tool === 'tray' || tool === 'watch' || tool === 'tea'
+  const x = twoHanded ? 0 : oneHanded ? p.rx : p.lx
+  const y = oneHanded ? p.ry : p.ly
   b.c.save()
   b.c.translate(x, y)
   b.c.scale(grip, grip)

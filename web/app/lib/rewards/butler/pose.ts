@@ -7,13 +7,18 @@ export interface Pose {
   headX: number
   headY: number
   headRoll: number
+  turn: number // -1 .. 1, the face turning on the head; follows the eyes unless set
+  pitch: number // -1 .. 1, up and down
   lookX: number // -1 .. 1
   lookY: number
   lid: number // 0 open, 1 closed
-  joy: number // 1 turns the eyes into smiling arcs
+  joy: number // cheeks pushing the eyes up; 1 leaves smiling arcs
+  pupil: number // > 0 wide and tender, < 0 startled
   brow: number // > 0 worried, < 0 determined
+  browY: number // > 0 raised
   smile: number // -1 .. 1
   gape: number // how open the mouth is
+  round: number // 1 makes the open mouth an "o"
   lx: number // hands
   ly: number
   rx: number
@@ -24,11 +29,11 @@ export interface Pose {
 export type Joint = keyof Pose
 
 export type Tool =
-  | 'none' | 'lens' | 'book' | 'pad' | 'exam' | 'calendar' | 'papers' | 'tray' | 'watch'
+  | 'none' | 'tea' | 'lens' | 'book' | 'pad' | 'exam' | 'calendar' | 'papers' | 'tray' | 'watch'
 
 export const REST: Pose = {
-  squash: 0, lean: 0, headX: 0, headY: 0, headRoll: 0, lookX: 0, lookY: 0, lid: 0, joy: 0,
-  brow: 0, smile: .6, gape: 0, lx: -43, ly: -29, rx: 43, ry: -29, glasses: 0, ears: 0,
+  squash: 0, lean: 0, headX: 0, headY: 0, headRoll: 0, turn: 0, pitch: 0, lookX: 0, lookY: 0,
+  lid: 0, joy: .14, pupil: .3, brow: 0, browY: .15, smile: .8, gape: 0, round: 0, lx: -42, ly: -27, rx: 42, ry: -27, glasses: 0, ears: 0,
 }
 export const JOINTS = Object.keys(REST) as Joint[]
 
@@ -38,11 +43,19 @@ export const pulse = (x: number) => Math.sin(Math.PI * clamp(x)) ** 2
 /** A smooth 0 → 1 step while x runs from 0 to 1. */
 export const ramp = (x: number) => { const u = clamp(x); return u * u * (3 - 2 * u) }
 
-/** The coat dips before liftoff and on landing while the feet stay planted. */
-export function jump(t: number) {
-  const phase = clamp((t - .16) / .42)
+/** The last step whose time has come. Springs turn the cuts into movement. */
+export function steps(t: number, first: Partial<Pose>, ...later: [from: number, pose: Partial<Pose>][]) {
+  let pose = first
+  for (const [from, next] of later) if (t >= from) pose = next
+  return pose
+}
+
+/** Crouch, fly, land: `t` seconds into a jump of `high` units. */
+export function jump(t: number, high = 14) {
+  const air = .36 + high * .005
+  const phase = clamp((t - .16) / air)
   return {
-    height: 13 * 4 * phase * (1 - phase),
-    bend: 7 * pulse(t / .16) + 5 * pulse((t - .58) / .21),
+    height: high * 4 * phase * (1 - phase),
+    squash: .13 * pulse(t / .2) - .07 * pulse((t - .14) / (air * .7)) + .1 * pulse((t - .12 - air) / .24),
   }
 }

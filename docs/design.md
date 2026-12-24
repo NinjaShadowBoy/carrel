@@ -436,13 +436,22 @@ first, then new round-robin across topics, then weakest.
   task), empty states, quick practice, the task bar, the tasks drawer, the
   sidebar, the assistant and exam results. He stays out of a running exam.
 - **Butler's motion** (`web/app/lib/rewards/butler/`): `acts.ts` gives joint
-  targets over time, `rig.ts` chases them with springs, `figure.ts` and
-  `tools.ts` paint one frame. To add an act, extend `ButlerAct` and `ACTS`.
-  Shapes are flat: one fill each, no outlines, no gradients, colors from
-  `brush.ts`. His eyes follow the pointer, a click makes him perform, and he
-  dozes after 150 seconds without input. He stops offscreen and in hidden tabs.
-  The small idle one repaints only to blink or for a habit. Reduced motion
-  shows one key pose per act.
+  targets over time, `rig.ts` chases them with springs, `figure.ts` (body),
+  `head.ts` (face), `tools.ts` and `effects.ts` paint one frame, and
+  `manners.ts` decides how he answers a click or a stroke. The website uses the
+  same files. To add an act, extend `ButlerAct` and `ACTS`. Shapes are flat: one
+  fill each, no outlines, no gradients, colors from `brush.ts`. The face is
+  layered by depth so it turns, the eyes move before the head, and ears, tuft,
+  bow tie, tail and coat tails swing on after it. He stops offscreen and in
+  hidden tabs. The small idle one repaints only to blink or for a habit. Reduced
+  motion shows one key pose per act.
+- **Butler's feelings**: every act is a short scene in which he notices, feels,
+  then acts. After a mistake he first shares the disappointment and only then
+  offers tea or encouragement; he never looks let down by the learner. `cheer`
+  and `comfort` have several versions, played in turn. His eyes follow the
+  pointer, he brightens when it comes close, a click makes him giggle or
+  perform, stroking him earns hearts, and he dozes after 150 seconds without
+  input, then wakes with a start and pretends he was not asleep.
 - **Navigation motion**: Route changes replace content in place. Course and
   analytics panels use a 90 ms opacity change on the incoming panel alone,
   skipped with reduced motion. Exam and quick-practice questions swap without

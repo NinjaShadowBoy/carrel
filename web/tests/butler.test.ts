@@ -7,6 +7,8 @@ import en from '~/i18n/en'
 import { actForJob, actForTool, type ButlerAct } from '~/lib/butlerActs'
 import { ACTS } from '~/lib/rewards/butler/acts'
 import { VIEWS } from '~/lib/rewards/butler/figure'
+import { HEAD_Y } from '~/lib/rewards/butler/head'
+import { Manners } from '~/lib/rewards/butler/manners'
 import { Rig, stillFrame } from '~/lib/rewards/butler/rig'
 import { app } from '~/stores/app'
 
@@ -37,6 +39,61 @@ describe('Butler', () => {
         }
       })
     }
+  })
+
+  it('keeps his ears in view, however high he jumps', () => {
+    for (const act of acts) for (let take = 0; take < 3; take++) {
+      const rig = new Rig()
+      for (let i = 0; i <= take; i++) rig.play(act)
+      run(rig, 5, () => {
+        const { pose, lift } = rig.frame()
+        const ears = (HEAD_Y - 58 + pose.headY) * (1 - pose.squash) - lift
+        expect(ears, `${act}, take ${take}`).toBeGreaterThan(VIEWS.full[1])
+      })
+    }
+  })
+
+  it('does not celebrate or console the same way twice in a row', () => {
+    for (const act of ['cheer', 'comfort'] as const) {
+      const rig = new Rig()
+      rig.play(act)
+      run(rig, 1.8)
+      const first = rig.frame()
+      rig.play(act)
+      run(rig, 1.8)
+      expect(rig.frame().pose.ry, act).not.toBeCloseTo(first.pose.ry, 0)
+    }
+  })
+
+  it('comes down when a jump is cut short', () => {
+    const rig = new Rig()
+    rig.play('cheer')
+    run(rig, .35)
+    const { lift } = rig.frame()
+    expect(lift).toBeGreaterThan(5)
+    rig.play('idle')
+    run(rig, 1 / 60)
+    expect(rig.frame().lift).toBeGreaterThan(lift - 4)
+    run(rig, .5)
+    expect(rig.frame().lift).toBe(0)
+  })
+
+  it('enjoys being stroked, but not a pointer passing by', () => {
+    const manners = new Manners()
+    for (let i = 0; i <= 10; i++) manners.stroke(i * 20, 100, i * 16)
+    expect(manners.act).toBeNull()
+    for (let i = 0; i < 40; i++) manners.stroke(50 + Math.sin(i / 3) * 30, 100, 200 + i * 16)
+    expect(manners.act).toBe('pat')
+    manners.settle(1, 1200)
+    expect(manners.act).toBe('pat')
+    manners.settle(3, 3000)
+    expect(manners.act).toBeNull()
+  })
+
+  it('starts when he is poked in his sleep', () => {
+    const manners = new Manners()
+    expect(manners.poke(true)).toBe('wake')
+    expect(manners.poke(false)).toBe('giggle')
   })
 
   it('puts one tool away before taking the next', () => {
