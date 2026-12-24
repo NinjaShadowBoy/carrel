@@ -1,5 +1,6 @@
 <script setup lang="ts">
 definePageMeta({ name: 'sources', tab: true })
+import ButlerSpot from '~/components/ButlerSpot.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CarrelMarkdown from '~/components/CarrelMarkdown.vue'
@@ -109,7 +110,9 @@ async function clearResources() {
     <article v-if="md?.trim()" class="sheet paper">
       <CarrelMarkdown :source="md" :course="id" />
     </article>
-    <UEmpty v-else-if="md !== null && !editing" icon="i-lucide-library" :title="$t('sources.emptyTitle')" :description="$t('sources.emptyBody')" />
+    <UEmpty v-else-if="md !== null && !editing" :title="$t('sources.emptyTitle')" :description="$t('sources.emptyBody')">
+      <template #leading><ButlerSpot act="search" :size="128" icon="i-lucide-library" /></template>
+    </UEmpty>
   </div>
 </template>
 

@@ -1,102 +1,161 @@
 <script setup lang="ts">
+// Runs Butler on a canvas: the rig moves him, the figure paints him. Use
+// ButlerSpot to place him.
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { paintButler, type Mood, type Pose } from '~/lib/rewards/butler'
+import type { ButlerAct } from '~/lib/butlerActs'
 import { cue } from '~/lib/rewards/audio'
+import { paintButler } from '~/lib/rewards/butler/figure'
+import { Rig, stillFrame } from '~/lib/rewards/butler/rig'
 
-const props = withDefaults(defineProps<{ mood?: Mood; size?: number }>(), { mood: 'ready', size: 88 })
+const props = defineProps<{ act: ButlerAct; bust?: boolean }>()
+
+const DOZES_AFTER = 150_000 // ms without a sign of the learner
+const TRICKS: ButlerAct[] = ['cheer', 'greet', 'serve']
+const TRICK_LASTS = 3
+
 const canvas = ref<HTMLCanvasElement>()
-const pose: Pose = { look: 0, pitch: 0, raise: 0, leftRaise: 0, ponder: 0, tilt: 0, grin: 0 }
-let frame = 0, start = 0, last = 0, look = 0, pitch = 0
-let visible = true
-let motion: MediaQueryList | undefined
-let observer: IntersectionObserver | undefined
+const rig = new Rig()
 let context: CanvasRenderingContext2D | null = null
-let reaction: Mood | undefined
+let motion: MediaQueryList | undefined
+let onScreen: IntersectionObserver | undefined
+let resized: ResizeObserver | undefined
+let visible = true
+let frame = 0
+let nap: ReturnType<typeof setTimeout> | undefined
+let last = 0
+let seen = 0
+let gaze: { x: number; y: number } | undefined
+let trick: ButlerAct | null = null
+let tricks = 0
+let playing: ButlerAct | undefined
+
+const calm = () => !!motion?.matches
+
+function play(act: ButlerAct) {
+  playing = act
+  rig.play(act)
+}
+
+function choose(now: number) {
+  if (trick && rig.elapsed > TRICK_LASTS) trick = null
+  const dozes = !props.bust && props.act === 'idle' && now - seen > DOZES_AFTER
+  const act = trick ?? (dozes ? 'sleep' : props.act)
+  if (act !== playing) play(act)
+}
 
 function draw(now: number) {
   frame = 0
-  if (!context || !visible || document.hidden) return
-  const still = !!motion?.matches
-  let t = (now - start) / 1000
-  if (reaction && t > 1.5 && !still) {
-    reaction = undefined
-    start = now
-    t = 0
+  const el = canvas.value
+  if (!context || !el?.width || !visible || document.hidden) return
+  const view = props.bust ? 'bust' : 'full'
+  if (!calm()) {
+    choose(now)
+    rig.advance((now - last) / 1000, props.bust ? undefined : gaze)
+    last = now
   }
-  const mood = reaction ?? props.mood
-  const happy = mood === 'success' || mood === 'complete'
-  const thinking = mood === 'thinking'
-  const follow = still || !last ? 1 : 1 - Math.exp(-(now - last) / 85)
-  last = now
-  const ease = (v: number, target: number) => v + (target - v) * follow
-  pose.look = ease(pose.look, (!still && look) || (thinking ? .65 : 0))
-  pose.pitch = ease(pose.pitch, (!still && pitch) || (thinking ? -.4 : 0))
-  pose.raise = ease(pose.raise, +happy)
-  pose.leftRaise = ease(pose.leftRaise, +(mood === 'complete'))
-  pose.ponder = ease(pose.ponder, +thinking)
-  pose.tilt = ease(pose.tilt, mood === 'retry' ? -.13 : thinking ? .085 : 0)
-  pose.grin = ease(pose.grin, +happy)
-  context.clearRect(0, 0, 160, 160)
-  paintButler(context, pose, mood, t, still)
-  if (!still) frame = requestAnimationFrame(draw)
+  context.clearRect(0, 0, el.width, el.width)
+  paintButler(context, el.width, view, calm() ? stillFrame(props.act) : rig.frame())
+  if (calm()) return
+  // The small one can stay on screen all day: wait for his next blink instead
+  // of repainting a picture that does not change.
+  const rest = props.bust ? rig.rest() : 0
+  if (rest > .1) {
+    nap = setTimeout(() => {
+      rig.skip(rest)
+      resume()
+    }, rest * 1000)
+  } else frame = requestAnimationFrame(draw)
 }
 
 function resume() {
   cancelAnimationFrame(frame)
-  draw(performance.now())
-}
-function react(next?: Mood) {
-  reaction = next
-  start = performance.now()
-  resume()
-}
-function greet() {
-  react(reaction ? undefined : 'complete')
-  cue('hello')
-}
-function followPointer(event: PointerEvent) {
-  const rect = canvas.value?.getBoundingClientRect()
-  if (!rect?.width || motion?.matches) return
-  look = 2 * (event.clientX - rect.left) / rect.width - 1
-  pitch = 2 * (event.clientY - rect.top) / rect.height - 1
+  clearTimeout(nap)
+  last = performance.now()
+  draw(last)
 }
 
-watch(() => props.mood, () => react())
+function fit() {
+  const el = canvas.value
+  if (!el) return
+  const pixels = Math.round(el.clientWidth * Math.min(3, devicePixelRatio || 1))
+  if (pixels && pixels !== el.width) {
+    el.width = el.height = pixels
+    resume()
+  }
+}
+
+function notice() {
+  seen = performance.now()
+}
+
+function follow(event: PointerEvent) {
+  notice()
+  const box = canvas.value?.getBoundingClientRect()
+  if (!box?.width) return
+  // His eyes sit a third of the way down; far away counts little more than near.
+  const x = event.clientX - box.left - box.width / 2, y = event.clientY - box.top - box.height / 3
+  const reach = Math.hypot(x, y) + box.width
+  gaze = { x: x / reach, y: y / reach }
+}
+
+function perform() {
+  notice()
+  trick = TRICKS[tricks++ % TRICKS.length]!
+  play(trick)
+  resume()
+  void cue('hello')
+}
+
+watch(() => [props.act, props.bust], () => {
+  trick = null
+  if (context) resume()
+})
+
 onMounted(() => {
   if (!canvas.value || typeof CanvasRenderingContext2D === 'undefined') return
   context = canvas.value.getContext('2d')
   if (!context) return
-  context.scale(2.5, 2.5)
+  notice()
   motion = matchMedia('(prefers-reduced-motion: reduce)')
   motion.addEventListener('change', resume)
   document.addEventListener('visibilitychange', resume)
-  observer = new IntersectionObserver(([entry]) => {
+  if (!props.bust) {
+    window.addEventListener('pointermove', follow, { passive: true })
+    window.addEventListener('keydown', notice, { passive: true })
+  }
+  onScreen = new IntersectionObserver(([entry]) => {
     visible = !!entry?.isIntersecting
-    resume()
+    if (visible) resume()
   })
-  observer.observe(canvas.value)
-  react()
+  onScreen.observe(canvas.value)
+  resized = new ResizeObserver(fit)
+  resized.observe(canvas.value)
+  fit()
 })
+
 onBeforeUnmount(() => {
   motion?.removeEventListener('change', resume)
   document.removeEventListener('visibilitychange', resume)
-  observer?.disconnect()
+  window.removeEventListener('pointermove', follow)
+  window.removeEventListener('keydown', notice)
+  onScreen?.disconnect()
+  resized?.disconnect()
   cancelAnimationFrame(frame)
+  clearTimeout(nap)
+  context = null
 })
 </script>
 
 <template>
-  <button type="button" class="butler" :style="{ '--size': size + 'px' }" :data-mood="mood"
-    :aria-label="$t('rewards.greet')" @click="greet" @pointermove="followPointer" @pointerleave="look = pitch = 0">
-    <canvas ref="canvas" width="400" height="400" aria-hidden="true" />
+  <span v-if="bust" class="figure" aria-hidden="true"><canvas ref="canvas" /></span>
+  <button v-else type="button" class="figure" :aria-label="$t('rewards.greet')" @click="perform">
+    <canvas ref="canvas" aria-hidden="true" />
   </button>
 </template>
 
 <style scoped>
-.butler {
-  display: block; flex: none; width: var(--size); aspect-ratio: 1;
-  background: none; border: 0; padding: 0; border-radius: 25%; cursor: pointer;
-}
-.butler:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
-canvas { display: block; width: 100%; pointer-events: none; }
+.figure { display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 25%; background: none; }
+button.figure { cursor: pointer; }
+.figure:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
 </style>

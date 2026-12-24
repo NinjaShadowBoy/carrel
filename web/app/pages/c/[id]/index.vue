@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ButlerSpot from '~/components/ButlerSpot.vue'
 import InlineText from '~/components/ui/InlineText.vue'
 definePageMeta({ name: 'learn', tab: true })
 import { computed, onMounted, reactive, ref } from 'vue'
@@ -450,7 +451,8 @@ async function removeRecord(r: LearningRecord) {
     <AttachPanel v-if="course.restricted || ctx.attach.value.length" />
 
     <!-- not planned yet -->
-    <UEmpty v-if="!modules.length" as="section" icon="i-lucide-list-tree" :title="$t('learn.noPlanTitle')" :description="$t('learn.noPlanBody')">
+    <UEmpty v-if="!modules.length" as="section" :title="$t('learn.noPlanTitle')" :description="$t('learn.noPlanBody')">
+      <template #leading><ButlerSpot act="greet" :job="planJob?.type" :size="128" icon="i-lucide-list-tree" /></template>
       <template #actions>
         <JobButton v-if="canStart('course.plan')" :job="planJob" :label="$t('learn.planNow')" :running-label="$t('learn.planning')" icon="sparkle" variant="primary big" @start="plan" />
         <UButton v-if="!onDevice()" variant="soft" icon="i-lucide-plus" @click="showNewLesson = !showNewLesson">{{ $t('lifecycle.newLesson') }}</UButton>

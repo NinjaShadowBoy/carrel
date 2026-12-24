@@ -2,6 +2,7 @@
 definePageMeta({ name: 'practice', tab: true })
 // Port of the v1 exam dashboard (_exam/app/app.js courseView) plus weak
 // concepts with re-teach / more questions, live grading state and language choice.
+import ButlerSpot from '~/components/ButlerSpot.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -216,7 +217,8 @@ async function removeAttempt(a: AttemptSummary) {
       </UAlert>
 
       <!-- empty bank -->
-      <UEmpty v-if="!s.total" icon="i-lucide-circle-help" :title="$t('practice.emptyTitle')" :description="$t('practice.emptyBody')">
+      <UEmpty v-if="!s.total" :title="$t('practice.emptyTitle')" :description="$t('practice.emptyBody')">
+        <template #leading><ButlerSpot act="think" :job="bankBuild?.type" :size="128" icon="i-lucide-circle-help" /></template>
         <template v-if="canStart('bank.build')" #actions>
           <JobButton :job="bankBuild" :label="$t('practice.buildBank')" :running-label="$t('practice.building')" variant="primary" icon="sparkle" @start="startJob('bank.build', id, ctx.withAttach())" />
         </template>

@@ -424,22 +424,31 @@ first, then new round-robin across topics, then weakest.
   while a round has focus. A round starts with unanswered
   questions, then misses, then older successes. It never creates a graded
   attempt, marks the lesson done, or changes the FSRS schedule.
-- **Study companion**: `StudyStart.vue` suggests a five-minute sprint on the
-  course with the most due concepts or a reading/ready lesson. `ButlerFigure.vue`
-  reacts on the dashboard and in `PracticeRound.vue`. The two surfaces share
-  the desk illustration in `web/public/study-window.svg`. Appearance controls
-  visibility with `settings.show_butler`, falling back to the browser preference (`carrel.mascot.enabled`, on by default).
-  The figure stays out of exams. Reduced motion keeps the expressions still.
-  The jacket covers the sleeve roots. Gloves hang at the sides, pivot at the
-  wrists and open inward during the wave. The arms settle independently.
-  Two rounded feet sit beneath the coat without visible legs and stay
-  planted during the crouch and landing.
+- **Study companion**: Butler is a badger in a tailcoat who does everything
+  Carrel does for the learner: he reads, sorts, searches, writes, plans, marks
+  and encourages. `ButlerSpot.vue` is the only way to place him. Give it an
+  `act`, or a `job` type that `lib/butlerActs.ts` maps to one. Under about
+  60 px use `bust` (head and shoulders). Its slot or `icon` shows when he is
+  turned off (`settings.show_butler`, falling back to the browser preference
+  `carrel.mascot.enabled`, on by default) or left out of the build.
+  `ButlerNote.vue` adds a speech bubble and must never hold information found
+  nowhere else. He appears in onboarding, the dashboard (doing the running
+  task), empty states, quick practice, the task bar, the tasks drawer, the
+  sidebar, the assistant and exam results. He stays out of a running exam.
+- **Butler's motion** (`web/app/lib/rewards/butler/`): `acts.ts` gives joint
+  targets over time, `rig.ts` chases them with springs, `figure.ts` and
+  `tools.ts` paint one frame. To add an act, extend `ButlerAct` and `ACTS`.
+  Shapes are flat: one fill each, no outlines, no gradients, colors from
+  `brush.ts`. His eyes follow the pointer, a click makes him perform, and he
+  dozes after 150 seconds without input. He stops offscreen and in hidden tabs.
+  The small idle one repaints only to blink or for a habit. Reduced motion
+  shows one key pose per act.
 - **Navigation motion**: Route changes replace content in place. Course and
   analytics panels use a 90 ms opacity change on the incoming panel alone,
   skipped with reduced motion. Exam and quick-practice questions swap without
   animation. Exam navigation moves focus and resets scroll after the new
   question mounts. Code questions can use a wider sheet immediately.
-  The optional rewards feature draws Butler on Canvas and plays [bundled audio](study-engagement.md#audio) with Web Audio. DailyGoal reads [saved activity](api.md) independently of the analytics dashboard.
+  The optional rewards feature draws Butler and plays [bundled audio](study-engagement.md#audio) with Web Audio. DailyGoal reads [saved activity](api.md) independently of the analytics dashboard.
 - **Live agent activity**: Persistent wrapping `TaskQueueBar.vue`
   (`min-height: 36px; height: auto`) while jobs run
   plus upgraded `JobLog.vue` rendering typed `ActivityDetail` cards, collapsible

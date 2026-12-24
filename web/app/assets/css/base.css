@@ -96,7 +96,7 @@ table, .num, time { font-variant-numeric: tabular-nums; }
   aspect-ratio: 220 / 156;
   background: url('/study-window.svg') center / contain no-repeat;
 }
-.study-window .butler { width: 56%; height: auto; margin-top: 7%; }
+.study-window .butler { width: 62%; margin-top: 3%; }
 /* #end rewards */
 
 /* ------------------------------------------------------------------ type */

@@ -3,6 +3,13 @@
 What changed in each version of Carrel, newest first. Carrel shows this
 page once after an update, and in Settings.
 
+## 0.3.3 (2026-12-24)
+
+- **Meet the new Butler.** He is now a badger in a tailcoat, redrawn from scratch with livelier movement. He searches, reads, sorts, writes, plans and marks while Carrel does, and he follows your pointer, checks his watch and nods off when you are away. Click him to say hello.
+- Find Butler in more places: the assistant, the sidebar, the task bar, onboarding, empty pages and your exam results. Settings > Appearance still turns him off everywhere.
+- Fixed onboarding not opening the first time you start Carrel.
+- Windows: `carrel.exe` closes its own terminal window when you double-click it, and signing in to a provider opens only one terminal.
+
 ## 0.3.2 (2026-12-23)
 
 - Keep chat messages when looking up large lessons. Approved actions resume automatically, and follow-up messages wait their turn.
