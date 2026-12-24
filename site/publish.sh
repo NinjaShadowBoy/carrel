@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the landing page and publishes it to the gh-pages branch, which GitHub
-# Pages serves at https://ninjashadowboy.github.io/carrel/.
+# Pages serves at https://carrel.alexabena.space/.
 #   site/publish.sh --build   only bundles main.ts, to look at the page locally
 set -euo pipefail
 cd "$(dirname "$0")"
