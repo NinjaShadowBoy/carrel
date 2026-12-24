@@ -12,6 +12,7 @@ import ToastHost from '~/components/ToastHost.vue'
 import WhatsNew from '~/components/WhatsNew.vue'
 // #end changelog
 import { net } from '~/api/client'
+import { libraryGate } from '~/middleware/auth-library.global'
 import { useAppStore } from '~/stores/app'
 import { useLibraryStore } from '~/stores/library'
 import { useUiStore } from '~/stores/ui'
@@ -76,6 +77,17 @@ watch(
   () => appStore.info?.library?.path,
   (p) => {
     if (p) void libraryStore.loadCourses()
+  },
+  { immediate: true },
+)
+
+// The route guard only runs on navigation. When the first load failed and a
+// later one finds no library, onboarding has to open from here.
+const router = useRouter()
+watch(
+  () => (appStore.info ? libraryGate(String(route.name)) : null),
+  (gate) => {
+    if (gate) void router.replace({ name: gate })
   },
   { immediate: true },
 )
