@@ -1227,6 +1227,8 @@ pub fn open_terminal(bin: &Path, args: &[&str]) -> Result<(), String> {
             .arg("/k")
             .arg(bin)
             .args(args);
+        // Hides only this helper: `start` opens the sign-in terminal itself.
+        crate::procutil::hide_window(&mut cmd);
         cmd.spawn()
             .map(|_| ())
             .map_err(|error| format!("cannot open terminal: {error}"))

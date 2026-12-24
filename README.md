@@ -7,7 +7,9 @@ I built Carrel to study my courses (especially at Ensimag) without tying my note
 
 ## Download and run
 
-Grab a standalone binary from [GitHub Releases](https://github.com/NinjaShadowBoy/carrel/releases/latest) and check it against `SHA256SUMS.txt`:
+**On Windows, use the installer:** download `Carrel_X.Y.Z_x64-setup.exe` from [GitHub Releases](https://github.com/NinjaShadowBoy/carrel/releases/latest). It installs the desktop app, which has its own window, no terminal and in-app updates.
+
+The standalone binaries below run Carrel in your browser instead. Check them against `SHA256SUMS.txt`:
 
 | Platform | Architecture | Archive |
 | --- | --- | --- |
@@ -17,7 +19,7 @@ Grab a standalone binary from [GitHub Releases](https://github.com/NinjaShadowBo
 | Linux | x86_64 | `carrel-vX.Y.Z-0x01ff-linux-x86_64.tar.gz` |
 | Linux | ARM64 | `carrel-vX.Y.Z-0x01ff-linux-aarch64.tar.gz` |
 
-- **Windows:** unzip and run `carrel.exe` (or `.\carrel.exe serve --library <DIR>`).
+- **Windows:** unzip and run `carrel.exe` (or `.\carrel.exe serve --library <DIR>`). A double-click closes its terminal window at once and leaves Carrel running: stop it with Quit in the app.
 - **Linux:** `tar -xzf carrel-v*-linux-*.tar.gz && cd carrel-v*-linux-* && ./carrel`
 - **macOS:** `tar -xzf carrel-v*-macos-*.tar.gz && cd carrel-v*-macos-* && xattr -d com.apple.quarantine ./carrel && ./carrel`
 

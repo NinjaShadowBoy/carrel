@@ -42,7 +42,7 @@ Layer 1 (Domain):        src/library.rs (+ library/)                    course/l
                          src/agent/{mod,prompt,run,stream,detect,       CLI adapters + ureq HTTP runner,
                                     fallback,opencode,http}.rs          ActivityDetail, model cache
                          src/visual.rs (+ visual/)                      D2, PDF crop, structure, validate
-                         src/pdf.rs (+ pdf/native.rs)                   native PDFium + Poppler/mutool fallback
+                         src/pdf.rs (+ pdf/)                            native PDFium + Poppler/mutool fallback
                          src/search.rs                                  in-memory BM25 course index
                          src/tutor.rs                                   per-lesson tutor sessions, ThreadStatus
                          src/materials.rs, src/digest.rs                role classification, PDF digests
@@ -64,7 +64,7 @@ Layer 0 (Foundation):    src/model.rs                                   wire typ
 - **Shared serve lifecycle:** `src/server.rs` is the single boot implementation (`start(StartOptions) -> StartOutcome`, `ServerHandle::shutdown`, `init_tracing`, browser opener). `carrel-rs serve` and `src-tauri` must both call it instead of duplicating lock/bind/recovery/router code.
 - **Tauri shell:** `src-tauri/` is a thin desktop crate (`tauri 2.13` + `tauri-build`) that depends on the root crate, starts the server on an ephemeral loopback port (`port: 0`), and loads `http://127.0.0.1:<port>/` in a native resizable window (`inner_size(1280.0, 860.0)`, `min_inner_size(320.0, 480.0)`, `resizable(true)`). It must not reimplement API or storage logic, and it must keep the loopback origin so `api_headers`, cookies, and SSE keep working unchanged.
 - **Handlers stay thin:** Decode and validate extractors, call domain/orchestration helpers, and encode the response. Keep `src/api/mod.rs` to router assembly, `ApiError` mapping, and shared middleware (`api_headers`, `require_library`).
-- **One responsibility per module:** Split route groups by feature (`chat.rs`, `lifecycle_routes.rs`, `exam_extra_routes.rs`, `package_routes.rs`, `tools_routes.rs`, etc.).
+- **One responsibility per module:** A file `x.rs` keeps the public types and entry points and re-exports the rest from private submodules in `x/`, so callers never depend on the split. Examples: `agent/stream/` has one parser per provider, `agent/run/command.rs` one function per provider CLI, `library/exam_bank/` one file per kind of check, and `jobs/handlers/` keeps tutor and grading steps out of the main job flow. Split route groups by feature (`chat.rs`, `lifecycle_routes.rs`, `exam_extra_routes.rs`, `package_routes.rs`, `tools_routes.rs`, etc.).
 - **Frontend mirrors the backend:** `web/app/api/types.ts` and `web/app/api/client.ts` implement the contract in `docs/api.md`; components never call raw `fetch('/api/...')` except for static asset text. `src/model.rs` mirrors those wire types.
 - **Shared state is passed, not global:** `AppState` holds an `RwLock<LibrarySnapshot>`, `loaded` flag, `LibraryLock`, sandbox handle, and detector seams. Clone its `Arc`s on request paths, never the underlying library data.
 
