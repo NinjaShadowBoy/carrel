@@ -1,7 +1,10 @@
 // The choreography: where every joint wants to be, t seconds into an act.
 // Springs in rig.ts chase these targets, so a target may jump freely.
+//
+// Each act is a small scene: he notices, he feels something, then he acts.
+// `take` counts how often he has done it, so good news is not always the same.
 import type { ButlerAct } from '~/lib/butlerActs'
-import { clamp, jump, pulse, type Pose, type Tool } from './pose'
+import { clamp, jump, pulse, steps, type Pose, type Tool } from './pose'
 
 export interface Cue {
   pose: Partial<Pose>
@@ -10,27 +13,40 @@ export interface Cue {
   lift?: number
   /** Fast strokes of the right hand, too quick for the springs. */
   pen?: [number, number]
+  /** Notes in the air. */
+  hum?: boolean
 }
 
-const { sin, floor, sign } = Math
+const { sin, floor, sign, abs } = Math
 
-/** Small habits that break up standing still, one every ten seconds. */
-export const HABIT = { every: 10, from: 6, lasts: 2.4 }
+/** Small habits that break up standing still, one every eight seconds. */
+export const HABIT = { every: 8, from: 4.6, lasts: 2.6 }
 
 function habit(t: number): Cue {
   const n = floor(t / HABIT.every)
   const u = t - n * HABIT.every - HABIT.from
   if (u < 0 || u > HABIT.lasts) return { pose: {} }
-  switch (n % 3) {
-    case 0: // straightens his bow tie
-      return { pose: {
-        lx: -13 + sin(u * 9) * 2, ly: -66, rx: 13 + sin(u * 9) * 2, ry: -66,
-        headY: -3, headRoll: sin(u * 4.5) * .05, lookY: -.3, lid: .25, smile: .8,
+  switch (n % 5) {
+    case 0: // straightens his bow tie, and is pleased with it
+      return { pose: steps(u,
+        { lx: -14 + sin(u * 10) * 2.5, ly: -56, rx: 14 + sin(u * 10) * 2.5, ry: -56, headY: -4, headRoll: sin(u * 5) * .06, lookY: .7, pitch: -.4, browY: .5, smile: .5 },
+        [1.5, { headY: -5, joy: 1, smile: 1, ears: .8, squash: -.03, lx: -40, rx: 40 }]) }
+    case 1: // hums, rocking on his heels
+      return { hum: true, pose: {
+        lean: sin(u * 5) * .06, headRoll: sin(u * 5 - .6) * .1, headY: abs(sin(u * 5)) * -3, joy: 1, smile: .9, ears: .5,
+        lx: -36, ly: -30, rx: 36, ry: -30,
       } }
-    case 1: // checks the time
-      return { tool: 'watch', pose: { rx: 21, ry: -55, headRoll: .09, headY: 3, lookX: .55, lookY: .95, ears: .3 } }
-    default: // looks around the room
-      return { pose: { lookX: u < 1.1 ? -1 : 1, headX: u < 1.1 ? -4 : 4, headRoll: u < 1.1 ? -.06 : .06, ears: 1 } }
+    case 2: // checks the time
+      return { tool: 'watch', pose: steps(u,
+        { rx: 23, ry: -48, headRoll: .1, headY: 4, lookX: .6, lookY: .95, browY: -.2, lid: .15 },
+        [1.7, { rx: 23, ry: -48, browY: .9, smile: .9, ears: .8, headY: -2 }]) }
+    case 3: // hears something, looks for it
+      return { pose: steps(u,
+        { lookX: -1, turn: -.9, headRoll: -.07, ears: 1, browY: .7, smile: .3 },
+        [1.1, { lookX: 1, turn: .9, headRoll: .07, ears: 1, browY: .3, smile: .3 }],
+        [2.1, { smile: .9, browY: .4 }]) }
+    default: // looks at the learner, fondly
+      return { pose: { headRoll: .13, headY: 1, pupil: .9, smile: 1, joy: u > 1 && u < 1.5 ? 1 : .15, browY: .5, ears: .5 } }
   }
 }
 
@@ -41,48 +57,114 @@ function penStroke(t: number): [number, number] {
   return [across * 18 - 9, (line < .82 ? sin(t * 26) * 1.7 : -3) + (floor(t / 1.5) % 3) * 6 - 6]
 }
 
-export const ACTS: Record<ButlerAct, (t: number) => Cue> = {
+/** Glad and calm, after the excitement. */
+const GLOW: Partial<Pose> = { smile: 1, joy: .3, pupil: .5, browY: .4, ears: .6, headRoll: .05 }
+/** Hands on his heart. */
+const HEART: Partial<Pose> = { lx: -9, ly: -45, rx: 10, ry: -51 }
+
+const CHEERS: ((t: number) => Cue)[] = [
+  (t) => { // jumps for joy, twice
+    const { height, squash } = jump(t < 1.5 ? t % .75 : 9, t < .75 ? 10 : 8)
+    const crouch = t < .13
+    return { lift: height, pose: {
+      ...GLOW, squash, joy: t < 2.5 ? 1 : .3, headY: crouch ? 7 : 1,
+      ...(crouch ? { lx: -48, ly: -22, rx: 48, ry: -22 }
+        : t < 2.1 ? { lx: -73, ly: -140 - sin(t * 14) * 5, rx: 73, ry: -140 + sin(t * 14) * 5, gape: 1, headRoll: sin(t * 7) * .08 }
+        : HEART),
+    } }
+  },
+  (t) => { // winds up, then punches the air
+    const { height, squash } = jump(t - .42, 11)
+    if (t < .5) return { pose: { squash: .11 * clamp(t / .3), headY: 9, lean: -.05, rx: 40, ry: -22, lx: -34, ly: -52, brow: -.8, lid: .15, smile: .5, ears: -.4 } }
+    return { lift: height, pose: t < 1.9
+      ? { squash, rx: 52, ry: -150 + pulse((t - 1.15) / .3) * 26, lx: -36, ly: -50, lean: .05, headRoll: -.08, headY: 1, joy: 1, smile: 1, gape: 1, ears: 1 }
+      : { ...GLOW, ...HEART, joy: t < 2.6 ? 1 : .3 } }
+  },
+  (t) => { // a little dance
+    const beat = floor(t / .34), side = beat % 2 ? 1 : -1, hop = pulse((t % .34) / .34)
+    if (t > 2.4) return { pose: { ...GLOW, ...HEART } }
+    return { lift: hop * 5, pose: {
+      lean: side * .1, headRoll: side * -.14, headX: side * 5, squash: .05 - hop * .09, joy: 1, smile: 1, gape: .7, ears: 1,
+      lx: side < 0 ? -66 : -30, ly: side < 0 ? -128 : -44, rx: side > 0 ? 66 : 30, ry: side > 0 ? -128 : -44,
+    } }
+  },
+]
+
+/** First he feels it with the learner. Only then does he help. */
+const FEELS: Partial<Pose> = { headRoll: -.14, headY: 7, brow: 1, browY: .4, pupil: .7, smile: -.4, ears: -1, lookY: .1, squash: .03, ...HEART }
+
+const COMFORTS: ((t: number) => Cue)[] = [
+  (t) => { // brings a cup of tea
+    if (t < 1.05) return { pose: FEELS }
+    const nod = pulse((t - 2.1) / .4) + pulse((t - 2.6) / .4)
+    return { tool: 'tea', pose: {
+      rx: 58, ry: -48 + sin(t * 2) * .8, lx: 10, ly: -42, headRoll: .1, headY: 1 + nod * 5, lean: .03,
+      brow: .35, browY: .5, pupil: .8, smile: .9, joy: t > 2 && t < 3 ? 1 : .12, ears: .1,
+    } }
+  },
+  (t) => { // hand on heart, then: we go again
+    if (t < 1) return { pose: FEELS }
+    if (t < 1.35) return { pose: { squash: .07, headY: 6, brow: -.4, smile: .5, rx: 34, ry: -40, lx: -36, ly: -30 } }
+    const pump = pulse((t - 1.75) / .4) + pulse((t - 2.25) / .4)
+    return { pose: {
+      headRoll: -.05, headY: pump * 5 - 2, brow: -.3, browY: .3, smile: 1, gape: t < 2.8 ? .55 : 0, joy: t > 2.7 ? .3 : 0, pupil: .5,
+      rx: t < 3 ? 47 : 10, ry: t < 3 ? -84 + pump * 15 : -51, lx: t < 3 ? -36 : -9, ly: t < 3 ? -30 : -45, squash: pump * .035 - .02, ears: .7,
+    } }
+  },
+]
+
+const take = (scenes: ((t: number) => Cue)[]) => (t: number, n: number) => scenes[n % scenes.length]!(t)
+
+export const ACTS: Record<ButlerAct, (t: number, take: number) => Cue> = {
   idle: habit,
 
   greet(t) {
-    if (t < .85) { // a proper bow first
-      return { pose: { headY: 17, headRoll: .1, lean: .07, squash: .05, lid: 1, rx: 7, ry: -43, lx: -36, ly: -34, smile: .8 } }
-    }
-    if (t < 2.9) {
-      return { pose: { rx: 77 + sin(t * 11) * 8, ry: -138, headRoll: .09, lean: -.03, joy: 1, smile: 1, gape: .8, ears: 1 } }
-    }
-    return habit(t - 2.9)
+    if (t > 3) return habit(t - 3)
+    return { pose: steps(t,
+      { browY: 1, pupil: .6, ears: 1, headY: -5, squash: -.05, smile: .8, gape: .3 }, // it's you!
+      [.32, { headY: 17, pitch: .9, headRoll: .06, lean: .06, squash: .08, lid: 1, rx: 6, ry: -44, lx: -44, ly: -26, smile: .9, ears: -.4 }], // a proper bow
+      [1.05, { rx: 74 + sin(t * 12) * 10, ry: -138, headRoll: .11, lean: -.03, headY: -2, joy: 1, smile: 1, gape: .85, ears: 1 }],
+      [2.6, { ...GLOW }]) }
   },
 
   think(t) {
-    const side = sign(sin(t * .8 + .6))
+    // Up to one side, up to the other, and a "hmm" in between.
+    const u = t % 5, side = u < 2.2 ? 1 : -1
+    const hmm = u > 1.9 && u < 2.5 || u > 4.5
     return { pose: {
-      rx: 19, ry: -72 + sin(t * 5) * 1.2, lx: 9, ly: -44, headRoll: .1 * side, headX: 3 * side, headY: -2,
-      lookX: .75 * side, lookY: -.85, brow: .35, smile: .15, ears: .4,
+      rx: 20, ry: -66 - pulse((t % .8) / .3) * 3.5, lx: 8, ly: -41, headRoll: .1 * side, headX: 3 * side, headY: hmm ? 3 : -2,
+      lookX: hmm ? 0 : .8 * side, lookY: hmm ? .4 : -.9, lid: hmm ? 1 : 0, brow: hmm ? -.5 : .25, browY: hmm ? 0 : .7, smile: hmm ? 0 : .2, ears: hmm ? -.2 : .5,
     } }
   },
 
   search(t) {
-    const sweep = sin(t * 1.7)
+    // Peers, stops, peers on: a steady sweep would look like a machine.
+    const u = t % 4.4
+    const found = u > 3.3
+    const x = u < 1 ? -1 : u < 1.7 ? -.2 : u < 2.6 ? .9 : u < 3.3 ? .3 : 0
     return { tool: 'lens', pose: {
-      headX: sweep * 9, headRoll: sweep * .07, lean: sweep * .045, lookX: sweep * .9, lookY: .15,
-      rx: 41 + sweep * 9, ry: -84, lx: -37, ly: -36, brow: -.4, smile: .35, ears: 1,
+      headX: x * 9, headRoll: x * .08, lean: x * .05, lookX: x * .9, turn: x * .7, lookY: found ? 0 : .3, headY: found ? -4 : 2 + abs(x) * 2,
+      rx: 44 + x * 10, ry: -80, lx: -38, ly: -34, brow: found ? 0 : -.5, browY: found ? 1 : 0, smile: found ? 1 : .3, gape: found ? .4 : 0, ears: found ? 1 : .3,
     } }
   },
 
   read(t) {
     const line = (t % 1.3) / 1.3
     const turning = pulse((t % 3.9 - 3.4) / .5)
+    // Something good on every third page.
+    const good = t % 7.8 > 5.2 && t % 7.8 < 6.6
     return { tool: 'book', pose: {
-      lx: -27, ly: -38, rx: 27 - turning * 22, ry: -38 - turning * 9, glasses: 1, headY: 5,
-      headRoll: sin(t * .8) * .04, lookX: line * 1.4 - .7, lookY: .85, smile: .5, lid: .12, ears: .2,
+      lx: -27, ly: -32, rx: 27 - turning * 22, ry: -32 - turning * 9, glasses: 1, headY: good ? 2 : 5,
+      headRoll: sin(t * .8) * .05, lookX: line * 1.4 - .7, turn: (line - .5) * .3, lookY: .8, pitch: .5, smile: good ? 1 : .5, browY: good ? .9 : 0, lid: .1, ears: good ? .9 : .1,
     } }
   },
 
   write(t) {
-    return { tool: 'pad', pen: penStroke(t), pose: {
-      lx: -25, ly: -34, rx: 8, ry: -42, headRoll: -.09, headY: 4, lookX: penStroke(t)[0] / 14, lookY: .9,
-      brow: -.35, smile: .4, lid: .1, ears: .2,
+    // Looks up for the right word every few lines.
+    const muse = t % 6 > 4.6
+    return { tool: 'pad', pen: muse ? [2, -4] : penStroke(t), pose: {
+      lx: -25, ly: -28, rx: 8, ry: -36, headRoll: muse ? .08 : -.09, headY: muse ? -1 : 5, lookX: muse ? .6 : penStroke(t)[0] / 14,
+      lookY: muse ? -.9 : .85, turn: muse ? .4 : 0, pitch: muse ? -.5 : .6, brow: muse ? .2 : -.5, browY: muse ? .7 : 0, smile: .5, lid: muse ? 0 : .12, ears: muse ? .7 : .1,
     } }
   },
 
@@ -90,16 +172,17 @@ export const ACTS: Record<ButlerAct, (t: number) => Cue> = {
     const beat = (t % 1.2) / 1.2
     const tick = pulse((beat - .3) / .35)
     return { tool: 'exam', pen: [tick * 7, -tick * 6], pose: {
-      lx: -25, ly: -34, rx: 13, ry: -52 + (floor(t / 1.2) % 3) * 9, glasses: 1, headY: 3 + tick * 3, headRoll: .06,
-      lookX: .1, lookY: .85, smile: .45 + tick * .5, brow: -.15, ears: tick,
+      lx: -25, ly: -28, rx: 13, ry: -46 + (floor(t / 1.2) % 3) * 9, glasses: 1, headY: 3 + tick * 4, headRoll: .06 - tick * .04,
+      lookX: .1, lookY: .8, pitch: .5, smile: .5 + tick * .5, browY: tick * .8, brow: -.3 + tick * .3, ears: tick,
     } }
   },
 
   plan(t) {
     const day = floor(t / 1.1)
-    return { tool: 'calendar', pen: [0, pulse((t % 1.1 - .45) / .3) * 3], pose: {
-      lx: -26, ly: -34, rx: -5 + (day % 3) * 9, ry: -44 + (floor(day / 3) % 2) * 8, headY: 3, headRoll: -.05,
-      lookX: (day % 3) * .4 - .4, lookY: .85, smile: .6, ears: .3,
+    const done = pulse((t % 1.1 - .5) / .35)
+    return { tool: 'calendar', pen: [0, done * 4], pose: {
+      lx: -26, ly: -28, rx: -5 + (day % 3) * 9, ry: -38 + (floor(day / 3) % 2) * 8, headY: 3 + done * 2.5, headRoll: -.05,
+      lookX: (day % 3) * .4 - .4, lookY: .8, pitch: .5, smile: .6 + done * .4, browY: done * .6, ears: .2 + done * .5,
     } }
   },
 
@@ -107,41 +190,54 @@ export const ACTS: Record<ButlerAct, (t: number) => Cue> = {
     const u = (t % 1.4) / 1.4
     const away = pulse(u)
     return { tool: 'papers', pose: {
-      lx: -30, ly: -40, rx: -8 + away * 55, ry: -46 - sin(Math.PI * u) * 12, headX: away * 5 - 2, headRoll: away * .09 - .04,
-      lookX: away * 1.7 - .8, lookY: .7, lean: away * .03, smile: .6, ears: away * .6,
+      lx: -30, ly: -39, rx: -8 + away * 55, ry: -45 - sin(Math.PI * u) * 14, headX: away * 6 - 3, headRoll: away * .12 - .05,
+      lookX: away * 1.7 - .8, lookY: .7, lean: away * .05 - .01, squash: pulse((u - .5) / .3) * .03, smile: .7, browY: away * .5, ears: away * .8,
     } }
   },
 
   serve(t) {
-    const reveal = clamp((t - .6) * 3)
+    // Keeps the secret for a moment, then lifts the cloche.
+    const open = t > .75
     return { tool: 'tray', pose: {
-      rx: 60, ry: -60 + sin(t * 2.2), lx: -30, ly: -40, lean: -.03, headRoll: .08, headX: 2, lookX: .75 - reveal * .5,
-      lookY: .15 - reveal * .2, smile: .7 + reveal * .3, gape: reveal * .35, ears: reveal,
+      rx: 59, ry: -58 + sin(t * 2.2), lx: open ? -52 : -30, ly: open ? -52 : -39, lean: open ? -.05 : .02, headRoll: open ? .1 : -.05, headX: 2, headY: open ? -3 : 3,
+      lookX: open ? .1 : .8, lookY: open ? 0 : .2, lid: open ? 0 : .2, browY: open ? .9 : .2, smile: 1, gape: open && t < 2.6 ? .6 : 0, joy: t > 1.5 && t < 2.6 ? 1 : 0,
+      squash: open ? -.02 : .03, ears: open ? 1 : .2,
     } }
   },
 
-  cheer(t) {
-    const { height, bend } = jump(t < 1.8 ? t % .9 : 9)
-    const up = t < 2.4
-    return { lift: height, pose: {
-      squash: bend * .018 - height * .004, joy: 1, smile: 1, gape: up ? 1 : .5, ears: 1,
-      lx: up ? -75 : -43, ly: up ? -138 - sin(t * 13) * 5 : -31, rx: up ? 75 : 43, ry: up ? -138 + sin(t * 13) * 5 : -31,
-      headRoll: sin(t * 7) * (up ? .07 : .025), headY: -3,
-    } }
-  },
+  cheer: take(CHEERS),
+  comfort: take(COMFORTS),
 
-  comfort(t) {
-    if (t < .9) {
-      return { pose: { headRoll: -.15, headY: 5, brow: 1, smile: -.35, lx: -34, ly: -34, rx: 12, ry: -50, ears: -1, lookY: .2 } }
-    }
-    const pump = pulse((t - .95) / .45) + pulse((t - 1.5) / .45)
+  sleep(t) {
+    const slow = sin(t * 1.4)
     return { pose: {
-      headRoll: -.05, headY: pump * 3, brow: .2, smile: .85, gape: pump * .4, lx: -36, ly: -34,
-      rx: 41, ry: t < 2.6 ? -70 - pump * 15 : -31, squash: pump * .02, ears: .4,
+      headY: 11 - slow * 3.5, headRoll: .17 + slow * .02, lean: .02, lid: 1, smile: .3, gape: slow < -.2 ? .18 : 0, round: 1, browY: -.3,
+      lx: -11, ly: -36 - slow * 1.5, rx: 10, ry: -33 - slow * 1.5, squash: -slow * .018, ears: -1,
     } }
   },
 
-  sleep() {
-    return { pose: { headY: 11, headRoll: .15, lean: .02, lid: 1, smile: .25, lx: -9, ly: -36, rx: 9, ry: -34, ears: -1 } }
+  giggle(t) {
+    if (t > 1.7) return { pose: GLOW }
+    const shake = sin(t * 27) * (1 - clamp((t - .9) / .8))
+    return { pose: steps(t,
+      { squash: .15, pupil: -1, browY: 1.2, gape: .5, round: 1, ears: 1, lx: -50, ly: -50, rx: 50, ry: -50 }, // oh!
+      [.17, { squash: shake * .03 + .02, headY: 3 + shake * 3, headRoll: -.1 + sin(t * 5) * .06, lean: sin(t * 5) * .04, joy: 1, smile: 1, gape: .9, lx: -13, ly: -34, rx: 13, ry: -38, ears: .2 }]) }
+  },
+
+  pat(t) {
+    return { pose: {
+      headRoll: sin(t * 3.2) * .09, headX: sin(t * 3.2) * 4, headY: 5, pitch: -.3, squash: .035, joy: t > .12 ? 1 : 0, smile: 1, ears: -.8,
+      lx: -13, ly: -37, rx: 13, ry: -37, browY: .5,
+    } }
+  },
+
+  wake(t) {
+    const { height } = jump(t + .14, 5)
+    return { lift: height, pose: steps(t,
+      { pupil: -1, browY: 1.3, ears: 1, headY: -2, squash: -.04, gape: .6, round: 1, lx: -54, ly: -58, rx: 54, ry: -58 }, // I was not asleep
+      [.5, { lookX: -1, turn: -.9, ears: 1, browY: .6, smile: 0 }],
+      [.85, { lookX: 1, turn: .9, ears: 1, browY: .6, smile: 0 }],
+      [1.2, { lx: -14 + sin(t * 14) * 2, ly: -56, rx: 14 + sin(t * 14) * 2, ry: -56, headY: -4, lookY: .4, brow: .4, smile: .3 }],
+      [1.95, { ...GLOW, brow: .3, joy: 1, headRoll: .1 }]) }
   },
 }

@@ -27,11 +27,14 @@ function session() {
 
 describe('study feedback', () => {
   it('plants both shoes before takeoff and compresses on landing', () => {
-    expect(jump(.08)).toEqual({ height: 0, bend: 7 })
-    expect(jump(.37).height).toBeCloseTo(13)
-    expect(jump(.685).height).toBe(0)
-    expect(jump(.685).bend).toBeCloseTo(5)
-    expect(jump(1).bend).toBeCloseTo(0)
+    expect(jump(.08).height).toBe(0)
+    expect(jump(.08).squash).toBeGreaterThan(.08)
+    expect(jump(.375).height).toBeCloseTo(14)
+    expect(jump(.375).squash).toBeLessThan(0)
+    expect(jump(.67).height).toBe(0)
+    expect(jump(.67).squash).toBeGreaterThan(.08)
+    expect(jump(2).height).toBe(0)
+    expect(jump(2).squash).toBeCloseTo(0)
   })
 
   it('saves the daily target and refreshes the recap when the final answer is persisted', async () => {

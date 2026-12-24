@@ -3,6 +3,14 @@
 What changed in each version of Carrel, newest first. Carrel shows this
 page once after an update, and in Settings.
 
+## 0.3.4 (2026-12-24)
+
+- Butler has been redrawn with simpler shapes and a face that turns, with brows, lids and a mouth that move together from one feeling to the next.
+- His movements have weight: he crouches before a jump, his eyes move before his head, and his ears, bow tie and tail swing on after him.
+- After a wrong answer he shares the disappointment first, then brings tea or gives you a nudge. He celebrates in three different ways.
+- Click him, stroke him, or let him fall asleep and come back.
+- Butler no longer appears cut in half at one particular size.
+
 ## 0.3.3 (2026-12-24)
 
 - **Meet the new Butler.** He is now a badger in a tailcoat, redrawn from scratch with livelier movement. He searches, reads, sorts, writes, plans and marks while Carrel does, and he follows your pointer, checks his watch and nods off when you are away. Click him to say hello.

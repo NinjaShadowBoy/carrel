@@ -4,6 +4,8 @@ import type { JobType } from '~/api/types'
 export type ButlerAct =
   | 'idle' | 'greet' | 'think' | 'search' | 'read' | 'write' | 'sort'
   | 'grade' | 'plan' | 'serve' | 'cheer' | 'comfort' | 'sleep'
+  // Between him and the learner: poked, stroked, woken up.
+  | 'giggle' | 'pat' | 'wake'
 
 const JOB_ACTS: Record<JobType, ButlerAct> = {
   'course.plan': 'plan',

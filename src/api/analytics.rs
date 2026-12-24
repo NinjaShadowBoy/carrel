@@ -114,7 +114,7 @@ impl AnalyticsTotals {
                 (self.cache_read + self.cached_output) as f64 / self.total_tokens as f64;
         }
         self.prompt_cache_hit_ratio =
-            (self.prompt_tokens > 0).then(|| self.cache_read as f64 / self.prompt_tokens as f64);
+            (self.prompt_tokens > 0).then_some(self.cache_read as f64 / self.prompt_tokens as f64);
     }
 }
 

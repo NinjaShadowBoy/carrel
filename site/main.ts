@@ -1,14 +1,13 @@
 // The landing page's behaviour. Butler is the app's own: same rig, same drawing.
 import type { ButlerAct } from '../web/app/lib/butlerActs'
 import { paintButler } from '../web/app/lib/rewards/butler/figure'
+import { Manners } from '../web/app/lib/rewards/butler/manners'
 import { Rig, stillFrame } from '../web/app/lib/rewards/butler/rig'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
 let pointer: { x: number; y: number } | undefined
 addEventListener('pointermove', e => { pointer = { x: e.clientX, y: e.clientY } }, { passive: true })
-
-const TRICKS: ButlerAct[] = ['cheer', 'serve', 'greet']
 
 class Butler {
   private rig = new Rig()
@@ -17,13 +16,16 @@ class Butler {
   private frame = 0
   private last = 0
   private seen = false
-  private trick = 0
+  private manners = new Manners()
+  private doing: ButlerAct = 'idle'
   private until = 0
 
   constructor(private host: HTMLElement, private act = host.dataset.act as ButlerAct) {
     this.canvas = host.querySelector('canvas')!
     this.context = this.canvas.getContext('2d')!
-    this.rig.play(this.act)
+    this.start(this.act)
+    this.rig.enter()
+    host.addEventListener('pointermove', e => this.manners.stroke(e.clientX, host.clientWidth, performance.now()), { passive: true })
     new IntersectionObserver(([entry]) => { this.seen = !!entry?.isIntersecting; this.wake() }).observe(host)
     new ResizeObserver(() => this.fit()).observe(host)
     document.addEventListener('visibilitychange', () => this.wake())
@@ -35,13 +37,24 @@ class Butler {
   /** Does `act`, then settles into `after` once `seconds` have passed. */
   play(act: ButlerAct, seconds = 0, after: ButlerAct = 'idle') {
     this.act = act
-    this.rig.play(act)
+    this.manners.leave()
+    this.start(act)
     this.until = seconds
     if (seconds) this.next = after
     this.wake()
   }
 
-  perform() { this.play(TRICKS[this.trick++ % TRICKS.length]!, 3) }
+  /** Answers a click, then goes back to what he was doing. */
+  poke() {
+    if (this.act === 'greet') this.act = 'idle' // one bow is enough
+    this.start(this.manners.poke(this.doing === 'sleep'))
+    this.wake()
+  }
+
+  private start(act: ButlerAct) {
+    this.doing = act
+    this.rig.play(act)
+  }
 
   private fit() {
     const size = Math.round(this.host.clientWidth * Math.min(2.500, devicePixelRatio || 1))
@@ -68,7 +81,13 @@ class Butler {
     const size = this.canvas.width
     if (!size || !this.seen || document.hidden) return
     if (!calm.matches) {
-      if (this.until && this.rig.elapsed > this.until) this.play(this.next)
+      this.manners.settle(this.rig.elapsed, now)
+      if (!this.manners.act && this.until && this.rig.elapsed > this.until) {
+        this.act = this.next
+        this.until = 0
+      }
+      const act = this.manners.act ?? this.act
+      if (act !== this.doing) this.start(act)
       this.rig.advance(Math.min(.1, (now - this.last) / 1000), this.gaze())
       this.last = now
     }
@@ -82,7 +101,7 @@ class Butler {
 
 const [hero, marker, staff] = [...document.querySelectorAll<HTMLElement>('.butler')].map(host => {
   const butler = new Butler(host)
-  host.addEventListener('click', () => butler.perform())
+  host.addEventListener('click', () => butler.poke())
   return butler
 }) as [Butler, Butler, Butler]
 
