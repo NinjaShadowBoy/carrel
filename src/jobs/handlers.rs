@@ -1,16 +1,23 @@
-//! Per-job prompt construction, execution, tutor diagram post-processing, and grading.
+//! Runs one job: gathers its inputs, builds the prompt, calls the provider and
+//! applies the result. Tutor and exam specifics live in [`tutor`] and [`grading`].
+
+mod grading;
+mod tutor;
 
 use super::digest::classify_context_value;
 use super::failover::{add_usage, add_usage_maps, apply_reply, clip};
-use super::provider::ProviderReply;
+use super::provider::{ProviderReply, ProviderRequest};
 use super::queue::JobRuntime;
 use super::store::{Job, JobLogEntry, JobResult, handoff_note, now_iso, param_str};
-use crate::agent;
+use crate::agent::prompt::PromptVars;
 use crate::config::Config;
-use crate::{digest, exam, fsutil, icons, materials, model, timeutil, tutor};
+use crate::{agent, exam, icons, materials, model, timeutil};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+#[cfg(test)]
+pub(super) use tutor::{need_again, need_request, take_misconceptions};
 
 pub(super) const MAX_LOG_TEXT_CHARS: usize = 4000;
 pub(super) const MAX_OUTPUT_CHARS: usize = 64 * 1024;
@@ -18,28 +25,27 @@ pub(super) const FIGURE_BATCH: usize = 12;
 pub(super) const FIGURE_DPI: i32 = 100;
 pub(super) const MAX_PEEK_FILES: usize = 20;
 pub(super) const PEEK_BYTES: usize = 500;
-pub(super) const MAX_GRADE_SOURCE_BYTES: usize = 32_000;
 
-pub(super) const REPAIR_NOTE: &str = concat!(
+const REPAIR_NOTE: &str = concat!(
     "\n\n# Repair\n\n",
     "Finish the existing lesson in place: keep what is correct, fix what is broken and complete ",
     "the rest. Do not start over.\n"
 );
 
-pub(super) const PARTIAL_NOTE: &str = concat!(
+const PARTIAL_NOTE: &str = concat!(
     "\n\n# Earlier attempt\n\n",
     "Another AI started this task and stopped partway because it ran out of usage. ",
     "Some study files may already hold part of the work: check them, keep what is correct ",
     "and complete the rest instead of starting over.\n"
 );
 
-pub(super) const SINGLE_CALL_NOTE: &str = concat!(
+const SINGLE_CALL_NOTE: &str = concat!(
     "\n# No tools\n\n",
     "This task runs in one call: you have no tools and need none. Everything you need is in ",
     "this prompt. Do not try to open, search or write files; answer with the output asked for.\n"
 );
 
-pub(super) const CODEX_GRADE_NOTE: &str = concat!(
+const CODEX_GRADE_NOTE: &str = concat!(
     "# Output encoding\n\n",
     "The output schema encodes the result for strict structured output:\n",
     "`answers` and `items` are arrays whose entries carry the item number in `n` (a string), ",
@@ -98,609 +104,154 @@ pub fn prompt_for(kind: &str) -> Option<&'static str> {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-struct TutorReplyCtx<'a> {
-    study_dir: &'a Path,
-    lang: Option<&'a str>,
-    provider: &'a str,
-    fresh_prompt: &'a str,
-    session: &'a str,
+/// The course a job works on.
+struct CourseTarget {
+    course: model::Course,
+    course_dir: PathBuf,
+    study_dir: PathBuf,
+}
+
+/// The provider conversation a job continues, if any.
+#[derive(Default)]
+struct Session {
+    id: String,
     resume: bool,
 }
 
+impl Session {
+    fn can_resume(&self) -> bool {
+        self.resume && !self.id.is_empty()
+    }
+}
+
+/// Inputs that depend on the job kind, gathered before the first provider call.
+#[derive(Default)]
+struct JobInputs {
+    session: Session,
+    /// The tutor thread, for `thread.answer`.
+    thread: BTreeMap<String, Value>,
+    /// The attempt still to be graded, for `exam.grade`.
+    pending: Option<exam::PendingAttempt>,
+    /// Everything fits in one prompt, so the provider runs without tools.
+    single_call: bool,
+}
+
 impl JobRuntime {
-    /// Persist the provider result on the tutor thread; events stay in `publish_changed`.
-    pub(super) fn finish_thread(
-        &self,
-        job: &Job,
-        result: Result<&str, &str>,
-        session: &str,
-        resume: bool,
-        provider: &str,
-    ) -> Result<(), String> {
-        if job.kind != "thread.answer" {
-            return Ok(());
-        }
-        let lesson = param_str(&job.params, "lesson");
-        let thread = param_str(&job.params, "thread");
-        if lesson.is_empty() || thread.is_empty() {
-            return Ok(());
-        }
-        let root = self.state.library_root_display();
-        tutor::finish_thread_with_session(
-            Path::new(&root),
-            &job.course,
-            lesson,
-            thread,
-            &job.id,
-            result,
-            provider,
-            session,
-            resume,
-            self.provider.is_offline(),
-        )
-        .map_err(|error| error.to_string())
-    }
-
-    fn process_tutor_diagrams(
-        &self,
-        job: &mut Job,
-        ctx: &TutorReplyCtx<'_>,
-        reply: &mut ProviderReply,
-    ) -> Result<(), String> {
-        fn write_and_render(
-            file: &Path,
-            src: &str,
-            render_lang: Option<&str>,
-        ) -> Result<Option<PathBuf>, crate::visual::VisualError> {
-            let norm = src.trim();
-            std::fs::write(file, format!("{norm}\n"))?;
-            crate::visual::render_single_file(file, render_lang)
-        }
-
-        let fences = tutor::find_diagram_fences(&reply.text);
-        if fences.is_empty() {
-            return Ok(());
-        }
-        let lesson = param_str(&job.params, "lesson").to_owned();
-        let tid = param_str(&job.params, "thread").to_owned();
-        if lesson.is_empty() || tid.is_empty() {
-            return Ok(());
-        }
-        let lesson_dir = fsutil::safe_join(&ctx.study_dir.join("lessons"), &lesson)
-            .map_err(|e| e.to_string())?;
-        let ddir = lesson_dir.join("diagrams");
-        std::fs::create_dir_all(&ddir).map_err(|e| format!("create diagrams dir: {e}"))?;
-
-        let text = std::mem::take(&mut reply.text);
-        let mut repaired = false;
-        let mut out = String::with_capacity(text.len());
-        let mut last = 0usize;
-
-        for fence in fences {
-            out.push_str(&text[last..fence.start]);
-            last = fence.end;
-            let name = tutor::next_diagram_name(&ddir, &tid);
-            let (ext, fence_lang, engine_label) = tutor::tutor_diagram_format(&fence.lang);
-            let file_name = format!("{name}{ext}");
-            let file = ddir.join(&file_name);
-            let mut src = fence.src;
-            let mut rendered = write_and_render(&file, &src, ctx.lang);
-
-            if let Err(ref err) = rendered
-                && !repaired
-            {
-                repaired = true;
-                self.push_log(
-                    job,
-                    "info",
-                    &format!(
-                        "{engine_label} error, asking the tutor to fix the diagram: {}",
-                        clip(&err.to_string(), 200)
-                    ),
-                );
-                let repair_prompt = format!(
-                    "{engine_label} could not render your diagram:\n\n{err}\n\nReply with the corrected diagram only, in one ```{fence_lang} block."
-                );
-                let (sid, continuing) = if !reply.session.is_empty() {
-                    (reply.session.as_str(), true)
-                } else if ctx.resume && !ctx.session.is_empty() {
-                    (ctx.session, true)
-                } else {
-                    ("", false)
-                };
-                let prompt_to_send = if continuing {
-                    repair_prompt
-                } else {
-                    format!("{}\n\n{repair_prompt}", ctx.fresh_prompt)
-                };
-                if let Ok(fixed) = self.provider.run_streaming(
-                    self.provider_request(job, ctx.provider, prompt_to_send, sid, continuing),
-                    &mut |entry| self.push_log_entry(job, &entry.kind, &entry.text, entry.detail),
-                ) {
-                    add_usage(&mut reply.usage, fixed.usage);
-                    add_usage_maps(&mut reply.usage_by_provider, fixed.usage_by_provider);
-                    add_usage_maps(&mut reply.usage_by_model, fixed.usage_by_model);
-                    if !fixed.session.is_empty() {
-                        reply.session = fixed.session;
-                    }
-                    reply.resumed |= fixed.resumed;
-                    reply.changed.extend(fixed.changed);
-                    if let Some(first) = tutor::find_diagram_fences(&fixed.text).into_iter().next()
-                    {
-                        src = first.src;
-                        rendered = write_and_render(&file, &src, ctx.lang);
-                    }
-                }
-            }
-
-            match rendered {
-                Ok(svg_opt) => {
-                    let rel_src = format!("study/lessons/{lesson}/diagrams/{file_name}");
-                    if !reply.changed.iter().any(|p| p == &rel_src) {
-                        reply.changed.push(rel_src);
-                    }
-                    if svg_opt.is_some() {
-                        let rel_svg = format!("study/lessons/{lesson}/diagrams/{name}.svg");
-                        if !reply.changed.iter().any(|p| p == &rel_svg) {
-                            reply.changed.push(rel_svg);
-                        }
-                    }
-                    let (caption, kind) = tutor::tutor_diagram_meta(&fence.lang, &src);
-                    let tag = json!({ "src": name, "caption": caption, "kind": kind });
-                    out.push_str(&format!("```diagram\n{tag}\n```"));
-                }
-                Err(err) => {
-                    let _ = std::fs::remove_file(&file);
-                    self.push_log(
-                        job,
-                        "error",
-                        &format!(
-                            "Diagram dropped from the answer: {}",
-                            clip(&err.to_string(), 300)
-                        ),
-                    );
-                }
-            }
-        }
-        out.push_str(&text[last..]);
-        reply.text = out.trim().to_owned();
-        Ok(())
-    }
-
-    fn exam_store(&self, course_id: &str) -> Result<exam::Store, String> {
-        if !fsutil::valid_name(course_id) {
-            return Err("unknown course".to_owned());
-        }
-        let course = self
-            .state
-            .library()
-            .course(course_id)
-            .map_err(|error| error.to_string())?
-            .ok_or_else(|| "unknown course".to_owned())?;
-        let root_display = self.state.library_root_display();
-        let course_dir = fsutil::safe_join(Path::new(&root_display), course_id)
-            .map_err(|error| error.to_string())?;
-        let bank_dir = course_dir.join("study").join("exam");
-        Ok(exam::Store::new(
-            bank_dir,
-            course_id.to_owned(),
-            course.primary_language,
-        ))
-    }
-
     /// Returns whether the exam bank was written, so `enqueue` can publish the
     /// extra `changed(exam)` part alongside the thread change.
     pub(super) fn run(&self, job: &mut Job) -> Result<bool, String> {
-        if matches!(
-            job.kind.as_str(),
-            "tools.d2" | "tools.pdf" | "tools.opencode"
-        ) && let Some(installer) = &self.tool_installer
-        {
-            let log = |msg: &str| {
-                let entry = JobLogEntry {
-                    t: now_iso(),
-                    kind: "info".to_owned(),
-                    text: clip(msg, MAX_LOG_TEXT_CHARS),
-                    detail: None,
-                };
-                self.store.append_live_log(&job.id, entry.clone());
-                self.events
-                    .publish(json!({ "type": "job.log", "id": job.id, "entry": entry }));
-            };
-            let outcome = match job.kind.as_str() {
-                "tools.d2" => installer.install_d2(&log),
-                "tools.pdf" => installer.install_pdf(&log),
-                "tools.opencode" => installer.install_opencode(&log),
-                _ => unreachable!(),
-            };
-            let summary = outcome?;
-            job.result = Some(JobResult {
-                summary,
-                changed: Vec::new(),
-            });
-            return Ok(false);
+        match job.kind.as_str() {
+            "tools.d2" | "tools.pdf" | "tools.opencode" if self.tool_installer.is_some() => {
+                self.run_tool_install(job)
+            }
+            "icon.generate" | "text.polish" => self.run_single_prompt_job(job),
+            "materials.digest" => self.run_materials_digest(job),
+            kind if prompt_for(kind).is_none() => Err(format!("unsupported job type \"{kind}\"")),
+            _ => self.run_course_job(job),
         }
-        if matches!(job.kind.as_str(), "icon.generate" | "text.polish") {
-            return self.run_single_prompt_job(job);
-        }
+    }
 
-        if job.kind == "materials.digest" {
-            return self.run_materials_digest(job);
-        }
-
-        if prompt_for(&job.kind).is_none() {
+    fn run_tool_install(&self, job: &mut Job) -> Result<bool, String> {
+        let Some(installer) = &self.tool_installer else {
             return Err(format!("unsupported job type \"{}\"", job.kind));
-        }
-        let course = self
-            .state
-            .library()
-            .course(&job.course)
-            .map_err(|error| format!("course lookup failed: {error}"))?
-            .ok_or_else(|| "unknown course".to_owned())?;
-        if course.restricted {
-            return Err("restricted courses cannot run AI jobs".to_owned());
-        }
-        let course_dir = self
-            .state
-            .library()
-            .course_dir(&job.course)
-            .map_err(|error| format!("course lookup failed: {error}"))?
-            .ok_or_else(|| "unknown course".to_owned())?;
-        let study_dir = course_dir.join("study");
+        };
+        let log = |msg: &str| {
+            let entry = JobLogEntry {
+                t: now_iso(),
+                kind: "info".to_owned(),
+                text: clip(msg, MAX_LOG_TEXT_CHARS),
+                detail: None,
+            };
+            self.store.append_live_log(&job.id, entry.clone());
+            self.events
+                .publish(json!({ "type": "job.log", "id": job.id, "entry": entry }));
+        };
+        let summary = match job.kind.as_str() {
+            "tools.d2" => installer.install_d2(&log),
+            "tools.pdf" => installer.install_pdf(&log),
+            _ => installer.install_opencode(&log),
+        }?;
+        job.result = Some(JobResult {
+            summary,
+            changed: Vec::new(),
+        });
+        Ok(false)
+    }
+
+    fn run_course_job(&self, job: &mut Job) -> Result<bool, String> {
+        let target = self.course_target(job)?;
         let provider = self.selected_provider(job);
         let tier = job
             .tier
             .clone()
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| model::default_tier_for(&job.kind).to_owned());
-        let initial_model = if job.model.is_empty() {
-            Config::load()
-                .settings
-                .get("model")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned()
-        } else {
-            job.model.clone()
-        };
-        let initial_effort = job.effort.clone().unwrap_or_default();
-
-        let (mut session, mut resume) = (String::new(), false);
-        let mut context = BTreeMap::new();
-        let mut single_no_tools = false;
-        let mut grade_attempt_id = String::new();
-        let mut grade_pending: Option<exam::PendingAttempt> = None;
-
-        match job.kind.as_str() {
-            "thread.answer" => {
-                let lesson = param_str(&job.params, "lesson");
-                let root = self.state.library_root_display();
-                if let Ok(Some(thread)) = tutor::thread_context(
-                    Path::new(&root),
-                    &job.course,
-                    lesson,
-                    param_str(&job.params, "thread"),
-                ) {
-                    context.insert("thread".to_owned(), thread);
-                }
-                if let Ok((id, fresh)) =
-                    tutor::tutor_session(Path::new(&root), &job.course, lesson, &provider)
-                {
-                    session = id;
-                    resume = fresh;
-                }
-            }
-            "materials.classify" => {
-                single_no_tools = true;
-            }
-            "exam.grade" => {
-                grade_attempt_id = param_str(&job.params, "attempt").to_owned();
-                if !grade_attempt_id.is_empty()
-                    && let Ok(store) = self.exam_store(&job.course)
-                {
-                    if !self.provider.is_offline()
-                        && let Ok(attempt) = store.load_attempt(&grade_attempt_id)
-                        && attempt.mode != "paper"
-                        && let Ok((updated, graded)) = store.grade_locally(&grade_attempt_id)
-                        && !exam::grading::has_pending(&updated)
-                    {
-                        job.result = Some(JobResult {
-                            summary: if graded > 0 {
-                                format!("Graded {graded} item(s) locally")
-                            } else {
-                                "Already graded".to_owned()
-                            },
-                            changed: Vec::new(),
-                        });
-                        return Ok(graded > 0);
-                    }
-                    if let Ok(Some(pa)) = store.pending_for(&grade_attempt_id) {
-                        single_no_tools = grade_is_single(&pa);
-                        grade_pending = Some(pa);
-                    }
-                }
-            }
-            _ => {}
-        }
-
-        let mut base_vars = self.build_prompt_vars(job, &course, &course_dir, &study_dir);
-        if job.kind == "materials.classify" {
-            base_vars.context = classify_context_value(&course_dir, course.restricted);
-        } else if job.kind == "course.plan" {
-            if job.params.get("update") == Some(&Value::Bool(true)) {
-                let items = materials::load(&course_dir)
-                    .map(|st| materials::unplanned(&st.items()))
-                    .unwrap_or_default();
-                base_vars.context = json!({ "new_files": items });
-            }
-        } else if job.kind == "exam.grade" {
-            if let Some(pa) = &grade_pending {
-                base_vars.context = serde_json::to_value(pa).unwrap_or(Value::Null);
-                if single_no_tools && let Some(src_doc) = grade_sources(&course_dir, pa) {
-                    base_vars.docs.push(src_doc);
-                }
-            }
-        } else if job.kind == "thread.answer" && !context.is_empty() {
-            base_vars.context = serde_json::to_value(&context).unwrap_or(Value::Null);
-        }
-
-        let assemble_fresh_prompt = |job_ref: &Job,
-                                     step_provider: &str,
-                                     attempt_idx: usize|
-         -> Result<(String, String), String> {
-            let mut vars = base_vars.clone();
-            let mut schema = agent::prompt::schema_for(&job_ref.kind).unwrap_or_default();
-            if job_ref.kind == "exam.grade" && step_provider == "codex" {
-                schema = exam::CODEX_GRADE_SCHEMA.to_owned();
-                vars.extra = CODEX_GRADE_NOTE.to_owned();
-            }
-            let mut prompt = agent::prompt::assemble(&job_ref.kind, &vars)?;
-            if job_ref.kind == "thread.answer" && !context.is_empty() {
-                let block = tutor::input_context(&context);
-                if !prompt.contains(&block) {
-                    prompt.push_str(&block);
-                }
-            }
-            if job_ref.params.get("repair") == Some(&Value::Bool(true)) {
-                prompt.push_str(REPAIR_NOTE);
-            }
-            let resume_of = param_str(&job_ref.params, "resume_of");
-            if !resume_of.is_empty()
-                && let Some(previous) = self.store.get(resume_of)
-            {
-                prompt.push_str(&handoff_note(&previous));
-            }
-            if attempt_idx > 0 {
-                prompt.push_str(PARTIAL_NOTE);
-            }
-            if single_no_tools {
-                prompt.push_str(SINGLE_CALL_NOTE);
-            }
-            Ok((prompt, schema))
-        };
-
-        let fresh_prompt = assemble_fresh_prompt(job, &provider, 0)?.0;
         let initial_step = model::RunStep {
             provider: provider.clone(),
-            model: initial_model,
-            effort: initial_effort,
+            model: selected_model(job),
+            effort: job.effort.clone().unwrap_or_default(),
         };
 
-        let run_result =
-            self.run_with_failover(job, initial_step, &tier, |job_ref, step, attempt_idx| {
-                let (mut prompt, schema) =
-                    assemble_fresh_prompt(job_ref, &step.provider, attempt_idx)?;
-                let use_resume = attempt_idx == 0 && resume && !session.is_empty();
-                if job_ref.kind == "thread.answer" && use_resume {
-                    let vars = tutor::TutorVars {
-                        docs: Vec::new(),
-                        context: context.clone(),
-                    };
-                    prompt = tutor::followup_prompt(&tutor::followup_context(&vars));
-                    if job_ref.params.get("repair") == Some(&Value::Bool(true)) {
-                        prompt.push_str(REPAIR_NOTE);
-                    }
-                }
-                let mut req = self.provider_request(
-                    job_ref,
-                    &step.provider,
-                    prompt,
-                    if use_resume { &session } else { "" },
-                    use_resume,
-                );
-                if !step.model.is_empty() {
-                    req.model = step.model.clone();
-                }
-                if !step.effort.is_empty() {
-                    req.effort = Some(step.effort.clone());
-                }
-                req.schema = schema;
-                req.no_tools = single_no_tools || step.provider == "http";
-                Ok(req)
-            });
+        let attempt_id = if job.kind == "exam.grade" {
+            param_str(&job.params, "attempt").to_owned()
+        } else {
+            String::new()
+        };
+        let mut inputs = JobInputs::default();
+        if job.kind == "thread.answer" {
+            self.load_thread(job, &provider, &mut inputs);
+        } else if job.kind == "materials.classify" {
+            inputs.single_call = true;
+        } else if !attempt_id.is_empty()
+            && let Ok(store) = self.exam_store(&job.course)
+        {
+            if let Some(graded) = self.grade_without_ai(job, &store, &attempt_id) {
+                return Ok(graded > 0);
+            }
+            if let Ok(Some(pending)) = store.pending_for(&attempt_id) {
+                inputs.single_call = grading::grade_is_single(&pending);
+                inputs.pending = Some(pending);
+            }
+        }
 
-        let (mut reply, used_step) = match run_result {
-            Ok(pair) => pair,
-            // Go defers publishChanged once the provider returns, even on error.
+        let vars = self.course_prompt_vars(job, &target, &inputs);
+        let fresh_prompt = self.fresh_prompt(job, &provider, 0, &vars, &inputs)?.0;
+        let run = self.run_with_failover(job, initial_step, &tier, |job, step, attempt| {
+            self.step_request(job, step, attempt, &vars, &inputs)
+        });
+        let mut session = inputs.session;
+        let (mut reply, used_step) = match run {
+            Ok(done) => done,
             Err(error) => {
-                if error == "cancelled" || self.store.is_cancelled(&job.id) {
-                    let finish =
-                        self.finish_thread(job, Err("cancelled"), &session, resume, &provider);
-                    self.publish_changed(job, &[], false);
-                    finish?;
-                    return Err("cancelled".to_owned());
+                if !attempt_id.is_empty() && !self.was_cancelled(job, &error) {
+                    self.mark_grading_failed(job, &attempt_id, &error);
                 }
-                if job.kind == "thread.answer" && resume {
-                    match self.restart_tutor(job, &provider, &tier, &fresh_prompt, &error) {
-                        Ok((fresh, step)) => {
-                            session.clear();
-                            resume = false;
-                            (fresh, step)
-                        }
-                        Err(error) => {
-                            let finish =
-                                self.finish_thread(job, Err(error.as_str()), "", false, &provider);
-                            self.publish_changed(job, &[], false);
-                            finish?;
-                            return Err(error);
-                        }
-                    }
-                } else {
-                    if job.kind == "exam.grade"
-                        && !grade_attempt_id.is_empty()
-                        && let Ok(store) = self.exam_store(&job.course)
-                    {
-                        let _ = store.mark_grading_error(
-                            &grade_attempt_id,
-                            &format!("grading job failed: {error}"),
-                        );
-                    }
-                    let finish =
-                        self.finish_thread(job, Err(error.as_str()), &session, resume, &provider);
-                    self.publish_changed(job, &[], false);
-                    finish?;
-                    return Err(error);
-                }
+                self.retry_tutor_or_fail(job, error, &mut session, &provider, &tier, &fresh_prompt)?
             }
         };
-
-        let active_provider = used_step.provider.as_str();
-
-        if job.kind == "thread.answer" && resume && reply.text.trim().is_empty() {
-            let spent = std::mem::take(&mut reply);
-            reply = match self.restart_tutor(
+        let provider = used_step.provider.as_str();
+        if job.kind == "thread.answer" && session.resume && reply.text.trim().is_empty() {
+            self.replace_empty_answer(
                 job,
-                active_provider,
+                &mut reply,
+                &mut session,
+                provider,
                 &tier,
                 &fresh_prompt,
-                "empty answer",
-            ) {
-                Ok((fresh, _)) => fresh,
-                Err(error) => {
-                    let finish =
-                        self.finish_thread(job, Err(error.as_str()), "", false, active_provider);
-                    self.publish_changed(job, &[], false);
-                    finish?;
-                    return Err(error);
-                }
-            };
-            session.clear();
-            resume = false;
-            add_usage(&mut reply.usage, spent.usage);
-            add_usage_maps(&mut reply.usage_by_provider, spent.usage_by_provider);
-            add_usage_maps(&mut reply.usage_by_model, spent.usage_by_model);
+            )?;
         }
-        apply_reply(job, &reply, &mut session, &mut resume);
+        apply_reply(job, &reply, &mut session.id, &mut session.resume);
 
         let mut exam_written = false;
         if job.kind == "thread.answer" {
-            if let Some(topic) = need_request(&reply.text).map(str::to_owned) {
-                self.push_log(
-                    job,
-                    "info",
-                    &format!("The tutor asked for course pages about: {topic}"),
-                );
-                let mut retry_prompt = match self.state.library().course_dir(&job.course) {
-                    Ok(Some(dir)) => crate::search::need_prompt(&dir, &topic),
-                    _ => crate::search::no_pages_prompt(&topic),
-                };
-                // Go's `more`: a session continues with the short prompt; a
-                // fresh run needs the original question in front of it.
-                let continuing = resume && !session.is_empty();
-                if !continuing {
-                    retry_prompt = format!("{fresh_prompt}\n\n{retry_prompt}");
-                }
-                let retry = match self.provider.run_streaming(
-                    self.provider_request(job, active_provider, retry_prompt, &session, continuing),
-                    &mut |entry| self.push_log_entry(job, &entry.kind, &entry.text, entry.detail),
-                ) {
-                    Ok(retry) => retry,
-                    Err(error) => {
-                        let finish = self.finish_thread(
-                            job,
-                            Err(error.as_str()),
-                            &session,
-                            resume,
-                            active_provider,
-                        );
-                        self.publish_changed(job, &[], false);
-                        finish?;
-                        return Err(error);
-                    }
-                };
-                let retry_text = retry.text.clone();
-                add_usage(&mut reply.usage, retry.usage);
-                add_usage_maps(&mut reply.usage_by_provider, retry.usage_by_provider);
-                add_usage_maps(&mut reply.usage_by_model, retry.usage_by_model);
-                if !retry.provider.is_empty() {
-                    reply.provider = retry.provider;
-                }
-                if !retry.model.is_empty() {
-                    reply.model = retry.model;
-                }
-                if retry.effort.is_some() {
-                    reply.effort = retry.effort;
-                }
-                if !retry.session.is_empty() {
-                    reply.session = retry.session;
-                }
-                reply.resumed |= retry.resumed;
-                reply.changed.extend(retry.changed);
-                if need_again(&retry_text) {
-                    let error =
-                        "the tutor asked for more pages twice instead of answering".to_owned();
-                    apply_reply(job, &reply, &mut session, &mut resume);
-                    let finish = self.finish_thread(
-                        job,
-                        Err(error.as_str()),
-                        &session,
-                        resume,
-                        active_provider,
-                    );
-                    self.publish_changed(job, &[], false);
-                    finish?;
-                    return Err(error);
-                }
-                reply.text = retry_text;
-            }
-
-            let (text, misconceptions) = take_misconceptions(&reply.text);
-            if !misconceptions.is_empty() {
-                let recorded = self.exam_store(&job.course).and_then(|store| {
-                    store
-                        .add_misconceptions(&misconceptions)
-                        .map_err(|error| format!("recording misconceptions: {error}"))
-                });
-                match recorded {
-                    Ok(0) => {}
-                    Ok(n) => {
-                        self.push_log(
-                            job,
-                            "info",
-                            &format!("Recorded {n} misconception(s) in the exam bank"),
-                        );
-                        exam_written = true;
-                    }
-                    Err(error) => self.push_log(job, "error", &error),
-                }
-            }
-            reply.text = text;
-            if !self.provider.is_offline() {
-                let render_lang = match course.primary_language.as_str() {
-                    "en" | "fr" => Some(course.primary_language.as_str()),
-                    _ => None,
-                };
-                let ctx = TutorReplyCtx {
-                    study_dir: &study_dir,
-                    lang: render_lang,
-                    provider: active_provider,
-                    fresh_prompt: &fresh_prompt,
-                    session: &session,
-                    resume,
-                };
-                self.process_tutor_diagrams(job, &ctx, &mut reply)?;
-            }
+            exam_written = self.complete_tutor_answer(
+                job,
+                &target,
+                &mut session,
+                &mut reply,
+                provider,
+                &fresh_prompt,
+            )?;
         }
 
         let mut changed = std::mem::take(&mut reply.changed);
@@ -714,12 +265,12 @@ impl JobRuntime {
         } else {
             answer.clone()
         };
-
         if !self.provider.is_offline() {
             match job.kind.as_str() {
                 "materials.classify" => {
                     if let Some(structured) = &reply.structured {
-                        summary = self.apply_classify(&course_dir, &job.course, structured)?;
+                        summary =
+                            self.apply_classify(&target.course_dir, &job.course, structured)?;
                         if !changed.iter().any(|p| p == "materials.json") {
                             changed.push("materials.json".to_owned());
                         }
@@ -728,117 +279,242 @@ impl JobRuntime {
                     }
                 }
                 "course.plan" => {
-                    let _ = materials::mark_planned(&course_dir, None);
+                    let _ = materials::mark_planned(&target.course_dir, None);
                     self.events.publish(json!({
                         "type": "changed",
                         "course": job.course,
                         "what": "materials",
                     }));
                 }
-                "exam.grade" if !grade_attempt_id.is_empty() => {
-                    let store = self.exam_store(&job.course)?;
-                    let fail_grade = |msg: &str| -> Result<(String, bool), String> {
-                        let _ = store.mark_grading_error(&grade_attempt_id, msg);
-                        self.publish_changed(job, &[], true);
-                        Err(msg.to_owned())
-                    };
-                    let Some(raw) = &reply.structured else {
-                        return fail_grade("the grader returned no structured output")
-                            .map(|_| false);
-                    };
-                    let has_items = raw
-                        .as_object()
-                        .and_then(|m| m.get("items"))
-                        .is_some_and(|v| !v.is_null());
-                    if !has_items {
-                        return fail_grade("invalid grading output: no items").map(|_| false);
-                    }
-                    let grade_output = match exam::from_codex_grade(raw) {
-                        Ok(out) => out,
-                        Err(e) => {
-                            return fail_grade(&format!("invalid grading output: {e}"))
-                                .map(|_| false);
-                        }
-                    };
-                    let res = match exam::apply_grades(&store, &grade_attempt_id, &grade_output) {
-                        Ok(res) => res,
-                        Err(e) => {
-                            return fail_grade(&format!("invalid grading output: {e}"))
-                                .map(|_| false);
-                        }
-                    };
+                "exam.grade" if !attempt_id.is_empty() => {
+                    let graded = self.apply_exam_grade(job, &attempt_id, &reply)?;
                     exam_written = true;
-                    if !res.missing.is_empty() {
-                        self.publish_changed(job, &[], true);
-                        return Err(format!("the grader skipped items {:?}", res.missing));
-                    }
-                    if !grade_output.summary.is_empty() {
-                        summary = grade_output.summary;
-                        answer = summary.clone();
+                    if !graded.is_empty() {
+                        answer = graded.clone();
+                        summary = graded;
                     }
                 }
-                "bank.build" | "bank.extend" => {
-                    let enabled = crate::config::Config::load()
-                        .settings
-                        .get("practical_runner_enabled")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    let bank_path = study_dir.join("exam").join("bank.json");
-                    if enabled && bank_path.is_file() {
-                        let report = crate::library::exam_bank::verify_bank_oracles(
-                            &bank_path,
-                            self.state.sandbox().as_ref(),
-                        );
-                        if report.checked > 0 || report.skipped > 0 {
-                            self.push_log(
-                                job,
-                                if report.failures.is_empty() {
-                                    "info"
-                                } else {
-                                    "error"
-                                },
-                                &format!(
-                                    "Oracle verification: {}/{} passed, {} skipped",
-                                    report.passed, report.checked, report.skipped
-                                ),
-                            );
-                        }
-                        if !report.failures.is_empty() {
-                            for f in &report.failures {
-                                self.push_log(
-                                    job,
-                                    "error",
-                                    &format!("{} ({}): {}", f.variant_id, f.scope, f.reason),
-                                );
-                            }
-                            let names: Vec<String> = report
-                                .failures
-                                .iter()
-                                .map(|f| format!("{} ({})", f.variant_id, f.scope))
-                                .collect();
-                            return Err(format!(
-                                "oracle verification failed for: {}",
-                                names.join(", ")
-                            ));
-                        }
-                    }
-                }
+                "bank.build" | "bank.extend" => self.verify_bank(job, &target.study_dir)?,
                 _ => {}
             }
         }
-
         if job.kind == "thread.answer" && summary.chars().count() > 300 {
             let truncated: String = summary.chars().take(300).collect();
             summary = format!("{truncated}…");
         }
 
-        apply_reply(job, &reply, &mut session, &mut resume);
-        self.finish_thread(job, Ok(answer.as_str()), &session, resume, active_provider)?;
+        apply_reply(job, &reply, &mut session.id, &mut session.resume);
+        self.finish_thread(
+            job,
+            Ok(answer.as_str()),
+            &session.id,
+            session.resume,
+            provider,
+        )?;
         job.result = Some(JobResult {
             summary: clip(&summary, MAX_OUTPUT_CHARS),
             changed,
         });
         Ok(exam_written)
+    }
+
+    fn course_target(&self, job: &Job) -> Result<CourseTarget, String> {
+        let library = self.state.library();
+        let course = library
+            .course(&job.course)
+            .map_err(|error| format!("course lookup failed: {error}"))?
+            .ok_or_else(|| "unknown course".to_owned())?;
+        if course.restricted {
+            return Err("restricted courses cannot run AI jobs".to_owned());
+        }
+        let course_dir = library
+            .course_dir(&job.course)
+            .map_err(|error| format!("course lookup failed: {error}"))?
+            .ok_or_else(|| "unknown course".to_owned())?;
+        Ok(CourseTarget {
+            course,
+            study_dir: course_dir.join("study"),
+            course_dir,
+        })
+    }
+
+    /// Load the question thread and the lesson's tutor session, if they exist.
+    fn load_thread(&self, job: &Job, provider: &str, inputs: &mut JobInputs) {
+        let lesson = param_str(&job.params, "lesson");
+        let root = self.state.library_root_display();
+        let root = Path::new(&root);
+        let thread_id = param_str(&job.params, "thread");
+        if let Ok(Some(thread)) = crate::tutor::thread_context(root, &job.course, lesson, thread_id)
+        {
+            inputs.thread.insert("thread".to_owned(), thread);
+        }
+        if let Ok((id, resume)) = crate::tutor::tutor_session(root, &job.course, lesson, provider) {
+            inputs.session = Session { id, resume };
+        }
+    }
+
+    /// The prompt variables, with the context this job kind needs.
+    fn course_prompt_vars(
+        &self,
+        job: &Job,
+        target: &CourseTarget,
+        inputs: &JobInputs,
+    ) -> PromptVars {
+        let course_dir = &target.course_dir;
+        let mut vars = self.build_prompt_vars(job, &target.course, course_dir, &target.study_dir);
+        match job.kind.as_str() {
+            "materials.classify" => {
+                vars.context = classify_context_value(course_dir, target.course.restricted);
+            }
+            "course.plan" if job.params.get("update") == Some(&Value::Bool(true)) => {
+                let items = materials::load(course_dir)
+                    .map(|st| materials::unplanned(&st.items()))
+                    .unwrap_or_default();
+                vars.context = json!({ "new_files": items });
+            }
+            "exam.grade" => {
+                if let Some(pending) = &inputs.pending {
+                    vars.context = serde_json::to_value(pending).unwrap_or(Value::Null);
+                    if inputs.single_call {
+                        vars.docs
+                            .extend(grading::grade_sources(course_dir, pending));
+                    }
+                }
+            }
+            "thread.answer" if !inputs.thread.is_empty() => {
+                vars.context = serde_json::to_value(&inputs.thread).unwrap_or(Value::Null);
+            }
+            _ => {}
+        }
+        vars
+    }
+
+    /// The full prompt and output schema for a run that starts from nothing.
+    fn fresh_prompt(
+        &self,
+        job: &Job,
+        provider: &str,
+        attempt: usize,
+        vars: &PromptVars,
+        inputs: &JobInputs,
+    ) -> Result<(String, String), String> {
+        let mut vars = vars.clone();
+        let mut schema = agent::prompt::schema_for(&job.kind).unwrap_or_default();
+        if job.kind == "exam.grade" && provider == "codex" {
+            schema = exam::CODEX_GRADE_SCHEMA.to_owned();
+            vars.extra = CODEX_GRADE_NOTE.to_owned();
+        }
+        let mut prompt = agent::prompt::assemble(&job.kind, &vars)?;
+        if job.kind == "thread.answer" && !inputs.thread.is_empty() {
+            let block = crate::tutor::input_context(&inputs.thread);
+            if !prompt.contains(&block) {
+                prompt.push_str(&block);
+            }
+        }
+        if is_repair(job) {
+            prompt.push_str(REPAIR_NOTE);
+        }
+        let resume_of = param_str(&job.params, "resume_of");
+        if !resume_of.is_empty()
+            && let Some(previous) = self.store.get(resume_of)
+        {
+            prompt.push_str(&handoff_note(&previous));
+        }
+        if attempt > 0 {
+            prompt.push_str(PARTIAL_NOTE);
+        }
+        if inputs.single_call {
+            prompt.push_str(SINGLE_CALL_NOTE);
+        }
+        Ok((prompt, schema))
+    }
+
+    /// The request for one step of the failover chain. Only the first step may
+    /// continue the tutor session: later ones use another provider.
+    fn step_request(
+        &self,
+        job: &Job,
+        step: &model::RunStep,
+        attempt: usize,
+        vars: &PromptVars,
+        inputs: &JobInputs,
+    ) -> Result<ProviderRequest, String> {
+        let (mut prompt, schema) = self.fresh_prompt(job, &step.provider, attempt, vars, inputs)?;
+        let resume = attempt == 0 && inputs.session.can_resume();
+        if job.kind == "thread.answer" && resume {
+            let vars = crate::tutor::TutorVars {
+                docs: Vec::new(),
+                context: inputs.thread.clone(),
+            };
+            prompt = crate::tutor::followup_prompt(&crate::tutor::followup_context(&vars));
+            if is_repair(job) {
+                prompt.push_str(REPAIR_NOTE);
+            }
+        }
+        let session = if resume { &inputs.session.id } else { "" };
+        let mut request = self.provider_request(job, &step.provider, prompt, session, resume);
+        if !step.model.is_empty() {
+            request.model = step.model.clone();
+        }
+        if !step.effort.is_empty() {
+            request.effort = Some(step.effort.clone());
+        }
+        request.schema = schema;
+        request.no_tools = inputs.single_call || step.provider == "http";
+        Ok(request)
+    }
+
+    fn was_cancelled(&self, job: &Job, error: &str) -> bool {
+        error == "cancelled" || self.store.is_cancelled(&job.id)
+    }
+
+    /// The provider run failed. A resumed tutor session gets one fresh start;
+    /// everything else ends with the error, saved on the thread and published.
+    fn retry_tutor_or_fail(
+        &self,
+        job: &mut Job,
+        error: String,
+        session: &mut Session,
+        provider: &str,
+        tier: &str,
+        fresh_prompt: &str,
+    ) -> Result<(ProviderReply, model::RunStep), String> {
+        if self.was_cancelled(job, &error) {
+            return Err(self.fail_thread(job, "cancelled".to_owned(), session, provider));
+        }
+        if job.kind != "thread.answer" || !session.resume {
+            return Err(self.fail_thread(job, error, session, provider));
+        }
+        *session = Session::default();
+        self.restart_tutor(job, provider, tier, fresh_prompt, &error)
+            .map_err(|error| self.fail_thread(job, error, session, provider))
+    }
+
+    /// A resumed session answered with nothing: ask again in a fresh one and
+    /// keep the usage of both runs.
+    fn replace_empty_answer(
+        &self,
+        job: &mut Job,
+        reply: &mut ProviderReply,
+        session: &mut Session,
+        provider: &str,
+        tier: &str,
+        fresh_prompt: &str,
+    ) -> Result<(), String> {
+        *session = Session::default();
+        let mut spent = std::mem::take(reply);
+        *reply = match self.restart_tutor(job, provider, tier, fresh_prompt, "empty answer") {
+            Ok((fresh, _)) => fresh,
+            Err(error) => return Err(self.fail_thread(job, error, session, provider)),
+        };
+        absorb_usage(reply, &mut spent);
+        Ok(())
+    }
+
+    fn mark_grading_failed(&self, job: &Job, attempt_id: &str, error: &str) {
+        if let Ok(store) = self.exam_store(&job.course) {
+            let _ = store.mark_grading_error(attempt_id, &format!("grading job failed: {error}"));
+        }
     }
 
     fn run_single_prompt_job(&self, job: &mut Job) -> Result<bool, String> {
@@ -934,7 +610,7 @@ impl JobRuntime {
         course: &model::Course,
         course_dir: &Path,
         study_dir: &Path,
-    ) -> agent::prompt::PromptVars {
+    ) -> PromptVars {
         let course_json =
             std::fs::read_to_string(study_dir.join("course.json")).unwrap_or_default();
         let ui_lang = Config::load()
@@ -974,7 +650,7 @@ impl JobRuntime {
             .map(|p| p.to_string_lossy().replace('\\', "/"))
             .unwrap_or_else(|_| "carrel".to_owned());
 
-        agent::prompt::PromptVars {
+        PromptVars {
             carrel,
             library_dir: self.state.library_root_display(),
             course_dir: course_dir.to_string_lossy().into_owned(),
@@ -998,102 +674,26 @@ impl JobRuntime {
     }
 }
 
-fn grade_is_single(pa: &exam::PendingAttempt) -> bool {
-    !pa.needs_transcription && pa.items.iter().all(|it| it.contest.is_none())
+fn is_repair(job: &Job) -> bool {
+    job.params.get("repair") == Some(&Value::Bool(true))
 }
 
-fn grade_sources(course_dir: &Path, pa: &exam::PendingAttempt) -> Option<agent::prompt::Doc> {
-    let study_dir = course_dir.join("study");
-    let course_base = course_dir
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default();
-    let mut seen = HashSet::new();
-    let mut out = String::new();
-    for item in &pa.items {
-        for raw_ref in &item.sources {
-            let Some((file, from, to)) = digest::source_pages(raw_ref) else {
-                continue;
-            };
-            let key = format!("{file}#{from}-{to}");
-            if !seen.insert(key) {
-                continue;
-            }
-            let stripped = file
-                .strip_prefix(&format!("{course_base}/"))
-                .unwrap_or(&file);
-            for cand in [file.as_str(), stripped] {
-                let text = digest::pages(&study_dir, cand, from, to);
-                if !text.is_empty() {
-                    if out.len() + text.len() <= MAX_GRADE_SOURCE_BYTES {
-                        out.push_str(&format!("### {cand} p. {from}-{to}\n\n{text}\n\n"));
-                    }
-                    break;
-                }
-            }
-        }
+/// The model set on the job, else the one from the settings.
+fn selected_model(job: &Job) -> String {
+    if !job.model.is_empty() {
+        return job.model.clone();
     }
-    (!out.is_empty()).then(|| agent::prompt::Doc {
-        title: "Course pages the items cite".to_owned(),
-        body: out,
-    })
+    Config::load()
+        .settings
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned()
 }
 
-pub(super) fn need_request(text: &str) -> Option<&str> {
-    let trimmed = text.trim();
-    if trimmed.contains('\n') {
-        return None;
-    }
-    let topic = trimmed.strip_prefix("NEED:")?.trim();
-    (!topic.is_empty()).then_some(topic)
-}
-
-/// Go's second check uses the same anchored `needRe`: a NEED line inside an
-/// answer is not a fresh request.
-pub(super) fn need_again(text: &str) -> bool {
-    need_request(text).is_some()
-}
-
-/// Go's `takeMisconceptions`: strip whole marker lines and collect their fields.
-pub(super) fn take_misconceptions(text: &str) -> (String, Vec<(String, String)>) {
-    let mut kept = String::with_capacity(text.len());
-    let mut found = Vec::new();
-    for line in text.split_inclusive('\n') {
-        let body = line.strip_suffix('\n').unwrap_or(line);
-        if let Some((concept, detail)) = misconception_line(body) {
-            found.push((concept.to_owned(), detail.to_owned()));
-        } else {
-            kept.push_str(line);
-        }
-    }
-    (kept.trim().to_owned(), found)
-}
-
-fn misconception_line(line: &str) -> Option<(&str, &str)> {
-    let line = line.strip_suffix('\r').unwrap_or(line);
-    let rest = line
-        .trim_start_matches([' ', '\t'])
-        .strip_prefix("MISCONCEPTION")?;
-    if !rest
-        .as_bytes()
-        .first()
-        .is_some_and(|byte| *byte == b' ' || *byte == b'\t')
-    {
-        return None;
-    }
-    let rest = rest.trim_start_matches([' ', '\t']);
-    let colon = rest.find(':')?;
-    let concept = &rest[..colon];
-    if concept.is_empty()
-        || !concept
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
-    {
-        return None;
-    }
-    let detail = rest[colon + 1..].trim_matches([' ', '\t']);
-    if detail.is_empty() {
-        return None;
-    }
-    Some((concept, detail))
+/// Add the usage of a second provider call to `dst`.
+fn absorb_usage(dst: &mut ProviderReply, src: &mut ProviderReply) {
+    add_usage(&mut dst.usage, std::mem::take(&mut src.usage));
+    add_usage_maps(&mut dst.usage_by_provider, src.usage_by_provider.take());
+    add_usage_maps(&mut dst.usage_by_model, src.usage_by_model.take());
 }
