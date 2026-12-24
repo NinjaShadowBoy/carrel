@@ -222,6 +222,14 @@ The Tauri jobs attach signed desktop builds to a draft. The publish job checksum
 
 If the publish job is skipped solely because macOS jobs failed or were cancelled, follow the platform policy in [AGENTS.md](../AGENTS.md#finishing-changes). Download the signed draft assets and successful standalone archives from the same tag run. Verify Linux and Windows installers, updater entries and signatures. Use the publish job’s checksum and release notes steps with the available archives, omit unavailable downloads from the notes, upload the archives and checksum list, then publish the draft and verify the downloads. When retrying other failures, target the individual Linux or Windows job ID.
 
+### The landing page
+
+`site/` is the website at <https://ninjashadowboy.github.io/carrel/>: static HTML and CSS, plus `main.ts`, which draws Butler with the app's own rig and figure. `site/publish.sh --build` bundles the script for a local look (`python3 -m http.server -d site`); `site/publish.sh` also pushes the result to the `gh-pages` branch, which GitHub Pages serves.
+
+- Download links are written into the page and refreshed from the latest GitHub release by file name ending. Keep those endings stable. After a release, update the versions in `index.html` too, for visitors whose browser cannot reach the GitHub API.
+- Screenshots and the film show an invented demo course. Never use a real library or real course slides there.
+- The film uses the app's piano track, so keep its [credit](study-engagement.md#audio) on the page.
+
 ## 7. Health Checks / Ratchets
 
 `./scripts/check.ps1` (Windows) and `./scripts/check.sh` (Linux) run the mandatory gate (stopping at first failure); `./scripts/build.ps1` / `./scripts/build.sh` build release binaries and `./scripts/dev.sh` runs full-stack hot reload (compile-then-swap Rust + Nuxt HMR):
