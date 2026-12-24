@@ -64,6 +64,11 @@ pub(super) async fn serve_command(args: ServeArgs) -> Result<(), Box<dyn std::er
         lan_port,
         lan_bind,
     } = args;
+    // A double-click should show only the app; Quit is in its menu. With
+    // `--no-browser` the console is the only window, so it stays.
+    if !no_browser {
+        carrel_rs::procutil::close_own_console();
+    }
     let outcome = server::start(StartOptions {
         library,
         no_library,
