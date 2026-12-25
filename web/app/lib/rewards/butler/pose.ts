@@ -4,6 +4,12 @@
 export interface Pose {
   squash: number // > 0 presses the body down, < 0 stretches it
   lean: number
+  bend: number // radians, bowing toward the learner
+  twist: number // radians, the body turning; follows the head unless set
+  stance: number // how far apart the feet are, 1 is at ease
+  back: number // 0 .. 1, the left foot stepping behind
+  lfoot: number // feet off the floor
+  rfoot: number
   headX: number
   headY: number
   headRoll: number
@@ -21,8 +27,15 @@ export interface Pose {
   round: number // 1 makes the open mouth an "o"
   lx: number // hands
   ly: number
+  lz: number // toward the learner
   rx: number
   ry: number
+  rz: number
+  lpalm: number // 1 shows the palm, 0 the back of the hand
+  rpalm: number
+  lgrip: number // 0 fingers straight, 1 a fist
+  rgrip: number
+  show: number // turns what he is reading or writing round for the learner to see
   glasses: number
   ears: number // > 0 perked, < 0 folded back
 }
@@ -32,8 +45,8 @@ export type Tool =
   | 'none' | 'tea' | 'lens' | 'book' | 'pad' | 'exam' | 'calendar' | 'papers' | 'tray' | 'watch'
 
 export const REST: Pose = {
-  squash: 0, lean: 0, headX: 0, headY: 0, headRoll: 0, turn: 0, pitch: 0, lookX: 0, lookY: 0,
-  lid: 0, joy: .14, pupil: .3, brow: 0, browY: .15, smile: .8, gape: 0, round: 0, lx: -42, ly: -27, rx: 42, ry: -27, glasses: 0, ears: 0,
+  squash: 0, lean: 0, bend: 0, twist: 0, stance: 1, back: 0, lfoot: 0, rfoot: 0, headX: 0, headY: 0, headRoll: 0, turn: 0, pitch: 0, lookX: 0, lookY: 0,
+  lid: 0, joy: .14, pupil: .3, brow: 0, browY: .15, smile: .8, gape: 0, round: 0, lx: -42, ly: -29, lz: 12, rx: 42, ry: -29, rz: 12, lpalm: 0, rpalm: 0, lgrip: .2, rgrip: .2, show: 0, glasses: 0, ears: 0,
 }
 export const JOINTS = Object.keys(REST) as Joint[]
 

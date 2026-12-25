@@ -7,9 +7,11 @@ import en from '~/i18n/en'
 import { actForJob, actForTool, type ButlerAct } from '~/lib/butlerActs'
 import { ACTS } from '~/lib/rewards/butler/acts'
 import { VIEWS } from '~/lib/rewards/butler/figure'
-import { HEAD_Y } from '~/lib/rewards/butler/head'
+import { HEAD_Y, surface } from '~/lib/rewards/butler/head'
 import { Manners } from '~/lib/rewards/butler/manners'
+import { distance, joint, point, rotate } from '~/lib/rewards/butler/space'
 import { Rig, stillFrame } from '~/lib/rewards/butler/rig'
+import { Trunk } from '~/lib/rewards/butler/trunk'
 import { app } from '~/stores/app'
 
 const acts = Object.keys(ACTS) as ButlerAct[]
@@ -29,15 +31,16 @@ describe('Butler', () => {
       rig.play(from)
       run(rig, .8)
       rig.play(to)
+      const xs: number[] = [], ys: number[] = []
       run(rig, 1.2, () => {
         const { pose } = rig.frame()
-        for (const [x, y] of [[pose.lx, pose.ly], [pose.rx, pose.ry]] as const) {
-          expect(x, `${from} to ${to}`).toBeGreaterThan(left)
-          expect(x, `${from} to ${to}`).toBeLessThan(left + span)
-          expect(y, `${from} to ${to}`).toBeGreaterThan(top)
-          expect(y, `${from} to ${to}`).toBeLessThan(0)
-        }
+        xs.push(pose.lx, pose.rx)
+        ys.push(pose.ly, pose.ry)
       })
+      expect(Math.min(...xs), `${from} to ${to}`).toBeGreaterThan(left)
+      expect(Math.max(...xs), `${from} to ${to}`).toBeLessThan(left + span)
+      expect(Math.min(...ys), `${from} to ${to}`).toBeGreaterThan(top)
+      expect(Math.max(...ys), `${from} to ${to}`).toBeLessThan(0)
     }
   })
 
@@ -94,6 +97,60 @@ describe('Butler', () => {
     const manners = new Manners()
     expect(manners.poke(true)).toBe('wake')
     expect(manners.poke(false)).toBe('giggle')
+  })
+
+  it('turns in space without changing size', () => {
+    const p = rotate(point(3, -4, 12), { yaw: .7, pitch: -.4, roll: .2 })
+    expect(Math.hypot(p.x, p.y, p.z)).toBeCloseTo(13)
+    // Bowing brings the crown toward the learner.
+    expect(rotate(point(0, -10, 0), { yaw: 0, pitch: .8 }).z).toBeGreaterThan(5)
+  })
+
+  it('bends an elbow instead of shortening the arm, and stretches only out of reach', () => {
+    const shoulder = point(0, 0), bend = point(1, 1, -1)
+    const near = point(20, 20), far = point(90, 0)
+    const elbow = joint(shoulder, near, 25, bend)
+    expect(distance(shoulder, elbow)).toBeCloseTo(25)
+    expect(distance(elbow, near)).toBeCloseTo(25)
+    expect(distance(shoulder, joint(shoulder, far, 25, bend))).toBeLessThan(47)
+  })
+
+  it('keeps coat, legs and tail on one pair of hips in every move', () => {
+    for (const act of acts) for (let take = 0; take < 3; take++) {
+      const rig = new Rig()
+      for (let i = 0; i <= take; i++) rig.play(act)
+      let gap = 0
+      run(rig, 4, () => {
+        const body = new Trunk(rig.frame().pose, 0)
+        gap = Math.max(gap, distance(body.place(0, -39, 0), body.hips(0, 0, 0)))
+      })
+      expect(gap, `${act}, take ${take}`).toBeLessThan(1)
+    }
+  })
+
+  it('keeps the top of his head in place while he turns it', () => {
+    for (let pitch = -.4; pitch <= .8; pitch += .1) {
+      let last = surface({ yaw: -.7, pitch })(0, -57)
+      for (let yaw = -.7; yaw <= .7; yaw += .05) {
+        const top = surface({ yaw, pitch })(0, -57)
+        expect(Math.abs(top.x), 'stripes stay under the tuft').toBeLessThan(16)
+        expect(distance(top, last), 'nothing jumps').toBeLessThan(2.5)
+        last = top
+      }
+    }
+  })
+
+  it('works on his own side of the page, then turns it round', () => {
+    for (const act of ['write', 'read', 'grade', 'plan'] as const) {
+      const rig = new Rig()
+      rig.play(act)
+      run(rig, 2)
+      expect(rig.frame().pose.show, act).toBeLessThan(.05)
+      let most = 0
+      run(rig, 6, () => { most = Math.max(most, rig.frame().pose.show) })
+      expect(most, act).toBeGreaterThan(.95)
+      expect(stillFrame(act).pose.show, act).toBe(1)
+    }
   })
 
   it('puts one tool away before taking the next', () => {

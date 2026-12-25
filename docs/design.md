@@ -436,12 +436,16 @@ first, then new round-robin across topics, then weakest.
   task), empty states, quick practice, the task bar, the tasks drawer, the
   sidebar, the assistant and exam results. He stays out of a running exam.
 - **Butler's motion** (`web/app/lib/rewards/butler/`): `acts.ts` gives joint
-  targets over time, `rig.ts` chases them with springs, `figure.ts` (body),
-  `head.ts` (face), `tools.ts` and `effects.ts` paint one frame, and
+  targets over time, `rig.ts` chases them with springs, `figure.ts` (order),
+  `trunk.ts` (coat, hips), `limbs.ts` (arms, legs), `hand.ts`, `head.ts`, `tools.ts` and `effects.ts` paint one frame, and
   `manners.ts` decides how he answers a click or a stroke. The website uses the
   same files. To add an act, extend `ButlerAct` and `ACTS`. Shapes are flat: one
-  fill each, no outlines, no gradients, colors from `brush.ts`. The face is
-  layered by depth so it turns, the eyes move before the head, and ears, tuft,
+  fill each, no outlines, no gradients, colors from `brush.ts`. He is rigged
+  in 2.5D: joints and markings are points in space (`space.ts`), turned and then
+  projected, so the coat, face and shoes foreshorten and he can twist or bow
+  toward the learner. Never fake a turn by sliding shapes, and
+  place whatever hangs from him through `Trunk` so it cannot come loose. Things
+  he reads or writes face him; `pose.show` turns them round to the learner. The eyes move before the head, and ears, tuft,
   bow tie, tail and coat tails swing on after it. He stops offscreen and in
   hidden tabs. The small idle one repaints only to blink or for a habit. Reduced
   motion shows one key pose per act.
