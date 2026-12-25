@@ -18,9 +18,9 @@ if(c!='en')location.replace('/'+c+'/'+location.search+location.hash);break}})()<
 <link rel="alternate" hreflang="zh-Hans" href="https://carrel.alexabena.space/zh/">
 <link rel="alternate" hreflang="x-default" href="https://carrel.alexabena.space/">
 <title>Carrel: use AI to study without feeling like a fraud</title>
-<meta name="description" content="Carrel turns your own course files into lessons, then examines you on them. Free for Windows, Linux and macOS, with no account.">
+<meta name="description" content="Carrel turns your course files into lessons and marked exams. Free for Windows, Linux and macOS, with no account.">
 <meta property="og:title" content="Carrel: use AI to study without feeling like a fraud">
-<meta property="og:description" content="Lessons from your own course files, then exams you have to pass yourself.">
+<meta property="og:description" content="Lessons and marked exams from your own course files.">
 <meta property="og:image" content="https://carrel.alexabena.space/media/share/en.png">
 <meta property="og:url" content="https://carrel.alexabena.space/">
 <meta name="twitter:card" content="summary_large_image">
@@ -44,7 +44,7 @@ if(c!='en')location.replace('/'+c+'/'+location.search+location.hash);break}})()<
   <div class="stage">
     <div class="pitch">
       <h1>Use AI to study without feeling like a fraud</h1>
-      <p class="lead">Carrel turns your own course files into lessons, then examines you on them. The AI teaches and marks. You do the answering.</p>
+      <p class="lead">Carrel turns your course files into lessons, then sets you timed exams and marks them.</p>
       <p class="get"><a class="button" id="get" href="#download">Download Carrel</a> <a class="quiet" href="#download">All systems</a></p>
       <p class="small" id="get-note">Free for Windows, Linux and macOS. No account.</p>
     </div>
@@ -62,8 +62,8 @@ if(c!='en')location.replace('/'+c+'/'+location.search+location.hash);break}})()<
         <g><path fill="#f4544c" d="M52 442h116v28H52z"/><path fill="#fffaf0" d="M150 447h18v18h-18z"/><path fill="#36b37e" d="M64 416h98v26H64z"/><path fill="#fffaf0" d="M64 421h16v16H64z"/><path fill="#2f6690" d="M56 392h104v24H56z"/><path fill="#fffaf0" d="M144 396h16v16h-16z"/></g>
         <g><path fill="#36b37e" d="M462 418c-34-10-44-42-38-66 24 8 40 32 38 66z"/><path fill="#2b9467" d="M466 418c-8-34 8-66 34-80 10 32-4 66-34 80z"/><path fill="#36b37e" d="M468 418c10-26 34-36 56-32-6 24-28 36-56 32z"/><path fill="#f4544c" d="M432 416h72l-9 54h-54z"/><path fill="#cc3340" d="M428 412h80v13h-80z"/></g>
       </svg>
-      <button class="butler" type="button" data-act="greet" aria-label="Say hello to Butler, the badger who works in Carrel"><canvas></canvas></button>
-      <p class="bubble" id="bubble" aria-live="polite">Good evening. Which exam is it?</p>
+      <button class="butler" type="button" data-act="greet" aria-label="Say hello to Butler, the badger in Carrel"><canvas></canvas></button>
+      <p class="bubble" id="bubble" aria-live="polite">Which exam is it?</p>
     </div>
   </div>
 </header>
@@ -72,27 +72,25 @@ if(c!='en')location.replace('/'+c+'/'+location.search+location.hash);break}})()<
 <section class="why band" id="why">
   <h2>Why I built it</h2>
   <div class="letter">
-    <p class="big">I built Carrel to use AI against imposter syndrome, instead of feeding it.</p>
-    <p>Feeding it is easy. You’re stuck on an exercise, you paste it into a chat, a good answer comes back and you hand it in. Nobody else can tell. You can. By the end of term you have a folder of work you couldn’t redo alone, and a strong suspicion that everyone else could.</p>
-    <p>The same AI can explain a lecture three different ways, write a question you’ve never seen, and mark your answer without being nice about it. That’s the part Carrel uses. When you pass one of its exams, you were alone with the questions, and the marked copy is there to prove it to you.</p>
-    <p class="sign">NinjaShadowBoy, who studies at Ensimag with it</p>
+    <p>Each time I tried to learn with AI, it was too lenient. It was difficult to tell if I had mastered a topic, or if I had made any progress. The AI would always lower the bar so that I got a sense of mastery. That was pointless to me. So I built Carrel to mark me strictly.</p>
+    <p class="sign">NinjaShadowBoy, student at Ensimag</p>
   </div>
 </section>
 
 <section class="film band" id="film">
-  <div class="head"><h2>Read, practise, sit the exam</h2><p>This is the real app, running a small demo course on computer networks. The piano is in the app too.</p><p><button class="button sound" type="button" id="sound" aria-pressed="false">Turn the music on</button></p></div>
+  <div class="head"><h2>See it running</h2><p>This is the real app with a small demo course. The piano is in the app too.</p><p><button class="button sound" type="button" id="sound" aria-pressed="false">Turn the music on</button></p></div>
   <video id="tour" controls muted playsinline preload="none" width="1920" height="1200" style="--film:1920/1200" poster="/media/tour.webp" aria-label="Recording of Carrel, with music and no speech: turning on the piano, opening a lesson, answering practice questions, and reading a marked exam"><source src="/media/tour.mp4" type="video/mp4"></video>
   <ol class="chapters" id="chapters">
-    <li><button type="button" data-at="0"><b>Open today’s lesson</b><span>Written from your lecture slides, with a link back to them.</span></button></li>
-    <li><button type="button" data-at="21.27"><b>Practise it</b><span>Short questions, one at a time, and the reason behind each answer.</span></button></li>
-    <li><button type="button" data-at="34.33"><b>Get marked</b><span>A timed exam. Written answers are marked point by point, quoting your own words.</span></button></li>
-    <li><button type="button" data-at="43.13"><b>Compare</b><span>How sure you were, next to how often you were right.</span></button></li>
+    <li><button type="button" data-at="0">Open a lesson</button></li>
+    <li><button type="button" data-at="21.27">Practise</button></li>
+    <li><button type="button" data-at="34.33">Read a marked exam</button></li>
+    <li><button type="button" data-at="43.13">Compare your confidence and your score</button></li>
   </ol>
   <p class="credit">Music: <a href="https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100163">Meditation Impromptu 01</a> by Kevin MacLeod (incompetech.com), <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, shortened and made louder for this video.</p>
 </section>
 
 <section class="try band" id="try">
-  <div class="head"><h2>Try one</h2><p>Carrel asks two things in an exam: your answer, and how sure you are of it.</p></div>
+  <div class="head"><h2>Try a question</h2><p>In an exam, Carrel also asks how sure you are.</p></div>
   <form id="quiz" class="card">
     <fieldset><legend>A disease affects 1 person in 1,000. The test catches 99% of sick people, and wrongly flags 5% of healthy ones. You test positive. How likely is it that you’re sick?</legend>
       <div class="options">
@@ -113,47 +111,47 @@ if(c!='en')location.replace('/'+c+'/'+location.search+location.hash);break}})()<
   </form>
   <div class="marker">
     <button class="butler" type="button" data-act="idle" id="marker" aria-label="Butler, waiting for your answer"><canvas></canvas></button>
-    <div class="verdict" id="verdict" aria-live="polite"><p>Take your time. I’ll wait.</p></div>
+    <div class="verdict" id="verdict" aria-live="polite"><p>Take your time.</p></div>
   </div>
 </section>
 
 <section class="proof band" id="proof">
-  <div class="head"><h2>Something to look at when you don’t believe it</h2><p>Imposter syndrome is a bad estimate of what you know. Carrel keeps a better one.</p></div>
-  <figure class="wide"><img src="/media/calibration.webp" alt="Carrel’s calibration panel: the average score for answers marked Sure, Unsure and Guessing" loading="lazy" width="2144" height="608"><figcaption><b>Your doubt, measured.</b> In this demo, answers marked “unsure” average 71%. That student knows more than they think.</figcaption></figure>
-  <figure><img src="/media/guess.webp" alt="A marked exam question: the student chose Guessing and scored 100%" loading="lazy" width="1560" height="896"><figcaption><b>Called it a guess, got it right.</b> It counts, and it comes back later to check that it wasn’t luck.</figcaption></figure>
-  <figure><img src="/media/sure.webp" alt="A marked exam question: the student chose Sure and scored 0%" loading="lazy" width="1560" height="792"><figcaption><b>Sure of it, and wrong.</b> These come back first. You’d never have thought to revise them.</figcaption></figure>
-  <figure class="wide side"><img src="/media/open.webp" alt="A written answer marked against three criteria, each with a quote and a comment" loading="lazy" width="1560" height="1350"><figcaption><b>Marked strictly.</b> Every point says what it was given for. If you think a mark is unfair, contest it and it’s looked at again.</figcaption></figure>
+  <div class="head"><h2>What a marked exam tells you</h2></div>
+  <figure class="wide"><img src="/media/calibration.webp" alt="Carrel’s calibration panel: the average score for answers marked Sure, Unsure and Guessing" loading="lazy" width="2144" height="608"><figcaption>Your average score, by how sure you said you were. In this demo, “unsure” answers average 71%.</figcaption></figure>
+  <figure><img src="/media/guess.webp" alt="A marked exam question: the student chose Guessing and scored 100%" loading="lazy" width="1560" height="896"><figcaption>A right guess counts, but the question comes back later.</figcaption></figure>
+  <figure><img src="/media/sure.webp" alt="A marked exam question: the student chose Sure and scored 0%" loading="lazy" width="1560" height="792"><figcaption>If you were sure and got it wrong, it comes back first.</figcaption></figure>
+  <figure class="wide side"><img src="/media/open.webp" alt="A written answer marked against three criteria, each with a quote and a comment" loading="lazy" width="1560" height="1350"><figcaption>Written answers are marked point by point, with quotes from what you wrote. You can contest a mark.</figcaption></figure>
 </section>
 
 <section class="staff band" id="butler">
-  <div class="head"><h2>Butler does everything except your exam</h2><p>He’s a badger, he takes the job seriously, and he would like you to pass. Give him something to do.</p></div>
+  <div class="head"><h2>What Butler does in the app</h2><p>Pick a job and watch him do it.</p></div>
   <button class="butler" type="button" data-act="sort" id="staff" aria-label="Butler at work"><canvas></canvas></button>
   <div class="jobs" id="jobs">
-    <button type="button" data-job="sort" aria-pressed="true"><b>Sort my files</b><span>Lectures, exercises and your own notes each get treated differently.</span></button>
-    <button type="button" data-job="write" aria-pressed="false"><b>Write a lesson</b><span>From your course, with diagrams and questions along the way.</span></button>
-    <button type="button" data-job="search" aria-pressed="false"><b>Explain this line</b><span>Select any sentence and ask. The answer stays in the margin.</span></button>
-    <button type="button" data-job="plan" aria-pressed="false"><b>Plan my revision</b><span>Each idea returns just before you’d forget it, and before exam day.</span></button>
-    <button type="button" data-job="grade" aria-pressed="false"><b>Mark my exam</b><span>On screen, or on paper from a photo of your pages.</span></button>
-    <button type="button" data-job="comfort" aria-pressed="false"><b>It went badly</b><span>He’ll pick out what to relearn, and ask it again in other words.</span></button>
+    <button type="button" data-job="sort" aria-pressed="true">Sort my files</button>
+    <button type="button" data-job="write" aria-pressed="false">Write a lesson</button>
+    <button type="button" data-job="search" aria-pressed="false">Explain a sentence</button>
+    <button type="button" data-job="plan" aria-pressed="false">Plan my revision</button>
+    <button type="button" data-job="grade" aria-pressed="false">Mark an exam, even on paper</button>
+    <button type="button" data-job="comfort" aria-pressed="false">Go over what I got wrong</button>
   </div>
 </section>
 
 <section class="facts band" id="facts">
   <h2>Before you download</h2>
   <dl>
-    <div><dt>What do I need?</dt><dd>Your course files and an AI. Carrel can use Claude Code, Codex, Copilot and 15 other command-line assistants, or any OpenAI-compatible server, such as Ollama on your own machine. If you have none, it can install OpenCode, which has free models.</dd></div>
-    <div><dt>Where do my files go?</dt><dd>They stay in a normal folder on your computer. Carrel has no account and no server. The AI you pick does receive the course passages and answers it works on, unless it runs on your machine.</dd></div>
-    <div><dt>Can the AI be wrong?</dt><dd>Yes. That’s why lessons link back to your slides and marks can be contested. When Carrel and your lecturer disagree, believe your lecturer.</dd></div>
-    <div><dt>Which languages?</dt><dd>The app is in English and French. A lesson can exist in both, which helps when you think in one and sit the exam in the other.</dd></div>
+    <div><dt>What do I need?</dt><dd>Your course files and an AI. Carrel works with Claude Code, Codex, Copilot and 15 other command-line assistants, or any OpenAI-compatible server, such as Ollama. If you have none, it can install OpenCode, which has free models.</dd></div>
+    <div><dt>Where do my files go?</dt><dd>They stay in a folder on your computer. Carrel has no server. The AI you pick does receive the passages and answers it works on, unless it runs on your machine.</dd></div>
+    <div><dt>Can the AI be wrong?</dt><dd>Yes. Lessons link back to your slides so you can check. If Carrel and your lecturer disagree, believe your lecturer.</dd></div>
+    <div><dt>Which languages?</dt><dd>English and French. A lesson can exist in both.</dd></div>
   </dl>
 </section>
 
 <section class="download band" id="download">
-  <div class="head"><h2>Download Carrel</h2><p>Each button starts the download straight away.</p></div>
+  <div class="head"><h2>Download Carrel</h2></div>
   <div class="systems">
     <article data-os="windows"><h3>Windows</h3>
       <a class="button" data-asset="_x64-setup.exe" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/Carrel_0.3.5_x64-setup.exe">Installer <small>22 MB</small></a>
-      <p>Windows may warn you about an unknown publisher. Choose “More info”, then “Run anyway”.</p>
+      <p>If Windows warns you about an unknown publisher, choose “More info”, then “Run anyway”.</p>
       <p class="more"><a data-asset="_x64_en-US.msi" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/Carrel_0.3.5_x64_en-US.msi">MSI package</a> <a data-asset="-windows-x86_64.zip" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/carrel-v0.3.5-0x01ff-windows-x86_64.zip">Browser version, zip</a></p></article>
     <article data-os="linux"><h3>Linux</h3>
       <a class="button" data-asset="_amd64.AppImage" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/Carrel_0.3.5_amd64.AppImage">AppImage <small>107 MB</small></a>
@@ -161,15 +159,15 @@ if(c!='en')location.replace('/'+c+'/'+location.search+location.hash);break}})()<
       <p class="more"><a data-asset="_amd64.deb" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/Carrel_0.3.5_amd64.deb">.deb package</a> <a data-asset="-linux-x86_64.tar.gz" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/carrel-v0.3.5-0x01ff-linux-x86_64.tar.gz">Browser version</a> <a data-asset="-linux-aarch64.tar.gz" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/carrel-v0.3.5-0x01ff-linux-aarch64.tar.gz">Browser version, ARM</a></p></article>
     <article data-os="mac"><h3>macOS</h3>
       <a class="button" data-asset="_aarch64.dmg" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/Carrel_0.3.5_aarch64.dmg">Apple silicon <small>24 MB</small></a>
-      <p id="mac-note">It isn’t notarised, so macOS will ask you to allow it in Privacy &amp; Security.</p>
+      <p id="mac-note">macOS will ask you to allow it in Privacy &amp; Security.</p>
       <p class="more"><a data-asset="-macos-x86_64.tar.gz" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/carrel-v0.3.5-0x01ff-macos-x86_64.tar.gz">Browser version, Intel</a> <a data-asset="-macos-aarch64.tar.gz" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/carrel-v0.3.5-0x01ff-macos-aarch64.tar.gz">Browser version, Apple silicon</a></p></article>
   </div>
   <p class="small">Version <span id="version">0.3.5</span>. <a data-asset="SHA256SUMS.txt" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/SHA256SUMS.txt">Checksums</a></p>
 </section>
 </main>
 
-<footer class="band"><span class="brand"><img src="/favicon.svg" alt="" width="28" height="28">Carrel</span><p>A carrel is the small desk in a library where you can shut everyone else out.</p><p><a href="https://github.com/NinjaShadowBoy/carrel">Source code</a> <a href="https://github.com/NinjaShadowBoy/carrel/issues">Report a problem</a></p></footer>
-<script type="application/json" id="text">{"lines":["Good evening. Which exam is it?","Your notes are sorted. I had a free minute.","I can’t sit it for you. I did ask.","Tea first, then question one."],"rightGuess":["Right, and you called it a guess.","You knew more than you gave yourself credit for. Carrel would write that down."],"rightUnsure":["Right. You can trust that one a bit more.","Carrel would ask it again in a few days, worded differently, to make sure."],"rightSure":["Right, and you knew it.","Then I won’t bother you with this one for a while."],"wrongGuess":["Not this time, but you knew you were guessing.","That’s an accurate view of yourself, which is worth something. Now learn the reason."],"wrongUnsure":["Not quite. You were right to hesitate.","Carrel would teach it again, then ask you once more tomorrow."],"wrongSure":["Wrong, and you were sure.","Those are the useful ones to find before the exam does. Carrel would bring it back first."],"why":"Out of 1,000 people, about 1 is sick and tests positive, but about 50 healthy people do too. So a positive result means roughly 1 chance in 51.","noAnswer":"You haven’t answered yet.","noConfidence":"And how sure are you? That part counts.","soundOff":"Turn the music off","downloadFor":"Download for {system}","downloadNote":"Free, {size}, no account.","macChip":"For Macs with Apple silicon.","phone":"Carrel runs on a computer: Windows, Linux or macOS. You can then pair your phone with it."}</script>
+<footer class="band"><span class="brand"><img src="/favicon.svg" alt="" width="28" height="28">Carrel</span><p>A carrel is a small private desk in a library.</p><p><a href="https://github.com/NinjaShadowBoy/carrel">Source code</a> <a href="https://github.com/NinjaShadowBoy/carrel/issues">Report a problem</a></p></footer>
+<script type="application/json" id="text">{"lines":["Which exam is it?","Your notes are sorted.","I can’t sit it for you.","Shall we start?"],"rightGuess":["Right, though you were guessing.","Carrel would ask it again later to check."],"rightUnsure":["Right.","Carrel would ask it again in a few days, worded differently."],"rightSure":["Right, and you were sure.","Carrel would leave this one alone for a while."],"wrongGuess":["Wrong, but you knew you were guessing.","Here’s the reason."],"wrongUnsure":["Wrong, but you weren’t sure of it.","Carrel would explain it, then ask again tomorrow."],"wrongSure":["Wrong, and you were sure.","Carrel would bring this one back first."],"why":"Out of 1,000 people, about 1 is sick and tests positive, but so do about 50 healthy people. That makes it roughly 1 in 51.","noAnswer":"Pick an answer first.","noConfidence":"Say how sure you are, too.","soundOff":"Turn the music off","downloadFor":"Download for {system}","downloadNote":"Free, {size}, no account.","macChip":"For Macs with Apple silicon.","phone":"Carrel runs on Windows, Linux and macOS. You can pair your phone with it afterwards."}</script>
 <script type="module" src="/main.js"></script>
 </body>
 </html>

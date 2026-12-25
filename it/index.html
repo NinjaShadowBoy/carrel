@@ -14,9 +14,9 @@
 <link rel="alternate" hreflang="zh-Hans" href="https://carrel.alexabena.space/zh/">
 <link rel="alternate" hreflang="x-default" href="https://carrel.alexabena.space/">
 <title>Carrel: studia con l’IA senza sentirti un impostore</title>
-<meta name="description" content="Carrel trasforma i tuoi file del corso in lezioni, poi ti interroga su di esse. Gratis per Windows, Linux e macOS, senza account.">
+<meta name="description" content="Carrel trasforma i tuoi file del corso in lezioni ed esami corretti. Gratis per Windows, Linux e macOS, senza account.">
 <meta property="og:title" content="Carrel: studia con l’IA senza sentirti un impostore">
-<meta property="og:description" content="Lezioni ricavate dai tuoi file del corso, poi esami che devi superare con le tue forze.">
+<meta property="og:description" content="Lezioni ed esami corretti dai tuoi file del corso.">
 <meta property="og:image" content="https://carrel.alexabena.space/media/share/it.png">
 <meta property="og:url" content="https://carrel.alexabena.space/it/">
 <meta name="twitter:card" content="summary_large_image">
@@ -40,7 +40,7 @@
   <div class="stage">
     <div class="pitch">
       <h1>Studia con l’IA senza sentirti un impostore</h1>
-      <p class="lead">Carrel trasforma i tuoi file del corso in lezioni, poi ti interroga su di esse. L’IA spiega e corregge. Le risposte le dai tu.</p>
+      <p class="lead">Carrel trasforma i tuoi file del corso in lezioni, poi ti fa fare esami a tempo e li corregge.</p>
       <p class="get"><a class="button" id="get" href="#download">Scarica Carrel</a> <a class="quiet" href="#download">Tutti i sistemi</a></p>
       <p class="small" id="get-note">Gratis per Windows, Linux e macOS. Senza account.</p>
     </div>
@@ -58,8 +58,8 @@
         <g><path fill="#f4544c" d="M52 442h116v28H52z"/><path fill="#fffaf0" d="M150 447h18v18h-18z"/><path fill="#36b37e" d="M64 416h98v26H64z"/><path fill="#fffaf0" d="M64 421h16v16H64z"/><path fill="#2f6690" d="M56 392h104v24H56z"/><path fill="#fffaf0" d="M144 396h16v16h-16z"/></g>
         <g><path fill="#36b37e" d="M462 418c-34-10-44-42-38-66 24 8 40 32 38 66z"/><path fill="#2b9467" d="M466 418c-8-34 8-66 34-80 10 32-4 66-34 80z"/><path fill="#36b37e" d="M468 418c10-26 34-36 56-32-6 24-28 36-56 32z"/><path fill="#f4544c" d="M432 416h72l-9 54h-54z"/><path fill="#cc3340" d="M428 412h80v13h-80z"/></g>
       </svg>
-      <button class="butler" type="button" data-act="greet" aria-label="Saluta Butler, il tasso che lavora in Carrel"><canvas></canvas></button>
-      <p class="bubble" id="bubble" aria-live="polite">Buonasera. Di che esame si tratta?</p>
+      <button class="butler" type="button" data-act="greet" aria-label="Saluta Butler, il tasso di Carrel"><canvas></canvas></button>
+      <p class="bubble" id="bubble" aria-live="polite">Di che esame si tratta?</p>
     </div>
   </div>
 </header>
@@ -68,27 +68,25 @@
 <section class="why band" id="why">
   <h2>Perché l’ho creato</h2>
   <div class="letter">
-    <p class="big">Ho creato Carrel perché l’IA combatta la sindrome dell’impostore invece di nutrirla.</p>
-    <p>Nutrirla è facile. Ti blocchi su un esercizio, lo incolli in una chat, arriva una buona risposta e la consegni. Nessun altro se ne accorge. Tu sì. A fine semestre hai una cartella di lavori che non sapresti rifare senza aiuto, e il forte sospetto che tutti gli altri ci riuscirebbero.</p>
-    <p>La stessa IA può spiegare una lezione in tre modi diversi, scrivere una domanda che non hai mai visto e correggere la tua risposta senza sconti. È questa la parte che usa Carrel. Quando superi uno dei suoi esami, c’eravate solo tu e le domande, e il compito corretto è lì a dimostrartelo.</p>
-    <p class="sign">NinjaShadowBoy, che lo usa per studiare all’Ensimag</p>
+    <p>Ogni volta che provavo a studiare con l’IA, era troppo indulgente. Era difficile capire se padroneggiavo un argomento o se avevo fatto progressi. L’IA abbassava sempre l’asticella per darmi l’impressione di padroneggiarlo. Per me era inutile. Così ho creato Carrel, perché mi valutasse con severità.</p>
+    <p class="sign">NinjaShadowBoy, studia all’Ensimag</p>
   </div>
 </section>
 
 <section class="film band" id="film">
-  <div class="head"><h2>Leggi, esercitati, fai l’esame</h2><p>Questa è la vera app, in inglese, con un piccolo corso dimostrativo sulle reti. Anche il pianoforte è nell’app.</p><p><button class="button sound" type="button" id="sound" aria-pressed="false">Accendi la musica</button></p></div>
+  <div class="head"><h2>Guardala in azione</h2><p>Questa è la vera app, in inglese, con un piccolo corso demo. Anche il pianoforte è nell’app.</p><p><button class="button sound" type="button" id="sound" aria-pressed="false">Accendi la musica</button></p></div>
   <video id="tour" controls muted playsinline preload="none" width="1920" height="1200" style="--film:1920/1200" poster="/media/tour.webp" aria-label="Registrazione di Carrel, con musica e senza parlato: si accende il pianoforte, si apre una lezione, si risponde alle domande di esercizio e si legge un esame corretto"><source src="/media/tour.mp4" type="video/mp4"></video>
   <ol class="chapters" id="chapters">
-    <li><button type="button" data-at="0"><b>Apri la lezione di oggi</b><span>Scritta a partire dalle tue slide, con un link per tornarci.</span></button></li>
-    <li><button type="button" data-at="21.27"><b>Esercitati</b><span>Domande brevi, una alla volta, e il perché di ogni risposta.</span></button></li>
-    <li><button type="button" data-at="34.33"><b>Ricevi il voto</b><span>Un esame a tempo. Le risposte scritte sono corrette punto per punto, citando le tue parole.</span></button></li>
-    <li><button type="button" data-at="43.13"><b>Confronta</b><span>Quanta sicurezza avevi, accanto a quante volte avevi ragione.</span></button></li>
+    <li><button type="button" data-at="0">Apri una lezione</button></li>
+    <li><button type="button" data-at="21.27">Esercitati</button></li>
+    <li><button type="button" data-at="34.33">Leggi un esame corretto</button></li>
+    <li><button type="button" data-at="43.13">Confronta la tua sicurezza e il punteggio</button></li>
   </ol>
   <p class="credit">Musica: <a href="https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100163">Meditation Impromptu 01</a> di Kevin MacLeod (incompetech.com), <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, accorciata e resa più forte per questo video.</p>
 </section>
 
 <section class="try band" id="try">
-  <div class="head"><h2>Prova una domanda</h2><p>In un esame Carrel chiede due cose: la tua risposta e quanta sicurezza hai nel darla.</p></div>
+  <div class="head"><h2>Prova una domanda</h2><p>In un esame, Carrel ti chiede anche con quanta sicurezza rispondi.</p></div>
   <form id="quiz" class="card">
     <fieldset><legend>Una malattia colpisce 1 persona su 1.000. Il test individua il 99% dei malati e segnala per errore il 5% delle persone sane. Il tuo test è positivo. Quanto è probabile che tu abbia la malattia?</legend>
       <div class="options">
@@ -109,47 +107,47 @@
   </form>
   <div class="marker">
     <button class="butler" type="button" data-act="idle" id="marker" aria-label="Butler, in attesa della tua risposta"><canvas></canvas></button>
-    <div class="verdict" id="verdict" aria-live="polite"><p>Fai con calma. Aspetto.</p></div>
+    <div class="verdict" id="verdict" aria-live="polite"><p>Fai con calma.</p></div>
   </div>
 </section>
 
 <section class="proof band" id="proof">
-  <div class="head"><h2>Qualcosa da guardare quando non ci credi</h2><p>La sindrome dell’impostore stima male quello che sai. Carrel tiene una stima migliore.</p></div>
-  <figure class="wide"><img src="/media/calibration.webp" alt="Il pannello di calibrazione di Carrel, in inglese: il punteggio medio delle risposte date con sicurezza, con dubbi e a caso" loading="lazy" width="2144" height="608"><figcaption><b>Il tuo dubbio, misurato.</b> In questa demo, le risposte date con dubbi («Unsure») ottengono in media il 71%. Quella persona sa più di quanto crede.</figcaption></figure>
-  <figure><img src="/media/guess.webp" alt="Una domanda d’esame corretta, in inglese: risposta data a caso, punteggio 100%" loading="lazy" width="1560" height="896"><figcaption><b>Data a caso, ed era giusta.</b> Vale, e la domanda torna più avanti per verificare che non fosse fortuna.</figcaption></figure>
-  <figure><img src="/media/sure.webp" alt="Una domanda d’esame corretta, in inglese: risposta data con sicurezza, punteggio 0%" loading="lazy" width="1560" height="792"><figcaption><b>Con piena sicurezza, e sbagliata.</b> Queste tornano per prime. Non avresti mai pensato di ripassarle.</figcaption></figure>
-  <figure class="wide side"><img src="/media/open.webp" alt="Una risposta scritta, in inglese, valutata su tre criteri, ognuno con una citazione e un commento" loading="lazy" width="1560" height="1350"><figcaption><b>Corretto con rigore.</b> Ogni punto dice perché è stato dato. Se un voto ti sembra ingiusto, contestalo e viene riesaminato.</figcaption></figure>
+  <div class="head"><h2>Cosa ti dice un esame corretto</h2></div>
+  <figure class="wide"><img src="/media/calibration.webp" alt="Il pannello di calibrazione di Carrel, in inglese: il punteggio medio delle risposte date con sicurezza, con dubbi e a caso" loading="lazy" width="2144" height="608"><figcaption>Il tuo punteggio medio, in base alla sicurezza che avevi indicato. In questa demo, le risposte date con dubbi («Unsure») ottengono in media il 71%.</figcaption></figure>
+  <figure><img src="/media/guess.webp" alt="Una domanda d’esame corretta, in inglese: risposta data a caso, punteggio 100%" loading="lazy" width="1560" height="896"><figcaption>Una risposta giusta data a caso conta, ma la domanda torna più avanti.</figcaption></figure>
+  <figure><img src="/media/sure.webp" alt="Una domanda d’esame corretta, in inglese: risposta data con sicurezza, punteggio 0%" loading="lazy" width="1560" height="792"><figcaption>Se rispondevi con sicurezza e hai sbagliato, la domanda torna per prima.</figcaption></figure>
+  <figure class="wide side"><img src="/media/open.webp" alt="Una risposta scritta, in inglese, valutata su tre criteri, ognuno con una citazione e un commento" loading="lazy" width="1560" height="1350"><figcaption>Le risposte scritte sono corrette punto per punto, citando le tue parole. Puoi contestare un voto.</figcaption></figure>
 </section>
 
 <section class="staff band" id="butler">
-  <div class="head"><h2>Butler fa tutto tranne il tuo esame</h2><p>È un tasso, prende sul serio il suo lavoro e vuole che tu ce la faccia. Dagli qualcosa da fare.</p></div>
+  <div class="head"><h2>Cosa fa Butler nell’app</h2><p>Scegli un compito e guardalo all’opera.</p></div>
   <button class="butler" type="button" data-act="sort" id="staff" aria-label="Butler al lavoro"><canvas></canvas></button>
   <div class="jobs" id="jobs">
-    <button type="button" data-job="sort" aria-pressed="true"><b>Ordina i miei file</b><span>Lezioni, esercizi e appunti personali vengono trattati ciascuno a modo suo.</span></button>
-    <button type="button" data-job="write" aria-pressed="false"><b>Scrivi una lezione</b><span>Dal tuo corso, con schemi e domande lungo la strada.</span></button>
-    <button type="button" data-job="search" aria-pressed="false"><b>Spiega questa riga</b><span>Seleziona una frase e chiedi. La risposta resta a margine.</span></button>
-    <button type="button" data-job="plan" aria-pressed="false"><b>Pianifica il ripasso</b><span>Ogni idea torna poco prima che tu la dimentichi, e prima del giorno dell’esame.</span></button>
-    <button type="button" data-job="grade" aria-pressed="false"><b>Correggi il mio esame</b><span>Sullo schermo, o su carta da una foto delle tue pagine.</span></button>
-    <button type="button" data-job="comfort" aria-pressed="false"><b>È andata male</b><span>Sceglie che cosa va imparato di nuovo e te lo richiede con altre parole.</span></button>
+    <button type="button" data-job="sort" aria-pressed="true">Ordina i miei file</button>
+    <button type="button" data-job="write" aria-pressed="false">Scrivi una lezione</button>
+    <button type="button" data-job="search" aria-pressed="false">Spiega una frase</button>
+    <button type="button" data-job="plan" aria-pressed="false">Pianifica il ripasso</button>
+    <button type="button" data-job="grade" aria-pressed="false">Correggi un esame, anche su carta</button>
+    <button type="button" data-job="comfort" aria-pressed="false">Ripassa quello che ho sbagliato</button>
   </div>
 </section>
 
 <section class="facts band" id="facts">
   <h2>Prima di scaricare</h2>
   <dl>
-    <div><dt>Di che cosa ho bisogno?</dt><dd>Dei tuoi file del corso e di un’IA. Carrel può usare Claude Code, Codex, Copilot e altri 15 assistenti da riga di comando, oppure qualsiasi server compatibile con OpenAI, come Ollama sul tuo computer. Se non ne hai nessuno, può installare OpenCode, che ha modelli gratuiti.</dd></div>
-    <div><dt>Dove vanno i miei file?</dt><dd>Restano in una normale cartella del tuo computer. Carrel non ha account né server. L’IA che scegli riceve però i passaggi del corso e le risposte su cui lavora, a meno che non giri sul tuo computer.</dd></div>
-    <div><dt>L’IA può sbagliare?</dt><dd>Sì. Per questo le lezioni rimandano alle tue slide e i voti si possono contestare. Se Carrel e chi insegna il corso non sono d’accordo, credi a chi insegna.</dd></div>
-    <div><dt>In quali lingue?</dt><dd>L’app è in inglese e francese, non ancora in italiano. Una lezione può esistere in entrambe, il che aiuta quando pensi in una e fai l’esame nell’altra.</dd></div>
+    <div><dt>Di che cosa ho bisogno?</dt><dd>Dei tuoi file del corso e di un’IA. Carrel funziona con Claude Code, Codex, Copilot e altri 15 assistenti da riga di comando, oppure qualsiasi server compatibile con OpenAI, come Ollama. Se non ne hai nessuno, può installare OpenCode, che ha modelli gratuiti.</dd></div>
+    <div><dt>Dove vanno i miei file?</dt><dd>Restano in una cartella del tuo computer. Carrel non ha server. L’IA che scegli riceve però i passaggi e le risposte su cui lavora, a meno che non giri sul tuo computer.</dd></div>
+    <div><dt>L’IA può sbagliare?</dt><dd>Sì. Le lezioni rimandano alle tue slide così puoi controllare. Se Carrel e chi insegna non sono d’accordo, credi a chi insegna.</dd></div>
+    <div><dt>In quali lingue?</dt><dd>Inglese e francese, non ancora in italiano. Una lezione può esistere in entrambe.</dd></div>
   </dl>
 </section>
 
 <section class="download band" id="download">
-  <div class="head"><h2>Scarica Carrel</h2><p>Ogni pulsante avvia subito il download.</p></div>
+  <div class="head"><h2>Scarica Carrel</h2></div>
   <div class="systems">
     <article data-os="windows"><h3>Windows</h3>
       <a class="button" data-asset="_x64-setup.exe" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/Carrel_0.3.5_x64-setup.exe">Installer <small>22 MB</small></a>
-      <p>Windows potrebbe avvisarti che l’autore è sconosciuto. Scegli «Ulteriori informazioni», poi «Esegui comunque».</p>
+      <p>Se Windows ti avvisa che l’autore è sconosciuto, scegli «Ulteriori informazioni», poi «Esegui comunque».</p>
       <p class="more"><a data-asset="_x64_en-US.msi" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/Carrel_0.3.5_x64_en-US.msi">Pacchetto MSI</a> <a data-asset="-windows-x86_64.zip" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/carrel-v0.3.5-0x01ff-windows-x86_64.zip">Versione per browser, zip</a></p></article>
     <article data-os="linux"><h3>Linux</h3>
       <a class="button" data-asset="_amd64.AppImage" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/Carrel_0.3.5_amd64.AppImage">AppImage <small>107 MB</small></a>
@@ -157,15 +155,15 @@
       <p class="more"><a data-asset="_amd64.deb" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/Carrel_0.3.5_amd64.deb">Pacchetto .deb</a> <a data-asset="-linux-x86_64.tar.gz" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/carrel-v0.3.5-0x01ff-linux-x86_64.tar.gz">Versione per browser</a> <a data-asset="-linux-aarch64.tar.gz" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/carrel-v0.3.5-0x01ff-linux-aarch64.tar.gz">Versione per browser, ARM</a></p></article>
     <article data-os="mac"><h3>macOS</h3>
       <a class="button" data-asset="_aarch64.dmg" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/Carrel_0.3.5_aarch64.dmg">Chip Apple <small>24 MB</small></a>
-      <p id="mac-note">Non è autenticata da Apple, quindi macOS ti chiederà di consentirla in Privacy e sicurezza.</p>
+      <p id="mac-note">macOS ti chiederà di consentirla in Privacy e sicurezza.</p>
       <p class="more"><a data-asset="-macos-x86_64.tar.gz" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/carrel-v0.3.5-0x01ff-macos-x86_64.tar.gz">Versione per browser, Intel</a> <a data-asset="-macos-aarch64.tar.gz" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/carrel-v0.3.5-0x01ff-macos-aarch64.tar.gz">Versione per browser, chip Apple</a></p></article>
   </div>
   <p class="small">Versione <span id="version">0.3.5</span>. <a data-asset="SHA256SUMS.txt" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/SHA256SUMS.txt">Checksum</a></p>
 </section>
 </main>
 
-<footer class="band"><span class="brand"><img src="/favicon.svg" alt="" width="28" height="28">Carrel</span><p>Un «carrel» è la piccola scrivania di una biblioteca dove puoi isolarti da tutti.</p><p><a href="https://github.com/NinjaShadowBoy/carrel">Codice sorgente</a> <a href="https://github.com/NinjaShadowBoy/carrel/issues">Segnala un problema</a></p></footer>
-<script type="application/json" id="text">{"lines":["Buonasera. Di che esame si tratta?","I tuoi appunti sono in ordine. Avevo un minuto libero.","Non posso farlo al posto tuo. L’ho chiesto.","Prima il tè, poi la domanda uno."],"rightGuess":["Giusto, e dicevi di aver risposto a caso.","Ne sapevi più di quanto pensassi. Carrel ne prenderebbe nota."],"rightUnsure":["Giusto. Di questa puoi fidarti un po’ di più.","Carrel la rifarebbe tra qualche giorno, con altre parole, per esserne certo."],"rightSure":["Giusto, e lo sapevi.","Allora per un po’ non ti disturbo con questa."],"wrongGuess":["Stavolta no, ma sapevi di rispondere a caso.","Hai dato un giudizio onesto su di te, e questo conta. Ora impara il perché."],"wrongUnsure":["Non proprio. Facevi bene a esitare.","Carrel te lo rispiegherebbe, poi te lo richiederebbe domani."],"wrongSure":["Sbagliato, e dicevi di avere tanta sicurezza.","Sono quelle che conviene trovare prima dell’esame. Carrel la riproporrebbe per prima."],"why":"Su 1.000 persone, circa 1 è malata e risulta positiva, ma anche circa 50 persone sane. Quindi un risultato positivo significa più o meno 1 probabilità su 51.","noAnswer":"Non hai ancora risposto.","noConfidence":"E quanta sicurezza hai? Conta anche quello.","soundOff":"Spegni la musica","downloadFor":"Scarica per {system}","downloadNote":"Gratis, {size}, senza account.","macChip":"Per Mac con chip Apple.","phone":"Carrel gira su un computer: Windows, Linux o macOS. Poi puoi collegarci il telefono."}</script>
+<footer class="band"><span class="brand"><img src="/favicon.svg" alt="" width="28" height="28">Carrel</span><p>Un «carrel» è una piccola scrivania privata in una biblioteca.</p><p><a href="https://github.com/NinjaShadowBoy/carrel">Codice sorgente</a> <a href="https://github.com/NinjaShadowBoy/carrel/issues">Segnala un problema</a></p></footer>
+<script type="application/json" id="text">{"lines":["Di che esame si tratta?","I tuoi appunti sono in ordine.","Non posso farlo al posto tuo.","Cominciamo?"],"rightGuess":["Giusto, anche se hai risposto a caso.","Carrel te la richiederebbe più avanti per controllare."],"rightUnsure":["Giusto.","Carrel te la richiederebbe tra qualche giorno, con altre parole."],"rightSure":["Giusto, e ne avevi la certezza.","Carrel la lascerebbe da parte per un po’."],"wrongGuess":["Sbagliato, ma sapevi di rispondere a caso.","Ecco il perché."],"wrongUnsure":["Sbagliato, ma avevi dei dubbi.","Carrel te lo spiegherebbe, poi te lo richiederebbe domani."],"wrongSure":["Sbagliato, e ne avevi la certezza.","Carrel la riproporrebbe per prima."],"why":"Su 1.000 persone, circa 1 è malata e risulta positiva, ma anche circa 50 persone sane. Quindi un risultato positivo significa più o meno 1 probabilità su 51.","noAnswer":"Scegli prima una risposta.","noConfidence":"Di’ anche con quanta sicurezza rispondi.","soundOff":"Spegni la musica","downloadFor":"Scarica per {system}","downloadNote":"Gratis, {size}, senza account.","macChip":"Per Mac con chip Apple.","phone":"Carrel gira su Windows, Linux e macOS. Dopo puoi collegarci il telefono."}</script>
 <script type="module" src="/main.js"></script>
 </body>
 </html>

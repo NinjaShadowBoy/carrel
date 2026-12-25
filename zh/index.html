@@ -14,9 +14,9 @@
 <link rel="alternate" hreflang="zh-Hans" href="https://carrel.alexabena.space/zh/">
 <link rel="alternate" hreflang="x-default" href="https://carrel.alexabena.space/">
 <title>Carrel：用 AI 学习，不必觉得自己是冒牌货</title>
-<meta name="description" content="Carrel 把你自己的课程文件变成课文，再就这些内容考你。Windows、Linux 和 macOS 均可免费使用，无需账号。">
+<meta name="description" content="Carrel 把你的课程文件变成课文和带批改的考试。Windows、Linux 和 macOS 均可免费使用，无需账号。">
 <meta property="og:title" content="Carrel：用 AI 学习，不必觉得自己是冒牌货">
-<meta property="og:description" content="用你自己的课程文件生成课文，然后是必须靠自己通过的考试。">
+<meta property="og:description" content="用你自己的课程文件生成课文和带批改的考试。">
 <meta property="og:image" content="https://carrel.alexabena.space/media/share/zh.png">
 <meta property="og:url" content="https://carrel.alexabena.space/zh/">
 <meta name="twitter:card" content="summary_large_image">
@@ -40,7 +40,7 @@
   <div class="stage">
     <div class="pitch">
       <h1>用 AI 学习，不必觉得自己是冒牌货</h1>
-      <p class="lead">Carrel 把你自己的课程文件变成课文，再就这些内容考你。AI 负责讲解和批改，答题的是你。</p>
+      <p class="lead">Carrel 把你的课程文件变成课文，再给你出限时考试并批改。</p>
       <p class="get"><a class="button" id="get" href="#download">下载 Carrel</a> <a class="quiet" href="#download">所有系统</a></p>
       <p class="small" id="get-note">Windows、Linux 和 macOS 均可免费使用。无需账号。</p>
     </div>
@@ -58,8 +58,8 @@
         <g><path fill="#f4544c" d="M52 442h116v28H52z"/><path fill="#fffaf0" d="M150 447h18v18h-18z"/><path fill="#36b37e" d="M64 416h98v26H64z"/><path fill="#fffaf0" d="M64 421h16v16H64z"/><path fill="#2f6690" d="M56 392h104v24H56z"/><path fill="#fffaf0" d="M144 396h16v16h-16z"/></g>
         <g><path fill="#36b37e" d="M462 418c-34-10-44-42-38-66 24 8 40 32 38 66z"/><path fill="#2b9467" d="M466 418c-8-34 8-66 34-80 10 32-4 66-34 80z"/><path fill="#36b37e" d="M468 418c10-26 34-36 56-32-6 24-28 36-56 32z"/><path fill="#f4544c" d="M432 416h72l-9 54h-54z"/><path fill="#cc3340" d="M428 412h80v13h-80z"/></g>
       </svg>
-      <button class="butler" type="button" data-act="greet" aria-label="和 Butler 打个招呼，他是在 Carrel 工作的獾"><canvas></canvas></button>
-      <p class="bubble" id="bubble" aria-live="polite">晚上好。这次考哪一门？</p>
+      <button class="butler" type="button" data-act="greet" aria-label="和 Butler 打个招呼，他是 Carrel 里的獾"><canvas></canvas></button>
+      <p class="bubble" id="bubble" aria-live="polite">这次考哪一门？</p>
     </div>
   </div>
 </header>
@@ -68,27 +68,25 @@
 <section class="why band" id="why">
   <h2>我为什么做它</h2>
   <div class="letter">
-    <p class="big">我做 Carrel，是想用 AI 对抗冒名顶替综合征，而不是助长它。</p>
-    <p>助长它很容易。一道题卡住了，你把它贴进聊天窗口，得到一个不错的答案，然后交上去。别人都看不出来，但你自己知道。到了期末，你攒下一整个文件夹的作业，没有一份能独自重做，还强烈怀疑其他人都做得到。</p>
-    <p>同样的 AI，也可以用三种不同的方式讲一堂课，出一道你从没见过的题，再毫不客气地批改你的答案。Carrel 用的正是这一面。当你通过它的考试时，面对题目的只有你自己，而那份批改过的试卷就是给你的证明。</p>
-    <p class="sign">NinjaShadowBoy，在 Ensimag 用它学习</p>
+    <p>每次我想用 AI 学习，它都太宽松了。我很难判断自己是不是真的掌握了，也看不出有没有进步。AI 总是降低标准，好让我觉得自己学会了。这对我来说毫无意义。所以我做了 Carrel，让它严格地给我打分。</p>
+    <p class="sign">NinjaShadowBoy，Ensimag 学生</p>
   </div>
 </section>
 
 <section class="film band" id="film">
-  <div class="head"><h2>阅读、练习、参加考试</h2><p>这是真实的应用（英文界面），运行的是一门计算机网络的小型演示课程。钢琴曲也在应用里。</p><p><button class="button sound" type="button" id="sound" aria-pressed="false">打开音乐</button></p></div>
+  <div class="head"><h2>看看实际效果</h2><p>这是真实的应用（英文界面），配了一门小型演示课程。钢琴曲也在应用里。</p><p><button class="button sound" type="button" id="sound" aria-pressed="false">打开音乐</button></p></div>
   <video id="tour" controls muted playsinline preload="none" width="1920" height="1200" style="--film:1920/1200" poster="/media/tour.webp" aria-label="Carrel 的录屏，有音乐，无解说：打开钢琴曲，打开一篇课文，回答练习题，查看批改过的考试"><source src="/media/tour.mp4" type="video/mp4"></video>
   <ol class="chapters" id="chapters">
-    <li><button type="button" data-at="0"><b>打开今天的课文</b><span>根据你的课件写成，并附有返回课件的链接。</span></button></li>
-    <li><button type="button" data-at="21.27"><b>做练习</b><span>简短的题目，一次一道，每个答案都讲明理由。</span></button></li>
-    <li><button type="button" data-at="34.33"><b>接受批改</b><span>限时考试。书面答案逐点评分，并引用你自己的原话。</span></button></li>
-    <li><button type="button" data-at="43.13"><b>对比</b><span>你有多确定，和你实际答对了多少。</span></button></li>
+    <li><button type="button" data-at="0">打开一篇课文</button></li>
+    <li><button type="button" data-at="21.27">做练习</button></li>
+    <li><button type="button" data-at="34.33">查看批改过的试卷</button></li>
+    <li><button type="button" data-at="43.13">对比你的把握和得分</button></li>
   </ol>
   <p class="credit">音乐： <a href="https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100163">Meditation Impromptu 01</a>，作者 Kevin MacLeod（incompetech.com）， <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>，为本视频作了剪短并调高了音量。</p>
 </section>
 
 <section class="try band" id="try">
-  <div class="head"><h2>试一道题</h2><p>考试时，Carrel 会问两件事：你的答案，以及你有多确定。</p></div>
+  <div class="head"><h2>试一道题</h2><p>考试时，Carrel 还会问你有多确定。</p></div>
   <form id="quiz" class="card">
     <fieldset><legend>某种疾病每 1000 人中有 1 人患病。检测能查出 99% 的患者，但也会把 5% 的健康人误判为阳性。你的检测结果是阳性。你真的患病的可能性有多大？</legend>
       <div class="options">
@@ -109,47 +107,47 @@
   </form>
   <div class="marker">
     <button class="butler" type="button" data-act="idle" id="marker" aria-label="Butler 正在等你的答案"><canvas></canvas></button>
-    <div class="verdict" id="verdict" aria-live="polite"><p>慢慢来，我等着。</p></div>
+    <div class="verdict" id="verdict" aria-live="polite"><p>慢慢来。</p></div>
   </div>
 </section>
 
 <section class="proof band" id="proof">
-  <div class="head"><h2>当你不相信自己时，可以看看这些</h2><p>冒名顶替综合征对你的水平估计得很不准。Carrel 有一份更准的。</p></div>
-  <figure class="wide"><img src="/media/calibration.webp" alt="Carrel 的校准面板（英文界面）：标记为确定、不确定和猜的答案各自的平均得分" loading="lazy" width="2144" height="608"><figcaption><b>你的怀疑，有数可查。</b> 在这个演示中，标记为“不确定”（Unsure）的答案平均得分 71%。这位学生懂的比自己以为的多。</figcaption></figure>
-  <figure><img src="/media/guess.webp" alt="一道批改过的考题（英文界面）：学生标记为猜的，得分 100%" loading="lazy" width="1560" height="896"><figcaption><b>说是猜的，却答对了。</b> 这一分算数，之后这道题还会再出现，确认那不是运气。</figcaption></figure>
-  <figure><img src="/media/sure.webp" alt="一道批改过的考题（英文界面）：学生标记为确定，得分 0%" loading="lazy" width="1560" height="792"><figcaption><b>很确定，却错了。</b> 这类题会最先回来。你自己绝不会想到要复习它们。</figcaption></figure>
-  <figure class="wide side"><img src="/media/open.webp" alt="一份按三项标准批改的书面答案（英文界面），每项都附有引文和评语" loading="lazy" width="1560" height="1350"><figcaption><b>严格批改。</b> 每一分都写明为什么给。如果你觉得某个分数不公平，可以提出异议，它会被重新审阅。</figcaption></figure>
+  <div class="head"><h2>批改完的试卷会告诉你什么</h2></div>
+  <figure class="wide"><img src="/media/calibration.webp" alt="Carrel 的校准面板（英文界面）：标记为确定、不确定和猜的答案各自的平均得分" loading="lazy" width="2144" height="608"><figcaption>按你说的把握程度统计的平均分。在这个演示里，标记为“不确定”（Unsure）的答案平均得分 71%。</figcaption></figure>
+  <figure><img src="/media/guess.webp" alt="一道批改过的考题（英文界面）：学生标记为猜的，得分 100%" loading="lazy" width="1560" height="896"><figcaption>猜对也算分，但之后这道题还会再出现。</figcaption></figure>
+  <figure><img src="/media/sure.webp" alt="一道批改过的考题（英文界面）：学生标记为确定，得分 0%" loading="lazy" width="1560" height="792"><figcaption>要是你很确定却答错了，这道题会最先再考。</figcaption></figure>
+  <figure class="wide side"><img src="/media/open.webp" alt="一份按三项标准批改的书面答案（英文界面），每项都附有引文和评语" loading="lazy" width="1560" height="1350"><figcaption>书面答案会逐点批改，并引用你写的原话。你也可以对分数提出异议。</figcaption></figure>
 </section>
 
 <section class="staff band" id="butler">
-  <div class="head"><h2>除了替你考试，Butler 什么都做</h2><p>他是一只獾，工作很认真，也希望你能通过。给他找点事做吧。</p></div>
+  <div class="head"><h2>Butler 在应用里做什么</h2><p>挑一件活，看他怎么干。</p></div>
   <button class="butler" type="button" data-act="sort" id="staff" aria-label="正在工作的 Butler"><canvas></canvas></button>
   <div class="jobs" id="jobs">
-    <button type="button" data-job="sort" aria-pressed="true"><b>整理我的文件</b><span>课件、习题和你自己的笔记，各有各的处理方式。</span></button>
-    <button type="button" data-job="write" aria-pressed="false"><b>写一篇课文</b><span>取材于你的课程，配有图示和穿插的问题。</span></button>
-    <button type="button" data-job="search" aria-pressed="false"><b>解释这一行</b><span>选中任意一句话并提问，答案会留在页边。</span></button>
-    <button type="button" data-job="plan" aria-pressed="false"><b>安排我的复习</b><span>每个知识点都会在你快忘记之前回来，也赶在考试之前。</span></button>
-    <button type="button" data-job="grade" aria-pressed="false"><b>批改我的考试</b><span>可以在屏幕上作答，也可以写在纸上再拍照。</span></button>
-    <button type="button" data-job="comfort" aria-pressed="false"><b>考砸了</b><span>他会挑出需要重学的内容，再换个说法问你。</span></button>
+    <button type="button" data-job="sort" aria-pressed="true">整理我的文件</button>
+    <button type="button" data-job="write" aria-pressed="false">写一篇课文</button>
+    <button type="button" data-job="search" aria-pressed="false">解释一句话</button>
+    <button type="button" data-job="plan" aria-pressed="false">安排我的复习</button>
+    <button type="button" data-job="grade" aria-pressed="false">批改试卷，纸质的也行</button>
+    <button type="button" data-job="comfort" aria-pressed="false">过一遍我做错的题</button>
   </div>
 </section>
 
 <section class="facts band" id="facts">
   <h2>下载之前</h2>
   <dl>
-    <div><dt>我需要什么？</dt><dd>你的课程文件和一个 AI。Carrel 可以使用 Claude Code、Codex、Copilot 以及另外 15 种命令行助手，也可以使用任何兼容 OpenAI 的服务器，例如在你自己电脑上运行的 Ollama。如果你一个都没有，它可以安装 OpenCode，其中有免费模型。</dd></div>
-    <div><dt>我的文件会去哪里？</dt><dd>它们留在你电脑上的一个普通文件夹里。Carrel 没有账号，也没有服务器。不过，你选择的 AI 会收到它所处理的课程片段和答案，除非它就在你的电脑上运行。</dd></div>
-    <div><dt>AI 会出错吗？</dt><dd>会。所以课文会链接回你的课件，分数也可以提出异议。如果 Carrel 和你的老师说法不一，请相信老师。</dd></div>
-    <div><dt>支持哪些语言？</dt><dd>应用有英文和法文界面，暂时没有中文。一篇课文可以同时有这两种语言的版本，当你用一种语言思考、用另一种语言考试时会很有帮助。</dd></div>
+    <div><dt>我需要什么？</dt><dd>你的课程文件和一个 AI。Carrel 支持 Claude Code、Codex、Copilot 以及另外 15 种命令行助手，也支持任何兼容 OpenAI 的服务器，比如 Ollama。如果一个都没有，它可以帮你装 OpenCode，里面有免费模型。</dd></div>
+    <div><dt>我的文件会去哪里？</dt><dd>它们留在你电脑上的一个文件夹里。Carrel 没有服务器。你选的 AI 会收到它要处理的片段和答案，除非它就在你本机运行。</dd></div>
+    <div><dt>AI 会出错吗？</dt><dd>会。课文会链接回你的课件，方便核对。如果 Carrel 和你老师说法不一，信老师。</dd></div>
+    <div><dt>支持哪些语言？</dt><dd>英文和法文，暂时没有中文。一篇课文可以同时有这两种语言的版本。</dd></div>
   </dl>
 </section>
 
 <section class="download band" id="download">
-  <div class="head"><h2>下载 Carrel</h2><p>点击按钮即可直接开始下载。</p></div>
+  <div class="head"><h2>下载 Carrel</h2></div>
   <div class="systems">
     <article data-os="windows"><h3>Windows</h3>
       <a class="button" data-asset="_x64-setup.exe" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/Carrel_0.3.5_x64-setup.exe">安装程序 <small>22 MB</small></a>
-      <p>Windows 可能会提示发布者未知。请选择“更多信息”，然后选择“仍要运行”。</p>
+      <p>如果 Windows 提示发布者未知，点“更多信息”，再点“仍要运行”。</p>
       <p class="more"><a data-asset="_x64_en-US.msi" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/Carrel_0.3.5_x64_en-US.msi">MSI 安装包</a> <a data-asset="-windows-x86_64.zip" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/carrel-v0.3.5-0x01ff-windows-x86_64.zip">浏览器版，zip</a></p></article>
     <article data-os="linux"><h3>Linux</h3>
       <a class="button" data-asset="_amd64.AppImage" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/Carrel_0.3.5_amd64.AppImage">AppImage <small>107 MB</small></a>
@@ -157,15 +155,15 @@
       <p class="more"><a data-asset="_amd64.deb" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/Carrel_0.3.5_amd64.deb">.deb 安装包</a> <a data-asset="-linux-x86_64.tar.gz" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/carrel-v0.3.5-0x01ff-linux-x86_64.tar.gz">浏览器版</a> <a data-asset="-linux-aarch64.tar.gz" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/carrel-v0.3.5-0x01ff-linux-aarch64.tar.gz">浏览器版，ARM</a></p></article>
     <article data-os="mac"><h3>macOS</h3>
       <a class="button" data-asset="_aarch64.dmg" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/Carrel_0.3.5_aarch64.dmg">Apple 芯片 <small>24 MB</small></a>
-      <p id="mac-note">它没有经过 Apple 公证，因此 macOS 会要求你在“隐私与安全性”中允许它。</p>
+      <p id="mac-note">macOS 会要求你在“隐私与安全性”中允许它。</p>
       <p class="more"><a data-asset="-macos-x86_64.tar.gz" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/carrel-v0.3.5-0x01ff-macos-x86_64.tar.gz">浏览器版，Intel</a> <a data-asset="-macos-aarch64.tar.gz" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/carrel-v0.3.5-0x01ff-macos-aarch64.tar.gz">浏览器版，Apple 芯片</a></p></article>
   </div>
   <p class="small">版本 <span id="version">0.3.5</span>. <a data-asset="SHA256SUMS.txt" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v0.3.5/SHA256SUMS.txt">校验和</a></p>
 </section>
 </main>
 
-<footer class="band"><span class="brand"><img src="/favicon.svg" alt="" width="28" height="28">Carrel</span><p>Carrel 原指图书馆里的小隔间书桌，在那里你可以把其他人都挡在外面。</p><p><a href="https://github.com/NinjaShadowBoy/carrel">源代码</a> <a href="https://github.com/NinjaShadowBoy/carrel/issues">报告问题</a></p></footer>
-<script type="application/json" id="text">{"lines":["晚上好。这次考哪一门？","你的笔记整理好了。我刚好有空。","我不能替你考。我问过了。","先喝茶，再做第一题。"],"rightGuess":["答对了，而你说是猜的。","你懂的比你承认的多。Carrel 会把这一点记下来。"],"rightUnsure":["答对了。这一题你可以更相信自己一点。","Carrel 过几天会换个说法再问一次，以便确认。"],"rightSure":["答对了，而且你心里有数。","那这道题我暂时不来烦你了。"],"wrongGuess":["这次没对，不过你知道自己在猜。","你对自己的判断很准，这很有价值。现在来弄懂原因吧。"],"wrongUnsure":["不太对。你的犹豫是有道理的。","Carrel 会重新讲一遍，明天再问你一次。"],"wrongSure":["答错了，而你很确定。","这种题最值得在考试之前发现。Carrel 会让它最先回来。"],"why":"在 1000 人中，大约有 1 名患者检测为阳性，但也有大约 50 名健康人呈阳性。所以阳性结果意味着患病的可能性大约是 51 分之 1。","noAnswer":"你还没有作答。","noConfidence":"那你有多确定？这一项也算数。","soundOff":"关闭音乐","downloadFor":"下载 {system} 版","downloadNote":"免费，{size}，无需账号。","macChip":"适用于搭载 Apple 芯片的 Mac。","phone":"Carrel 在电脑上运行：Windows、Linux 或 macOS。之后你可以把手机与它配对。"}</script>
+<footer class="band"><span class="brand"><img src="/favicon.svg" alt="" width="28" height="28">Carrel</span><p>Carrel 原指图书馆里的独立小书桌。</p><p><a href="https://github.com/NinjaShadowBoy/carrel">源代码</a> <a href="https://github.com/NinjaShadowBoy/carrel/issues">报告问题</a></p></footer>
+<script type="application/json" id="text">{"lines":["这次考哪一门？","你的笔记整理好了。","我不能替你考。","开始吧？"],"rightGuess":["答对了，不过你是猜的。","Carrel 之后会再问一次确认一下。"],"rightUnsure":["答对了。","Carrel 过几天会换个说法再问一次。"],"rightSure":["答对了，而且你很确定。","Carrel 暂时不会再来考这道题了。"],"wrongGuess":["答错了，不过你知道自己在猜。","原因如下。"],"wrongUnsure":["答错了，不过你本来也不确定。","Carrel 会讲一遍，明天再问你。"],"wrongSure":["答错了，而你很确定。","Carrel 会最先再考你这道题。"],"why":"1000 人里，大约有 1 名患者测出阳性，但健康人里也有大约 50 人测出阳性。算下来大概是 51 分之 1。","noAnswer":"先选一个答案。","noConfidence":"顺便说说你有多确定。","soundOff":"关闭音乐","downloadFor":"下载 {system} 版","downloadNote":"免费，{size}，无需账号。","macChip":"适用于搭载 Apple 芯片的 Mac。","phone":"Carrel 在 Windows、Linux 和 macOS 上运行，之后可以把手机配对连上。"}</script>
 <script type="module" src="/main.js"></script>
 </body>
 </html>
