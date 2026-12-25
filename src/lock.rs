@@ -54,7 +54,6 @@ pub enum LockStatus {
 /// Holds an exclusive OS lock on `<library>/.carrel.lock` until dropped.
 #[derive(Debug)]
 pub struct LibraryLock {
-    #[allow(dead_code)] // Held for the OS advisory lock lifetime.
     file: File,
     lock_path: PathBuf,
     instance_path: PathBuf,
@@ -213,12 +212,12 @@ impl Drop for LibraryLock {
         let _ = fs::remove_file(&self.instance_path);
         // On Unix, do NOT unlink the lock file after unlocking: a concurrent opener
         // holding the old inode would race against a new opener creating a fresh inode.
-        // Dropping `self.file` releases the OS advisory lock atomically.
+        // Unlock explicitly instead of relying on closing `self.file`: a child process
+        // being spawned holds a copy of the descriptor until it execs, and closing
+        // ours would leave the library locked for that long.
+        let _ = self.file.unlock();
         #[cfg(windows)]
-        {
-            let _ = self.file.unlock();
-            let _ = fs::remove_file(&self.lock_path);
-        }
+        let _ = fs::remove_file(&self.lock_path);
     }
 }
 
@@ -227,7 +226,6 @@ impl Drop for LibraryLock {
 /// shared config directory (so destructive crash recovery is safe).
 #[derive(Debug)]
 pub struct ConfigLock {
-    #[allow(dead_code)] // Held for the OS advisory lock lifetime.
     file: File,
     #[allow(dead_code)]
     lock_path: PathBuf,
@@ -253,11 +251,9 @@ impl ConfigLock {
 
 impl Drop for ConfigLock {
     fn drop(&mut self) {
+        let _ = self.file.unlock(); // Explicit for the same reason as `LibraryLock`.
         #[cfg(windows)]
-        {
-            let _ = self.file.unlock();
-            let _ = fs::remove_file(&self.lock_path);
-        }
+        let _ = fs::remove_file(&self.lock_path);
     }
 }
 
@@ -286,6 +282,24 @@ mod tests {
         assert_eq!(LibraryLock::inspect(dir.path()), LockStatus::Free);
         let second = LibraryLock::acquire(dir.path(), 4520, "0.1.0").unwrap();
         assert_eq!(second.metadata().port, 4520);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drop_releases_locks_while_a_spawning_child_holds_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = LibraryLock::acquire(dir.path(), 4517, "0.1.0").unwrap();
+        let config = ConfigLock::try_acquire(dir.path()).unwrap();
+        // A duplicate shares the lock, like the descriptor a forked child inherits.
+        let _copies = [
+            library.file.try_clone().unwrap(),
+            config.file.try_clone().unwrap(),
+        ];
+
+        drop(library);
+        drop(config);
+        assert_eq!(LibraryLock::inspect(dir.path()), LockStatus::Free);
+        assert!(ConfigLock::try_acquire(dir.path()).is_some());
     }
 
     #[cfg(unix)]
