@@ -1,27 +1,45 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>(function(){try{var w=localStorage.getItem('language')}catch(e){}
+var have=["en","fr","es","pt","de","it","ar","zh"],want=w?[w]:navigator.languages||[]
+for(var i=0;i<want.length;i++){var c=want[i].slice(0,2).toLowerCase();if(have.indexOf(c)<0)continue
+if(c!='en')location.replace('/'+c+'/'+location.search+location.hash);break}})()</script>
+<link rel="canonical" href="https://carrel.alexabena.space/">
+<link rel="alternate" hreflang="en" href="https://carrel.alexabena.space/">
+<link rel="alternate" hreflang="fr" href="https://carrel.alexabena.space/fr/">
+<link rel="alternate" hreflang="es" href="https://carrel.alexabena.space/es/">
+<link rel="alternate" hreflang="pt-BR" href="https://carrel.alexabena.space/pt/">
+<link rel="alternate" hreflang="de" href="https://carrel.alexabena.space/de/">
+<link rel="alternate" hreflang="it" href="https://carrel.alexabena.space/it/">
+<link rel="alternate" hreflang="ar" href="https://carrel.alexabena.space/ar/">
+<link rel="alternate" hreflang="zh-Hans" href="https://carrel.alexabena.space/zh/">
+<link rel="alternate" hreflang="x-default" href="https://carrel.alexabena.space/">
 <title>Carrel: use AI to study without feeling like a fraud</title>
 <meta name="description" content="Carrel turns your own course files into lessons, then examines you on them. Free for Windows, Linux and macOS, with no account.">
 <meta property="og:title" content="Carrel: use AI to study without feeling like a fraud">
 <meta property="og:description" content="Lessons from your own course files, then exams you have to pass yourself.">
-<meta property="og:image" content="https://carrel.alexabena.space/media/share.png">
+<meta property="og:image" content="https://carrel.alexabena.space/media/share/en.png">
 <meta property="og:url" content="https://carrel.alexabena.space/">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#ffb938">
-<link rel="icon" href="favicon.svg">
-<link rel="preload" href="fonts/source-serif-4.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css">
+<link rel="icon" href="/favicon.svg">
+<link rel="preload" href="/fonts/source-serif-4.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="hero band">
   <nav aria-label="Main">
-    <a class="brand" href="./"><img src="favicon.svg" alt="" width="32" height="32">Carrel</a>
+    <a class="brand" href="/"><img src="/favicon.svg" alt="" width="32" height="32">Carrel</a>
     <span class="links"><a href="#why">Why</a><a href="#film">See it</a><a href="#butler">Butler</a><a href="#download">Download</a></span>
+    <details class="lang" id="lang">
+      <summary aria-label="Language: English"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5.500 5 12.500 0 18M12 3c-5 5.500-5 12.500 0 18"/></svg>English</summary>
+      <ul><li><a href="/" hreflang="en" lang="en" aria-current="page">English</a></li><li><a href="/fr/" hreflang="fr" lang="fr">Français</a></li><li><a href="/es/" hreflang="es" lang="es">Español</a></li><li><a href="/pt/" hreflang="pt" lang="pt-BR">Português</a></li><li><a href="/de/" hreflang="de" lang="de">Deutsch</a></li><li><a href="/it/" hreflang="it" lang="it">Italiano</a></li><li><a href="/ar/" hreflang="ar" lang="ar">العربية</a></li><li><a href="/zh/" hreflang="zh" lang="zh-Hans">简体中文</a></li></ul>
+    </details>
   </nav>
   <div class="stage">
     <div class="pitch">
@@ -63,7 +81,7 @@
 
 <section class="film band" id="film">
   <div class="head"><h2>Read, practise, sit the exam</h2><p>This is the real app, running a small demo course on computer networks. The piano is in the app too.</p><p><button class="button sound" type="button" id="sound" aria-pressed="false">Turn the music on</button></p></div>
-  <video id="tour" controls muted playsinline preload="none" width="1920" height="1200" style="--film:1920/1200" poster="media/tour.webp" aria-label="Recording of Carrel, with music and no speech: turning on the piano, opening a lesson, answering practice questions, and reading a marked exam"><source src="media/tour.mp4" type="video/mp4"></video>
+  <video id="tour" controls muted playsinline preload="none" width="1920" height="1200" style="--film:1920/1200" poster="/media/tour.webp" aria-label="Recording of Carrel, with music and no speech: turning on the piano, opening a lesson, answering practice questions, and reading a marked exam"><source src="/media/tour.mp4" type="video/mp4"></video>
   <ol class="chapters" id="chapters">
     <li><button type="button" data-at="0"><b>Open today’s lesson</b><span>Written from your lecture slides, with a link back to them.</span></button></li>
     <li><button type="button" data-at="21.27"><b>Practise it</b><span>Short questions, one at a time, and the reason behind each answer.</span></button></li>
@@ -101,10 +119,10 @@
 
 <section class="proof band" id="proof">
   <div class="head"><h2>Something to look at when you don’t believe it</h2><p>Imposter syndrome is a bad estimate of what you know. Carrel keeps a better one.</p></div>
-  <figure class="wide"><img src="media/calibration.webp" alt="Carrel’s calibration panel: the average score for answers marked Sure, Unsure and Guessing" loading="lazy" width="2144" height="608"><figcaption><b>Your doubt, measured.</b> In this demo, answers marked “unsure” average 71%. That student knows more than they think.</figcaption></figure>
-  <figure><img src="media/guess.webp" alt="A marked exam question: the student chose Guessing and scored 100%" loading="lazy" width="1560" height="896"><figcaption><b>Called it a guess, got it right.</b> It counts, and it comes back later to check that it wasn’t luck.</figcaption></figure>
-  <figure><img src="media/sure.webp" alt="A marked exam question: the student chose Sure and scored 0%" loading="lazy" width="1560" height="792"><figcaption><b>Sure of it, and wrong.</b> These come back first. You’d never have thought to revise them.</figcaption></figure>
-  <figure class="wide side"><img src="media/open.webp" alt="A written answer marked against three criteria, each with a quote and a comment" loading="lazy" width="1560" height="1350"><figcaption><b>Marked strictly.</b> Every point says what it was given for. If you think a mark is unfair, contest it and it’s looked at again.</figcaption></figure>
+  <figure class="wide"><img src="/media/calibration.webp" alt="Carrel’s calibration panel: the average score for answers marked Sure, Unsure and Guessing" loading="lazy" width="2144" height="608"><figcaption><b>Your doubt, measured.</b> In this demo, answers marked “unsure” average 71%. That student knows more than they think.</figcaption></figure>
+  <figure><img src="/media/guess.webp" alt="A marked exam question: the student chose Guessing and scored 100%" loading="lazy" width="1560" height="896"><figcaption><b>Called it a guess, got it right.</b> It counts, and it comes back later to check that it wasn’t luck.</figcaption></figure>
+  <figure><img src="/media/sure.webp" alt="A marked exam question: the student chose Sure and scored 0%" loading="lazy" width="1560" height="792"><figcaption><b>Sure of it, and wrong.</b> These come back first. You’d never have thought to revise them.</figcaption></figure>
+  <figure class="wide side"><img src="/media/open.webp" alt="A written answer marked against three criteria, each with a quote and a comment" loading="lazy" width="1560" height="1350"><figcaption><b>Marked strictly.</b> Every point says what it was given for. If you think a mark is unfair, contest it and it’s looked at again.</figcaption></figure>
 </section>
 
 <section class="staff band" id="butler">
@@ -150,7 +168,8 @@
 </section>
 </main>
 
-<footer class="band"><span class="brand"><img src="favicon.svg" alt="" width="28" height="28">Carrel</span><p>A carrel is the small desk in a library where you can shut everyone else out.</p><p><a href="https://github.com/NinjaShadowBoy/carrel">Source code</a> <a href="https://github.com/NinjaShadowBoy/carrel/issues">Report a problem</a></p></footer>
-<script type="module" src="main.js"></script>
+<footer class="band"><span class="brand"><img src="/favicon.svg" alt="" width="28" height="28">Carrel</span><p>A carrel is the small desk in a library where you can shut everyone else out.</p><p><a href="https://github.com/NinjaShadowBoy/carrel">Source code</a> <a href="https://github.com/NinjaShadowBoy/carrel/issues">Report a problem</a></p></footer>
+<script type="application/json" id="text">{"lines":["Good evening. Which exam is it?","Your notes are sorted. I had a free minute.","I can’t sit it for you. I did ask.","Tea first, then question one."],"rightGuess":["Right, and you called it a guess.","You knew more than you gave yourself credit for. Carrel would write that down."],"rightUnsure":["Right. You can trust that one a bit more.","Carrel would ask it again in a few days, worded differently, to make sure."],"rightSure":["Right, and you knew it.","Then I won’t bother you with this one for a while."],"wrongGuess":["Not this time, but you knew you were guessing.","That’s an accurate view of yourself, which is worth something. Now learn the reason."],"wrongUnsure":["Not quite. You were right to hesitate.","Carrel would teach it again, then ask you once more tomorrow."],"wrongSure":["Wrong, and you were sure.","Those are the useful ones to find before the exam does. Carrel would bring it back first."],"why":"Out of 1,000 people, about 1 is sick and tests positive, but about 50 healthy people do too. So a positive result means roughly 1 chance in 51.","noAnswer":"You haven’t answered yet.","noConfidence":"And how sure are you? That part counts.","soundOff":"Turn the music off","downloadFor":"Download for {system}","downloadNote":"Free, {size}, no account.","macChip":"For Macs with Apple silicon.","phone":"Carrel runs on a computer: Windows, Linux or macOS. You can then pair your phone with it."}</script>
+<script type="module" src="/main.js"></script>
 </body>
 </html>
