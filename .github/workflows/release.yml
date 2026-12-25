@@ -288,6 +288,8 @@ jobs:
           # Tauri has already attached the installers under their final names.
           # Keep them separate so the final upload never replaces signed files.
           gh release download "$TAG" --dir desktop-assets
+          # A rebuilt release still holds the archives of the previous build.
+          for archive in release-assets/*; do rm -f "desktop-assets/${archive##*/}"; done
           test -s desktop-assets/latest.json
           find desktop-assets release-assets -maxdepth 1 -type f ! -name '*.sig' ! -name SHA256SUMS.txt -print0 \
             | sort -z | xargs -0 sha256sum | sed -E 's#  (desktop|release)-assets/#  #' > SHA256SUMS.txt
