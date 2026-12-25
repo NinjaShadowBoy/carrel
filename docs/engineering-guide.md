@@ -224,10 +224,13 @@ If the publish job is skipped solely because macOS jobs failed or were cancelled
 
 ### The landing page
 
-`site/` is the website at <https://carrel.alexabena.space/>: static HTML and CSS, plus `main.ts`, which draws Butler with the app's own rig and figure. `site/publish.sh --build` bundles the script for a local look (`python3 -m http.server -d site`); `site/publish.sh` also pushes the result to the `gh-pages` branch, which GitHub Pages serves.
+`site/` is the website at <https://carrel.alexabena.space/>: `page.html`, its words in `text/<language>.ts`, `style.css`, and `main.ts`, which draws Butler with the app's own rig and figure. `site/publish.sh --build` writes the site to `site/dist/` for a local look (`python3 -m http.server -d site/dist`); `site/publish.sh` also pushes it to the `gh-pages` branch, which GitHub Pages serves.
 
+- Each language is its own page (`/` in English, `/fr/`, `/es/`...), so search engines and link previews see it. `/` sends visitors to the first of their browser's languages the site has, unless they chose one from the menu. The other pages never redirect.
+- `text/en.ts` is the original. Change a sentence in every language in the same commit; `web/tests/site-languages.test.ts` catches missing ones. To add a language, translate that file and list it in `build.ts`.
+- `bun site/share.ts` redraws the pictures shown for shared links. Run it after changing Butler or the top of the page, then build again.
 - `site/CNAME` holds the custom domain. Publishing replaces everything on `gh-pages`, so without that file GitHub drops the domain. Change the domain there, not only in the GitHub settings.
-- Download links are written into the page and refreshed from the latest GitHub release by file name ending. Keep those endings stable. After a release, update the versions in `index.html` too, for visitors whose browser cannot reach the GitHub API.
+- Download links are written into the page and refreshed from the latest GitHub release by file name ending. Keep those endings stable. After a release, update `RELEASE` in `site/build.ts` too, for visitors whose browser cannot reach the GitHub API.
 - Screenshots and the film show an invented demo course. Never use a real library or real course slides there.
 - The film uses the app's piano track, so keep its [credit](study-engagement.md#audio) on the page.
 

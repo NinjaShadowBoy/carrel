@@ -13,4 +13,3 @@ Thumbs.db
 # Tauri generated ACL schemas
 /src-tauri/gen/
 /web/.variants/
-/site/main.js

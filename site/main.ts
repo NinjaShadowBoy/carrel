@@ -3,8 +3,12 @@ import type { ButlerAct } from '../web/app/lib/butlerActs'
 import { paintButler } from '../web/app/lib/rewards/butler/figure'
 import { Manners } from '../web/app/lib/rewards/butler/manners'
 import { Rig, stillFrame } from '../web/app/lib/rewards/butler/rig'
+import { size } from './size'
+import type { Text } from './text/en'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+/** This page's language: build.ts writes it into the page. */
+const text: Text['live'] = JSON.parse($('text').textContent!)
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
 let pointer: { x: number; y: number } | undefined
 addEventListener('pointermove', e => { pointer = { x: e.clientX, y: e.clientY } }, { passive: true })
@@ -105,21 +109,19 @@ const [hero, marker, staff] = [...document.querySelectorAll<HTMLElement>('.butle
   return butler
 }) as [Butler, Butler, Butler]
 
-const LINES = ['Good evening. Which exam is it?', 'Your notes are sorted. I had a free minute.', 'I can’t sit it for you. I did ask.', 'Tea first, then question one.']
 let line = 0
-document.querySelector('.scene .butler')!.addEventListener('click', () => { $('bubble').textContent = LINES[++line % LINES.length]! })
+document.querySelector('.scene .butler')!.addEventListener('click', () => { $('bubble').textContent = text.lines[++line % text.lines.length]! })
 
 // Try one
 const quiz = $<HTMLFormElement>('quiz')
-const VERDICTS: Record<string, [string, string, ButlerAct]> = {
-  'right guess': ['Right, and you called it a guess.', 'You knew more than you gave yourself credit for. Carrel would write that down.', 'cheer'],
-  'right unsure': ['Right. You can trust that one a bit more.', 'Carrel would ask it again in a few days, worded differently, to make sure.', 'cheer'],
-  'right sure': ['Right, and you knew it.', 'Then I won’t bother you with this one for a while.', 'cheer'],
-  'wrong guess': ['Not this time, but you knew you were guessing.', 'That’s an accurate view of yourself, which is worth something. Now learn the reason.', 'comfort'],
-  'wrong unsure': ['Not quite. You were right to hesitate.', 'Carrel would teach it again, then ask you once more tomorrow.', 'comfort'],
-  'wrong sure': ['Wrong, and you were sure.', 'Those are the useful ones to find before the exam does. Carrel would bring it back first.', 'comfort'],
+const VERDICTS: Record<string, [string[], ButlerAct]> = {
+  'right guess': [text.rightGuess, 'cheer'],
+  'right unsure': [text.rightUnsure, 'cheer'],
+  'right sure': [text.rightSure, 'cheer'],
+  'wrong guess': [text.wrongGuess, 'comfort'],
+  'wrong unsure': [text.wrongUnsure, 'comfort'],
+  'wrong sure': [text.wrongSure, 'comfort'],
 }
-const WHY = 'Out of 1,000 people, about 1 is sick and tests positive, but about 50 healthy people do too. So a positive result means roughly 1 chance in 51.'
 const say = (...parts: [tag: 'b' | 'p', text: string][]) => $('verdict').replaceChildren(...parts.map(([tag, text]) => Object.assign(document.createElement(tag), { textContent: text })))
 const clearMarks = () => quiz.querySelectorAll('label').forEach(label => label.classList.remove('right', 'wrong'))
 
@@ -127,13 +129,13 @@ quiz.addEventListener('change', () => { clearMarks(); marker.play('think', 4) })
 quiz.addEventListener('submit', event => {
   event.preventDefault()
   const data = new FormData(quiz), answer = data.get('a'), sure = data.get('c')
-  if (!answer || !sure) return say(['p', answer ? 'And how sure are you? That part counts.' : 'You haven’t answered yet.'])
+  if (!answer || !sure) return say(['p', answer ? text.noConfidence : text.noAnswer])
   const right = answer === '2'
-  const [title, comment, act] = VERDICTS[`${right ? 'right' : 'wrong'} ${sure}`]!
+  const [[title, comment], act] = VERDICTS[`${right ? 'right' : 'wrong'} ${sure}`]!
   clearMarks()
   quiz.querySelector('[name=a][value="2"]')!.parentElement!.classList.add('right')
   if (!right) quiz.querySelector('[name=a]:checked')!.parentElement!.classList.add('wrong')
-  say(['b', title], ['p', comment], ['p', WHY])
+  say(['b', title!], ['p', comment!], ['p', text.why])
   marker.play(act, 5)
 })
 
@@ -165,11 +167,11 @@ for (const c of chapters) c.addEventListener('click', () => {
 })
 
 // Browsers only let a page start a video by itself when it is muted.
-const sound = $('sound')
+const sound = $('sound'), soundOn = sound.textContent
 film.addEventListener('volumechange', () => {
   const on = !film.muted && film.volume > 0
   sound.setAttribute('aria-pressed', String(on))
-  sound.textContent = on ? 'Turn the music off' : 'Turn the music on'
+  sound.textContent = on ? text.soundOff : soundOn
 })
 sound.addEventListener('click', () => {
   film.muted = !film.muted
@@ -180,8 +182,19 @@ sound.addEventListener('click', () => {
   film.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' })
 })
 
+// The language menu. A choice made here outranks the browser's setting (see build.ts).
+const menu = $<HTMLDetailsElement>('lang')
+menu.addEventListener('click', event => {
+  const link = (event.target as HTMLElement).closest('a')
+  if (!link) return
+  try { localStorage.setItem('language', link.hreflang) } catch { /* private window: the link still works */ }
+  link.hash = location.hash
+})
+addEventListener('click', event => { if (!menu.contains(event.target as Node)) menu.open = false })
+addEventListener('keydown', event => { if (event.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary')!.focus() } })
+
 // Downloads: the page ships with working links; a newer release replaces them.
-const megabytes = (bytes: number) => `${Math.round(bytes / 1e6)} MB`
+const megabytes = (bytes: number) => size(document.documentElement.lang, Math.round(bytes / 1e6))
 const agent = navigator.userAgent
 const phone = /Android|iPhone|iPad/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1)
 const system = phone ? '' : /Windows/.test(agent) ? 'windows' : /Macintosh/.test(agent) ? 'mac' : /Linux|X11/.test(agent) ? 'linux' : ''
@@ -190,14 +203,14 @@ const NAMES: Record<string, string> = { windows: 'Windows', mac: 'macOS', linux:
 function offer() {
   const card = document.querySelector<HTMLElement>(`[data-os="${system}"]`)
   if (!card) {
-    if (phone) $('get-note').textContent = 'Carrel runs on a computer: Windows, Linux or macOS. You can then pair your phone with it.'
+    if (phone) $('get-note').textContent = text.phone
     return
   }
   card.classList.add('mine')
   const link = card.querySelector<HTMLAnchorElement>('.button')!
   $<HTMLAnchorElement>('get').href = link.href
-  $('get').textContent = `Download for ${NAMES[system]}`
-  $('get-note').textContent = `Free, ${link.querySelector('small')!.textContent}, no account.${system === 'mac' ? ' For Macs with Apple silicon.' : ''}`
+  $('get').textContent = text.downloadFor.replace('{system}', NAMES[system]!)
+  $('get-note').textContent = text.downloadNote.replace('{size}', link.querySelector('small')!.textContent!) + (system === 'mac' ? ` ${text.macChip}` : '')
 }
 offer()
 
@@ -210,7 +223,6 @@ fetch('https://api.github.com/repos/NinjaShadowBoy/carrel/releases/latest').then
     link.href = asset.browser_download_url
     const size = link.querySelector('small')
     if (size) size.textContent = megabytes(asset.size)
-    if (link.dataset.asset === '_aarch64.dmg') $('mac-note').textContent = 'It isn’t notarised, so macOS will ask you to allow it in Privacy & Security.'
   }
   $('version').textContent = release.tag_name.replace(/^v/, '')
   offer()
