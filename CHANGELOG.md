@@ -9,6 +9,7 @@ page once after an update, and in Settings.
 - He wears a real tailcoat and pressed trousers with turn-ups now, and a watch on a chain.
 - The top of his head stays round when he turns, looks up or bows.
 - He reads and writes on his own side of the page, then turns it round to show you.
+- A library you have just closed no longer looks open for a moment.
 
 ## 0.3.4 (2026-12-24)
 
