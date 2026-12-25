@@ -21,7 +21,7 @@ export default {
     butlerHello: 'Saluta Butler, il tasso di Carrel',
     bubble: 'Di che esame si tratta?',
     whyTitle: 'Perché l’ho creato',
-    whyText: 'È facile incollare un esercizio in una chat e consegnare una risposta che non avresti saputo scrivere. Dopo un semestre così, ti ritrovi una cartella di lavori che non sapresti rifare. Ho creato Carrel perché l’IA mi spieghi la materia e mi metta alla prova, ma le risposte restino mie.',
+    whyText: 'Ogni volta che provavo a studiare con l’IA, era troppo indulgente. Era difficile capire se padroneggiavo un argomento o se avevo fatto progressi. L’IA abbassava sempre l’asticella per darmi l’impressione di padroneggiarlo. Per me era inutile. Così ho creato Carrel, perché mi valutasse con severità.',
     whySign: 'NinjaShadowBoy, studia all’Ensimag',
     filmTitle: 'Guardala in azione',
     filmIntro: 'Questa è la vera app, in inglese, con un piccolo corso demo. Anche il pianoforte è nell’app.',

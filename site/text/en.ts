@@ -21,7 +21,7 @@ const text = {
     butlerHello: 'Say hello to Butler, the badger in Carrel',
     bubble: 'Which exam is it?',
     whyTitle: 'Why I built it',
-    whyText: 'It’s easy to paste an exercise into a chat and hand in an answer you couldn’t have written. After a term of that, you have a folder of work you couldn’t redo. I built Carrel so that the AI teaches me and tests me, and the answers are still mine.',
+    whyText: 'Each time I tried to learn with AI, it was too lenient. It was difficult to tell if I had mastered a topic, or if I had made any progress. The AI would always lower the bar so that I got a sense of mastery. That was pointless to me. So I built Carrel to mark me strictly.',
     whySign: 'NinjaShadowBoy, student at Ensimag',
     filmTitle: 'See it running',
     filmIntro: 'This is the real app with a small demo course. The piano is in the app too.',

@@ -21,7 +21,7 @@ export default {
     butlerHello: 'Diga oi ao Butler, o texugo do Carrel',
     bubble: 'Qual é a prova?',
     whyTitle: 'Por que eu criei',
-    whyText: 'É fácil colar um exercício num chat e entregar uma resposta que você não saberia escrever. No fim do semestre, você tem uma pasta de trabalhos que não conseguiria refazer. Criei o Carrel para que a IA me ensine e me teste, e as respostas continuem sendo minhas.',
+    whyText: 'Toda vez que eu tentava aprender com IA, ela era boazinha demais. Era difícil saber se eu dominava o assunto ou se tinha feito algum progresso. A IA sempre baixava a régua para me dar a sensação de domínio. Para mim, isso não servia de nada. Então criei o Carrel para me corrigir com rigor.',
     whySign: 'NinjaShadowBoy, estudante na Ensimag',
     filmTitle: 'Veja funcionando',
     filmIntro: 'Este é o aplicativo de verdade, em inglês, com um pequeno curso de demonstração. O piano também está no aplicativo.',

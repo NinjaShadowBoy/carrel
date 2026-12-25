@@ -21,7 +21,7 @@ export default {
     butlerHello: 'Begrüße Butler, den Dachs in Carrel',
     bubble: 'Welche Prüfung ist es?',
     whyTitle: 'Warum ich es gebaut habe',
-    whyText: 'Es ist leicht, eine Aufgabe in einen Chat zu kopieren und eine Antwort abzugeben, die man selbst nicht hätte schreiben können. Nach einem Semester hat man einen Ordner voller Arbeiten, die man nicht noch einmal schaffen würde. Ich habe Carrel gebaut, damit die KI mir den Stoff erklärt und mich abfragt, die Antworten aber meine bleiben.',
+    whyText: 'Jedes Mal, wenn ich mit KI lernen wollte, war sie zu nachsichtig. Ich konnte schwer einschätzen, ob ich ein Thema beherrschte oder überhaupt vorankam. Die KI legte die Latte immer niedriger, damit ich das Gefühl hatte, es zu können. Das brachte mir nichts. Also habe ich Carrel gebaut, damit es mich streng bewertet.',
     whySign: 'NinjaShadowBoy, studiert an der Ensimag',
     filmTitle: 'So sieht es aus',
     filmIntro: 'Das ist die echte App auf Englisch, mit einem kleinen Demokurs. Das Klavier gibt es auch in der App.',
