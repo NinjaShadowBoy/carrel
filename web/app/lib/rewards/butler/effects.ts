@@ -54,7 +54,8 @@ export function effects(b: Brush, f: Frame) {
       break
     case 'wake': { // three little lines of surprise
       const u = clamp(t / .45)
-      if (u < 1) for (const a of [-.55, 0, .55]) b.at(a * 58, -166 + Math.abs(a) * 12, a, () => {
+      // Beside the ear: above his head they would hide behind the tuft.
+      if (u < 1) for (const a of [.6, .84, 1.08]) b.at(Math.sin(a) * 74, -117 - Math.cos(a) * 74, a, () => {
         b.line(`M0 ${-3 - u * 9}V${-9 - u * 10}`, C.vest, 4)
       }, 1 - ramp((u - .6) / .4))
       break

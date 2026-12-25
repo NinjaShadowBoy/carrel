@@ -11,7 +11,7 @@ const EYE = { x: 22.5, y: -4 }
 
 const SKULL = 'M0-50C33-50 53-33 57-9 58 0 62 6 68 11 70 16 65 20 60 20.5 60 26 56 31 50 31.5 40 43 21 47 0 47-21 47-40 43-50 31.5-56 31-60 26-60 20.5-65 20-70 16-68 11-62 6-58 0-57-9-53-33-33-50 0-50Z'
 // Above the forehead, y runs on along the curve of the crown.
-const FACE = 'M0-57C14-57 26-55 36-47C46-40 50-28 48-10C49 3 53 9 54 16C50 32 26 42 0 42C-26 42-50 32-54 16C-53 9-49 3-48-10C-50-28-46-40-36-47C-26-55-14-57 0-57Z'
+const FACE = 'M0-57C14-57 26-55 36-47C46-40 50-28 48-10C47-1 54 7 54 16C54 32 26 42 0 42C-26 42-54 32-54 16C-54 7-47-1-48-10C-50-28-46-40-36-47C-26-55-14-57 0-57Z'
 const STRIPE = 'M7-72C9-64 10.5-56 10.5-46C10.5-36 9-28 7-20 5-14 5-9 5-3 5 12 13 21 23 21 34 21 40 9 40-5 40-16 38-26 35-36C33-46 31-58 29-72Z'
 
 const BROW_LINE = 30
@@ -26,15 +26,28 @@ export function surface(turn: Turn, out = 0) {
     const z = 45 * Math.max(0, 1 - u ** 2.6 - v ** 2.6) ** .42
     const over = -BROW_LINE - y
     if (over <= 0) return rotate(point(x, y, z + out), turn)
-    const angle = Math.min(horizon, CROWN.start + over / 41)
+    const angle = Math.min(horizon, CROWN.start + over / 41 + .028 * (1 - Math.exp(-over / 6))) // sets off as steeply as the brow
     const narrow = 1 - (1 - (1 - u ** 2.6) ** .42) * Math.min(1, over / 30)
     return rotate(point(x, CROWN.y - CROWN.high * Math.sin(angle) * narrow, z * Math.cos(angle) / Math.cos(CROWN.start) + out), turn)
   }
 }
 
+const facing = (p: Pose): Turn => ({ yaw: p.turn * .6, pitch: p.pitch * .42 + p.bend * .5 })
+
+/** The end of the magnifying glass's handle, from the middle of its lens. */
+const HANDLE = { x: 25, y: 33 }
+
+/** Where his hand has to be to hold the glass in front of his eye. */
+export function lensHandle(p: Pose, chin: Point): Point {
+  const eyeAt = surface(facing(p), 3)(EYE.x, EYE.y), roll = p.headRoll + p.lean * .3
+  // The hand closes around the handle a little further along its fingers.
+  const x = eyeAt.x + HANDLE.x + 4, y = eyeAt.y + HANDLE.y + 6 - 40
+  return point(chin.x + p.headX + x * Math.cos(roll) - y * Math.sin(roll), chin.y + p.headY + x * Math.sin(roll) + y * Math.cos(roll), 40)
+}
+
 export function head(b: Brush, f: Frame, chin: Point) {
   const p = f.pose
-  const turn = { yaw: p.turn * .6, pitch: p.pitch * .42 + p.bend * .5 }
+  const turn = facing(p)
   const face = surface(turn), snout = surface(turn, 9), tip = surface(turn, 17), front = surface(turn, 3)
   const on = (place: typeof face, x: number, y: number, draw: () => void) => decal(b.c, place, x, y, draw)
   b.at(chin.x + p.headX, chin.y + p.headY - f.breath * 1.1, p.headRoll + p.lean * .3, () => {
@@ -68,7 +81,7 @@ export function head(b: Brush, f: Frame, chin: Point) {
     on(snout, 0, 24, () => b.at(0, -24, 0, () => mouth(b, p, f)))
     if (p.glasses > .03) on(tip, 0, 0, () => glasses(b, p.glasses))
     on(tip, 0, 10.5, () => nose(b))
-    if (f.tool === 'lens' && f.grip > .03) b.at(p.turn * 7, p.pitch * 4, 0, () => lens(b, p, f.grip))
+    if (f.tool === 'lens' && f.grip > .03) { const at = front(EYE.x, EYE.y); b.at(at.x, at.y, 0, () => lens(b, p, f.grip)) }
   }, nearness(chin.z))
 }
 
@@ -150,8 +163,8 @@ function glasses(b: Brush, on: number) {
 }
 
 function lens(b: Brush, p: Pose, grip: number) {
-  b.at(EYE.x + 1, EYE.y, 0, () => {
-    b.line('M15 18 23 31', C.tieDark, 8)
+  b.at(0, 0, 0, () => {
+    b.line(`M14 17 ${HANDLE.x} ${HANDLE.y}`, C.tieDark, 8)
     b.oval(0, 0, 25, 25, C.brass)
     b.oval(0, 0, 20.5, 20.5, '#d8f1fb')
     eye(b, { ...p, lid: p.lid * .5 }, 1, 1.25)

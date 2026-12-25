@@ -182,7 +182,7 @@ export class Rig {
 }
 
 // The moment that best tells each act, for people who prefer no motion.
-const KEY_MOMENT: Partial<Record<ButlerAct, number>> = { read: 7.4, write: 6.8, grade: 5, plan: 5.9, greet: 1.7, comfort: 1.6, cheer: 1.9, serve: 1.3, sort: .7, wake: 2.2 }
+const KEY_MOMENT: Partial<Record<ButlerAct, number>> = { read: 7.4, write: 6.8, grade: 5, plan: 5.9, greet: 1.7, comfort: 1.9, cheer: 1.9, serve: 1.3, sort: 1, wake: 2.2 }
 
 export function stillFrame(act: ButlerAct): Frame {
   const t = KEY_MOMENT[act] ?? 1

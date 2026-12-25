@@ -5,9 +5,10 @@ import type { AppInfo, JobType } from '~/api/types'
 import ButlerSpot from '~/components/ButlerSpot.vue'
 import en from '~/i18n/en'
 import { actForJob, actForTool, type ButlerAct } from '~/lib/butlerActs'
-import { ACTS } from '~/lib/rewards/butler/acts'
+import { ACTS, FILING, filing, slot } from '~/lib/rewards/butler/acts'
 import { VIEWS } from '~/lib/rewards/butler/figure'
 import { HEAD_Y, surface } from '~/lib/rewards/butler/head'
+import { fineness, FINEST, onZoom } from '~/lib/rewards/butler/sharp'
 import { Manners } from '~/lib/rewards/butler/manners'
 import { distance, joint, point, rotate } from '~/lib/rewards/butler/space'
 import { Rig, stillFrame } from '~/lib/rewards/butler/rig'
@@ -151,6 +152,59 @@ describe('Butler', () => {
       expect(most, act).toBeGreaterThan(.95)
       expect(stillFrame(act).pose.show, act).toBe(1)
     }
+  })
+
+  it('lets go of a sheet only once his hand is over its place in the box', () => {
+    const rig = new Rig()
+    rig.play('sort')
+    let sheets = 0, before = 0
+    run(rig, FILING.every * 4, () => {
+      const { pose, t } = rig.frame(), { n, v } = filing(t)
+      if (before < FILING.release && v >= FILING.release) {
+        sheets++
+        expect(Math.abs(pose.rx - slot(n)), `sheet ${n}`).toBeLessThan(2)
+      }
+      before = v
+    })
+    expect(sheets).toBe(4)
+  })
+
+  it('holds out the tea with both hands, side by side', () => {
+    const rig = new Rig()
+    rig.play('comfort')
+    run(rig, 2.5)
+    const { pose, tool } = rig.frame()
+    expect(tool).toBe('tea')
+    expect(pose.lx).toBeCloseTo(-pose.rx, 0)
+    expect(pose.ly).toBeCloseTo(pose.ry, 0)
+  })
+
+  it('is drawn as finely as the screen shows him, zoomed in or not', () => {
+    expect(fineness(200, 1, 1)).toBe(200)
+    expect(fineness(200, 2, 1)).toBe(400)
+    expect(fineness(200, 2, 3)).toBe(1200)
+    for (const pinch of [1.1, 1.7, 2.2]) expect(fineness(200, 2, pinch)).toBeGreaterThanOrEqual(400 * pinch)
+    expect(fineness(200, 2, .5), 'never coarser than the page').toBe(400)
+    expect(fineness(2000, 3, 5)).toBe(FINEST)
+  })
+
+  it('hears of a zoom until he is told to stop listening', () => {
+    const screens: EventTarget[] = []
+    vi.stubGlobal('matchMedia', () => { screens.push(new EventTarget()); return screens.at(-1) })
+    const changed = vi.fn()
+    const stop = onZoom(changed)
+    window.dispatchEvent(new Event('resize'))
+    expect(changed).toHaveBeenCalledTimes(1)
+    // Moved to another screen, twice.
+    for (const calls of [2, 3]) {
+      screens.at(-1)!.dispatchEvent(new Event('change'))
+      expect(changed).toHaveBeenCalledTimes(calls)
+    }
+    stop()
+    window.dispatchEvent(new Event('resize'))
+    screens.at(-1)!.dispatchEvent(new Event('change'))
+    expect(changed).toHaveBeenCalledTimes(3)
+    vi.unstubAllGlobals()
   })
 
   it('puts one tool away before taking the next', () => {

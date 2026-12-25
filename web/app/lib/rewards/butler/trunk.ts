@@ -59,6 +59,9 @@ export class Trunk {
   }
 }
 
+/** The lapels' outer edge: what a sleeve must cover whole or not at all. */
+export const LAPELS = 28
+
 /** The coat's outline from here: the sides of its rings, closed top and bottom. */
 export function coatShape(body: Trunk) {
   const { twist, lean, bend } = body.p
@@ -67,22 +70,23 @@ export function coatShape(body: Trunk) {
     const o = body.place(0, y, 0)
     return point(o.x + s * w * wide * Math.cos(lean), o.y + s * w * wide * Math.sin(lean))
   })
-  const left = side(-1), right = side(1).reverse()
+  // Clockwise like every limb, so that they can join in one path.
+  const right = side(1), left = side(-1).reverse()
   const path = new Path2D()
   const run = (points: Point[]) => points.forEach((q, i) => {
     const next = points[i + 1]
     if (next) path.quadraticCurveTo(q.x, q.y, (q.x + next.x) / 2, (q.y + next.y) / 2)
     else path.lineTo(q.x, q.y)
   })
-  path.moveTo(left[0]!.x, left[0]!.y)
-  run(left)
-  const hem = body.place(0, RINGS.at(-1)![0], 0), a = left.at(-1)!, z = right[0]!
-  const drop = 4 + Math.max(0, Math.sin(bend)) * 9
-  path.bezierCurveTo(a.x + 3, a.y + drop, hem.x - 14, hem.y + drop, hem.x, hem.y + drop)
-  path.bezierCurveTo(hem.x + 14, hem.y + drop, z.x - 3, z.y + drop, z.x, z.y)
+  path.moveTo(right[0]!.x, right[0]!.y)
   run(right)
+  const hem = body.place(0, RINGS.at(-1)![0], 0), a = right.at(-1)!, z = left[0]!
+  const drop = 4 + Math.max(0, Math.sin(bend)) * 9
+  path.bezierCurveTo(a.x - 3, a.y + drop, hem.x + 14, hem.y + drop, hem.x, hem.y + drop)
+  path.bezierCurveTo(hem.x - 14, hem.y + drop, z.x + 3, z.y + drop, z.x, z.y)
+  run(left)
   const neck = body.place(0, RINGS[0][0], 0)
-  path.quadraticCurveTo(neck.x, neck.y - 4, left[0]!.x, left[0]!.y)
+  path.quadraticCurveTo(neck.x, neck.y - 4, right[0]!.x, right[0]!.y)
   path.closePath()
   return path
 }
@@ -99,6 +103,7 @@ export function chestDetails(b: Brush, f: Frame, body: Trunk, coat: Path2D) {
   const { c } = b, { p } = body
   const front = (x: number, y: number) => body.front(x, y)
   const paint = (d: string, color: string) => { c.fillStyle = color; c.fill(wrap(d, front)) }
+  if (p.bend < .25) paint(WAIST, C.trousers) // bowing hides it
   c.save()
   c.clip(coat)
   c.save()
@@ -118,19 +123,23 @@ export function chestDetails(b: Brush, f: Frame, body: Trunk, coat: Path2D) {
   // The watch lives in the vest; its chain always shows.
   const from = front(1, -54), to = front(13, -50)
   b.line(`M${from.x} ${from.y}Q${(from.x + to.x) / 2} ${Math.max(from.y, to.y) + 7} ${to.x} ${to.y}`, C.brass, 1.8)
-  // The chin's shadow.
-  const chin = body.place(0, -77, 5)
-  b.oval(chin.x + p.headX, chin.y + p.headY + 2, 48, 13, '#1b2c4e30')
   c.restore()
-  if (p.bend < .25) paint(WAIST, C.trousers) // bowing hides it
   if (f.tool === 'watch') {
     const end = [p.rx - 9, p.ry - 14] as const
     b.line(`M${to.x} ${to.y}Q${(to.x + end[0]) / 2 - 4} ${Math.max(to.y, end[1]) + 14} ${end[0]} ${end[1]}`, C.brass, 1.8)
   }
-  bowTie(b, f, front)
 }
 
-function bowTie(b: Brush, f: Frame, front: (x: number, y: number) => Point) {
+/** What his chin darkens: the coat and the sleeves, in one go. */
+export function chinShadow(b: Brush, p: Pose, chin: Point, cloth: Path2D) {
+  b.c.save()
+  b.c.clip(cloth)
+  b.oval(chin.x + p.headX, chin.y + p.headY + 2, 48, 13, '#1b2c4e30')
+  b.c.restore()
+}
+
+export function bowTie(b: Brush, f: Frame, body: Trunk) {
+  const front = (x: number, y: number) => body.front(x, y)
   const flap = clamp(f.trail.y * .003, -.3, .3)
   decal(b.c, front, 0, -70, () => b.at(f.pose.headX * .2, f.pose.headY * .12, clamp(f.trail.x * .003, -.3, .3), () => {
     b.both(() => b.at(0, 0, flap, () => {

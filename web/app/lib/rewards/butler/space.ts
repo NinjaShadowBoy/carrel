@@ -36,6 +36,8 @@ export function joint(from: Point, to: Point, half: number, bend: Point): Point 
 
 type Place = (x: number, y: number) => Point
 
+const PIECES = 5 // per curve
+const NEAR = .01 // to measure which way a curve runs
 type Command = [name: string, numbers: number[]]
 const parsed = new Map<string, Command[]>() // the same few drawings, every frame
 
@@ -51,15 +53,28 @@ function commands(d: string) {
 /** Wraps a flat drawing (absolute M, L, C and Z only) onto a surface. */
 export function wrap(d: string, place: Place): Path2D {
   const path = new Path2D()
+  let n0: [number, number] = [0, 0] // where the pen is, before wrapping
   for (const [command, n] of commands(d)) {
     const at = (i: number) => place(n[i]!, n[i + 1]!)
     if (command === 'Z') path.closePath()
     else if (command === 'M') { const a = at(0); path.moveTo(a.x, a.y) }
     else if (command === 'L') for (let i = 0; i < n.length; i += 2) { const a = at(i); path.lineTo(a.x, a.y) }
     else for (let i = 0; i < n.length; i += 6) {
-      const a = at(i), b = at(i + 2), c = at(i + 4)
-      path.bezierCurveTo(a.x, a.y, b.x, b.y, c.x, c.y)
+      // Follows the surface all along; bending only its handles would leave kinks.
+      const [x0, y0] = n0, mixed = (u: number, a: number, b: number, c: number, d: number) => {
+        const v = 1 - u
+        return v ** 3 * a + 3 * v * v * u * b + 3 * v * u * u * c + u ** 3 * d
+      }
+      const on = (u: number) => place(mixed(u, x0, n[i]!, n[i + 2]!, n[i + 4]!), mixed(u, y0, n[i + 1]!, n[i + 3]!, n[i + 5]!))
+      for (let k = 0, a = on(0); k < PIECES; k++) {
+        const from = k / PIECES, to = (k + 1) / PIECES
+        const out = on(from + NEAR), into = on(to - NEAR), z = on(to), reach = 1 / PIECES / 3 / NEAR
+        path.bezierCurveTo(a.x + (out.x - a.x) * reach, a.y + (out.y - a.y) * reach, z.x + (into.x - z.x) * reach, z.y + (into.y - z.y) * reach, z.x, z.y)
+        a = z
+      }
+      n0 = [n[i + 4]!, n[i + 5]!]
     }
+    if (command === 'M' || command === 'L') n0 = n.slice(-2) as [number, number]
   }
   return path
 }
