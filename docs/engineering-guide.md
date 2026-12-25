@@ -220,6 +220,8 @@ Choose a fresh workspace version and align the web manifest, Cargo lockfile and 
 
 The Tauri jobs attach signed desktop builds to a draft. The publish job checksums the final desktop filenames together with the masked CLI archives, uploads the archives and checksum list, then publishes the draft. Check the workflow result, updater metadata, asset digests and platform downloads before reporting success. Keep GitHub Actions pinned to full commit hashes and use supported hosted runners.
 
+Prefer a new version: installed apps are never offered a rebuilt one under the same number. To replace a release anyway, back up its files, return it to draft (`gh release edit <tag> --draft=true`), then force-push the tag. If it stays public, each desktop job creates its own draft.
+
 If the publish job is skipped solely because macOS jobs failed or were cancelled, follow the platform policy in [AGENTS.md](../AGENTS.md#finishing-changes). Download the signed draft assets and successful standalone archives from the same tag run. Verify Linux and Windows installers, updater entries and signatures. Use the publish job’s checksum and release notes steps with the available archives, omit unavailable downloads from the notes, upload the archives and checksum list, then publish the draft and verify the downloads. When retrying other failures, target the individual Linux or Windows job ID.
 
 ### The landing page
