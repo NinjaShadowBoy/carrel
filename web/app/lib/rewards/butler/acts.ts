@@ -29,7 +29,7 @@ function habit(t: number): Cue {
   switch (n % 5) {
     case 0: // straightens his bow tie, and is pleased with it
       return { pose: steps(u,
-        { lx: -14 + sin(u * 10) * 2.5, ly: -56, rx: 14 + sin(u * 10) * 2.5, ry: -56, headY: -4, headRoll: sin(u * 5) * .06, lookY: .7, pitch: -.4, browY: .5, smile: .5 },
+        { lx: -25 + sin(u * 10) * 2.5, ly: -50, rx: 25 + sin(u * 10) * 2.5, ry: -50, headY: -5, headRoll: sin(u * 5) * .06, lookY: .7, pitch: -.4, browY: .5, smile: .5 },
         [1.5, { headY: -5, joy: 1, smile: 1, ears: .8, squash: -.03, lx: -40, rx: 40 }]) }
     case 1: // hums, rocking on his heels
       return { hum: true, pose: {
@@ -38,8 +38,8 @@ function habit(t: number): Cue {
       } }
     case 2: // checks the time
       return { tool: 'watch', pose: steps(u,
-        { rx: 34, ry: -44, rz: 34, rgrip: .8, headRoll: .1, headY: 4, lookX: .7, lookY: .9, browY: -.2, lid: .15 },
-        [1.25, { show: 1, rx: 44, ry: -56, rz: 34, rgrip: .8, browY: .9, smile: 1, ears: .8, headY: -2, headRoll: -.06, lookX: .1 }]) }
+        { rx: 34, ry: -44, rz: 12, rgrip: .8, headRoll: .1, headY: 4, lookX: .7, lookY: .9, browY: -.2, lid: .15 },
+        [1.25, { show: 1, rx: 57, ry: -46, rz: 12, rgrip: .8, browY: .9, smile: 1, ears: .8, headY: -2, headRoll: -.06, lookX: .1 }]) }
     case 3: // hears something, looks for it
       return { pose: steps(u,
         { lookX: -1, turn: -.9, headRoll: -.07, ears: 1, browY: .7, smile: .3 },
@@ -59,8 +59,8 @@ function penStroke(t: number): [number, number] {
 
 /** Glad and calm, after the excitement. */
 const GLOW: Partial<Pose> = { smile: 1, joy: .3, pupil: .5, browY: .4, ears: .6, headRoll: .05 }
-/** Hands on his heart. */
-const HEART: Partial<Pose> = { lx: -13, ly: -40, rx: 11, ry: -51 }
+/** One hand on his heart, the other at ease. */
+const HEART: Partial<Pose> = { rx: -2, ry: -41, rgrip: .1, lx: -36, ly: -27 }
 
 const CHEERS: ((t: number) => Cue)[] = [
   (t) => { // jumps for joy, twice
@@ -75,9 +75,9 @@ const CHEERS: ((t: number) => Cue)[] = [
   },
   (t) => { // winds up, then punches the air
     const { height, squash } = jump(t - .42, 11)
-    if (t < .5) return { pose: { squash: .11 * clamp(t / .3), headY: 9, lean: -.05, bend: .25, twist: -.5, stance: 1.3, rx: 48, ry: -34, rz: -14, lx: -30, ly: -56, lz: 26, brow: -.8, lid: .15, smile: .5, ears: -.4 } }
+    if (t < .5) return { pose: { squash: .11 * clamp(t / .3), headY: 9, lean: -.05, bend: .25, twist: -.5, stance: 1.3, rx: 48, ry: -34, rz: -14, lx: -46, ly: -42, lz: 26, lgrip: .9, rgrip: .9, brow: -.8, lid: .15, smile: .5, ears: -.4 } }
     return { lift: height, pose: t < 1.9
-      ? { squash, rx: 52, ry: -150 + pulse((t - 1.15) / .3) * 26, lx: -36, ly: -50, twist: .4, rfoot: t < 1 ? 6 : 0, stance: 1.2, lean: .05, headRoll: -.08, headY: 1, joy: 1, smile: 1, gape: 1, ears: 1 }
+      ? { squash, rx: 64, ry: -146 + pulse((t - 1.15) / .3) * 26, lx: -36, ly: -50, twist: .4, rfoot: t < 1 ? 6 : 0, stance: 1.2, lean: .05, headRoll: -.08, headY: 1, joy: 1, smile: 1, gape: 1, ears: 1 }
       : { ...GLOW, ...HEART, joy: t < 2.6 ? 1 : .3 } }
   },
   (t) => { // a little dance
@@ -91,14 +91,16 @@ const CHEERS: ((t: number) => Cue)[] = [
 ]
 
 /** First he feels it with the learner. Only then does he help. */
-const FEELS: Partial<Pose> = { headRoll: -.14, headY: 7, brow: 1, browY: .4, pupil: .7, smile: -.4, ears: -1, lookY: .1, squash: .03, twist: .12, bend: .1, ...HEART }
+const FEELS: Partial<Pose> = { headRoll: -.14, headY: 7, brow: 1, browY: .4, pupil: .7, smile: -.4, ears: -1, lookY: .1, squash: .03, ...HEART }
 
 const COMFORTS: ((t: number) => Cue)[] = [
   (t) => { // brings a cup of tea
     if (t < 1.05) return { pose: FEELS }
     const nod = pulse((t - 2.1) / .4) + pulse((t - 2.6) / .4)
+    const offer = t > 1.5 // holds it out: this is for you
+    const y = (offer ? -25 : -31) + sin(t * 2) * .8
     return { tool: 'tea', pose: {
-      rx: 58, ry: -48 + sin(t * 2) * .8, lx: 10, ly: -42, headRoll: .1, headY: 1 + nod * 5, lean: .03,
+      lx: -27, ly: y, lz: offer ? 56 : 36, rx: 27, ry: y, rz: offer ? 56 : 36, lgrip: .2, rgrip: .2, headRoll: .1, headY: -2 + nod * 5, bend: offer ? .12 : 0,
       brow: .35, browY: .5, pupil: .8, smile: .9, joy: t > 2 && t < 3 ? 1 : .12, ears: .1,
     } }
   },
@@ -108,20 +110,29 @@ const COMFORTS: ((t: number) => Cue)[] = [
     const pump = pulse((t - 1.75) / .4) + pulse((t - 2.25) / .4)
     return { pose: {
       headRoll: -.05, headY: pump * 5 - 2, brow: -.3, browY: .3, smile: 1, gape: t < 2.8 ? .55 : 0, joy: t > 2.7 ? .3 : 0, pupil: .5,
-      rx: t < 3 ? 47 : 10, ry: t < 3 ? -84 + pump * 15 : -51, lx: t < 3 ? -36 : -9, ly: t < 3 ? -30 : -45, squash: pump * .035 - .02, ears: .7,
+      rx: t < 3 ? 50 : HEART.rx, ry: t < 3 ? -78 + pump * 15 : HEART.ry, lx: -36, ly: -30, squash: pump * .035 - .02, ears: .7,
     } }
   },
 ]
+
+/** One sheet filed, in seconds: off the pile, over the box, dropped, and back. */
+export const FILING = { every: 2.1, grab: .3, carry: .56, release: 1.12, fall: .24, back: 1.62, over: -58 }
+/** Where the box stands. */
+export const BOX = 58
+/** Which sheet he is at, and how long he has been at it. */
+export const filing = (t: number) => ({ n: floor(t / FILING.every), v: t % FILING.every })
+/** Where sheets of this color go in the box. */
+export const slot = (n: number) => BOX + (n % 3 - 1) * 8
 
 const take = (scenes: ((t: number) => Cue)[]) => (t: number, n: number) => scenes[n % scenes.length]!(t)
 
 /** Every so often he turns his work round: look! */
 const SHOWS: Partial<Pose> = {
-  show: 1, lx: -29, ly: -43, lz: 36, rx: 29, ry: -43, rz: 36, lgrip: .7, rgrip: .7, headY: -4, headRoll: .1, lookX: 0, lookY: 0, turn: 0,
+  show: 1, lx: -31, ly: -38, lz: 36, rx: 31, ry: -38, rz: 36, lgrip: .3, rgrip: .3, headY: -4, headRoll: .1, lookX: 0, lookY: 0, turn: 0,
   browY: .8, smile: 1, gape: .5, ears: .9, joy: .25, pupil: .5, squash: -.02,
 }
 /** Working on something in his left hand, `u` seconds in. */
-const HOLDS: Partial<Pose> = { lx: -24, ly: -24, lz: 34, rz: 30, lgrip: .5, rgrip: .8 }
+const HOLDS: Partial<Pose> = { lx: -27, ly: -25, lz: 34, rz: 30, lgrip: .5, rgrip: .8 }
 
 export const ACTS: Record<ButlerAct, (t: number, take: number) => Cue> = {
   idle: habit,
@@ -140,7 +151,7 @@ export const ACTS: Record<ButlerAct, (t: number, take: number) => Cue> = {
     const u = t % 5, side = u < 2.2 ? 1 : -1
     const hmm = u > 1.9 && u < 2.5 || u > 4.5
     return { pose: {
-      rx: 20, ry: -66 - pulse((t % .8) / .3) * 3.5, lx: 8, ly: -41, headRoll: .1 * side, headX: 3 * side, headY: hmm ? 3 : -2,
+      rx: 23, ry: -60 - pulse((t % .8) / .3) * 3.5, rgrip: .3, lx: 2, ly: -33, headRoll: .1 * side, headX: 3 * side, headY: hmm ? 3 : -2,
       lookX: hmm ? 0 : .8 * side, lookY: hmm ? .4 : -.9, lid: hmm ? 1 : 0, brow: hmm ? -.5 : .25, browY: hmm ? 0 : .7, smile: hmm ? 0 : .2, ears: hmm ? -.2 : .5,
     } }
   },
@@ -151,7 +162,7 @@ export const ACTS: Record<ButlerAct, (t: number, take: number) => Cue> = {
     const found = u > 3.3
     const x = u < 1 ? -1 : u < 1.7 ? -.2 : u < 2.6 ? .9 : u < 3.3 ? .3 : 0
     return { tool: 'lens', pose: {
-      headX: x * 9, headRoll: x * .08, lean: x * .05, lookX: x * .9, turn: x * .7, lookY: found ? 0 : .3, headY: found ? -4 : 2 + abs(x) * 2,
+      headX: x * 9, headRoll: x * .08, lean: x * .05, lookX: x * .9, turn: x * .55, lookY: found ? 0 : .3, headY: found ? -4 : 2 + abs(x) * 2,
       rx: 44 + x * 10, ry: -80, lx: -38, ly: -34, brow: found ? 0 : -.5, browY: found ? 1 : 0, smile: found ? 1 : .3, gape: found ? .4 : 0, ears: found ? 1 : .3,
     } }
   },
@@ -163,7 +174,7 @@ export const ACTS: Record<ButlerAct, (t: number, take: number) => Cue> = {
     const turning = pulse((t % 3.9 - 3.4) / .5)
     const good = u > 5.4 // something worth showing
     return { tool: 'book', pose: {
-      lx: -29, ly: -28, lz: 34, rx: 29 - turning * 8, ry: -28 - turning * 12, rz: 34, lgrip: .5, rgrip: .5, glasses: 1, headY: good ? 0 : 4,
+      lx: -31, ly: -30, lz: 34, rx: 31 - turning * 8, ry: -30 - turning * 12, rz: 34, lgrip: .5, rgrip: .5, glasses: 1, headY: good ? 0 : 4,
       headRoll: sin(t * .8) * .05, lookX: line * 1.4 - .7, turn: (line - .5) * .3, lookY: .8, pitch: .35, smile: good ? 1 : .5, browY: good ? 1 : 0, lid: .1, ears: good ? .9 : .1,
     } }
   },
@@ -200,19 +211,25 @@ export const ACTS: Record<ButlerAct, (t: number, take: number) => Cue> = {
   },
 
   sort(t) {
-    const u = (t % 1.4) / 1.4
-    const away = pulse(u)
-    return { tool: 'papers', pose: {
-      lx: -30, ly: -39, rx: -8 + away * 55, ry: -45 - sin(Math.PI * u) * 14, headX: away * 6 - 3, headRoll: away * .12 - .05,
-      lookX: away * 1.7 - .8, lookY: .7, lean: away * .05 - .01, squash: pulse((u - .5) / .3) * .03, smile: .7, browY: away * .5, ears: away * .8,
-    } }
+    const { n, v } = filing(t)
+    const at = (from: number, pose: Partial<Pose>) => [from, pose] as [number, Partial<Pose>]
+    const over = slot(n)
+    const pile = { lx: -31, ly: -26, lz: 34, lgrip: .5, rz: 38, smile: .6 }
+    const reach = { ...pile, rx: 13, ry: -37, rgrip: .3, lookX: -.5, lookY: .8, headRoll: -.05, headY: 3 }
+    const across = { ...pile, rx: over, ry: FILING.over + 9, rz: 20, rgrip: .5, lookX: .9, lookY: .6, headRoll: .09, headX: 3, headY: 1, lean: .05 }
+    return { tool: 'papers', pose: steps(v, reach,
+      at(FILING.grab + .05, { ...reach, rx: 15, ry: -42, rgrip: .6, lookX: -.2, lookY: .5, headY: 0, browY: .3 }), // picks one, sees what it is
+      at(FILING.carry, across),
+      at(FILING.release, { ...across, rgrip: 0, ry: FILING.over + 5, lookY: .9, headY: 3 }), // lets go, and watches it land
+      at(FILING.release + FILING.fall, { ...across, rgrip: .1, ry: FILING.over + 3, smile: 1, joy: .3, browY: .6, ears: .8, headY: -1 }),
+      at(FILING.back, reach)) }
   },
 
   serve(t) {
     // Keeps the secret for a moment, then lifts the cloche.
     const open = t > .75
     return { tool: 'tray', pose: {
-      rx: 59, ry: -58 + sin(t * 2.2), lx: open ? -52 : -30, ly: open ? -52 : -39, lean: open ? -.05 : .02, headRoll: open ? .1 : -.05, headX: 2, headY: open ? -3 : 3,
+      rx: 57, ry: -56 + sin(t * 2.2), lx: open ? -52 : -30, ly: open ? -52 : -39, lean: open ? -.05 : .02, headRoll: open ? .1 : -.05, headX: 2, headY: open ? -3 : 3,
       lookX: open ? .1 : .8, lookY: open ? 0 : .2, lid: open ? 0 : .2, browY: open ? .9 : .2, smile: 1, gape: open && t < 2.6 ? .6 : 0, joy: t > 1.5 && t < 2.6 ? 1 : 0,
       squash: open ? -.02 : .03, ears: open ? 1 : .2,
     } }
@@ -250,7 +267,7 @@ export const ACTS: Record<ButlerAct, (t: number, take: number) => Cue> = {
       { pupil: -1, browY: 1.3, ears: 1, headY: -2, squash: -.04, gape: .6, round: 1, lx: -54, ly: -58, rx: 54, ry: -58 }, // I was not asleep
       [.5, { lookX: -1, turn: -.9, ears: 1, browY: .6, smile: 0 }],
       [.85, { lookX: 1, turn: .9, ears: 1, browY: .6, smile: 0 }],
-      [1.2, { lx: -14 + sin(t * 14) * 2, ly: -56, rx: 14 + sin(t * 14) * 2, ry: -56, headY: -4, lookY: .4, brow: .4, smile: .3 }],
+      [1.2, { lx: -25 + sin(t * 14) * 2, ly: -50, rx: 25 + sin(t * 14) * 2, ry: -50, headY: -5, lookY: .4, brow: .4, smile: .3 }],
       [1.95, { ...GLOW, brow: .3, joy: 1, headRoll: .1 }]) }
   },
 }

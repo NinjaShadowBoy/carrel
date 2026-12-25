@@ -7,6 +7,7 @@ import { cue } from '~/lib/rewards/audio'
 import { paintButler } from '~/lib/rewards/butler/figure'
 import { Manners } from '~/lib/rewards/butler/manners'
 import { Rig, stillFrame } from '~/lib/rewards/butler/rig'
+import { fineness, onZoom } from '~/lib/rewards/butler/sharp'
 
 const props = defineProps<{ act: ButlerAct; bust?: boolean }>()
 
@@ -20,6 +21,7 @@ let context: CanvasRenderingContext2D | null = null
 let motion: MediaQueryList | undefined
 let onScreen: IntersectionObserver | undefined
 let resized: ResizeObserver | undefined
+let unzoom: (() => void) | undefined
 let visible = true
 let frame = 0
 let nap: ReturnType<typeof setTimeout> | undefined
@@ -49,7 +51,9 @@ function choose(now: number) {
 function draw(now: number) {
   frame = 0
   const el = canvas.value
-  if (!context || !el?.width || !visible || document.hidden) return
+  if (!context || !el || !visible || document.hidden) return
+  fit() // not every change of screen or zoom is announced
+  if (!el.width) return
   const view = props.bust ? 'bust' : 'full'
   if (!calm()) {
     choose(now)
@@ -77,15 +81,19 @@ function resume() {
   draw(last)
 }
 
+/** Sets the canvas to the screen's resolution; true if that changed it. */
 function fit() {
   const el = canvas.value
-  if (!el) return
-  const pixels = Math.round(el.clientWidth * Math.min(3, devicePixelRatio || 1))
+  if (!el) return false
+  const pixels = fineness(el.clientWidth)
   // An untouched canvas is 300 by 150, so the width alone can match by chance.
-  if (pixels && (pixels !== el.width || pixels !== el.height)) {
-    el.width = el.height = pixels
-    resume()
-  }
+  if (!pixels || (pixels === el.width && pixels === el.height)) return false
+  el.width = el.height = pixels
+  return true
+}
+
+function refit() {
+  if (fit()) resume()
 }
 
 function notice() {
@@ -136,9 +144,10 @@ onMounted(() => {
     if (visible) resume()
   })
   onScreen.observe(canvas.value)
-  resized = new ResizeObserver(fit)
+  resized = new ResizeObserver(refit)
   resized.observe(canvas.value)
-  fit()
+  unzoom = onZoom(refit)
+  refit()
 })
 
 onBeforeUnmount(() => {
@@ -148,6 +157,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', notice)
   onScreen?.disconnect()
   resized?.disconnect()
+  unzoom?.()
   cancelAnimationFrame(frame)
   clearTimeout(nap)
   context = null

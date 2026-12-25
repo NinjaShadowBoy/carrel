@@ -1,10 +1,10 @@
 // Arms, legs and the tail: soft tubes around joints in space.
 import { COLORS as C, type Brush } from './brush'
-import { clamp } from './pose'
+import { clamp, ramp } from './pose'
 import { distance, joint, mix, nearness, point, wrap, type Point } from './space'
 
 export type Joints = readonly [Point, Point, Point]
-const STEPS = 18
+const STEPS = 60, CAP = 20
 
 /** A point `t` of the way along a limb; the curve rounds the middle joint. */
 export function along([a, m, b]: Joints, t: number): Point {
@@ -24,10 +24,20 @@ export function tube(joints: Joints, radius: (t: number) => number, from = 0, to
   const path = new Path2D()
   const quarter = Math.PI / 2
   for (let i = 0; i <= STEPS; i++) path.lineTo(...edge(i, -quarter))
-  if (!cut) for (let i = 1; i < 8; i++) path.lineTo(...edge(STEPS, -quarter + i * Math.PI / 8))
+  if (!cut) for (let i = 1; i < CAP; i++) path.lineTo(...edge(STEPS, -quarter + i * Math.PI / CAP))
   for (let i = STEPS; i >= 0; i--) path.lineTo(...edge(i, quarter))
-  for (let i = 1; i < 8; i++) path.lineTo(...edge(0, quarter + i * Math.PI / 8))
+  for (let i = 1; i < CAP; i++) path.lineTo(...edge(0, quarter + i * Math.PI / CAP))
   path.closePath()
+  // Where a limb folds tightly its outline crosses itself; discs along the way
+  // keep the outside of the bend round. A cut end stays flat.
+  let left = 0
+  for (let i = STEPS - 1; i > 0; i--) {
+    const p = spine[i]!, r = radius(from + (to - from) * i / STEPS) * nearness(p.z)
+    left += Math.hypot(spine[i + 1]!.x - p.x, spine[i + 1]!.y - p.y)
+    if (cut && left < r) continue
+    path.moveTo(p.x + r, p.y)
+    path.arc(p.x, p.y, r, 0, 2 * Math.PI)
+  }
   return path
 }
 
@@ -47,10 +57,13 @@ export function solid(b: Brush, shape: Path2D, light: string, dark: string, dx =
 export interface Arm {
   side: 1 | -1
   joints: Joints
+  /** Which way the forearm points, 0 being up. */
+  angle: number
+  /** How far the hand turns from there. */
   wrist: number
   palm: number
   grip: number
-  /** Where along the arm it comes out in front of the chest; 1 if it never does. */
+  /** Where along the arm its sleeve passes in front of the chest; 1 if it never does. */
   emerges: number
 }
 
@@ -61,10 +74,18 @@ export function arm(side: 1 | -1, socket: Point, hand: Point): Joints {
   return [shoulder, joint(shoulder, hand, 25, point(side * .9, .7, -.5)), hand]
 }
 
-const sleeveRadius = (t: number) => 12 - 3.4 * Math.min(1, t * 1.25)
+/** Which way a forearm points, 0 being up. */
+export function forearm(joints: Joints) {
+  const end = joints[2], before = along(joints, .8)
+  return Math.atan2(end.y - before.y, end.x - before.x) + Math.PI / 2
+}
 
-export function sleeve(b: Brush, { joints }: Arm, from = 0) {
-  solid(b, tube(joints, sleeveRadius, from, 1, true), C.coat, C.coatShade, 2.4, 2.6)
+export const sleeveRadius = (t: number) => 12 - 3.4 * ramp(t * 1.1)
+
+export const sleeveShape = ({ joints }: Arm, from = 0) => tube(joints, sleeveRadius, from, 1, true)
+
+export function sleeve(b: Brush, arm: Arm, from = 0) {
+  solid(b, sleeveShape(arm, from), C.coat, C.coatShade, 2.4, 2.6)
 }
 
 /** What the arm darkens on the coat behind it. */
@@ -72,11 +93,11 @@ export function sleeveShadow(b: Brush, { joints }: Arm, coat: Path2D) {
   b.c.save()
   b.c.clip(coat)
   b.c.fillStyle = C.coatDark
-  b.at(-1, 2.6, 0, () => b.c.fill(tube(joints, t => sleeveRadius(t) * (.55 + .5 * Math.min(1, t * 2)), .18)))
+  b.at(-1, 2.6, 0, () => b.c.fill(tube(joints, t => sleeveRadius(t) * (.55 + .5 * ramp(t * 1.6)), .18)))
   b.c.restore()
 }
 
-const trouserRadius = (t: number) => 14.5 - 2.6 * Math.min(1, t * 1.2)
+const trouserRadius = (t: number) => 14.5 - 2.4 * t
 
 const SEAT = 'M-28 0C-27.5-5-27.5-9-27.5-14L27.5-14C27.5-9 27.5-5 28 0C27 6 23 10 18 12L9 11.5C6 9.4 3 8.6 0 8.6C-3 8.6-6 9.4-9 11.5L-18 12C-23 10-27 6-28 0Z'
 

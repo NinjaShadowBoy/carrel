@@ -437,15 +437,19 @@ first, then new round-robin across topics, then weakest.
   sidebar, the assistant and exam results. He stays out of a running exam.
 - **Butler's motion** (`web/app/lib/rewards/butler/`): `acts.ts` gives joint
   targets over time, `rig.ts` chases them with springs, `figure.ts` (order),
-  `trunk.ts` (coat, hips), `limbs.ts` (arms, legs), `hand.ts`, `head.ts`, `tools.ts` and `effects.ts` paint one frame, and
-  `manners.ts` decides how he answers a click or a stroke. The website uses the
+  `trunk.ts` (coat, hips), `limbs.ts` (arms, legs), `hand.ts`, `head.ts`, `tools.ts` and `effects.ts` paint one frame,
+  `sharp.ts` picks the canvas resolution, and `manners.ts` decides how he answers a click or a stroke. The website uses the
   same files. To add an act, extend `ButlerAct` and `ACTS`. Shapes are flat: one
   fill each, no outlines, no gradients, colors from `brush.ts`. He is rigged
   in 2.5D: joints and markings are points in space (`space.ts`), turned and then
   projected, so the coat, face and shoes foreshorten and he can twist or bow
   toward the learner. Never fake a turn by sliding shapes, and
   place whatever hangs from him through `Trunk` so it cannot come loose. Things
-  he reads or writes face him; `pose.show` turns them round to the learner. The eyes move before the head, and ears, tuft,
+  he reads or writes face him; `pose.show` turns them round to the learner. A hand follows its forearm until it holds
+  something; then `aim` in `tools.ts` turns it to fit, and the tool alone pops
+  in, never the hand. A sleeve painted over the chest starts on the blue cloth,
+  or it looks cut off. The canvas follows browser zoom and pinch zoom, so check
+  a change at 1000 px or more: small renders hide seams. The eyes move before the head, and ears, tuft,
   bow tie, tail and coat tails swing on after it. He stops offscreen and in
   hidden tabs. The small idle one repaints only to blink or for a habit. Reduced
   motion shows one key pose per act.

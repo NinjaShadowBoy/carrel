@@ -3,6 +3,7 @@ import type { ButlerAct } from '../web/app/lib/butlerActs'
 import { paintButler } from '../web/app/lib/rewards/butler/figure'
 import { Manners } from '../web/app/lib/rewards/butler/manners'
 import { Rig, stillFrame } from '../web/app/lib/rewards/butler/rig'
+import { fineness, onZoom } from '../web/app/lib/rewards/butler/sharp'
 import { size } from './size'
 import type { Text } from './text/en'
 
@@ -31,7 +32,8 @@ class Butler {
     this.rig.enter()
     host.addEventListener('pointermove', e => this.manners.stroke(e.clientX, host.clientWidth, performance.now()), { passive: true })
     new IntersectionObserver(([entry]) => { this.seen = !!entry?.isIntersecting; this.wake() }).observe(host)
-    new ResizeObserver(() => this.fit()).observe(host)
+    new ResizeObserver(() => this.refit()).observe(host)
+    onZoom(() => this.refit())
     document.addEventListener('visibilitychange', () => this.wake())
     calm.addEventListener('change', () => this.wake())
   }
@@ -60,11 +62,16 @@ class Butler {
     this.rig.play(act)
   }
 
+  /** Sets the canvas to the screen's resolution; true if that changed it. */
   private fit() {
-    const size = Math.round(this.host.clientWidth * Math.min(2.500, devicePixelRatio || 1))
-    if (!size || (size === this.canvas.width && size === this.canvas.height)) return
+    const size = fineness(this.host.clientWidth)
+    if (!size || (size === this.canvas.width && size === this.canvas.height)) return false
     this.canvas.width = this.canvas.height = size
-    this.wake()
+    return true
+  }
+
+  private refit() {
+    if (this.fit()) this.wake()
   }
 
   private wake() {
@@ -82,8 +89,10 @@ class Butler {
   }
 
   private draw = (now: number) => {
+    if (!this.seen || document.hidden) return
+    this.fit() // not every change of screen or zoom is announced
     const size = this.canvas.width
-    if (!size || !this.seen || document.hidden) return
+    if (!size) return
     if (!calm.matches) {
       this.manners.settle(this.rig.elapsed, now)
       if (!this.manners.act && this.until && this.rig.elapsed > this.until) {

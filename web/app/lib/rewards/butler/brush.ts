@@ -1,12 +1,13 @@
 // Flat shapes: one fill each, no outlines and no gradients.
 export const INK = '#2a2740'
 export const COLORS = {
-  ink: INK, stripe: '#3a3659', paw: '#4b4674', lid: '#47426c', fur: '#a19dbd', furDark: '#827ea3', furLight: '#c9c5de',
+  ink: INK, stripe: '#3a3659', paw: '#544e80', pawDark: '#353056', lid: '#47426c', fur: '#a19dbd', furDark: '#827ea3', furLight: '#c9c5de',
   face: '#fff4e2', muzzle: '#ffffff', blush: '#ff9f93', pad: '#f7a9a8',
   coat: '#2f76ad', coatDark: '#225a89', coatShade: '#29689a', coatDeep: '#1c4c75', vest: '#ffbe3d', vestDark: '#f0a01f', shirt: '#ffffff', tie: '#ff5a52', tieDark: '#d63a45',
   trousers: '#6a6c8c', trousersShade: '#525372', trousersLight: '#8587a6', shoe: '#302c4b', shoeLight: '#6b668f', sole: '#1f1c36',
   paper: '#fffdf6', paperDark: '#e2dccd', line: '#b9b4c6', brass: '#ffd262', brassDark: '#d99a25',
   steel: '#dfe5f0', steelDark: '#aab4c9', green: '#36b37e', tongue: '#ff8f8a', mouth: '#7c2238', tea: '#c9772f',
+  box: '#c98a4b', boxDark: '#8a5528', boxLight: '#dda263',
 }
 
 export class Brush {
