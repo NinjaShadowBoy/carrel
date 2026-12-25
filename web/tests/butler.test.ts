@@ -25,9 +25,10 @@ function run(rig: Rig, seconds: number, each: () => void = () => {}) {
 }
 
 describe('Butler', () => {
-  it('keeps both hands in view while changing from any act to any other', () => {
+  // One test per act: together they are too much for one time limit on a busy machine.
+  it.each(acts)('keeps both hands in view while changing from %s to any other act', (from) => {
     const [left, top, span] = VIEWS.full
-    for (const from of acts) for (const to of acts) {
+    for (const to of acts) {
       const rig = new Rig()
       rig.play(from)
       run(rig, .8)

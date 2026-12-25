@@ -125,7 +125,7 @@ export function chestDetails(b: Brush, f: Frame, body: Trunk, coat: Path2D) {
   b.line(`M${from.x} ${from.y}Q${(from.x + to.x) / 2} ${Math.max(from.y, to.y) + 7} ${to.x} ${to.y}`, C.brass, 1.8)
   c.restore()
   if (f.tool === 'watch') {
-    const end = [p.rx - 9, p.ry - 14] as const
+    const end = [p.rx - 2, p.ry - 10] as const
     b.line(`M${to.x} ${to.y}Q${(to.x + end[0]) / 2 - 4} ${Math.max(to.y, end[1]) + 14} ${end[0]} ${end[1]}`, C.brass, 1.8)
   }
 }

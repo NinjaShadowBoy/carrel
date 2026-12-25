@@ -35,13 +35,13 @@ export function surface(turn: Turn, out = 0) {
 const facing = (p: Pose): Turn => ({ yaw: p.turn * .6, pitch: p.pitch * .42 + p.bend * .5 })
 
 /** The end of the magnifying glass's handle, from the middle of its lens. */
-const HANDLE = { x: 25, y: 33 }
+const HANDLE = { x: 32, y: 42 }
 
 /** Where his hand has to be to hold the glass in front of his eye. */
 export function lensHandle(p: Pose, chin: Point): Point {
   const eyeAt = surface(facing(p), 3)(EYE.x, EYE.y), roll = p.headRoll + p.lean * .3
-  // The hand closes around the handle a little further along its fingers.
-  const x = eyeAt.x + HANDLE.x + 4, y = eyeAt.y + HANDLE.y + 6 - 40
+  // His fingers close around the middle of the handle, some way above his wrist.
+  const x = eyeAt.x + 25, y = eyeAt.y + 33 + 10 - 40
   return point(chin.x + p.headX + x * Math.cos(roll) - y * Math.sin(roll), chin.y + p.headY + x * Math.sin(roll) + y * Math.cos(roll), 40)
 }
 

@@ -38,8 +38,8 @@ function habit(t: number): Cue {
       } }
     case 2: // checks the time
       return { tool: 'watch', pose: steps(u,
-        { rx: 34, ry: -44, rz: 12, rgrip: .8, headRoll: .1, headY: 4, lookX: .7, lookY: .9, browY: -.2, lid: .15 },
-        [1.25, { show: 1, rx: 57, ry: -46, rz: 12, rgrip: .8, browY: .9, smile: 1, ears: .8, headY: -2, headRoll: -.06, lookX: .1 }]) }
+        { rx: 36, ry: -31, rz: 16, rgrip: .8, headRoll: .1, headY: 4, lookX: .7, lookY: .9, browY: -.2, lid: .15 },
+        [1.25, { show: 1, rx: 57, ry: -42, rz: 12, rpalm: 1, rgrip: .45, browY: .9, smile: 1, ears: .8, headY: -2, headRoll: -.06, lookX: .1 }]) }
     case 3: // hears something, looks for it
       return { pose: steps(u,
         { lookX: -1, turn: -.9, headRoll: -.07, ears: 1, browY: .7, smile: .3 },
@@ -98,7 +98,7 @@ const COMFORTS: ((t: number) => Cue)[] = [
     if (t < 1.05) return { pose: FEELS }
     const nod = pulse((t - 2.1) / .4) + pulse((t - 2.6) / .4)
     const offer = t > 1.5 // holds it out: this is for you
-    const y = (offer ? -25 : -31) + sin(t * 2) * .8
+    const y = (offer ? -20 : -26) + sin(t * 2) * .8
     return { tool: 'tea', pose: {
       lx: -27, ly: y, lz: offer ? 56 : 36, rx: 27, ry: y, rz: offer ? 56 : 36, lgrip: .2, rgrip: .2, headRoll: .1, headY: -2 + nod * 5, bend: offer ? .12 : 0,
       brow: .35, browY: .5, pupil: .8, smile: .9, joy: t > 2 && t < 3 ? 1 : .12, ears: .1,
@@ -128,7 +128,7 @@ const take = (scenes: ((t: number) => Cue)[]) => (t: number, n: number) => scene
 
 /** Every so often he turns his work round: look! */
 const SHOWS: Partial<Pose> = {
-  show: 1, lx: -31, ly: -38, lz: 36, rx: 31, ry: -38, rz: 36, lgrip: .3, rgrip: .3, headY: -4, headRoll: .1, lookX: 0, lookY: 0, turn: 0,
+  show: 1, lx: -34, ly: -36, lz: 36, rx: 34, ry: -36, rz: 36, lpalm: 1, rpalm: 1, lgrip: .55, rgrip: .55, headY: -4, headRoll: .1, lookX: 0, lookY: 0, turn: 0,
   browY: .8, smile: 1, gape: .5, ears: .9, joy: .25, pupil: .5, squash: -.02,
 }
 /** Working on something in his left hand, `u` seconds in. */
@@ -163,7 +163,7 @@ export const ACTS: Record<ButlerAct, (t: number, take: number) => Cue> = {
     const x = u < 1 ? -1 : u < 1.7 ? -.2 : u < 2.6 ? .9 : u < 3.3 ? .3 : 0
     return { tool: 'lens', pose: {
       headX: x * 9, headRoll: x * .08, lean: x * .05, lookX: x * .9, turn: x * .55, lookY: found ? 0 : .3, headY: found ? -4 : 2 + abs(x) * 2,
-      rx: 44 + x * 10, ry: -80, lx: -38, ly: -34, brow: found ? 0 : -.5, browY: found ? 1 : 0, smile: found ? 1 : .3, gape: found ? .4 : 0, ears: found ? 1 : .3,
+      rx: 44 + x * 10, ry: -80, rpalm: 1, rgrip: .9, lx: -38, ly: -34, brow: found ? 0 : -.5, browY: found ? 1 : 0, smile: found ? 1 : .3, gape: found ? .4 : 0, ears: found ? 1 : .3,
     } }
   },
 
@@ -229,7 +229,7 @@ export const ACTS: Record<ButlerAct, (t: number, take: number) => Cue> = {
     // Keeps the secret for a moment, then lifts the cloche.
     const open = t > .75
     return { tool: 'tray', pose: {
-      rx: 57, ry: -56 + sin(t * 2.2), lx: open ? -52 : -30, ly: open ? -52 : -39, lean: open ? -.05 : .02, headRoll: open ? .1 : -.05, headX: 2, headY: open ? -3 : 3,
+      rx: 57, ry: -46 + sin(t * 2.2), rpalm: 1, rgrip: .4, lx: open ? -52 : -30, ly: open ? -52 : -39, lean: open ? -.05 : .02, headRoll: open ? .1 : -.05, headX: 2, headY: open ? -3 : 3,
       lookX: open ? .1 : .8, lookY: open ? 0 : .2, lid: open ? 0 : .2, browY: open ? .9 : .2, smile: 1, gape: open && t < 2.6 ? .6 : 0, joy: t > 1.5 && t < 2.6 ? 1 : 0,
       squash: open ? -.02 : .03, ears: open ? 1 : .2,
     } }

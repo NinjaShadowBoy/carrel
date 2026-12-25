@@ -7,7 +7,7 @@ import { hand, type Part } from './hand'
 import { clamp, pulse, ramp, type Pose, type Tool } from './pose'
 import { nearness, point, rotate, type Point, type Turn } from './space'
 
-const HANG = 17 // from his wrist to the middle of a sheet he has by its top
+const HANG = 21 // from his wrist to the middle of a sheet he has by its top
 
 interface Held {
   b: Brush
@@ -39,7 +39,7 @@ function board(h: Held, colors: [face: string, edge: string], cover: () => void,
   const { b, p, left, right, grasp } = h
   const s = clamp(p.show)
   const l = left.joints[2], r = right.joints[2]
-  const at = point((l.x + 19) * (1 - s) + (l.x + r.x) / 2 * s, (l.y - 9) * (1 - s) + ((l.y + r.y) / 2 - 7) * s, 0)
+  const at = point((l.x + 21) * (1 - s) + (l.x + r.x) / 2 * s, (l.y - 9) * (1 - s) + ((l.y + r.y) / 2 - 7) * s, 0)
   const turn = { yaw: p.show * Math.PI, pitch: .5 * (1 - s), roll: -.07 * (1 - s) }
   const draw = () => card(b, at, turn, 2.5, colors[1], [47, 48],
     () => { b.box(-23.5, -24, 47, 48, 4.5, colors[0]); cover() },
@@ -50,11 +50,11 @@ function board(h: Held, colors: [face: string, edge: string], cover: () => void,
     draw()
     grasp(left, 'fingers')
   } else {
-    grasp(left, 'fingers')
-    grasp(right, 'fingers')
+    grasp(left)
+    grasp(right)
     draw()
-    grasp(left, 'thumb')
-    grasp(right, 'thumb')
+    grasp(left, 'front')
+    grasp(right, 'front')
   }
 }
 
@@ -148,7 +148,7 @@ const HELD: Partial<Record<Drawn, (h: Held) => void>> = {
         })
     }
     if (s < .5) { pages(); covers(); grasp(left, 'fingers'); grasp(right, 'fingers') }
-    else { grasp(left, 'fingers'); grasp(right, 'fingers'); covers(); grasp(left, 'thumb'); grasp(right, 'thumb') }
+    else { grasp(left); grasp(right); covers(); grasp(left, 'front'); grasp(right, 'front') }
   },
 
   papers({ b, p, t, left, right, grasp }) {
@@ -185,36 +185,37 @@ const HELD: Partial<Record<Drawn, (h: Held) => void>> = {
         b.at(back * 2.2, -back * 2.2, back * .04, () => sheet(n + i))
       }
     })
-    grasp(right, 'fingers')
+    grasp(right)
     if (taken && v < FILING.release) {
       // Pulled off the pile by its edge, it swings down to hang from his fingers.
       const u = ramp((v - FILING.grab) / .12), hangs = lowered(p)
       const x = r.x - 24 * (1 - hangs) - 3 * hangs, y = r.y + 4 * (1 - hangs) + HANG * hangs
       b.at(stack.x + (x - stack.x) * u, stack.y + (y - stack.y) * u, -.08 * (1 - u), () => sheet(n), 1 + (nearness(r.z) - 1) * u)
     }
-    grasp(right, 'thumb')
+    grasp(right, 'front')
     grasp(left, 'fingers')
   },
 
   watch({ b, p, left, right, grasp }) {
-    const end = right.joints[2]
+    const end = right.joints[2], shown = p.show > .5
     grasp(left)
-    grasp(right)
-    b.at(end.x - 9, end.y - 17, 0, () => {
+    // He reads it over his fingers; turned round, it lies in his palm.
+    if (shown) grasp(right)
+    b.at(end.x - 2 - p.show, end.y - 21 + 3 * p.show, 0, () => {
       const turn = { yaw: p.show * Math.PI, pitch: .3 * (1 - clamp(p.show)) }
       b.box(-2.5, -17, 5, 6, 2, C.brassDark)
       card(b, point(0, 0), turn, 2.5, C.brassDark, [0, 0],
         () => { b.oval(0, 0, 13, 13, C.brass); b.oval(0, 0, 9.5, 9.5, C.brassDark); b.oval(0, 0, 8.2, 8.2, C.brass); spark(b, 0, 0, 6, C.brassDark) },
         () => { b.oval(0, 0, 13, 13, C.brass); b.oval(0, 0, 10, 10, C.paper); b.line('M0-7V0L5 3', C.ink, 2.2); b.oval(0, 0, 1.6, 1.6, C.tie) })
     })
-    grasp(right, 'thumb')
+    grasp(right, shown ? 'front' : 'fingers')
   },
 
   tray({ b, t, left, right, grasp }) {
     const open = ramp((t - .6) / .35), at = right.joints[2]
     grasp(left)
     grasp(right)
-    b.at(at.x + 9, at.y - 7, 0, () => {
+    b.at(at.x + 1, at.y - 19, 0, () => {
       if (open > 0) { // under the cloche: something for the learner
         b.at(0, -13, 0, () => {
           b.box(-9, -13, 18, 24, 2.5, C.paper)
@@ -236,9 +237,9 @@ const HELD: Partial<Record<Drawn, (h: Held) => void>> = {
   /** A cup of tea, for the harder moments, held out with both hands. */
   tea({ b, t, left, right, grasp }) {
     const l = left.joints[2], r = right.joints[2]
-    grasp(left, 'fingers')
-    grasp(right, 'fingers')
-    b.at((l.x + r.x) / 2, (l.y + r.y) / 2 - 5, 0, () => {
+    grasp(left)
+    grasp(right)
+    b.at((l.x + r.x) / 2, (l.y + r.y) / 2 - 11, 0, () => {
       for (let i = 0; i < 2; i++) {
         const u = (t * .45 + i / 2) % 1, x = i * 9 - 5
         b.c.save()
@@ -255,8 +256,8 @@ const HELD: Partial<Record<Drawn, (h: Held) => void>> = {
       b.oval(0, -19.4, 13, 2.8, C.tea)
       b.path('M0-5C-9-11-5-16 0-12 5-16 9-11 0-5Z', C.tie)
     }, nearness((l.z + r.z) / 2) * .94)
-    grasp(left, 'thumb')
-    grasp(right, 'thumb')
+    grasp(left, 'front')
+    grasp(right, 'front')
   },
 }
 
@@ -288,13 +289,13 @@ export function aim(tool: Tool, side: 1 | -1, p: Pose): number | undefined {
   const s = clamp(p.show)
   switch (tool) {
     case 'pad': case 'exam': case 'calendar':
-      return inward(side < 0 ? 1 + s * .35 : .5 + s * .85)
-    case 'book': return inward(.95 + s * .4)
+      return inward(side < 0 ? 1 - s * .35 : .5 + s * .15)
+    case 'book': return inward(.95 - s * .3)
     case 'tea': return inward(1.4)
     case 'papers': return inward(side < 0 ? 1.1 : 1.5 + 1.2 * lowered(p))
-    case 'tray': return side > 0 ? 1.45 : undefined
-    case 'watch': return side > 0 ? -.2 : undefined
-    case 'lens': return side > 0 ? -.75 : undefined
+    case 'tray': return side > 0 ? .1 : undefined
+    case 'watch': return side > 0 ? .3 * s : undefined
+    case 'lens': return side > 0 ? .05 : undefined
   }
 }
 

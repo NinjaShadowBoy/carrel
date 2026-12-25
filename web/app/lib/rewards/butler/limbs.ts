@@ -4,7 +4,7 @@ import { clamp, ramp } from './pose'
 import { distance, joint, mix, nearness, point, wrap, type Point } from './space'
 
 export type Joints = readonly [Point, Point, Point]
-const STEPS = 60, CAP = 20
+const STEPS = 60, CAP = 48
 
 /** A point `t` of the way along a limb; the curve rounds the middle joint. */
 export function along([a, m, b]: Joints, t: number): Point {
