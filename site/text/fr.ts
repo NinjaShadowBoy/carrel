@@ -22,7 +22,7 @@ export default {
     butlerHello: 'Dire bonjour à Butler, le blaireau de Carrel',
     bubble: 'C’est pour quel examen ?',
     whyTitle: 'Pourquoi je l’ai créé',
-    whyText: 'C’est facile de coller un exercice dans un chat et de rendre une réponse qu’on n’aurait pas su écrire. Au bout d’un semestre, on se retrouve avec un dossier de travaux qu’on ne saurait pas refaire. J’ai créé Carrel pour que l’IA m’explique le cours et m’interroge, et que les réponses restent les miennes.',
+    whyText: 'Chaque fois que j’ai essayé d’apprendre avec l’IA, elle était trop indulgente. Difficile de savoir si je maîtrisais le sujet, ou si j’avais progressé. Elle baissait toujours la barre pour me donner l’impression de maîtriser. Pour moi, ça ne servait à rien. Alors j’ai créé Carrel, pour qu’il me note sévèrement.',
     whySign: 'NinjaShadowBoy, de l’Ensimag',
     filmTitle: 'Voir l’appli en action',
     filmIntro: 'C’est la vraie application, avec un petit cours de démo. Elle est filmée ici en anglais, mais elle existe en français. Le piano est aussi dans l’appli.',

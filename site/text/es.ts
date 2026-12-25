@@ -21,7 +21,7 @@ export default {
     butlerHello: 'Saluda a Butler, el tejón de Carrel',
     bubble: '¿Qué examen toca?',
     whyTitle: 'Por qué lo hice',
-    whyText: 'Es fácil pegar un ejercicio en un chat y entregar una respuesta que no habrías sabido escribir. Tras un cuatrimestre así, tienes una carpeta de trabajos que no podrías repetir. Hice Carrel para que la IA me enseñe y me examine, y las respuestas sigan siendo mías.',
+    whyText: 'Cada vez que intentaba aprender con IA, era demasiado indulgente. Era difícil saber si dominaba el tema o si había avanzado algo. La IA siempre bajaba el listón para darme la sensación de dominarlo. A mí eso no me servía de nada. Así que hice Carrel para que me corrigiera con rigor.',
     whySign: 'NinjaShadowBoy, estudiante en Ensimag',
     filmTitle: 'Míralo en marcha',
     filmIntro: 'Es la aplicación real, en inglés, con un pequeño curso de demostración. El piano también está en la aplicación.',

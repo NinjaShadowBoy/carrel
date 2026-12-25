@@ -21,7 +21,7 @@ export default {
     butlerHello: '和 Butler 打个招呼，他是 Carrel 里的獾',
     bubble: '这次考哪一门？',
     whyTitle: '我为什么做它',
-    whyText: '把一道题贴进聊天窗口，交上一份自己写不出来的答案，太容易了。一学期下来，你攒下一文件夹自己重做不出来的作业。我做 Carrel，是想让 AI 教我、考我，而答案还是我自己的。',
+    whyText: '每次我想用 AI 学习，它都太宽松了。我很难判断自己是不是真的掌握了，也看不出有没有进步。AI 总是降低标准，好让我觉得自己学会了。这对我来说毫无意义。所以我做了 Carrel，让它严格地给我打分。',
     whySign: 'NinjaShadowBoy，Ensimag 学生',
     filmTitle: '看看实际效果',
     filmIntro: '这是真实的应用（英文界面），配了一门小型演示课程。钢琴曲也在应用里。',
