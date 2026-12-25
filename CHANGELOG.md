@@ -3,6 +3,13 @@
 What changed in each version of Carrel, newest first. Carrel shows this
 page once after an update, and in Settings.
 
+## 0.3.5 (2026-12-25)
+
+- Butler now has volume. He turns his head and body, bows from the waist, bends his elbows and knees, and his hands have fingers.
+- He wears a real tailcoat and pressed trousers with turn-ups now, and a watch on a chain.
+- The top of his head stays round when he turns, looks up or bows.
+- He reads and writes on his own side of the page, then turns it round to show you.
+
 ## 0.3.4 (2026-12-24)
 
 - Butler has been redrawn with simpler shapes and a face that turns, with brows, lids and a mouth that move together from one feeling to the next.
