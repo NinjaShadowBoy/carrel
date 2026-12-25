@@ -216,7 +216,7 @@ Development builds report `<workspace version>+git.<short HEAD>` through the CLI
 
 ### Releasing Carrel
 
-Choose a fresh workspace version and align the web manifest, Cargo lockfile and changelog. Increment the patch number for follow-up fixes. Run the verification gate and commit the changes. Build the matching release locally with `./scripts/build.sh --all` on Linux or `./scripts/build.ps1 -All` on Windows. Push the branch and its matching `v<version>` tag. The branch triggers CI on main. The tag starts the release workflow.
+Choose a fresh workspace version and align the web manifest, Cargo lockfile and changelog. Increment the patch number for follow-up fixes. Changelog entries are read by students after an update: one short line for each thing they will notice, with no drawing details, internals or file formats. Run the verification gate and commit the changes. Build the matching release locally with `./scripts/build.sh --all` on Linux or `./scripts/build.ps1 -All` on Windows. Push the branch and its matching `v<version>` tag. The branch triggers CI on main. The tag starts the release workflow.
 
 The Tauri jobs attach signed desktop builds to a draft. The publish job checksums the final desktop filenames together with the masked CLI archives, uploads the archives and checksum list, then publishes the draft. Check the workflow result, updater metadata, asset digests and platform downloads before reporting success. Keep GitHub Actions pinned to full commit hashes and use supported hosted runners.
 
