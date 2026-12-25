@@ -59,9 +59,7 @@
 <section class="why band" id="why">
   <h2>{{whyTitle}}</h2>
   <div class="letter">
-    <p class="big">{{whyBig}}</p>
-    <p>{{whyFeeding}}</p>
-    <p>{{whyInstead}}</p>
+    <p>{{whyText}}</p>
     <p class="sign">{{whySign}}</p>
   </div>
 </section>
@@ -70,10 +68,10 @@
   <div class="head"><h2>{{filmTitle}}</h2><p>{{filmIntro}}</p><p><button class="button sound" type="button" id="sound" aria-pressed="false">{{soundOn}}</button></p></div>
   <video id="tour" controls muted playsinline preload="none" width="1920" height="1200" style="--film:1920/1200" poster="/media/tour.webp" aria-label="{{filmLabel}}"><source src="/media/tour.mp4" type="video/mp4"></video>
   <ol class="chapters" id="chapters">
-    <li><button type="button" data-at="0"><b>{{chapter1}}</b><span>{{chapter1Text}}</span></button></li>
-    <li><button type="button" data-at="21.27"><b>{{chapter2}}</b><span>{{chapter2Text}}</span></button></li>
-    <li><button type="button" data-at="34.33"><b>{{chapter3}}</b><span>{{chapter3Text}}</span></button></li>
-    <li><button type="button" data-at="43.13"><b>{{chapter4}}</b><span>{{chapter4Text}}</span></button></li>
+    <li><button type="button" data-at="0">{{chapter1}}</button></li>
+    <li><button type="button" data-at="21.27">{{chapter2}}</button></li>
+    <li><button type="button" data-at="34.33">{{chapter3}}</button></li>
+    <li><button type="button" data-at="43.13">{{chapter4}}</button></li>
   </ol>
   <p class="credit">{{creditMusic}} <a href="https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100163">Meditation Impromptu 01</a>{{creditBy}} <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>{{creditEnd}}</p>
 </section>
@@ -105,23 +103,23 @@
 </section>
 
 <section class="proof band" id="proof">
-  <div class="head"><h2>{{proofTitle}}</h2><p>{{proofIntro}}</p></div>
-  <figure class="wide"><img src="/media/calibration.webp" alt="{{doubtAlt}}" loading="lazy" width="2144" height="608"><figcaption><b>{{doubt}}</b> {{doubtText}}</figcaption></figure>
-  <figure><img src="/media/guess.webp" alt="{{luckAlt}}" loading="lazy" width="1560" height="896"><figcaption><b>{{luck}}</b> {{luckText}}</figcaption></figure>
-  <figure><img src="/media/sure.webp" alt="{{wrongAlt}}" loading="lazy" width="1560" height="792"><figcaption><b>{{wrong}}</b> {{wrongText}}</figcaption></figure>
-  <figure class="wide side"><img src="/media/open.webp" alt="{{strictAlt}}" loading="lazy" width="1560" height="1350"><figcaption><b>{{strict}}</b> {{strictText}}</figcaption></figure>
+  <div class="head"><h2>{{proofTitle}}</h2></div>
+  <figure class="wide"><img src="/media/calibration.webp" alt="{{doubtAlt}}" loading="lazy" width="2144" height="608"><figcaption>{{doubtText}}</figcaption></figure>
+  <figure><img src="/media/guess.webp" alt="{{luckAlt}}" loading="lazy" width="1560" height="896"><figcaption>{{luckText}}</figcaption></figure>
+  <figure><img src="/media/sure.webp" alt="{{wrongAlt}}" loading="lazy" width="1560" height="792"><figcaption>{{wrongText}}</figcaption></figure>
+  <figure class="wide side"><img src="/media/open.webp" alt="{{strictAlt}}" loading="lazy" width="1560" height="1350"><figcaption>{{strictText}}</figcaption></figure>
 </section>
 
 <section class="staff band" id="butler">
   <div class="head"><h2>{{staffTitle}}</h2><p>{{staffIntro}}</p></div>
   <button class="butler" type="button" data-act="sort" id="staff" aria-label="{{staffLabel}}"><canvas></canvas></button>
   <div class="jobs" id="jobs">
-    <button type="button" data-job="sort" aria-pressed="true"><b>{{job_sort}}</b><span>{{job_sortText}}</span></button>
-    <button type="button" data-job="write" aria-pressed="false"><b>{{job_write}}</b><span>{{job_writeText}}</span></button>
-    <button type="button" data-job="search" aria-pressed="false"><b>{{job_search}}</b><span>{{job_searchText}}</span></button>
-    <button type="button" data-job="plan" aria-pressed="false"><b>{{job_plan}}</b><span>{{job_planText}}</span></button>
-    <button type="button" data-job="grade" aria-pressed="false"><b>{{job_grade}}</b><span>{{job_gradeText}}</span></button>
-    <button type="button" data-job="comfort" aria-pressed="false"><b>{{job_comfort}}</b><span>{{job_comfortText}}</span></button>
+    <button type="button" data-job="sort" aria-pressed="true">{{job_sort}}</button>
+    <button type="button" data-job="write" aria-pressed="false">{{job_write}}</button>
+    <button type="button" data-job="search" aria-pressed="false">{{job_search}}</button>
+    <button type="button" data-job="plan" aria-pressed="false">{{job_plan}}</button>
+    <button type="button" data-job="grade" aria-pressed="false">{{job_grade}}</button>
+    <button type="button" data-job="comfort" aria-pressed="false">{{job_comfort}}</button>
   </div>
 </section>
 
@@ -136,7 +134,7 @@
 </section>
 
 <section class="download band" id="download">
-  <div class="head"><h2>{{downloadTitle}}</h2><p>{{downloadIntro}}</p></div>
+  <div class="head"><h2>{{downloadTitle}}</h2></div>
   <div class="systems">
     <article data-os="windows"><h3>Windows</h3>
       <a class="button" data-asset="_x64-setup.exe" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v{{release}}/Carrel_{{release}}_x64-setup.exe">{{installer}} <small>{{size 22}}</small></a>
