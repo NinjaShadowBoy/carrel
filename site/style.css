@@ -3,7 +3,7 @@
 @font-face{font-family:"Source Serif 4";src:url(/fonts/source-serif-4.woff2) format("woff2");font-weight:200 900;font-display:swap}
 :root{color-scheme:light;--serif:"Source Serif 4",Georgia,serif;--ink:#2a2740;--coat:#2f6690;--deep:#234f73;--gold:#ffb938;--red:#f4544c;--pink:#ffcabd;--white:#fff;--soft:#5b5873;--line:#dddce6;--good:#1c7a52;--bad:#b3282f}
 /* No serif here covers these scripts: use the system's own sans, without tightened letters. */
-:root:is([lang=ar],[lang=zh-Hans]){--serif:Inter,system-ui,sans-serif}:is([lang=ar],[lang=zh-Hans]) :is(h1,h2,h3,.big){letter-spacing:0;line-height:1.3}
+:root:is([lang=ar],[lang=zh-Hans]){--serif:Inter,system-ui,sans-serif}:is([lang=ar],[lang=zh-Hans]) :is(h1,h2,h3){letter-spacing:0;line-height:1.3}
 *{box-sizing:border-box;min-width:0}
 html{scroll-behavior:smooth;scroll-padding-top:16px}
 body{margin:0;background:var(--white);color:var(--ink);font:17px/1.6 Inter,system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
@@ -46,17 +46,15 @@ nav{display:flex;justify-content:space-between;align-items:center;gap:20px}
 .bubble{position:absolute;right:0;top:7%;max-width:13.500em;background:var(--white);padding:12px 18px;border-radius:18px 18px 18px 4px;font-weight:600;font-size:16px;line-height:1.35;box-shadow:0 4px 0 #2a274022}
 
 .why{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.1fr);gap:28px clamp(24px,5vw,72px)}
-.letter{display:grid;gap:22px;font:400 clamp(19px,1.7vw,21px)/1.6 var(--serif);max-width:41rem}
-.letter .big{font-size:clamp(27px,3vw,38px);line-height:1.22;font-weight:600;letter-spacing:-.01em}
+.letter{display:grid;gap:22px;font:400 clamp(21px,2.1vw,27px)/1.5 var(--serif);max-width:41rem}
 .sign{font:500 16px/1.5 Inter,sans-serif;color:var(--soft)}
 
 .film{background:var(--coat);color:var(--white)}
 .film :focus-visible{outline-color:var(--gold)}
 video{width:100%;aspect-ratio:var(--film,16/10);border-radius:14px;background:#f7f8fa;box-shadow:0 24px 60px #0b233866}
 .chapters{list-style:none;margin:26px 0 0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
-.chapters button{width:100%;height:100%;text-align:start;border:0;border-radius:12px;background:var(--deep);padding:16px 18px;cursor:pointer;display:grid;gap:4px;align-content:start}
+.chapters button{width:100%;height:100%;text-align:start;border:0;border-radius:12px;background:var(--deep);padding:16px 18px;cursor:pointer;font-size:18px;font-weight:700}
 .chapters button:hover{background:#1d4363}.chapters [aria-current]{background:var(--white)!important;color:var(--ink)}
-.chapters b{font-size:18px}.chapters span{font-size:15px;line-height:1.45}
 .film .sound{background:var(--gold);color:var(--ink);min-height:50px;font-size:17px}.credit{margin-top:22px;font-size:14px;color:#dbe8f2}
 
 .try{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:0 clamp(24px,5vw,64px);align-items:end}
@@ -76,15 +74,14 @@ legend{font:500 21px/1.45 var(--serif);padding:0;margin-bottom:16px}.ask{font:65
 .proof .head,.proof .wide{grid-column:1/-1}.proof .head{margin:0}
 figure{margin:0}figure img{width:100%;border-radius:14px;background:#fff;box-shadow:0 2px 0 #2a274014,0 14px 34px #2a27401a}
 figcaption{margin-top:16px;max-width:40rem}
-.side{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:32px;align-items:center}.side figcaption{margin:0;font-size:19px}.side b{display:block;font:700 28px/1.15 var(--serif);margin-bottom:10px}
+.side{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:32px;align-items:center}.side figcaption{margin:0;font-size:19px}
 
 .staff{background:var(--pink);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:0 clamp(24px,5vw,64px);align-items:center}
 .staff .head{grid-column:1/-1}
 .staff>.butler{max-width:440px;justify-self:center}
 .jobs{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.jobs button{text-align:start;border:0;border-radius:14px;background:#fff9;padding:18px 20px;cursor:pointer;display:grid;gap:4px;align-content:start}
+.jobs button{text-align:start;border:0;border-radius:14px;background:#fff9;padding:18px 20px;cursor:pointer;font-size:18px;font-weight:700}
 .jobs button:hover{background:#fffc}.jobs [aria-pressed=true]{background:var(--white);box-shadow:0 5px 0 var(--red)}
-.jobs b{font-size:18px}.jobs span{font-size:15px;line-height:1.45}
 
 .facts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.1fr);gap:28px clamp(24px,5vw,72px)}
 dl{margin:0;display:grid;gap:30px}dt{font-weight:700;font-size:19px;margin-bottom:4px}dd{margin:0;max-width:42rem}
