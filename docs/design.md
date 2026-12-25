@@ -447,7 +447,10 @@ first, then new round-robin across topics, then weakest.
   place whatever hangs from him through `Trunk` so it cannot come loose. Things
   he reads or writes face him; `pose.show` turns them round to the learner. A hand follows its forearm until it holds
   something; then `aim` in `tools.ts` turns it to fit, and the tool alone pops
-  in, never the hand. A sleeve painted over the chest starts on the blue cloth,
+  in, never the hand. `hand.ts` fills palm, fingers and thumb as one outline, and
+  only short creases part the fingers. To close a hand around something, draw the
+  whole hand, then the object, then its `front` part, whose thumb carries the ball
+  of the palm; a thumb drawn alone looks severed. A sleeve painted over the chest starts on the blue cloth,
   or it looks cut off. The canvas follows browser zoom and pinch zoom, so check
   a change at 1000 px or more: small renders hide seams. The eyes move before the head, and ears, tuft,
   bow tie, tail and coat tails swing on after it. He stops offscreen and in
