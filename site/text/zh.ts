@@ -3,8 +3,9 @@ import type { Text } from './en'
 export default {
   name: '简体中文',
   page: {
-    title: 'Carrel：用 AI 学习，不必觉得自己是冒牌货',
-    description: 'Carrel 把你的课程文件变成课文和带批改的考试。Windows、Linux 和 macOS 均可免费使用，无需账号。',
+    title: 'Carrel：AI 学习应用，把课件和 PDF 变成模拟考试',
+    description: '把课件和 PDF 变成课文和限时模拟考试，严格批改。免费的 AI 学习应用，支持 Windows、macOS 和 Linux，无需账号。',
+    shareTitle: 'Carrel：用 AI 学习，不必觉得自己是冒牌货',
     shareText: '用你自己的课程文件生成课文和带批改的考试。',
     skip: '跳到正文',
     navLabel: '主导航',
@@ -68,7 +69,7 @@ export default {
     job_comfort: '过一遍我做错的题',
     factsTitle: '下载之前',
     need: '我需要什么？',
-    needText: '你的课程文件和一个 AI。Carrel 支持 Claude Code、Codex、Copilot 以及另外 15 种命令行助手，也支持任何兼容 OpenAI 的服务器，比如 Ollama。如果一个都没有，它可以帮你装 OpenCode，里面有免费模型。',
+    needText: '你的课程文件（比如课件或 PDF）和一个 AI。Carrel 支持 Claude Code、Codex、Copilot 以及另外 15 种命令行助手，也支持任何兼容 OpenAI 的服务器，比如 Ollama。如果一个都没有，它可以帮你装 OpenCode，里面有免费模型。',
     files: '我的文件会去哪里？',
     filesText: '它们留在你电脑上的一个文件夹里。Carrel 没有服务器。你选的 AI 会收到它要处理的片段和答案，除非它就在你本机运行。',
     mistakes: 'AI 会出错吗？',

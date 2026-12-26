@@ -3,8 +3,9 @@ import type { Text } from './en'
 export default {
   name: 'Español',
   page: {
-    title: 'Carrel: estudia con IA sin sentirte un fraude',
-    description: 'Carrel convierte tus archivos de clase en lecciones y exámenes corregidos. Gratis para Windows, Linux y macOS, sin cuenta.',
+    title: 'Carrel: estudia con IA y crea exámenes desde tus PDF',
+    description: 'Convierte tus diapositivas y PDF de clase en lecciones y exámenes de práctica con tiempo, corregidos con rigor. Gratis para Windows, macOS y Linux, sin cuenta.',
+    shareTitle: 'Carrel: estudia con IA sin sentirte un fraude',
     shareText: 'Lecciones y exámenes corregidos a partir de tus propios archivos de clase.',
     skip: 'Saltar al contenido',
     navLabel: 'Principal',
@@ -68,7 +69,7 @@ export default {
     job_comfort: 'Repasa lo que fallé',
     factsTitle: 'Antes de descargar',
     need: '¿Qué necesito?',
-    needText: 'Tus archivos de clase y una IA. Carrel funciona con Claude Code, Codex, Copilot y otros 15 asistentes de línea de comandos, o cualquier servidor compatible con OpenAI, como Ollama. Si no tienes ninguno, puede instalar OpenCode, que tiene modelos gratuitos.',
+    needText: 'Tus archivos de clase, como diapositivas o PDF, y una IA. Carrel funciona con Claude Code, Codex, Copilot y otros 15 asistentes de línea de comandos, o cualquier servidor compatible con OpenAI, como Ollama. Si no tienes ninguno, puede instalar OpenCode, que tiene modelos gratuitos.',
     files: '¿Adónde van mis archivos?',
     filesText: 'Se quedan en una carpeta de tu equipo. Carrel no tiene servidor. La IA que elijas sí recibe los fragmentos y las respuestas con los que trabaja, salvo que funcione en tu equipo.',
     mistakes: '¿Puede equivocarse la IA?',

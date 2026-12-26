@@ -3,8 +3,9 @@ import type { Text } from './en'
 export default {
   name: 'Português',
   page: {
-    title: 'Carrel: estude com IA sem se sentir uma fraude',
-    description: 'O Carrel transforma os seus arquivos de aula em lições e provas corrigidas. Grátis para Windows, Linux e macOS, sem conta.',
+    title: 'Carrel: estude com IA e crie simulados com seus PDFs',
+    description: 'Transforme seus slides e PDFs de aula em lições e simulados com tempo marcado, corrigidos com rigor. Grátis para Windows, macOS e Linux, sem conta.',
+    shareTitle: 'Carrel: estude com IA sem se sentir uma fraude',
     shareText: 'Lições e provas corrigidas a partir dos seus próprios arquivos de aula.',
     skip: 'Ir para o conteúdo',
     navLabel: 'Principal',
@@ -68,7 +69,7 @@ export default {
     job_comfort: 'Rever o que eu errei',
     factsTitle: 'Antes de baixar',
     need: 'Do que eu preciso?',
-    needText: 'Dos seus arquivos de aula e de uma IA. O Carrel funciona com Claude Code, Codex, Copilot e outros 15 assistentes de linha de comando, ou qualquer servidor compatível com OpenAI, como o Ollama. Se você não tiver nenhum, ele pode instalar o OpenCode, que tem modelos gratuitos.',
+    needText: 'Dos seus arquivos de aula, como slides ou PDFs, e de uma IA. O Carrel funciona com Claude Code, Codex, Copilot e outros 15 assistentes de linha de comando, ou qualquer servidor compatível com OpenAI, como o Ollama. Se você não tiver nenhum, ele pode instalar o OpenCode, que tem modelos gratuitos.',
     files: 'Para onde vão os meus arquivos?',
     filesText: 'Eles ficam numa pasta do seu computador. O Carrel não tem servidor. Já a IA que você escolher recebe os trechos e as respostas com que trabalha, a não ser que rode na sua máquina.',
     mistakes: 'A IA pode errar?',
