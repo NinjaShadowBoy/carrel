@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://carrel.alexabena.space/sitemap.xml

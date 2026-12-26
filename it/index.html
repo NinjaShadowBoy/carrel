@@ -7,23 +7,141 @@
 <link rel="alternate" hreflang="en" href="https://carrel.alexabena.space/">
 <link rel="alternate" hreflang="fr" href="https://carrel.alexabena.space/fr/">
 <link rel="alternate" hreflang="es" href="https://carrel.alexabena.space/es/">
-<link rel="alternate" hreflang="pt-BR" href="https://carrel.alexabena.space/pt/">
+<link rel="alternate" hreflang="pt" href="https://carrel.alexabena.space/pt/">
 <link rel="alternate" hreflang="de" href="https://carrel.alexabena.space/de/">
 <link rel="alternate" hreflang="it" href="https://carrel.alexabena.space/it/">
 <link rel="alternate" hreflang="ar" href="https://carrel.alexabena.space/ar/">
 <link rel="alternate" hreflang="zh-Hans" href="https://carrel.alexabena.space/zh/">
 <link rel="alternate" hreflang="x-default" href="https://carrel.alexabena.space/">
-<title>Carrel: studia con l’IA senza sentirti un impostore</title>
-<meta name="description" content="Carrel trasforma i tuoi file del corso in lezioni ed esami corretti. Gratis per Windows, Linux e macOS, senza account.">
+<title>Carrel: studia con l’IA, simulazioni d’esame dai tuoi PDF</title>
+<meta name="description" content="Trasforma slide e PDF del corso in lezioni e simulazioni d’esame a tempo, corrette con rigore. Gratis per Windows, macOS e Linux, senza account.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Carrel">
 <meta property="og:title" content="Carrel: studia con l’IA senza sentirti un impostore">
 <meta property="og:description" content="Lezioni ed esami corretti dai tuoi file del corso.">
 <meta property="og:image" content="https://carrel.alexabena.space/media/share/it.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Studia con l’IA senza sentirti un impostore">
 <meta property="og:url" content="https://carrel.alexabena.space/it/">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#ffb938">
-<link rel="icon" href="/favicon.svg">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/source-serif-4.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/style.css">
+<style>@font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Source Serif 4";src:url(/fonts/source-serif-4.woff2) format("woff2");font-weight:200 900;font-display:swap}
+:root{color-scheme:light;--serif:"Source Serif 4",Georgia,serif;--ink:#2a2740;--coat:#2f6690;--deep:#234f73;--gold:#ffb938;--red:#f4544c;--pink:#ffcabd;--white:#fff;--soft:#5b5873;--line:#dddce6;--good:#1c7a52;--bad:#b3282f}
+:root:is([lang=ar],[lang=zh-Hans]){--serif:Inter,system-ui,sans-serif}:is([lang=ar],[lang=zh-Hans]) :is(h1,h2,h3){letter-spacing:0;line-height:1.3}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:16px;scrollbar-width:none}html::-webkit-scrollbar{display:none}
+body{margin:0;background:var(--white);color:var(--ink);font:17px/1.6 Inter,system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+h1,h2,h3{font-family:var(--serif);line-height:1.08;margin:0;text-wrap:balance;letter-spacing:-.015em}
+h1{font-size:clamp(38px,5.4vw,68px);font-weight:700}
+h2{font-size:clamp(30px,3.6vw,46px);font-weight:700}
+h3{font-size:26px}
+p{margin:0;text-wrap:pretty}
+img,video,svg{max-width:100%;height:auto;display:block}
+a{color:inherit;text-underline-offset:3px}
+button{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px;border-radius:6px}
+.band{padding:clamp(56px,8vw,112px) max(5vw,18px,calc(50vw - 600px))}
+.skip{position:absolute;inset-inline-start:-999px;top:8px;background:var(--white);padding:10px 16px;z-index:9}.skip:focus{inset-inline-start:8px}
+.head{display:grid;gap:14px;max-width:44rem;margin-bottom:clamp(28px,4vw,48px)}
+.head p{font-size:19px}
+.small{font-size:15px}
+.button{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:54px;padding:12px 26px;border:0;border-radius:14px;background:var(--ink);color:var(--white);font-weight:650;font-size:18px;text-decoration:none;cursor:pointer;box-shadow:0 5px 0 #0004;transition:transform .12s,box-shadow .12s}
+.button:hover{transform:translateY(-1px);box-shadow:0 6px 0 #0004}.button:active{transform:translateY(5px);box-shadow:0 0 0 #0004}
+.button small{font-weight:450;font-size:15px;opacity:.8}
+.butler{display:block;width:100%;aspect-ratio:1;padding:0;border:0;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.butler{position:relative}.butler canvas{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
+
+.hero{background:var(--gold);padding-top:22px;padding-bottom:0}
+nav{display:flex;justify-content:space-between;align-items:center;gap:20px}
+.brand{display:inline-flex;align-items:center;gap:10px;font-weight:700;font-size:20px;text-decoration:none}
+.links{display:flex;gap:4px}.links a{padding:10px 12px;font-weight:550;font-size:16px;text-decoration:none}.links a:hover{text-decoration:underline}
+.links{margin-inline-start:auto}.lang{position:relative;margin-inline-end:-12px;font-weight:550;font-size:16px}
+.lang summary{display:flex;align-items:center;gap:7px;padding:10px 12px;border-radius:10px;cursor:pointer;list-style:none;white-space:nowrap}.lang summary::-webkit-details-marker{display:none}
+.lang summary:hover,.lang[open] summary{background:#fff6}
+.lang ul{position:absolute;z-index:5;inset-inline-end:0;top:calc(100% + 6px);margin:0;padding:6px;list-style:none;background:var(--white);border-radius:14px;box-shadow:0 4px 0 #2a274022,0 14px 34px #2a274033;min-width:11em}
+.lang li a{display:block;padding:9px 14px;border-radius:9px;text-decoration:none}.lang li a:hover{background:#eef1f7}.lang [aria-current]{background:var(--ink)!important;color:var(--white)}
+.stage{display:grid;grid-template-columns:minmax(0,1.02fr) minmax(0,1fr);gap:clamp(20px,4vw,56px);align-items:end}
+.pitch{display:grid;gap:22px;align-self:center;padding:40px 0 64px}
+.lead{font-size:clamp(18px,1.7vw,21px);max-width:33rem}
+.get{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}.quiet{font-weight:600;padding:12px 0}
+.scene{position:relative;align-self:end}
+.scene svg{width:100%;margin-bottom:-6.4%}
+.scene .butler{position:absolute;width:66%;left:17.500%;bottom:1.8%}
+.bubble{position:absolute;right:0;top:7%;max-width:13.500em;background:var(--white);padding:12px 18px;border-radius:18px 18px 18px 4px;font-weight:600;font-size:16px;line-height:1.35;box-shadow:0 4px 0 #2a274022}
+
+.why{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.1fr);gap:28px clamp(24px,5vw,72px)}
+.letter{display:grid;gap:22px;font:400 clamp(21px,2.1vw,27px)/1.5 var(--serif);max-width:41rem}
+.sign{font:500 16px/1.5 Inter,sans-serif;color:var(--soft)}
+
+.film{background:var(--coat);color:var(--white)}
+.film :focus-visible{outline-color:var(--gold)}
+video{width:100%;aspect-ratio:var(--film,16/10);border-radius:14px;background:#f7f8fa;box-shadow:0 24px 60px #0b233866}
+.chapters{list-style:none;margin:26px 0 0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.chapters button{width:100%;height:100%;text-align:start;border:0;border-radius:12px;background:var(--deep);padding:16px 18px;cursor:pointer;font-size:18px;font-weight:700}
+.chapters button:hover{background:#1d4363}.chapters [aria-current]{background:var(--white)!important;color:var(--ink)}
+.film .sound{background:var(--gold);color:var(--ink);min-height:50px;font-size:17px}.credit{margin-top:22px;font-size:14px;color:#dbe8f2}
+
+.try{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:0 clamp(24px,5vw,64px);align-items:end}
+.try .head{grid-column:1/-1}
+fieldset{border:0;margin:0 0 26px;padding:0}
+legend{font:500 21px/1.45 var(--serif);padding:0;margin-bottom:16px}.ask{font:650 17px/1.4 Inter,sans-serif;margin-bottom:10px}
+.options{display:grid;grid-template-columns:1fr 1fr;gap:10px}.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.options label{position:relative;cursor:pointer}.options input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+.options span{display:flex;align-items:center;justify-content:center;min-height:54px;padding:8px 10px;border:2px solid var(--line);border-radius:12px;font-weight:550;text-align:center}
+.options label:hover span{border-color:var(--ink)}.options :checked+span{border-color:var(--coat);background:#e7f0f7;color:var(--deep)}
+.options :focus-visible+span{outline:3px solid var(--ink);outline-offset:2px}
+.options .right span{border-color:var(--good);background:#e5f6ee;color:var(--good)}.options .wrong span{border-color:var(--bad);background:#fdeceb;color:var(--bad)}
+.marker{display:grid;justify-items:center;gap:6px}.marker .butler{max-width:300px;order:2}
+.verdict{background:var(--gold);border-radius:20px 20px 20px 4px;padding:18px 22px;width:100%;display:grid;gap:8px}.verdict b{font:700 23px/1.2 var(--serif)}
+
+.proof{background:#eef1f7;display:grid;grid-template-columns:1fr 1fr;gap:clamp(32px,4vw,56px) 32px}
+.proof .head,.proof .wide{grid-column:1/-1}.proof .head{margin:0}
+figure{margin:0}figure img{width:100%;border-radius:14px;background:#fff;box-shadow:0 2px 0 #2a274014,0 14px 34px #2a27401a}
+figcaption{margin-top:16px;max-width:40rem}
+.side{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:32px;align-items:center}.side figcaption{margin:0;font-size:19px}
+
+.staff{background:var(--pink);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:0 clamp(24px,5vw,64px);align-items:center}
+.staff .head{grid-column:1/-1}
+.staff>.butler{max-width:440px;justify-self:center}
+.jobs{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.jobs button{text-align:start;border:0;border-radius:14px;background:#fff9;padding:18px 20px;cursor:pointer;font-size:18px;font-weight:700}
+.jobs button:hover{background:#fffc}.jobs [aria-pressed=true]{background:var(--white);box-shadow:0 5px 0 var(--red)}
+
+.facts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.1fr);gap:28px clamp(24px,5vw,72px)}
+dl{margin:0;display:grid;gap:30px}dt{font-weight:700;font-size:19px;margin-bottom:4px}dd{margin:0;max-width:42rem}
+
+.download{background:var(--ink);color:var(--white)}
+.download :focus-visible{outline-color:var(--gold)}
+.systems{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-bottom:28px}
+.systems article{background:#3b3758;border-radius:18px;padding:26px;display:grid;gap:16px;align-content:start}
+.systems .mine{order:-1;background:var(--coat)}
+.systems .button{background:var(--gold);color:var(--ink)}
+.systems p{font-size:15px;line-height:1.5}.more{display:grid;justify-items:start}.more a{padding:7px 0;font-weight:550}
+footer.band{padding-block:34px;display:flex;flex-wrap:wrap;gap:14px 32px;align-items:center;font-size:15px}
+footer p:last-child{margin-inline-start:auto;display:flex;gap:20px}
+
+@media(max-width:860px){
+  .stage,.why,.try,.facts,.staff,.side{grid-template-columns:minmax(0,1fr)}.side{gap:16px}
+  .pitch{padding:36px 0 0}.scene{max-width:520px;width:100%;justify-self:center}
+  .chapters{grid-template-columns:1fr 1fr}.systems{grid-template-columns:minmax(0,1fr)}
+  .marker{margin-top:34px;grid-template-columns:minmax(0,150px) minmax(0,1fr);align-items:center}.marker .butler{order:0}.verdict{border-radius:20px;border-start-start-radius:4px}
+  .staff>.butler{max-width:300px}footer p:last-child{margin-inline-start:0}
+}
+@media(max-width:560px){
+  body{font-size:16px}.links{display:none}.bubble{font-size:15px;top:0}
+  .chapters,.jobs,.proof{grid-template-columns:minmax(0,1fr)}.chapters{gap:8px}.jobs{gap:8px}
+  .button{width:100%}.get{display:grid}.quiet{justify-self:center;padding:4px}
+  .three span{padding-inline:4px;font-size:15px}legend{font-size:19px}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}</style>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://carrel.alexabena.space/#site","name":"Carrel","url":"https://carrel.alexabena.space/"},{"@type":"SoftwareApplication","@id":"https://carrel.alexabena.space/#app","name":"Carrel","url":"https://carrel.alexabena.space/it/","description":"Trasforma slide e PDF del corso in lezioni e simulazioni d’esame a tempo, corrette con rigore. Gratis per Windows, macOS e Linux, senza account.","applicationCategory":"EducationalApplication","operatingSystem":"Windows, macOS, Linux","softwareVersion":"0.3.5","downloadUrl":"https://carrel.alexabena.space/it/#download","image":"https://carrel.alexabena.space/icon-512.png","inLanguage":["en","fr"],"isAccessibleForFree":true,"screenshot":["https://carrel.alexabena.space/media/open.webp","https://carrel.alexabena.space/media/calibration.webp","https://carrel.alexabena.space/media/guess.webp","https://carrel.alexabena.space/media/sure.webp"],"offers":{"@type":"Offer","price":0,"priceCurrency":"EUR"},"author":{"@type":"Person","name":"NinjaShadowBoy","url":"https://github.com/NinjaShadowBoy"},"sameAs":"https://github.com/NinjaShadowBoy/carrel"},{"@type":"VideoObject","name":"Carrel: Guardala in azione","description":"Registrazione di Carrel, con musica e senza parlato: si accende il pianoforte, si apre una lezione, si risponde alle domande di esercizio e si legge un esame corretto","inLanguage":"en","thumbnailUrl":"https://carrel.alexabena.space/media/tour.webp","contentUrl":"https://carrel.alexabena.space/media/tour.mp4","uploadDate":"2026-12-25T03:35:00+01:00","duration":"PT48S"}]}</script>
 </head>
 <body>
 <a class="skip" href="#main">Vai al contenuto</a>
@@ -135,7 +253,7 @@
 <section class="facts band" id="facts">
   <h2>Prima di scaricare</h2>
   <dl>
-    <div><dt>Di che cosa ho bisogno?</dt><dd>Dei tuoi file del corso e di un’IA. Carrel funziona con Claude Code, Codex, Copilot e altri 15 assistenti da riga di comando, oppure qualsiasi server compatibile con OpenAI, come Ollama. Se non ne hai nessuno, può installare OpenCode, che ha modelli gratuiti.</dd></div>
+    <div><dt>Di che cosa ho bisogno?</dt><dd>Dei tuoi file del corso, come slide o PDF, e di un’IA. Carrel funziona con Claude Code, Codex, Copilot e altri 15 assistenti da riga di comando, oppure qualsiasi server compatibile con OpenAI, come Ollama. Se non ne hai nessuno, può installare OpenCode, che ha modelli gratuiti.</dd></div>
     <div><dt>Dove vanno i miei file?</dt><dd>Restano in una cartella del tuo computer. Carrel non ha server. L’IA che scegli riceve però i passaggi e le risposte su cui lavora, a meno che non giri sul tuo computer.</dd></div>
     <div><dt>L’IA può sbagliare?</dt><dd>Sì. Le lezioni rimandano alle tue slide così puoi controllare. Se Carrel e chi insegna non sono d’accordo, credi a chi insegna.</dd></div>
     <div><dt>In quali lingue?</dt><dd>Inglese e francese, non ancora in italiano. Una lezione può esistere in entrambe.</dd></div>

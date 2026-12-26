@@ -1,11 +1,16 @@
-/* Colours are Butler's own: see web/app/lib/rewards/butler/brush.ts */
-@font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Page not found · Carrel</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>@font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Source Serif 4";src:url(/fonts/source-serif-4.woff2) format("woff2");font-weight:200 900;font-display:swap}
 :root{color-scheme:light;--serif:"Source Serif 4",Georgia,serif;--ink:#2a2740;--coat:#2f6690;--deep:#234f73;--gold:#ffb938;--red:#f4544c;--pink:#ffcabd;--white:#fff;--soft:#5b5873;--line:#dddce6;--good:#1c7a52;--bad:#b3282f}
-/* No serif here covers these scripts: use the system's own sans, without tightened letters. */
 :root:is([lang=ar],[lang=zh-Hans]){--serif:Inter,system-ui,sans-serif}:is([lang=ar],[lang=zh-Hans]) :is(h1,h2,h3){letter-spacing:0;line-height:1.3}
 *{box-sizing:border-box;min-width:0}
-/* The page scrolls without showing a bar. */
 html{scroll-behavior:smooth;scroll-padding-top:16px;scrollbar-width:none}html::-webkit-scrollbar{display:none}
 body{margin:0;background:var(--white);color:var(--ink);font:17px/1.6 Inter,system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
 h1,h2,h3{font-family:var(--serif);line-height:1.08;margin:0;text-wrap:balance;letter-spacing:-.015em}
@@ -110,4 +115,14 @@ footer p:last-child{margin-inline-start:auto;display:flex;gap:20px}
   .button{width:100%}.get{display:grid}.quiet{justify-self:center;padding:4px}
   .three span{padding-inline:4px;font-size:15px}legend{font-size:19px}
 }
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}</style>
+</head>
+<body class="hero">
+<main class="band">
+<p><a class="brand" href="/"><img src="/favicon.svg" alt="" width="32" height="32">Carrel</a></p>
+<div class="pitch"><h1>This page does not exist</h1>
+<p class="get"><a class="button" href="/">Go to the home page</a></p>
+<p><a href="/" lang="en">English</a> · <a href="/fr/" lang="fr">Français</a> · <a href="/es/" lang="es">Español</a> · <a href="/pt/" lang="pt-BR">Português</a> · <a href="/de/" lang="de">Deutsch</a> · <a href="/it/" lang="it">Italiano</a> · <a href="/ar/" lang="ar">العربية</a> · <a href="/zh/" lang="zh-Hans">简体中文</a></p></div>
+</main>
+</body>
+</html>
