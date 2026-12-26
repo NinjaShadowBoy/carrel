@@ -34,6 +34,24 @@ pub struct QuizResult {
     answer: Value,
     correct: Option<bool>,
     at: String,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    prior_days: BTreeSet<String>,
+}
+
+impl QuizResult {
+    // Keep a day of retrieval when tomorrow's retry replaces the answer.
+    // Same-day retries count once, including saves from another device.
+    fn replace(&mut self, input: QuizInput, now: &str) {
+        if let Some(previous) = self.at.get(..10)
+            && crate::timeutil::parse_date(previous).is_some()
+        {
+            self.prior_days.insert(previous.to_owned());
+        }
+        self.prior_days.remove(&now[..10]);
+        self.at = now.to_owned();
+        self.answer = input.answer;
+        self.correct = input.correct;
+    }
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -187,14 +205,7 @@ pub async fn put_progress(
         }
         if let Some(quiz) = update.quiz {
             for (qid, answer) in quiz {
-                progress.quiz.insert(
-                    qid,
-                    QuizResult {
-                        answer: answer.answer,
-                        correct: answer.correct,
-                        at: now.clone(),
-                    },
-                );
+                progress.quiz.entry(qid).or_default().replace(answer, &now);
             }
         }
         fsutil::write_json_atomic(&path, &progress)?;
@@ -504,4 +515,33 @@ pub async fn delete_tutor(
         "id": lid,
     }));
     Ok(Json(json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quiz_retry_keeps_each_previous_day_once_without_retaining_answers() {
+        let mut result: QuizResult = serde_json::from_value(json!({
+            "at": "2026-03-31T23:59:59Z", "correct": false, "answer": "old"
+        }))
+        .unwrap();
+        for day in ["04-01", "04-01", "04-02"] {
+            result.replace(
+                QuizInput {
+                    answer: json!("new"),
+                    correct: Some(true),
+                },
+                &format!("2026-{day}T00:01:00Z"),
+            );
+        }
+        assert_eq!(
+            serde_json::to_value(result).unwrap(),
+            json!({
+                "at": "2026-04-02T00:01:00Z", "correct": true, "answer": "new",
+                "prior_days": ["2026-03-31", "2026-04-01"]
+            })
+        );
+    }
 }

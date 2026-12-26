@@ -52,13 +52,28 @@ export const useAppStore = defineStore('app', () => {
     if (info.value) setLocale(info.value.settings.ui_lang)
   }
 
-  async function loadApp(refresh = false) {
+  // The newest load. Callers of an older one wait for it, so nobody decides
+  // where to go from an answer that was thrown away.
+  let latestLoad: Promise<AppInfo | null> = Promise.resolve(null)
+
+  function loadApp(refresh = false): Promise<AppInfo | null> {
+    latestLoad = fetchApp(refresh)
+    return latestLoad
+  }
+
+  /** The app info, joining a load already under way instead of starting one. */
+  async function ensureApp(): Promise<AppInfo | null> {
+    if (info.value) return info.value
+    return loading.value ? latestLoad : loadApp()
+  }
+
+  async function fetchApp(refresh: boolean): Promise<AppInfo | null> {
     const myLoad = ++loadSeq
     const startSettingsSeq = settingsSeq
     loading.value = true
     try {
       const fresh = await api.app(refresh)
-      if (myLoad !== loadSeq) return info.value
+      if (myLoad !== loadSeq) return info.value ?? latestLoad
       info.value =
         settingsSeq !== startSettingsSeq && info.value
           ? { ...fresh, settings: info.value.settings }
@@ -71,7 +86,7 @@ export const useAppStore = defineStore('app', () => {
         if (!net.offline && !net.browserOffline) void refreshKept()
       }
     } catch (e) {
-      if (myLoad !== loadSeq) return info.value
+      if (myLoad !== loadSeq) return info.value ?? latestLoad
       if (e instanceof ApiError && e.status === 401) {
         unpaired.value = true
         error.value = null
@@ -146,6 +161,7 @@ export const useAppStore = defineStore('app', () => {
     applyTheme,
     syncLocaleAndTheme,
     loadApp,
+    ensureApp,
     saveSettings,
     setInfo,
     switchLibrary,

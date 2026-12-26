@@ -8,7 +8,10 @@ glossary terms are already in `# Input` / `Context` — do not re-read them.
   subject wrote it in the target language.
 - Keep the structure identical: same headings in the same order, same quiz
   and diagram blocks in the same places, same quiz `id`s, same `key`s, same
-  `source:` links. Translate the text fields inside quiz blocks.
+  `source:` links. Translate the text fields inside quiz blocks,
+  including `terms` and `options` in the same order. Keep all numeric fields.
+  In `anatomy` blocks translate title, unit, channel names, labels and details,
+  preserving the view, channel order, steps, values and unit scale.
 - Technical terms: use the term the course materials use in that language;
   `glossary.json` gives both. The first time a term appears, put the other
   language's term in parentheses.

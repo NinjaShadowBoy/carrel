@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="{{lang}}" dir="{{dir}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{{head}}
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Carrel">
+<meta property="og:title" content="{{shareTitle}}">
+<meta property="og:description" content="{{shareText}}">
+<meta property="og:image" content="https://carrel.alexabena.space/media/share/{{code}}.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="{{heroTitle}}">
+<meta property="og:url" content="https://carrel.alexabena.space{{path}}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffb938">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+{{fonts}}
+<style>{{style}}</style>
+{{data}}
+</head>
+<body>
+<a class="skip" href="#main">{{skip}}</a>
+
+<header class="hero band">
+  <nav aria-label="{{navLabel}}">
+    <a class="brand" href="{{path}}"><img src="/favicon.svg" alt="" width="32" height="32">Carrel</a>
+    <span class="links"><a href="#why">{{navWhy}}</a><a href="#film">{{navFilm}}</a><a href="#butler">{{navButler}}</a><a href="#download">{{navDownload}}</a></span>
+    <details class="lang" id="lang">
+      <summary aria-label="{{language}}: {{name}}"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5.500 5 12.500 0 18M12 3c-5 5.500-5 12.500 0 18"/></svg>{{name}}</summary>
+      <ul>{{menu}}</ul>
+    </details>
+  </nav>
+  <div class="stage">
+    <div class="pitch">
+      <h1>{{heroTitle}}</h1>
+      <p class="lead">{{heroLead}}</p>
+      <p class="get"><a class="button" id="get" href="#download">{{heroGet}}</a> <a class="quiet" href="#download">{{heroAll}}</a></p>
+      <p class="small" id="get-note">{{heroNote}}</p>
+    </div>
+    <div class="scene">
+      <svg viewBox="0 0 560 520" aria-hidden="true">
+        <defs><clipPath id="arch"><path d="M80 470V240a200 200 0 0 1 400 0v230z"/></clipPath></defs>
+        <g clip-path="url(#arch)">
+          <path fill="#234f73" d="M80 30h400v450H80z"/><path fill="#2f6690" d="M80 250h400v230H80z"/>
+          <circle cx="390" cy="145" r="38" fill="#fffaf0"/><circle cx="374" cy="135" r="34" fill="#234f73"/>
+          <g fill="#fffaf0"><circle cx="150" cy="190" r="3"/><circle cx="205" cy="110" r="4"/><circle cx="262" cy="74" r="2.500"/><circle cx="325" cy="92" r="3"/><circle cx="440" cy="220" r="3"/><circle cx="128" cy="258" r="2.500"/></g>
+          <path fill="#1d4363" d="M80 390c50-46 96-40 140-8s86 24 130-16 90-34 130-6v130H80z"/>
+        </g>
+        <path d="M80 470V240a200 200 0 0 1 400 0v230" fill="none" stroke="#fffaf0" stroke-width="14"/>
+        <path fill="#2a2740" d="M20 470h520v16H20z"/>
+        <g><path fill="#f4544c" d="M52 442h116v28H52z"/><path fill="#fffaf0" d="M150 447h18v18h-18z"/><path fill="#36b37e" d="M64 416h98v26H64z"/><path fill="#fffaf0" d="M64 421h16v16H64z"/><path fill="#2f6690" d="M56 392h104v24H56z"/><path fill="#fffaf0" d="M144 396h16v16h-16z"/></g>
+        <g><path fill="#36b37e" d="M462 418c-34-10-44-42-38-66 24 8 40 32 38 66z"/><path fill="#2b9467" d="M466 418c-8-34 8-66 34-80 10 32-4 66-34 80z"/><path fill="#36b37e" d="M468 418c10-26 34-36 56-32-6 24-28 36-56 32z"/><path fill="#f4544c" d="M432 416h72l-9 54h-54z"/><path fill="#cc3340" d="M428 412h80v13h-80z"/></g>
+      </svg>
+      <button class="butler" type="button" data-act="greet" aria-label="{{butlerHello}}"><canvas></canvas></button>
+      <p class="bubble" id="bubble" aria-live="polite">{{bubble}}</p>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+<section class="why band" id="why">
+  <h2>{{whyTitle}}</h2>
+  <div class="letter">
+    <p>{{whyText}}</p>
+    <p class="sign">{{whySign}}</p>
+  </div>
+</section>
+
+<section class="film band" id="film">
+  <div class="head"><h2>{{filmTitle}}</h2><p>{{filmIntro}}</p><p><button class="button sound" type="button" id="sound" aria-pressed="false">{{soundOn}}</button></p></div>
+  <video id="tour" controls muted playsinline preload="none" width="1920" height="1200" style="--film:1920/1200" poster="/media/tour.webp" aria-label="{{filmLabel}}"><source src="/media/tour.mp4" type="video/mp4"></video>
+  <ol class="chapters" id="chapters">
+    <li><button type="button" data-at="0">{{chapter1}}</button></li>
+    <li><button type="button" data-at="21.27">{{chapter2}}</button></li>
+    <li><button type="button" data-at="34.33">{{chapter3}}</button></li>
+    <li><button type="button" data-at="43.13">{{chapter4}}</button></li>
+  </ol>
+  <p class="credit">{{creditMusic}} <a href="https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100163">Meditation Impromptu 01</a>{{creditBy}} <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>{{creditEnd}}</p>
+</section>
+
+<section class="try band" id="try">
+  <div class="head"><h2>{{tryTitle}}</h2><p>{{tryIntro}}</p></div>
+  <form id="quiz" class="card">
+    <fieldset><legend>{{tryQuestion}}</legend>
+      <div class="options">
+        <label><input type="radio" name="a" value="99" id="a1"><span>{{about99}}</span></label>
+        <label><input type="radio" name="a" value="95" id="a2"><span>{{about95}}</span></label>
+        <label><input type="radio" name="a" value="50" id="a3"><span>{{about50}}</span></label>
+        <label><input type="radio" name="a" value="2" id="a4"><span>{{about2}}</span></label>
+      </div>
+    </fieldset>
+    <fieldset><legend class="ask">{{howSure}}</legend>
+      <div class="options three">
+        <label><input type="radio" name="c" value="guess" id="c1"><span>{{guessing}}</span></label>
+        <label><input type="radio" name="c" value="unsure" id="c2"><span>{{unsure}}</span></label>
+        <label><input type="radio" name="c" value="sure" id="c3"><span>{{sure}}</span></label>
+      </div>
+    </fieldset>
+    <button class="button" type="submit">{{handIn}}</button>
+  </form>
+  <div class="marker">
+    <button class="butler" type="button" data-act="idle" id="marker" aria-label="{{markerLabel}}"><canvas></canvas></button>
+    <div class="verdict" id="verdict" aria-live="polite"><p>{{markerWait}}</p></div>
+  </div>
+</section>
+
+<section class="proof band" id="proof">
+  <div class="head"><h2>{{proofTitle}}</h2></div>
+  <figure class="wide"><img src="/media/calibration.webp" alt="{{doubtAlt}}" loading="lazy" width="2144" height="608"><figcaption>{{doubtText}}</figcaption></figure>
+  <figure><img src="/media/guess.webp" alt="{{luckAlt}}" loading="lazy" width="1560" height="896"><figcaption>{{luckText}}</figcaption></figure>
+  <figure><img src="/media/sure.webp" alt="{{wrongAlt}}" loading="lazy" width="1560" height="792"><figcaption>{{wrongText}}</figcaption></figure>
+  <figure class="wide side"><img src="/media/open.webp" alt="{{strictAlt}}" loading="lazy" width="1560" height="1350"><figcaption>{{strictText}}</figcaption></figure>
+</section>
+
+<section class="staff band" id="butler">
+  <div class="head"><h2>{{staffTitle}}</h2><p>{{staffIntro}}</p></div>
+  <button class="butler" type="button" data-act="sort" id="staff" aria-label="{{staffLabel}}"><canvas></canvas></button>
+  <div class="jobs" id="jobs">
+    <button type="button" data-job="sort" aria-pressed="true">{{job_sort}}</button>
+    <button type="button" data-job="write" aria-pressed="false">{{job_write}}</button>
+    <button type="button" data-job="search" aria-pressed="false">{{job_search}}</button>
+    <button type="button" data-job="plan" aria-pressed="false">{{job_plan}}</button>
+    <button type="button" data-job="grade" aria-pressed="false">{{job_grade}}</button>
+    <button type="button" data-job="comfort" aria-pressed="false">{{job_comfort}}</button>
+  </div>
+</section>
+
+<section class="facts band" id="facts">
+  <h2>{{factsTitle}}</h2>
+  <dl>
+    <div><dt>{{need}}</dt><dd>{{needText}}</dd></div>
+    <div><dt>{{files}}</dt><dd>{{filesText}}</dd></div>
+    <div><dt>{{mistakes}}</dt><dd>{{mistakesText}}</dd></div>
+    <div><dt>{{languages}}</dt><dd>{{languagesText}}</dd></div>
+  </dl>
+</section>
+
+<section class="download band" id="download">
+  <div class="head"><h2>{{downloadTitle}}</h2></div>
+  <div class="systems">
+    <article data-os="windows"><h3>Windows</h3>
+      <a class="button" data-asset="_x64-setup.exe" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v{{release}}/Carrel_{{release}}_x64-setup.exe">{{installer}} <small>{{size 22}}</small></a>
+      <p>{{windowsNote}}</p>
+      <p class="more"><a data-asset="_x64_en-US.msi" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v{{release}}/Carrel_{{release}}_x64_en-US.msi">{{msi}}</a> <a data-asset="-windows-x86_64.zip" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v{{release}}/carrel-v{{release}}-0x01ff-windows-x86_64.zip">{{browserZip}}</a></p></article>
+    <article data-os="linux"><h3>Linux</h3>
+      <a class="button" data-asset="_amd64.AppImage" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v{{release}}/Carrel_{{release}}_amd64.AppImage">AppImage <small>{{size 107}}</small></a>
+      <p>{{linuxNote}}</p>
+      <p class="more"><a data-asset="_amd64.deb" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v{{release}}/Carrel_{{release}}_amd64.deb">{{deb}}</a> <a data-asset="-linux-x86_64.tar.gz" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v{{release}}/carrel-v{{release}}-0x01ff-linux-x86_64.tar.gz">{{browser}}</a> <a data-asset="-linux-aarch64.tar.gz" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v{{release}}/carrel-v{{release}}-0x01ff-linux-aarch64.tar.gz">{{browserArm}}</a></p></article>
+    <article data-os="mac"><h3>macOS</h3>
+      <a class="button" data-asset="_aarch64.dmg" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v{{release}}/Carrel_{{release}}_aarch64.dmg">{{appleSilicon}} <small>{{size 24}}</small></a>
+      <p id="mac-note">{{macNote}}</p>
+      <p class="more"><a data-asset="-macos-x86_64.tar.gz" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v{{release}}/carrel-v{{release}}-0x01ff-macos-x86_64.tar.gz">{{browserIntel}}</a> <a data-asset="-macos-aarch64.tar.gz" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v{{release}}/carrel-v{{release}}-0x01ff-macos-aarch64.tar.gz">{{browserApple}}</a></p></article>
+  </div>
+  <p class="small">{{version}} <span id="version">{{release}}</span>. <a data-asset="SHA256SUMS.txt" href="https://github.com/NinjaShadowBoy/carrel/releases/download/v{{release}}/SHA256SUMS.txt">{{checksums}}</a></p>
+</section>
+</main>
+
+<footer class="band"><span class="brand"><img src="/favicon.svg" alt="" width="28" height="28">Carrel</span><p>{{footer}}</p><p><a href="https://github.com/NinjaShadowBoy/carrel">{{source}}</a> <a href="https://github.com/NinjaShadowBoy/carrel/issues">{{report}}</a></p></footer>
+<script type="application/json" id="text">{{live}}</script>
+<script type="module" src="/main.js"></script>
+</body>
+</html>

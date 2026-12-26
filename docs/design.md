@@ -10,6 +10,8 @@ files) and the v1 exam app in `_exam/` (Python server + static page). The v1
 exam logic in `_exam/exam.py` and its spec `_exam/SPEC.md` are the reference
 implementation for the exam engine.
 
+The [build variants](engineering-guide.md#build-variants) share one library format. Lessons use [portable quiz and comparison data](formats.md#lessons). Quick practice reuses the same quiz ids and progress as inline questions. The interactive renderer supports both continuous levels and countable items.
+
 ## Goals
 
 1. One app, no commands: create a course, plan it, generate lessons, ask
@@ -41,7 +43,7 @@ localhost-owner ephemeral OCI containers (`src/sandbox/`).
 |---|---|---|
 | Carrel binary | Rust (edition 2024) + Axum 0.8 + Tokio, single executable | HTTP API, SSE (`ping`/`resync`/`job.usage`), job queue + `LiveJobBuffer`, exam engine (FSRS-5, matchers, hybrid grading), OCI sandbox runner, D2/`crop`/`structure` + PDFium, `ureq` HTTP runner, `tracing` + JSONL telemetry, CLI for agents, serves embedded SPA |
 | Desktop shell | Tauri 2.13 (`src-tauri/`, Wry/WebKitGTK), workspace member | Starts the in-process server on an ephemeral loopback port, hosts the SPA in a resizable native window (`1280×860`, min `320×480`), shuts the server down on exit; no API logic of its own |
-| Web UI | Nuxt 4 (`ssr: false`, Pinia, `@nuxt/ui` v4, `@ui-sdk/vue`, lazy CodeMirror 6), embedded from `web/dist/` via `rust-embed` | All screens, `TaskQueueBar.vue`, `AssistantPanel.vue`, `CodeEditor.vue`, `ExecResultsPanel.vue`, semantic SVG hydration; talks only to the API |
+| Web UI | Nuxt 4 (`ssr: false`, Pinia, `@nuxt/ui` v4, `@ui-sdk/vue`, lazy CodeMirror 6), embedded by `build.rs` | All screens, `TaskQueueBar.vue`, `AssistantPanel.vue`, `CodeEditor.vue`, `ExecResultsPanel.vue`, semantic SVG hydration; talks only to the API |
 | Library | Folder of plain files (`docs/formats.md`) | Course materials and all study data |
 | Agent process / HTTP | `claude -p`, `codex exec`, `opencode --pure`, or `ureq` OpenAI-compatible HTTP | Writes lessons, banks, answers, redraws, grades, and chat turns |
 | External tools *(managed / optional)* | `d2`, Poppler/mutool fallback, `podman`/`docker` for opt-in practical exams | `d2`/Poppler auto-install into `<config>/tools/`; OCI preset images are pulled explicitly |
@@ -65,8 +67,7 @@ localhost-owner ephemeral OCI containers (`src/sandbox/`).
 ## Key decisions
 
 - **Rust/Axum backend, embedded Nuxt 4 SPA.** One standalone executable per OS
-  built with Cargo and `rust-embed` (bundling local `web/dist`, `agent`, and
-  `docs`).
+  built with Cargo from the selected UI, templates and format guide.
 - **Native CLIs + 1 direct HTTP runner.** Learners use an existing agent CLI
   (Claude Code, Codex, OpenCode's free pool, Qwen, Aider, Goose, Crush, Amp,
   DeepSeek Harness, Hermes, Pi, Grok Build, Antigravity, Copilot, Cursor, Kiro,
@@ -100,8 +101,10 @@ localhost-owner ephemeral OCI containers (`src/sandbox/`).
    write `syllabus.json`, `resources.md`, a first `glossary.json`.
 2. **Learn** (`lesson.create`): one short lesson for the next planned item,
    tuned by records, exam progress and recent threads. It writes the lesson
-   in the primary language, its diagrams, glossary entries, and 3+ exam
-   variants per concept.
+   in the primary language, its diagrams, glossary entries, and two initial
+   exam variants per concept. Generation targets a single worked example with
+   a boundary case and 5–9 minutes including practice. See the [interactive
+   comparison model](visual-engine.md#interactive-lesson-comparisons).
 3. **Ask** (`thread.answer`): highlight text and ask, ask for another
    explanation, an example or a diagram. Answers stay attached to the lesson.
    Confusions become `misconceptions` in the bank and notes for the next lesson.
@@ -363,16 +366,34 @@ first, then new round-robin across topics, then weakest.
   `web/app/components/icons.ts` (matching `web/public/favicon.svg` and
   `src-tauri/icons/icon.png`).
 - **Shell & Assistant**: Collapsible `AppSidebar.vue` (auto-hidden on focus
-  views; `<960px` `AppHeader.vue` mobile nav `UPopover` with due badge) with
-  dashboard KPI/filter/sort controls, lazy-mounted `CommandPalette.vue`
+  views, with the navigation menu also available on these views at desktop widths).
+  The collapsed state and course grid/list preference persist locally as
+  `carrel.sidebar.collapsed` and `carrel.dashboard.view`. The library opens with
+  a dashboard study prompt and filter/sort controls, lazy-mounted `CommandPalette.vue`
   (`mod+k`), and a compact static `Carrel Assistant` card opening lazy
   `AssistantPanel.vue` (`<=1200px` overlay; backed by `web/app/lib/actions.ts`
   17-tool registry, `proactiveContext.ts`, and streaming `POST /api/chat/turn`
-  with `sessionStorage`-only history). Layout uses `100dvh` and `overflow-x: clip`;
+  with `sessionStorage`-only history). The live transcript retains all turns. Browser
+  storage retains the conversation with bounded tool previews and falls back
+  to a smaller snapshot without reasoning or activity logs on quota pressure.
+  Only the request copy is fitted to the [API budget](api.md). Resumable
+  sessions send new messages. For oversized requests, Carrel drops historical
+  tool exchanges, excerpts current tool data within the untrusted-data fence
+  and shortens older replies before selecting recent exchanges. If a single
+  request still cannot fit, the question stays visible with a send error.
+  Approved actions feed their results back into the assistant automatically.
+  Follow-ups wait in memory in FIFO order until the reply and any pending
+  approvals finish. Stop or switching threads cancels pending sends. Each loop
+  pauses after 16 provider rounds to avoid runaway calls. Press Up in an empty
+  composer to recall your last message, or use the copy and edit controls.
+  Chat scrolling stays local and pauses auto-follow while reading older turns.
+  Layout uses `100dvh` and `overflow-x: clip`;
   `ToastHost.vue` keeps `error` toasts persistent (`duration: 0`) and
   auto-dismisses `ok`/`info` after `4500 ms`. Owner-only **Quit Carrel** is
   exposed via `useQuitApp.ts` in the `AppSidebar.vue` footer, the `<960px`
-  `AppHeader.vue` mobile menu, and `settings.vue` (`!onDevice()`).
+  `AppHeader.vue` menu (also available in focus mode), and `settings.vue`
+  (`!onDevice()`). `SettingsNav.vue` tracks the visible section, moves focus
+  on activation and respects reduced motion.
 - **Analytics (`/analytics`)**: Two-tab `vccs` dashboard (`web/app/components/analytics/`,
   lazy route only) sharing `.v-charts-theme` tokens: **AI Usage** (`GET /api/analytics`
   with `group_by`, KPI deltas/`Sparkline`, stacked `BarChart`/`AreaChart` with
@@ -388,14 +409,66 @@ first, then new round-robin across topics, then weakest.
   `TIER 1B` exam bank, `TIER 2` notes/records, `TIER 3` learner work/attempts/threads).
   Refuses restricted courses (`403`) and redacts `in_progress` attempts plus
   exam bank prompts/secrets while any attempt is in progress.
-- **Typography**: serif for reading (lessons, questions), sans for UI chrome.
-  Reading column about 68ch.
+- **Typography**: Inter for controls and Source Serif 4 for headings and
+  reading, with local WOFF2 Latin subsets in `web/public/fonts/` and system
+  fallbacks. No runtime font service. The reading column stays centered
+  until an anchored discussion needs the wide margin.
 - **Language**: UI strings in `fr` and `en` (vue-i18n). Content language
   toggle per course (`FR`, `EN`, `FR | EN`).
 - **Lesson reader**: container-aware `ResizeObserver` layout (`tocWide >= 980px`,
   `wide >= 1120px`, mobile TOC `UPopover`), selection toolbar, highlighted
   anchors with margin threads, quiz blocks with instant feedback, "Test me" and
-  "Mark as done".
+  "Mark as done". [Quick practice](study-engagement.md) offers up to five
+  valid questions from the displayed lesson language at a time. It uses
+  the same quiz progress as the reader. Letter keys select labeled choices
+  while a round has focus. A round starts with unanswered
+  questions, then misses, then older successes. It never creates a graded
+  attempt, marks the lesson done, or changes the FSRS schedule.
+- **Study companion**: Butler is a badger in a tailcoat who does everything
+  Carrel does for the learner: he reads, sorts, searches, writes, plans, marks
+  and encourages. `ButlerSpot.vue` is the only way to place him. Give it an
+  `act`, or a `job` type that `lib/butlerActs.ts` maps to one. Under about
+  60 px use `bust` (head and shoulders). Its slot or `icon` shows when he is
+  turned off (`settings.show_butler`, falling back to the browser preference
+  `carrel.mascot.enabled`, on by default) or left out of the build.
+  `ButlerNote.vue` adds a speech bubble and must never hold information found
+  nowhere else. He appears in onboarding, the dashboard (doing the running
+  task), empty states, quick practice, the task bar, the tasks drawer, the
+  sidebar, the assistant and exam results. He stays out of a running exam.
+- **Butler's motion** (`web/app/lib/rewards/butler/`): `acts.ts` gives joint
+  targets over time, `rig.ts` chases them with springs, `figure.ts` (order),
+  `trunk.ts` (coat, hips), `limbs.ts` (arms, legs), `hand.ts`, `head.ts`, `tools.ts` and `effects.ts` paint one frame,
+  `sharp.ts` picks the canvas resolution, and `manners.ts` decides how he answers a click or a stroke. The website uses the
+  same files. To add an act, extend `ButlerAct` and `ACTS`. Shapes are flat: one
+  fill each, no outlines, no gradients, colors from `brush.ts`. He is rigged
+  in 2.5D: joints and markings are points in space (`space.ts`), turned and then
+  projected, so the coat, face and shoes foreshorten and he can twist or bow
+  toward the learner. Never fake a turn by sliding shapes, and
+  place whatever hangs from him through `Trunk` so it cannot come loose. Things
+  he reads or writes face him; `pose.show` turns them round to the learner. A hand follows its forearm until it holds
+  something; then `aim` in `tools.ts` turns it to fit, and the tool alone pops
+  in, never the hand. `hand.ts` fills palm, fingers and thumb as one outline, and
+  only short creases part the fingers. To close a hand around something, draw the
+  whole hand, then the object, then its `front` part, whose thumb carries the ball
+  of the palm; a thumb drawn alone looks severed. A sleeve painted over the chest starts on the blue cloth,
+  or it looks cut off. The canvas follows browser zoom and pinch zoom, so check
+  a change at 1000 px or more: small renders hide seams. The eyes move before the head, and ears, tuft,
+  bow tie, tail and coat tails swing on after it. He stops offscreen and in
+  hidden tabs. The small idle one repaints only to blink or for a habit. Reduced
+  motion shows one key pose per act.
+- **Butler's feelings**: every act is a short scene in which he notices, feels,
+  then acts. After a mistake he first shares the disappointment and only then
+  offers tea or encouragement; he never looks let down by the learner. `cheer`
+  and `comfort` have several versions, played in turn. His eyes follow the
+  pointer, he brightens when it comes close, a click makes him giggle or
+  perform, stroking him earns hearts, and he dozes after 150 seconds without
+  input, then wakes with a start and pretends he was not asleep.
+- **Navigation motion**: Route changes replace content in place. Course and
+  analytics panels use a 90 ms opacity change on the incoming panel alone,
+  skipped with reduced motion. Exam and quick-practice questions swap without
+  animation. Exam navigation moves focus and resets scroll after the new
+  question mounts. Code questions can use a wider sheet immediately.
+  The optional rewards feature draws Butler and plays [bundled audio](study-engagement.md#audio) with Web Audio. DailyGoal reads [saved activity](api.md) independently of the analytics dashboard.
 - **Live agent activity**: Persistent wrapping `TaskQueueBar.vue`
   (`min-height: 36px; height: auto`) while jobs run
   plus upgraded `JobLog.vue` rendering typed `ActivityDetail` cards, collapsible
@@ -409,13 +482,7 @@ first, then new round-robin across topics, then weakest.
 
 ## Packaging
 
-- `scripts/build.ps1 [-SkipWeb] [-ForceWeb] [-Tauri] [-All]` / `scripts/build.sh [--skip-web] [--force-web] [--tauri] [--all]` hashes `web/` inputs into
-  `web/dist/.build-stamp`, runs `bun install --frozen-lockfile && bun run build`
-  only when changed, compiles `cargo build --release` (GNU target), copies the
-  binary to `dist/carrel-windows-amd64.exe`, and sets Windows Medium integrity
-  level via `icacls` so browser launch and `%APPDATA%` writes work.
-- `build.rs` verifies `web/dist/index.html`, `agent/`, and `docs/` and embeds
-  them via `rust-embed`.
+- See [build variants](engineering-guide.md#build-variants) for Cargo features, matching Nuxt assets, filenames and version metadata.
 - `carrel-rs` with no arguments serves the last library on `127.0.0.1:4517`.
 - The Tauri desktop shell (`cargo run -p carrel-tauri`) starts the same server on
   an ephemeral loopback port and points the native window at it; set

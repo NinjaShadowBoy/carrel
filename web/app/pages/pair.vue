@@ -3,7 +3,8 @@ definePageMeta({ name: 'pair' })
 // Phone side of pairing. The PC's QR code opens /#/pair?code=...; redeeming
 // the code sets an HttpOnly device cookie, then the app restarts paired.
 // On a paired phone the same screen shows the pairing and lets you unpair.
-import { computed, ref } from 'vue'
+import { pairingCode, takePairingCode } from '~/lib/pairing'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, ApiError } from '~/api/client'
@@ -14,8 +15,15 @@ import { installApp, onUnpairedDevice, pwa } from '~/lib/pwa'
 const { t } = useI18n()
 const route = useRoute()
 
-const code = ref(typeof route.query.code === 'string' ? route.query.code : '')
-const fromQr = !!code.value
+const initial = takePairingCode()
+const code = ref(pairingCode(location.href) || initial)
+const fromQr = ref(!!code.value)
+watch(() => route.query.code, value => {
+  if (typeof value !== 'string' || !value.trim()) return
+  code.value = value.trim()
+  fromQr.value = true
+  error.value = ''
+})
 const name = ref(guessName())
 const busy = ref(false)
 const error = ref('')
@@ -37,21 +45,16 @@ function restart() {
   location.reload()
 }
 
-/** The code typed, or taken from a whole invite link pasted in the field. */
-function codeOf(s: string) {
-  const m = /[?&]code=([^&#\s]+)/.exec(s)
-  return (m ? decodeURIComponent(m[1]) : s).trim()
-}
-
 async function pair() {
-  if (!code.value.trim()) return
+  if (busy.value || !code.value.trim()) return
   busy.value = true
   error.value = ''
   try {
-    await api.pair(codeOf(code.value), name.value.trim())
+    await api.pair(pairingCode(code.value) || code.value.trim(), name.value.trim())
     restart()
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : String(e)
+    fromQr.value = false
     busy.value = false
   }
 }
@@ -75,6 +78,8 @@ async function unpair() {
 
 <template>
   <div class="page narrow pair-page">
+    <div class="sheet pair-panel">
+    <UIcon :name="device ? 'i-lucide-circle-check' : 'i-lucide-smartphone'" class="pair-icon" aria-hidden="true" />
     <template v-if="device">
       <h1>{{ $t('phone.pairedTitle') }}</h1>
       <p>{{ $t('phone.pairedAs', { name: device.name }) }}</p>
@@ -101,15 +106,16 @@ async function unpair() {
 
     <template v-else>
       <h1>{{ $t('phone.pairTitle') }}</h1>
-      <p v-if="!fromQr">{{ $t('phone.scanHint') }}</p>
+      <p v-if="fromQr">{{ $t('phone.codeReady') }}</p>
+      <p v-else>{{ $t('phone.scanHint') }}</p>
       <form class="pair-form" @submit.prevent="pair">
         <label v-if="!fromQr" class="field">
           <span class="label">{{ $t('phone.code') }}</span>
-          <UInput v-model="code" size="lg" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus class="mono" />
+          <UInput v-model="code" size="lg" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus class="mono w-full" />
         </label>
         <label class="field">
           <span class="label">{{ $t('phone.deviceName') }}</span>
-          <UInput v-model="name" size="lg" maxlength="40" :placeholder="$t('phone.deviceNamePlaceholder')" />
+          <UInput v-model="name" class="w-full" size="lg" maxlength="40" :placeholder="$t('phone.deviceNamePlaceholder')" />
           <span class="hint">{{ $t('phone.deviceNameHint') }}</span>
         </label>
         <UAlert v-if="error" color="error" icon="i-lucide-circle-alert" class="my-3.5" role="alert" :description="error" />
@@ -118,10 +124,14 @@ async function unpair() {
         </UButton>
       </form>
     </template>
+    </div>
   </div>
 </template>
 
 <style scoped>
+.page.pair-page { max-width: 560px; padding-top: clamp(24px, 9vh, 96px); }
+.pair-panel { padding: clamp(18px, 5vw, 36px); border-radius: var(--radius-xl); box-shadow: var(--shadow-m); overflow-wrap: anywhere; }
+.pair-icon { width: 32px; height: 32px; color: var(--primary); }
 .pair-page h1 { margin: 8px 0 12px; }
 .pair-form { margin-top: 20px; }
 .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }

@@ -7,8 +7,6 @@ html {
   color: var(--ink);
   caret-color: var(--primary);
   accent-color: var(--primary);
-  scrollbar-color: var(--rule-strong) transparent;
-  scrollbar-width: thin;
 }
 body {
   margin: 0;
@@ -23,17 +21,28 @@ body {
   -moz-osx-font-smoothing: grayscale;
   overflow-x: clip;
 }
-::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--rule-strong) 80%, transparent);
-  border-radius: 999px;
-  border: 2px solid transparent;
-  background-clip: padding-box;
+/* Use native scrolling and preserve platform high-contrast settings. */
+@media (forced-colors: none) {
+  * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 55%, transparent) transparent; }
+  @supports selector(::-webkit-scrollbar) {
+    * { scrollbar-width: auto; scrollbar-color: auto; }
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+    ::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--muted) 48%, transparent);
+      border: 1px solid transparent;
+      background-clip: padding-box;
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
+    ::-webkit-scrollbar-thumb:active { background-color: var(--ink-2); }
+  }
 }
-::-webkit-scrollbar-thumb:hover { background: var(--muted); border: 2px solid transparent; background-clip: padding-box; }
 img, svg { max-width: 100%; }
 button, input, select, textarea { font: inherit; color: inherit; }
+:where(button, a, [role="button"], summary) { touch-action: manipulation; }
+:where(button:enabled, [role="button"]:not([aria-disabled="true"])) { cursor: pointer; }
+:where(main) :focus-visible { scroll-margin-block: calc(var(--header-h) + 12px) 24px; }
 a {
   color: var(--primary);
   text-decoration-thickness: 1px;
@@ -78,15 +87,28 @@ table, .num, time { font-variant-numeric: tabular-nums; }
 }
 .skip-link:focus { top: 8px; }
 
+/* #slice rewards */
+/* Shared illustration for the beginning and end of a study session. */
+.study-window {
+  flex: none;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 220 / 156;
+  background: url('/study-window.svg') center / contain no-repeat;
+}
+.study-window .butler { width: 62%; margin-top: 3%; }
+/* #end rewards */
+
 /* ------------------------------------------------------------------ type */
 h1, h2, h3, h4 {
   font-family: var(--sans);
   font-weight: 600;
   color: var(--ink);
-  letter-spacing: -0.018em;
+  letter-spacing: -0.022em;
+  overflow-wrap: anywhere;
   text-wrap: balance;
 }
-h1 { font-family: var(--serif); font-size: var(--fs-h1); font-weight: 600; line-height: 1.16; margin: 0 0 .35em; letter-spacing: -0.022em; }
+h1 { font-family: var(--serif); font-size: var(--fs-h1); font-weight: 650; line-height: 1.16; margin: 0 0 .35em; letter-spacing: -0.022em; }
 h2 { font-size: var(--fs-h2); line-height: 1.28; margin: 2.1em 0 .6em; }
 h3 { font-size: var(--fs-h3); line-height: 1.35; margin: 1.5em 0 .4em; }
 h4 { font-size: 1rem; margin: 1.3em 0 .3em; }
@@ -110,7 +132,7 @@ p { margin: 0 0 1em; text-wrap: pretty; }
   width: 100%;
   max-width: 1080px;
   margin: 0 auto;
-  padding: 28px var(--gutter) 96px;
+  padding: clamp(20px, 3vw, 36px) var(--gutter) 96px;
 }
 .page.narrow { max-width: calc(var(--measure) + 2 * var(--gutter)); }
 .page.mid { max-width: 880px; }

@@ -7,6 +7,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+#[cfg(not(windows))]
 use std::time::{Duration, Instant};
 
 /// Cooperative cancellation token shared between job cancellation and child watchdogs.
@@ -175,6 +176,38 @@ pub fn hide_window(command: &mut Command) {
     }
     #[cfg(not(windows))]
     let _ = command;
+}
+
+/// Close the console window that Windows opened only for this process, which is
+/// what a double-click on `carrel.exe` does. A console shared with a shell is
+/// kept, so a launch from a terminal still prints its log. No-op elsewhere.
+pub fn close_own_console() {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetConsoleProcessList(ids: *mut u32, capacity: u32) -> u32;
+            fn FreeConsole() -> i32;
+            fn SetStdHandle(which: u32, handle: *mut c_void) -> i32;
+        }
+        // STD_INPUT_HANDLE, STD_OUTPUT_HANDLE and STD_ERROR_HANDLE: -10 to -12.
+        const STD_HANDLES: [u32; 3] = [u32::MAX - 9, u32::MAX - 10, u32::MAX - 11];
+        let mut ids = [0u32; 2];
+        // SAFETY: the buffer is a live local of the stated length; the other
+        // calls only change this process's console and standard handles.
+        unsafe {
+            if GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) != 1 || FreeConsole() == 0
+            {
+                return;
+            }
+            // The old handles are dead. Rust discards output to a null handle,
+            // as it does in a program that never had a console.
+            for which in STD_HANDLES {
+                SetStdHandle(which, std::ptr::null_mut());
+            }
+        }
+    }
 }
 
 /// Search `PATH` for the first existing file matching any candidate name in `names`.

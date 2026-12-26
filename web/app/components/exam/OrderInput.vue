@@ -3,13 +3,13 @@
 // Whole card drags on mouse; grip handle drags on touch without hijacking scroll.
 // Keyboard users can press Alt+ArrowUp / Alt+ArrowDown or use the arrow buttons.
 import { computed, ref } from 'vue'
-import Tx from '../Tx.vue'
+import QuestionText from '../QuestionText.vue'
 import type { AttemptLang, Question } from '../../api/types'
 import { txProps } from './common'
 import { arrayMove, usePointerSort } from '../../composables/usePointerSort'
 
 const props = defineProps<{
-  q: Question
+  q: Pick<Question, 'options'>
   order: number[]
   lang?: AttemptLang
 }>()
@@ -69,7 +69,7 @@ function onKeydown(ev: KeyboardEvent, pos: number) {
           <UIcon name="i-lucide-grip-vertical" class="size-4" aria-hidden="true" />
         </span>
         <span class="order-num num">{{ pos + 1 }}</span>
-        <span class="order-text"><Tx :t="opts[oi]" v-bind="tp" /></span>
+        <span class="order-text"><QuestionText :t="opts[oi]" v-bind="tp" /></span>
         <span class="order-acts" data-no-drag>
           <UButton color="neutral" variant="ghost" square size="xs" icon="i-lucide-chevron-up" :disabled="pos === 0" :aria-label="$t('exam.moveUp')" @click="move(pos, -1)" />
           <UButton color="neutral" variant="ghost" square size="xs" icon="i-lucide-chevron-down" :disabled="pos === order.length - 1" :aria-label="$t('exam.moveDown')" @click="move(pos, 1)" />
@@ -82,7 +82,7 @@ function onKeydown(ev: KeyboardEvent, pos: number) {
 
 <style scoped>
 .order-wrap { display: grid; gap: 8px; margin-bottom: 14px; }
-.order-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; width: 100%; }
+.order-wrap .order-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; width: 100%; }
 
 /* Standalone class styles (no parent combinator) so body-mounted drag ghosts match 1:1. */
 .order-row {

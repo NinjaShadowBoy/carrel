@@ -107,10 +107,10 @@ const kindItems = computed(() => [
   <div class="lib-setup">
     <!-- what a library is, in one picture -->
     <figure class="tree" :class="{ 'tree-with-recent': recent.length }" :aria-label="$t('library.treeCaption')">
-      <pre aria-hidden="true"><span class="f">{{ $t('library.treeLibrary') }}/</span>   <span class="c">← {{ $t('library.treeLibraryNote') }}</span>
-  <span class="f">{{ $t('library.treeCourse') }}/</span>   <span class="c">← {{ $t('library.treeCourseNote') }}</span>
-    <span class="s">study/</span>   <span class="c">← {{ $t('library.treeStudyNote') }}</span>
-  <span class="f">{{ $t('library.treeCourse2') }}/</span></pre>
+      <div class="branch"><Icon name="library" /><b>{{ $t('library.treeLibrary') }}/</b><span>{{ $t('library.treeLibraryNote') }}</span></div>
+      <div class="branch course"><Icon name="folder" /><b>{{ $t('library.treeCourse') }}/</b><span>{{ $t('library.treeCourseNote') }}</span></div>
+      <div class="branch study"><Icon name="book" /><b>study/</b><span>{{ $t('library.treeStudyNote') }}</span></div>
+      <div class="branch course"><Icon name="folder" /><b>{{ $t('library.treeCourse2') }}/</b></div>
     </figure>
 
     <section v-if="recent.length" aria-labelledby="recent-h">
@@ -186,18 +186,27 @@ const kindItems = computed(() => [
 </template>
 
 <style scoped>
-.lib-setup { display: grid; gap: 18px; }
+.lib-setup { display: grid; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; gap: 18px; }
 .tree { margin: 0; padding: 14px 16px; border: 1px solid var(--rule); border-radius: var(--radius-l); background: var(--surface); box-shadow: var(--shadow-xs); }
-.tree pre { margin: 0; font: 500 var(--fs-sm)/1.7 var(--mono); white-space: pre-wrap; }
-.tree .f { color: var(--ink); }
-.tree .s { color: var(--primary); }
-.tree .c { color: var(--muted); font-family: var(--sans); font-weight: 400; }
+.branch {
+  position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px;
+  padding: 5px 0 5px 24px; font-size: var(--fs-sm); color: var(--muted);
+}
+.branch .ico { position: absolute; left: 0; top: 7px; width: 16px; height: 16px; }
+.branch b { font: 500 var(--fs-sm)/1.5 var(--mono); color: var(--ink); }
+.course { margin-left: 20px; }
+.study { margin-left: 40px; }
+.study b, .study .ico { color: var(--primary); }
+.branch:not(:first-child)::before {
+  content: ''; position: absolute; left: -13px; top: 0; height: 15px; width: 10px;
+  border: solid var(--rule-strong); border-width: 0 0 1px 1px; border-bottom-left-radius: 4px;
+}
 .h-small { font: 500 var(--fs-sm) var(--sans); color: var(--muted); margin: 0 0 10px; }
 .recent { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
 .rec-row { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--rule); }
 .rec {
   flex: 1; min-width: 0;
-  display: grid; grid-template-columns: 22px auto 1fr auto; align-items: center; gap: 4px 12px;
+  display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 4px 12px;
   padding: 12px 10px; border: 0; border-radius: 8px;
   background: none; text-align: left; cursor: pointer;
   transition: background-color var(--t-fast) var(--ease);
@@ -205,7 +214,8 @@ const kindItems = computed(() => [
 .rec:hover { background: var(--primary-soft); }
 .rec .ico { width: 20px; height: 20px; color: var(--muted); }
 .nm { font: 500 1.1rem var(--serif); }
-.pth { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pth { grid-column: 2 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-tag { grid-column: 3; grid-row: 1; }
 .pane { display: grid; gap: 14px; }
 .pane .field { margin: 0; }
 .preview { display: grid; gap: 10px; justify-items: start; }
@@ -214,6 +224,7 @@ const kindItems = computed(() => [
 .kinds :deep(.library-kind-grid) { display: grid; grid-template-columns: 1fr; gap: 10px; }
 @media (min-width: 640px) {
   .kinds :deep(.library-kind-grid) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lib-setup:has(.tree-with-recent) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .tree-with-recent { grid-column: 2; grid-row: 1; align-self: start; }
   .lib-setup > section[aria-labelledby="recent-h"] { grid-column: 1; grid-row: 1; }
   .kinds, .pane { grid-column: 1 / -1; }
@@ -221,7 +232,7 @@ const kindItems = computed(() => [
 @media (max-width: 560px) {
   .rec { grid-template-columns: 22px 1fr; }
   .pth { grid-column: 2; }
-  .rec-tag { grid-column: 2; justify-self: start; }
+  .rec-tag { grid-column: 2; grid-row: auto; justify-self: start; }
 }
 @media (pointer: coarse) {
   .rec-row :deep(button) { min-width: 44px; min-height: 44px; }

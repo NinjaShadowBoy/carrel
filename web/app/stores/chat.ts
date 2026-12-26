@@ -1,10 +1,10 @@
 // Ephemeral proactive assistant chat store.
-// Strictly persisted in browser sessionStorage (`carrel.assistant.chat`, capped at 50 KB).
+// Persisted only in browser sessionStorage (`carrel.assistant.threads`).
 // Never writes to the learner's library folder.
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { deleteChatThread, streamChatTurn } from '~/api/client'
-import { PROVIDER_IDS, type ChatToolCall, type ChatUsage, type ChatWireMessage, type ProviderId } from '~/api/types'
+import { PROVIDER_IDS, type ChatToolCall, type ChatUsage, type ProviderId } from '~/api/types'
 import {
   describeToolCall,
   executeToolCall,
@@ -16,6 +16,8 @@ import {
   type ActionTier,
   type ToolProposalMeta,
 } from '~/lib/actions'
+import { i18n } from '~/i18n'
+import { fitRequest, sessionSnapshot, toWireMessages } from '~/lib/chatHistory'
 import { buildContextSnapshot } from '~/lib/proactiveContext'
 import { useAppStore } from './app'
 import { useJobsStore } from './jobs'
@@ -25,10 +27,7 @@ import { useUiStore } from './ui'
 export const CHAT_STORAGE_KEY = 'carrel.assistant.chat'
 export const CHAT_THREADS_KEY = 'carrel.assistant.threads'
 export const CHAT_PREFS_KEY = 'carrel.assistant.prefs'
-export const CHAT_MAX_MESSAGES = 24
-export const CHAT_MAX_THREADS = 8
-export const CHAT_MAX_BYTES = 50 * 1024
-export const CHAT_MAX_AUTO_HOPS = 5
+export const CHAT_MAX_AUTO_HOPS = 16
 
 export interface ChatToolLog {
   id: string
@@ -123,11 +122,6 @@ const uid = (prefix: string) => `${prefix}_${Date.now()}_${++msgSeq}`
 // Runtime-only undo handlers (functions cannot be serialized to sessionStorage).
 const undoHandlers = new Map<string, () => Promise<void>>()
 
-function byteLength(s: string): number {
-  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(s).length
-  return s.length * 2
-}
-
 function previewText(raw: unknown, max = 1200): string {
   try {
     const s = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2)
@@ -135,26 +129,6 @@ function previewText(raw: unknown, max = 1200): string {
   } catch {
     return ''
   }
-}
-
-/** Enforce both 24-message cap and 50 KB serialized byte cap, keeping newest messages. */
-export function trimChatHistory(list: ChatMessage[]): ChatMessage[] {
-  let out = list.length > CHAT_MAX_MESSAGES ? list.slice(-CHAT_MAX_MESSAGES) : [...list]
-  while (out.length > 0 && byteLength(JSON.stringify(out)) > CHAT_MAX_BYTES) {
-    out = out.slice(1)
-  }
-  return out
-}
-
-function trimThreads(list: ChatThread[]): ChatThread[] {
-  let out = list.slice(0, CHAT_MAX_THREADS).map((t) => ({
-    ...t,
-    messages: trimChatHistory(t.messages),
-  }))
-  while (out.length > 1 && byteLength(JSON.stringify(out)) > CHAT_MAX_BYTES) {
-    out = out.slice(0, -1)
-  }
-  return out
 }
 
 function makeThread(messages: ChatMessage[] = []): ChatThread {
@@ -174,7 +148,7 @@ function readThreads(): ChatThread[] {
     if (rawThreads) {
       const parsed: unknown = JSON.parse(rawThreads)
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return trimThreads(parsed as ChatThread[])
+        return parsed as ChatThread[]
       }
     }
     // Migrate single legacy thread if present.
@@ -182,7 +156,7 @@ function readThreads(): ChatThread[] {
     if (rawLegacy) {
       const parsed: unknown = JSON.parse(rawLegacy)
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return [makeThread(trimChatHistory(parsed as ChatMessage[]))]
+        return [makeThread(parsed as ChatMessage[])]
       }
     }
   } catch {
@@ -194,12 +168,13 @@ function readThreads(): ChatThread[] {
 function writeThreads(list: ChatThread[], activeId: string) {
   if (typeof window === 'undefined' || !window.sessionStorage) return
   try {
-    const trimmed = trimThreads(list)
-    window.sessionStorage.setItem(CHAT_THREADS_KEY, JSON.stringify(trimmed))
-    const active = trimmed.find((t) => t.id === activeId) ?? trimmed[0]
-    if (active) {
-      window.sessionStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(active.messages))
+    const activeFirst = list.filter((t) => t.id === activeId).concat(list.filter((t) => t.id !== activeId))
+    try {
+      window.sessionStorage.setItem(CHAT_THREADS_KEY, sessionSnapshot(activeFirst))
+    } catch {
+      window.sessionStorage.setItem(CHAT_THREADS_KEY, sessionSnapshot(activeFirst, true))
     }
+    window.sessionStorage.removeItem(CHAT_STORAGE_KEY)
   } catch {
     /* sessionStorage quota exceeded or disabled */
   }
@@ -232,24 +207,6 @@ function writePrefs(prefs: ChatPrefs) {
   } catch {
     /* ignore */
   }
-}
-
-function toWireMessages(list: ChatMessage[], targetProvider?: string): ChatWireMessage[] {
-  return list.map((m) => {
-    let content = m.content
-    if (targetProvider && m.role === 'assistant' && m.provider && m.provider !== targetProvider) {
-      content = `[from ${m.provider}]: ${content}`
-    }
-    const base: ChatWireMessage = { role: m.role, content }
-    if (m.role === 'tool') {
-      if (m.toolCallId) base.tool_call_id = m.toolCallId
-      if (m.toolName) base.name = m.toolName
-    }
-    if (m.role === 'assistant' && m.toolCalls?.length) {
-      base.tool_calls = m.toolCalls
-    }
-    return base
-  })
 }
 
 // Mirrors carrel_rs::api::chat::supports_cli_resume: only providers whose
@@ -341,12 +298,7 @@ export const useChatStore = defineStore('chat', () => {
   })
 
   function persist() {
-    activeThread.value.messages = trimChatHistory(activeThread.value.messages)
     activeThread.value.updatedAt = new Date().toISOString()
-    threads.value = trimThreads(threads.value)
-    if (!threads.value.some((t) => t.id === activeThreadId.value)) {
-      activeThreadId.value = threads.value[0]!.id
-    }
     writeThreads(threads.value, activeThreadId.value)
   }
 
@@ -440,7 +392,20 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  type Pending = { id: string; args: Parameters<typeof sendMessage> }
+  const queue = shallowRef<Pending[]>([])
+  function removeQueued(id: string) {
+    queue.value = queue.value.filter(q => q.id !== id)
+  }
+  async function drain(retry = false) {
+    if (retry) error.value = null
+    const first = queue.value[0]
+    if (!first || streaming.value || hasPendingProposal.value || error.value) return
+    removeQueued(first.id)
+    await sendMessage(...first.args)
+  }
   function stop() {
+    queue.value = []
     if (abortCtrl) {
       abortCtrl.abort()
       abortCtrl = null
@@ -468,7 +433,7 @@ export const useChatStore = defineStore('chat', () => {
     persist()
   }
 
-  async function runAssistantLoop(ctx: ActionContext, extraCourseIds: string[] = []) {
+  async function runAssistantLoop(ctx: ActionContext, extraCourseIds: string[] = [], input?: { id: string; content: string }) {
     const appStore = useAppStore()
     const lib = useLibraryStore()
     const jobs = useJobsStore()
@@ -476,7 +441,8 @@ export const useChatStore = defineStore('chat', () => {
 
     streaming.value = true
     error.value = null
-    abortCtrl = new AbortController()
+    const controller = new AbortController()
+    abortCtrl = controller
     const target = effectiveTarget.value
     const threadId = activeThread.value.id
     const getThread = (): ChatThread | undefined => threads.value.find((t) => t.id === threadId)
@@ -486,6 +452,7 @@ export const useChatStore = defineStore('chat', () => {
         const currentThread = getThread()
         if (!currentThread) return
 
+        if (controller.signal.aborted) return
         const snapshot = buildContextSnapshot({
           routeName: String(ctx.routeName ?? ''),
           activeCourseId: ctx.activeCourseId ?? null,
@@ -531,7 +498,8 @@ export const useChatStore = defineStore('chat', () => {
         let sessionReset = false
         let retriedStale = false
 
-        const priorHistory = liveAfterPush.messages.slice(0, -1)
+        const priorHistory = liveAfterPush.messages.slice(0, -1).map(m =>
+          input && m.id === input.id ? { ...m, content: input.content } : m)
         const executeHop = async (forceFresh: boolean) => {
           streamErr = null
           streamErrCode = undefined
@@ -553,16 +521,20 @@ export const useChatStore = defineStore('chat', () => {
           }
           const wireSlice = resuming ? priorHistory.slice(syncIdx + 1) : priorHistory
 
-          await streamChatTurn(
-            {
-              messages: toWireMessages(wireSlice, resuming ? target.provider : undefined),
-              context: snapshot,
-              tools,
-              provider: target.provider,
-              model: target.model || undefined,
-              ...(canResume ? { thread_id: threadId } : {}),
-              ...(resuming && saved?.sessionId ? { session_id: saved.sessionId, resume: true } : {}),
-            },
+          const request = fitRequest({
+            messages: toWireMessages(wireSlice, resuming ? target.provider : undefined),
+            context: snapshot,
+            tools,
+            provider: target.provider,
+            model: target.model || undefined,
+            ...(canResume ? { thread_id: threadId } : {}),
+            ...(resuming && saved?.sessionId ? { session_id: saved.sessionId, resume: true } : {}),
+          })
+          if (!request) {
+            streamErr = i18n.global.t('assistant.requestSize')
+            return false
+          }
+          await streamChatTurn(request,
             (ev) => {
               if (ev.type === 'thinking') {
                 if (thinkingStart === null) thinkingStart = Date.now()
@@ -611,12 +583,13 @@ export const useChatStore = defineStore('chat', () => {
                 streamErrCode = ev.code
               }
             },
-            abortCtrl?.signal,
+            controller.signal,
           )
           return resuming
         }
 
         const wasResuming = await executeHop(false)
+        if (controller.signal.aborted) return
         if (wasResuming && streamErrCode === 'session_stale' && !retriedStale) {
           retriedStale = true
           const thr = getThread()
@@ -625,6 +598,7 @@ export const useChatStore = defineStore('chat', () => {
           assistantMsg.thinking = ''
           assistantMsg.activities = []
           await executeHop(true)
+          if (controller.signal.aborted) return
         }
 
         assistantMsg.elapsedMs = Date.now() - hopStart
@@ -683,6 +657,7 @@ export const useChatStore = defineStore('chat', () => {
         for (const tc of autoCalls) {
           const tier = getActionTier(tc.name) ?? 0
           const res = await executeToolCall(tc.name, tc.arguments, ctx)
+          if (controller.signal.aborted) return
           const logId = uid('tl')
           if (res.undo && tier === 1 && res.ok) {
             undoHandlers.set(logId, res.undo)
@@ -734,16 +709,20 @@ export const useChatStore = defineStore('chat', () => {
 
         persist()
       }
+      error.value = i18n.global.t('assistant.hopPause')
     } catch (e) {
+      if (controller.signal.aborted) return
       const thrErr = getThread()
       if (thrErr) clearThreadCliSession(thrErr, target.provider)
       if (e instanceof Error && e.name === 'AbortError') return
       error.value = e instanceof Error ? e.message : String(e)
     } finally {
-      streaming.value = false
-      streamStartedAt.value = null
-      abortCtrl = null
-      persist()
+      if (abortCtrl === controller) {
+        streaming.value = false
+        streamStartedAt.value = null
+        abortCtrl = null
+        persist()
+      }
     }
   }
 
@@ -754,9 +733,13 @@ export const useChatStore = defineStore('chat', () => {
     attachments: ChatAttachmentMeta[] = [],
     wireAppend = '',
     inlineSegments?: ChatInlineSegment[],
-  ) {
+  ): Promise<void> {
     const clean = text.trim()
-    if ((!clean && !attachments.length) || streaming.value) return
+    if (!clean && !attachments.length) return
+    if (streaming.value || hasPendingProposal.value) {
+      queue.value = [...queue.value, { id: uid('q'), args: [text, ctx, extraCourseIds, attachments, wireAppend, inlineSegments] }]
+      return
+    }
     const displayText = clean
     const wireText = wireAppend ? `${clean}${clean ? '\n\n' : ''}${wireAppend}` : clean
     const hasInlineChips = inlineSegments?.some((s) => s.kind !== 'text')
@@ -768,19 +751,8 @@ export const useChatStore = defineStore('chat', () => {
       attachments: attachments.length ? attachments : undefined,
       inlineSegments: hasInlineChips ? inlineSegments : undefined,
     })
-    if (wireText !== displayText) {
-      // Send enriched attachment context on wire while keeping the bubble clean.
-      const prevContent = pushed.content
-      pushed.content = wireText
-      try {
-        await runAssistantLoop(ctx, extraCourseIds)
-      } finally {
-        pushed.content = prevContent
-        persist()
-      }
-      return
-    }
-    await runAssistantLoop(ctx, extraCourseIds)
+    await runAssistantLoop(ctx, extraCourseIds, { id: pushed.id, content: wireText })
+    await drain()
   }
 
   function markAttachmentsSaved(msgId: string, courseId: string, paths: string[]) {
@@ -799,8 +771,24 @@ export const useChatStore = defineStore('chat', () => {
     const prop = msg?.proposal
     if (!msg || !prop || prop.status !== 'pending' || streaming.value) return
     prop.status = 'approved'
+    const controller = new AbortController()
+    abortCtrl = controller
+    streaming.value = true
     persist()
+    try {
+      await executeApproved(msg, prop, ctx, controller.signal)
+    } finally {
+      if (abortCtrl === controller) {
+        abortCtrl = null
+        streaming.value = false
+      }
+    }
+    if (controller.signal.aborted) return
+    await runAssistantLoop(ctx)
+    await drain()
+  }
 
+  async function executeApproved(msg: ChatMessage, prop: ChatProposal, ctx: ActionContext, signal: AbortSignal) {
     for (const step of prop.steps) {
       if (!step.selected) {
         pushMessage({
@@ -814,6 +802,7 @@ export const useChatStore = defineStore('chat', () => {
         continue
       }
       const res = await executeToolCall(step.name, step.arguments, ctx)
+      if (signal.aborted) return
       const logId = uid('tl')
       msg.toolLogs = [
         ...(msg.toolLogs ?? []),
@@ -857,6 +846,7 @@ export const useChatStore = defineStore('chat', () => {
       })
     }
     persist()
+    void drain()
   }
 
   function reloadFromSession() {
@@ -880,6 +870,7 @@ export const useChatStore = defineStore('chat', () => {
     error,
     lastUsage,
     hasPendingProposal,
+    queue, removeQueued, drain,
     setTarget,
     toggleExpanded,
     newThread,

@@ -1,6 +1,18 @@
 //! GET /api/courses/{id}/offline: a phone's reading list.
 
-use super::{PResult, PackageError, root, util};
+use super::ApiError;
+use crate::fsutil;
+use axum::{
+    Json,
+    extract::{Path as RoutePath, State},
+};
+
+pub async fn manifest(
+    State(state): State<AppState>,
+    RoutePath(id): RoutePath<String>,
+) -> Result<Json<OfflineManifest>, ApiError> {
+    Ok(Json(offline(&state, &id)?))
+}
 use crate::app::AppState;
 use crate::library;
 use crate::model::{OfflineLesson, OfflineManifest};
@@ -9,17 +21,17 @@ use std::path::Path;
 
 const IMAGE_EXTENSIONS: [&str; 6] = [".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp"];
 
-pub(crate) fn offline(state: &AppState, id: &str) -> PResult<OfflineManifest> {
-    if !util::valid_course_id(id) {
-        return Err(PackageError::NotFound("unknown course"));
+pub(crate) fn offline(state: &AppState, id: &str) -> Result<OfflineManifest, ApiError> {
+    if !fsutil::valid_name(id) || id.starts_with('.') {
+        return Err(ApiError::NotFound("unknown course"));
     }
     let course = state
         .library()
         .course(id)?
-        .ok_or(PackageError::NotFound("unknown course"))?;
-    let course_dir = util::jailed(root(state), id)?;
-    let study = util::jailed(&course_dir, "study")?;
-    let lessons_dir = util::jailed(&study, "lessons")?;
+        .ok_or(ApiError::NotFound("unknown course"))?;
+    let course_dir = fsutil::safe_join(Path::new(&state.library_root_display()), id)?;
+    let study = fsutil::safe_join(&course_dir, "study")?;
+    let lessons_dir = fsutil::safe_join(&study, "lessons")?;
 
     let mut lessons = Vec::new();
     if let Ok(entries) = fs::read_dir(&lessons_dir) {
@@ -27,11 +39,13 @@ pub(crate) fn offline(state: &AppState, id: &str) -> PResult<OfflineManifest> {
             .filter_map(Result::ok)
             .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
             .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|name| util::valid_lesson_id(name))
+            .filter(|name| {
+                fsutil::valid_name(name) && !name.starts_with('.') && !name.contains([' ', '\t'])
+            })
             .collect();
         ids.sort();
         for lid in ids {
-            let dir = util::jailed(&lessons_dir, &lid)?;
+            let dir = fsutil::safe_join(&lessons_dir, &lid)?;
             let written = fs::read_dir(&dir).is_ok_and(|entries| {
                 entries.filter_map(Result::ok).any(|e| {
                     e.file_type().is_ok_and(|t| t.is_file())
@@ -56,7 +70,7 @@ pub(crate) fn offline(state: &AppState, id: &str) -> PResult<OfflineManifest> {
     })
 }
 
-fn collect_images(dir: &Path, lesson_dir: &Path, out: &mut Vec<String>) -> PResult<()> {
+fn collect_images(dir: &Path, lesson_dir: &Path, out: &mut Vec<String>) -> Result<(), ApiError> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Ok(());
     };

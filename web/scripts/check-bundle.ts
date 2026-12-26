@@ -1,10 +1,12 @@
+import { selection } from './slices'
 // Bundle ratchet. Run with `bun run check:bundle` (also chained to `bun run build`).
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const web = dirname(dirname(fileURLToPath(import.meta.url)))
-const dist = join(web, 'dist')
+const { names, hex } = selection(process.env.CARREL_SLICES)
+const dist = hex === selection().hex ? join(web, 'dist') : join(web, '.variants', hex, 'dist')
 const budgetPath = join(web, 'bundle-budget.json')
 const update = process.argv.includes('--update')
 
@@ -40,6 +42,22 @@ const files = walk(dist).map((p) => {
     text: p.endsWith('.js') ? buf.toString('utf8') : '',
   }
 })
+
+// Verify actual output after tree-shaking and Nuxt auto-import discovery.
+if (readFileSync(join(dist, 'slices.txt'), 'utf8').trim() !== hex) {
+  throw new Error('Built UI does not match the requested slice mask ' + hex)
+}
+const markers = {
+  assistant: 'chat/turn', analytics: 'learning-analytics', notebook: 'export/notebook',
+  packages: 'imports/pending', changelog: 'changelog', rewards: 'study-days',
+  quotas: 'providers/quotas', rounds: 'Start practice', anatomy: 'Isometric view',
+}
+for (const [feature, marker] of Object.entries(markers)) {
+  const present = files.some(f => f.text.includes(marker))
+  if (present !== names.includes(feature)) {
+    throw new Error(`Bundle ${hex} ${present ? 'unexpectedly includes' : 'is missing'} ${feature}`)
+  }
+}
 
 // Strip <template data-nuxt-prefetch> so only actual boot-loaded entry scripts,
 // modulepreloads, and stylesheets are counted in the entry set.

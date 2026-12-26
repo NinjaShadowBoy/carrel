@@ -14,7 +14,7 @@ const { t } = useI18n()
 const router = useRouter()
 const ctx = useCourse()
 const busy = ref(false)
-const formats = computed(() => props.attempt.items.map((it) => t(`exam.format.${it.q.format}`)).join(' · '))
+const formats = computed(() => Array.from(new Set(props.attempt.items.map(it => t(`exam.format.${it.q.format}`)))).join(' · '))
 
 async function go() {
   busy.value = true
@@ -46,7 +46,7 @@ async function drop() {
       <p v-if="attempt.mode === 'paper'" class="serif">{{ $t('exam.rulesPaper') }}</p>
       <p class="small muted">{{ formats }}</p>
       <div class="row">
-        <UButton size="md" color="primary" variant="solid" :loading="busy" @click="go">{{ $t('exam.start') }}</UButton>
+        <UButton size="lg" color="primary" variant="solid" trailing-icon="i-lucide-arrow-right" :loading="busy" @click="go">{{ $t('exam.start') }}</UButton>
         <UButton variant="ghost" @click="drop">{{ $t('exam.discard') }}</UButton>
       </div>
     </div>
@@ -54,11 +54,12 @@ async function drop() {
 </template>
 
 <style scoped>
-.start { max-width: 720px; margin: 24px auto 0; }
+.start { max-width: 680px; margin: clamp(8px, 7vh, 72px) auto 0; }
 .start h1 { margin-bottom: 18px; }
-.rules { padding: 22px 26px; }
+.rules { padding: clamp(18px, 4vw, 32px); border-radius: var(--radius-xl); box-shadow: var(--shadow-s); }
 .rules p.serif { font-size: 1.08rem; line-height: 1.6; }
-.rules .row { margin-top: 18px; flex-wrap: wrap; }
+.rules .row { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--rule); flex-wrap: wrap; }
+.rules .row > :first-child { min-height: 44px; padding-inline: 20px; justify-content: center; }
 @media (min-width: 640px) { .rules .row { gap: 10px; } }
 @media (max-width: 480px) { .rules { padding: 18px 16px; } .rules .row > :first-child { flex: 1 1 100%; } }
 </style>

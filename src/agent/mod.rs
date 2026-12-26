@@ -11,6 +11,8 @@ pub mod fallback;
 pub mod http;
 pub mod opencode;
 pub mod prompt;
+#[cfg(feature = "quotas")]
+pub mod quota;
 pub mod run;
 pub mod stream;
 

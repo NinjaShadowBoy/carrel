@@ -279,7 +279,7 @@ const flatRadius: [number, number, number, number] = [0, 0, 0, 0]
 </script>
 
 <template>
-  <section class="a-card hero-card">
+  <section class="a-card panel-card">
     <div class="hero-head">
       <div class="hero-title-wrap">
         <h2>{{ chartTitle }}</h2>
@@ -403,14 +403,6 @@ const flatRadius: [number, number, number, number] = [0, 0, 0, 0]
 </template>
 
 <style scoped>
-.hero-card {
-  min-width: 0;
-  padding: 18px 20px;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-xl);
-  background: var(--surface);
-  box-shadow: var(--shadow-xs);
-}
 .hero-head {
   display: flex;
   align-items: flex-start;

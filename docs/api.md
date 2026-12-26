@@ -7,6 +7,8 @@ with a 4xx/5xx status (`error` is kept as a backward-compatible alias of
 `count`). `:id` is the course id (folder name, URL-encoded). Types use the
 shared types from `formats.md`.
 
+Routes below describe the full build. [Build variants](engineering-guide.md#build-variants) omit their disabled routes (404 on the owner listener with a library open). Assistant owns chat, analytics owns usage and both analytics reports, packages owns package transfers, notebook owns notebook export, and rewards, quotas and changelog own their respective endpoints. The offline manifest is shared. Embedded static text assets can negotiate gzip with `Accept-Encoding` and return `Vary: Accept-Encoding`.
+
 Deletes & snapshots:
 
 - `ETag` / `If-Match` / `STALE_VERSION` and 15 s staged undo (`POST/DELETE /undo/:token`,
@@ -86,6 +88,9 @@ interface Settings {
   http_has_key?: boolean;        // read-only flag; API key is redacted from GET /app
   practical_runner_enabled?: boolean; // default false; opt-in localhost-owner OCI practical exams
   seen_version?: string;
+  daily_goal?: 1 | 3 | 5 | 10;
+  study_sounds?: boolean;
+  show_butler?: boolean;
   auto_grade: boolean;
   max_parallel_jobs: number;     // default 2
   agent_commands?: "" | "all" | "carrel";
@@ -163,6 +168,8 @@ interface ProviderInfo {
 | GET | `/update/check` | `?force=1` | `UpdateStatus` (owner only; library-free; checks GitHub Releases over HTTPS with 15 min cache, offline-safe, `SHA256SUMS.txt` parsing) |
 | DELETE | `/tools/:name` | | `{ok: true, tool: string, removed: boolean}` (uninstalls Carrel-managed tool `d2`, `pdf`, or `opencode`) |
 | POST | `/providers/:id/test` | | `{ok, message, model?, seconds}` (one short prompt on the fast model) |
+| GET | `/providers/quotas` | | Provider id → `QuotaWindow[]` map of in-memory observations plus [optional quota snapshots](formats.md#external-quota-snapshots) (owner only, `quotas` feature, no provider process) |
+| POST | `/providers/:id/quota` | | `QuotaWindow[]` from an explicit CLI account check for Codex or GitHub Copilot or an HTTPS usage check for OpenCode Go (owner only, `quotas` feature). Returns `[]` when unavailable. |
 | POST | `/providers/:id/signin` | | `null` (opens a terminal with the CLI's sign-in command) |
 | GET | `/debug/logs?limit=` | | `{records: LogRecord[]}` (owner scope; recent structured server/client log records from the in-memory ring buffer, scrubbed of PII) |
 | POST | `/debug/client-error` | `{kind, message, stack?, route?/url?, request_id?}` | `{ok: true}` (forwards frontend errors into structured server logs and `carrel.jsonl`) |
@@ -182,6 +189,11 @@ terminal handoff. Agent jobs run the detected provider CLIs (`claude`,
 `codex`, `opencode`) or the direct `"http"` runner. The `/tools/*/install`
 routes queue `tools.d2`, `tools.pdf`, or `tools.opencode` jobs (handled by
 `src/jobs/installer.rs` when wired in production `serve`).
+
+Each `QuotaWindow` includes `id`, `remaining_percent` (0–100), `observed_at`
+(Unix seconds), optional `name`, `duration_minutes`, and `resets_at` (Unix
+seconds). Expired observations are excluded by `GET /providers/quotas`. An unreadable or malformed configured snapshot returns 400.
+See [provider quota sources](provider-fallbacks.md#subscription-quotas).
 
 `/fs/dirs`: `path` must be absolute. `dirs` are absolute paths of the
 subfolders (hidden ones skipped); show the last segment as the name and pass
@@ -264,7 +276,12 @@ interface Pairing { code: string; scope: "read" | "study"; expires: ISO }
 | DELETE | `/remote/session` | learn-read | | `204` (the calling device unpairs itself) |
 
 Pairing uses a single-use 16-byte base32 code valid 5 minutes, shown as a QR
-code with the code in the URL fragment (`/#/pair?code=<code>`). Redeeming it
+code and a copyable private link with the code in the URL fragment
+(`/#/pair?code=<code>`). The phone also accepts a query before the fragment.
+The owner can generate a replacement, which invalidates the previous code.
+Closing the pairing window cancels the invitation. Tailscale is optional
+on trusted home Wi-Fi. The setup section links to [Tailscale downloads](https://tailscale.com/download)
+and explains how to connect from another network. Redeeming the code
 sets `carrel_device=<id>.<secret>` (`HttpOnly`, `SameSite=Strict`, 30 days).
 Only the SHA-256 hash is stored in `<config dir>/devices.json`. After 10 wrong
 codes in 10 minutes pairing locks and the active code is burned.
@@ -474,7 +491,7 @@ prompt shape is unchanged.
 | `carrel-rs pending <course>` | Prints 2-space-indented JSON with a trailing newline for every `submitted` attempt, including attempts with no pending items (`items: []`); empty output is `[]`. Items are `!item_done || contest.resolution == ""`, with raw prompt/options/key/rubric/model_answer keys, `diagram_source` from `.d2`/`.fig.json`/`.puml` capped at 8 KiB, and deliberate grading secrets. |
 | `carrel-rs grade <course> <attempt> <grades.json>` | Validates all item/answer/award/rubric keys before writing, then applies manual grades, misconceptions and progress. A missing grades file counts as no grades. Success prints `%s: %s, %.2f/20, pending %d`; skipped items add one `not graded: [1 2]` line (space-separated ids) and exit 1. Runtime errors print to stdout and exit 1. |
 | `carrel-rs glossary add <course> <file>` / `carrel-rs bank add <course> <file>` | Merge `terms`/`concepts` into the study files, keeping key order, rejecting duplicate ids, stamping entries and rolling back if course validation fails; `-` reads stdin. Success prints `merged <n> <kind> item(s)`. |
-| `carrel-rs version` (`--version`, `-v`) | Prints the crate version to stdout with a trailing newline and exits 0; aliases are only recognised as the first argument, like Go. |
+| `carrel-rs version` (`--version`, `-v`) | Prints the [build version](engineering-guide.md#build-variants) to stdout with a trailing newline and exits 0; aliases are only recognised as the first argument, like Go. |
 
 `carrel-rs pending` always serializes `sources` as `[]`; Go leaves it `null`
 for older attempts whose item sources are absent. That wire difference is
@@ -686,7 +703,8 @@ number of model round-trips and `tool_calls` counts distinct tool uses.
 | GET | `/usage?course=` | | `{total, by_course, by_provider, by_type}`: `JobUsage` sums over every job in the app's job list that has `usage` (the jobs kept on disk and those run since start); `course` limits it to one course. `by_course`, `by_provider` and `by_type` map a course id, an AI id and a job type to a `JobUsage`. A job that ran on two AIs counts once in each. `jobs` on each entry is the number of jobs counted |
 | GET | `/analytics?course=&category=&task=&provider=&model=&from=&to=&bucket=&group_by=` | | Persistent usage/cost report. Every filter is optional; `from`/`to` are `YYYY-MM-DD` and compare against the event timestamp; `bucket` is `run`, `day` (default) or `week`; `group_by` is `category` (default), `provider`, `model`, `course` or `token`. Returns `{generated_at, group_by, prompt_cache_hit_ratio, totals, prev_totals?, by_category, by_task, by_model, by_provider, by_course, by_status, by_tier, daily_activity, series, events, facets}`. `totals` and each `by_*` entry are the usage shape above plus derived `total_tokens` (`input + output + cache_read + cached_output`; `cache_write` is tracked separately), `prompt_tokens` (`input + cache_read + cache_write`), `duration_min`, `avg_duration_ms`, `avg_cost_usd`, `avg_tokens`, `cache_hit_ratio`, `prompt_cache_hit_ratio` (`cache_read / prompt_tokens` or `null`) and `status_counts` (`{done, failed, cancelled}`). `prev_totals` is the equal-length preceding window when both valid `from` and `to` (`to >= from`) are supplied. `daily_activity` aggregates per day independent of `bucket`. `series` is one `AnalyticsBucket` per time bucket and `group_by` key (non-grouping dimension fields are set only when uniform across events in the bucket; `run` omits `category`); `events` are the last 500 recorded runs; `facets` lists the distinct courses, tasks, categories, providers and models. Optional `usage_by_provider` / `usage_by_model` maps are persisted on new events when present. LAN scope: `Read` |
 | GET | `/learning-analytics?course=&days=` | | Read-only cross-course FSRS & study analytics across non-restricted courses (or the single non-restricted `course`). `days` defaults to `90` (clamped `7..=365`). Never parses or emits exam secrets (`key`, `rubric`, `model_answer`, `explanation`, `solution_diagram`, `oracle`, `tests`, `matcher`). Skips `restricted` courses during aggregation and returns `403 FORBIDDEN` if `?course=<restricted>` is requested (unknown course -> `404`). Returns `{generated_at, days, overview, forecast, stability_bins, difficulty_bins, calibration, attempts, activity, weak_concepts, courses}` where `overview` has `{due_today, overdue, new_cards, mature_cards, total_concepts, mean_retrievability, median_stability, active_streak_days, lessons_done, lessons_total, attempts_finished, mean_score_on20}`, `forecast` has 30 days (`{date, due, overdue}` with overdue on day 0), `stability_bins` (`<1d`..`90d+`) and `difficulty_bins` (`1–2`..`8–10`) are `{label, count}[]`, `calibration` normalizes confidence into `{guess?, unsure?, sure?}`, `attempts` lists graded attempt score trajectories, `activity` has `days` rows of `{date, reviews, lessons_opened, lessons_completed, quiz_answers, total}`, `weak_concepts` returns top 12 risk-ranked concepts, and `courses` lists selectable non-restricted `{id, title}` entries. Needs an open library (not `library_free`). LAN scope: `Read` |
-| GET | `/changelog` | | `{version, markdown}` (CHANGELOG.md, embedded) |
+| GET | `/study-days` | | Rewards, LAN read. Returns `{streak, days: [{date, count}]}` for seven UTC days through today. Counts saved quiz responses once per question per day, completed lessons and concept reviews. Skips restricted courses and opens. Yesterday’s streak lasts through today. |
+| GET | `/changelog` | | `{version, markdown}` with embedded release notes and [development entries](engineering-guide.md#build-variants) |
 | GET | `/report?job=` | | `{to, tag, details}`: a problem report or idea email for the UI to open in the learner's mail app; `details` (version, system, AIs, the job's error and last tool steps) has home and library paths, user names in paths and email addresses removed |
 
 Job params:
@@ -735,13 +753,17 @@ can be resumed.
   (`course` | `exercise` | `notes`), publishes SSE `changed` (`what:
   "materials"`), and returns `{ files: [{ path, size }] }`.
 - `POST /chat/turn` (`Scope::Study`, `64 KiB` body limit) streams an assistant
-turn as SSE (`text/event-stream`) with events: `thinking`, `activity`,
+turn as SSE (`text/event-stream`). An empty `messages` list returns `400` before provider dispatch. Events include `thinking`, `activity`,
 `delta`, `tool_call`, `usage`, `session`, `done`, `error`.
 
 - `thinking` carries `{text, delta, duration_ms}` from OpenAI-compatible
   `reasoning_content`/`reasoning` deltas and CLI thinking logs.
 - `activity` carries `{kind, text, phase}` from live CLI progress logs
   (`substep`, `failover`, `tool`, `file`, `session`).
+- The CLI response schema encodes tool arguments as a JSON string containing an
+  object. Carrel decodes it before emitting `tool_call`; its SSE arguments
+  remain a JSON object. The CLI parser also accepts providers that return the
+  object directly.
 - `session` carries `{provider, session_id, resumed}` when a resumable CLI
   session succeeds, or `{provider, session_id: null, reset: true}` immediately
   before an `error` with `code: "session_stale"`.

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineText from '~/components/ui/InlineText.vue'
 // The jobs drawer: what runs now, what waits for a free slot, and what
 // finished today and before. A closed row already says what matters (the
 // AI's latest step, why it waits, the error or the result); opening it shows
@@ -9,6 +10,9 @@ import { useI18n } from 'vue-i18n'
 import JobLog from './JobLog.vue'
 import ResumeJob from './ResumeJob.vue'
 import ProviderIcon from './ProviderIcon.vue'
+import ButlerSpot from './ButlerSpot.vue'
+import ButlerNote from './ButlerNote.vue'
+import { actForJob } from '../lib/butlerActs'
 import { openReport } from '../stores/report'
 import TaskRow from './ui/TaskRow.vue'
 import type { Job } from '../api/types'
@@ -171,7 +175,7 @@ watch(focusedJob, (jid) => {
     side="right"
     :title="t('jobs.title')"
     :description="jobList.length ? summary : undefined"
-    :ui="{ content: 'max-w-full sm:max-w-none w-[min(100vw,var(--jobs-w,440px))]', header: 'sm:px-4', body: 'px-4 pt-2 pb-10 sm:px-4 sm:pt-2 sm:pb-10' }"
+    :ui="{ content: 'max-w-full sm:max-w-none w-[min(100vw,var(--jobs-w,440px))]', header: 'sm:px-5', title: 'serif text-2xl tracking-tight', body: 'bg-[var(--bg)] px-4 pt-4 pb-10 sm:px-5 sm:pt-4 sm:pb-10' }"
   >
     <template #body>
       <div
@@ -193,13 +197,16 @@ watch(focusedJob, (jid) => {
             {{ t('lifecycle.clearFinishedJobs') }}
           </UButton>
         </div>
-        <UEmpty v-if="!jobList.length" icon="i-lucide-list-checks" :title="t('jobs.emptyTitle')" :description="t('jobs.none')" class="mt-6" />
+        <ButlerNote v-if="running[0]" :job="running[0].type" :says="t(`butler.work.${actForJob(running[0].type)}`)" class="mb-4" />
+        <UEmpty v-if="!jobList.length" :title="t('jobs.emptyTitle')" :description="t('jobs.none')" class="mt-6">
+          <template #leading><ButlerSpot act="sleep" :size="128" icon="i-lucide-list-checks" /></template>
+        </UEmpty>
         <template v-for="group in groups" :key="group.k">
           <section v-if="group.list.length" class="mt-5 first:mt-1">
-            <h3 class="mb-2 flex items-baseline gap-1.5 text-sm font-medium text-muted">
-              {{ group.label }}<span class="text-xs text-dimmed tabular-nums">{{ group.list.length }}</span>
+            <h3 class="mb-2 flex items-center gap-2 text-sm font-semibold text-default">
+              {{ group.label }}<span class="rounded-full bg-elevated px-2 text-xs text-muted tabular-nums">{{ group.list.length }}</span>
             </h3>
-            <TransitionGroup tag="div" name="job" class="overflow-hidden rounded-[10px] bg-default ring ring-default">
+            <TransitionGroup tag="div" name="job" class="overflow-hidden rounded-xl bg-default ring ring-default shadow-xs">
               <TaskRow
                 v-for="j in group.list"
                 :key="j.id"
@@ -214,8 +221,8 @@ watch(focusedJob, (jid) => {
                 :open="open.has(j.id)"
                 @toggle="toggle(j)"
               >
-                <p v-if="j.result?.summary" class="m-0 leading-relaxed text-default">{{ j.result.summary }}</p>
-                <p v-if="j.error" class="m-0 text-error">{{ j.error }}</p>
+                <p v-if="j.result?.summary" class="m-0 leading-relaxed text-default"><InlineText :text="j.result.summary" /></p>
+                <p v-if="j.error" class="m-0 text-error"><InlineText :text="j.error" /></p>
                 <JobLog :job="j" />
                 <div class="flex flex-wrap items-center gap-1.5">
                   <UButton v-if="isActive(j)" size="xs" color="error" variant="soft" icon="i-lucide-square" @click="cancelJob(j.id)">{{ t('jobs.cancel') }}</UButton>
@@ -223,7 +230,7 @@ watch(focusedJob, (jid) => {
                   <ResumeJob v-if="resumable(j)" :job="j" />
                   <UButton v-if="j.status === 'failed'" size="xs" variant="ghost" icon="i-lucide-message-square-warning" @click="openReport(j.id)">{{ t('report.thisTask') }}</UButton>
                   <UButton v-if="!isActive(j)" size="xs" variant="ghost" color="neutral" icon="i-lucide-trash-2" :aria-label="t('lifecycle.deleteJob')" @click="removeJob(j)">{{ t('lifecycle.delete') }}</UButton>
-                  <span class="ms-auto text-[11.5px] text-dimmed tabular-nums">
+                  <span class="ms-auto text-xs text-muted tabular-nums break-all">
                     <template v-if="!isActive(j)">{{ t('jobs.took', { d: dur(j) }) }} · </template><ProviderIcon :provider="j.provider" :size="12" class="me-1 -mt-px" />{{ j.provider }}<template v-if="j.model"> · {{ j.model }}</template><template v-if="j.effort"> · {{ j.effort }}</template>
                   </span>
                 </div>

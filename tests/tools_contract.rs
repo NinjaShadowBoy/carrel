@@ -187,6 +187,59 @@ async fn provider_test_uses_an_injected_probe_without_spawning_a_cli() {
     assert_eq!(job_count(&router).await, 0);
 }
 
+#[cfg(feature = "quotas")]
+#[tokio::test]
+async fn quota_routes_only_call_the_probe_on_supported_explicit_refreshes() {
+    use carrel_rs::agent::quota::QuotaWindow;
+    use std::{
+        path::{Path, PathBuf},
+        sync::Mutex,
+    };
+
+    #[derive(Default)]
+    struct QuotaProbe(Mutex<Vec<String>>);
+
+    impl DetectProbe for QuotaProbe {
+        fn find(&self, _id: &str) -> Option<PathBuf> {
+            None
+        }
+
+        fn version(&self, _bin: &Path) -> String {
+            String::new()
+        }
+
+        fn models(&self, _id: &str) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn refresh_quota(&self, id: &str) -> Vec<QuotaWindow> {
+            self.0.lock().unwrap().push(id.to_owned());
+            Vec::new()
+        }
+    }
+
+    let probe = Arc::new(QuotaProbe::default());
+    let (dir, _) = build_library();
+    let router =
+        router(app_state(dir.path())).layer(Extension(probe.clone() as Arc<dyn DetectProbe>));
+
+    let (status, body, _) = request(&router, "GET", "/api/providers/quotas", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value(&body), serde_json::json!({}));
+
+    let (status, body) = post(&router, "/api/providers/aider/quota").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value(&body), serde_json::json!([]));
+    assert!(probe.0.lock().unwrap().is_empty());
+
+    for id in ["codex", "copilot", "opencode"] {
+        let (status, body) = post(&router, &format!("/api/providers/{id}/quota")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(value(&body), serde_json::json!([]));
+    }
+    assert_eq!(*probe.0.lock().unwrap(), ["codex", "copilot", "opencode"]);
+}
+
 #[tokio::test]
 async fn provider_signin_uses_injected_launcher_and_maps_errors() {
     use carrel_rs::agent::detect::SignInLauncher;

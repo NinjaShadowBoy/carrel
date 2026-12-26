@@ -2,6 +2,7 @@
 definePageMeta({ name: 'practice', tab: true })
 // Port of the v1 exam dashboard (_exam/app/app.js courseView) plus weak
 // concepts with re-teach / more questions, live grading state and language choice.
+import ButlerSpot from '~/components/ButlerSpot.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -216,7 +217,8 @@ async function removeAttempt(a: AttemptSummary) {
       </UAlert>
 
       <!-- empty bank -->
-      <UEmpty v-if="!s.total" icon="i-lucide-circle-help" :title="$t('practice.emptyTitle')" :description="$t('practice.emptyBody')">
+      <UEmpty v-if="!s.total" :title="$t('practice.emptyTitle')" :description="$t('practice.emptyBody')">
+        <template #leading><ButlerSpot act="think" :job="bankBuild?.type" :size="128" icon="i-lucide-circle-help" /></template>
         <template v-if="canStart('bank.build')" #actions>
           <JobButton :job="bankBuild" :label="$t('practice.buildBank')" :running-label="$t('practice.building')" variant="primary" icon="sparkle" @start="startJob('bank.build', id, ctx.withAttach())" />
         </template>
@@ -235,7 +237,7 @@ async function removeAttempt(a: AttemptSummary) {
             </div>
             <p class="small muted">{{ $t('practice.sprint.hint') }}</p>
             <div class="row">
-              <UButton color="primary" variant="solid" size="xs" icon="i-lucide-zap" :loading="sprinting" @click="startSprint">
+              <UButton color="primary" variant="solid" size="sm" icon="i-lucide-zap" :loading="sprinting" @click="startSprint">
                 {{ $t('practice.sprint.start') }}
               </UButton>
               <UButton
@@ -261,7 +263,7 @@ async function removeAttempt(a: AttemptSummary) {
         <section class="weak" aria-labelledby="weak-h">
           <h2 id="weak-h" class="h">{{ $t('practice.weak') }}</h2>
           <p v-if="!course.weak_concepts.length" class="muted small">{{ $t('practice.noWeak') }}</p>
-          <ul class="weak-list">
+          <ul v-else class="weak-list">
             <li v-for="w in course.weak_concepts" :key="w.id">
               <div class="w-top">
                 <span class="w-title serif"><Tx :t="w.title" /></span>
@@ -424,23 +426,26 @@ async function removeAttempt(a: AttemptSummary) {
 </template>
 
 <style scoped>
+.practice { container-type: inline-size; }
 .cols { display: grid; gap: 28px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; margin-top: 10px; }
-@media (max-width: 860px) { .cols { grid-template-columns: 1fr; } }
-.h { font-size: 1.3rem; margin: 10px 0 12px; }
-.sprint { display: grid; gap: 6px; padding: 16px 18px; margin-bottom: 14px; border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--rule)); border-radius: 12px; background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 3%, var(--surface)) 0%, var(--surface) 60%); box-shadow: var(--shadow-xs); }
+@container (max-width: 780px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+.h, .section-head h2 { font: 600 1.4rem/1.2 var(--serif); }
+.h { margin: 10px 0 12px; }
+.sprint { display: grid; gap: 10px; padding: 18px 20px; margin-bottom: 14px; border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--rule)); border-radius: var(--radius-xl); background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 3%, var(--surface)) 0%, var(--surface) 60%); box-shadow: var(--shadow-xs); }
 .sprint-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sprint p { margin: 0; }
 .sprint .row { flex-wrap: wrap; gap: 8px; }
-.weak-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
-.weak-list li { padding: 13px 10px; border-bottom: 1px solid var(--rule); border-radius: 8px; transition: background-color var(--t-fast) var(--ease); }
+.weak-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius-xl); overflow: hidden; }
+.weak-list li { padding: 16px 18px; overflow-wrap: anywhere; transition: background-color var(--t-fast) var(--ease); }
+.weak-list li + li { border-top: 1px solid var(--rule); }
 .weak-list li:hover { background: color-mix(in srgb, var(--surface-2) 65%, transparent); }
-.w-top { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
+.w-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; justify-content: space-between; }
 .w-title { font-size: 1.05rem; }
 .w-meta { margin: 3px 0 8px; }
 .concepts { margin-top: 14px; }
 .measure { max-width: 70ch; }
 .calib { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
-.cal { padding: 16px 18px; border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-xs); }
+.cal { padding: 16px 18px; border: 1px solid var(--rule); border-radius: var(--radius-xl); background: var(--surface); box-shadow: var(--shadow-xs); }
 .cal-v { margin: 0; font: 600 1.5rem/1.1 var(--sans); letter-spacing: -0.02em; }
 .cal-bar { position: relative; height: 6px; background: var(--surface-2); border-radius: 3px; margin: 10px 0 6px; }
 .cal-bar i { display: block; height: 100%; background: var(--course-deco); border-radius: 3px; }

@@ -411,6 +411,8 @@ function onKeydown(ev: KeyboardEvent) {
     }
   }
   emit('keydown', ev)
+  // Keep vertical caret navigation local without canceling the browser action.
+  if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') ev.stopPropagation()
 }
 
 function onDragOver(ev: DragEvent) {
@@ -522,8 +524,8 @@ defineExpose({
   content: attr(data-placeholder);
   color: var(--muted);
   pointer-events: none;
-  float: left;
-  height: 0;
+  display: block;
+  white-space: normal;
 }
 
 .ic-editor :deep(.ic-chip) {

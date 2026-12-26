@@ -13,6 +13,6 @@ pub struct Changelog {
 pub async fn get(State(state): State<AppState>) -> Json<Changelog> {
     Json(Changelog {
         version: state.version.clone(),
-        markdown: include_str!("../../CHANGELOG.md").to_owned(),
+        markdown: include_str!(concat!(env!("OUT_DIR"), "/changelog.md")).to_owned(),
     })
 }

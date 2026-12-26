@@ -1,6 +1,14 @@
+// #slice quotas
+import quota from './quotas.en'
+// #end quotas
+// #slice packages
+import pkg from './packages.en'
+// #end packages
+import practice from './practice.en'
 // English UI strings. vue-i18n syntax: {name} interpolates, "a | b" is a plural.
 // Do not use the characters at-sign, dollar or pipe as text.
 export default {
+  // #slice analytics
   analytics: {
     title: 'Analytics', subtitle: 'AI spending, usage, and task success', subtitleLearning: 'Upcoming reviews, recall health, and exam scores', refresh: 'Refresh', tabUsage: 'AI Usage', tabLearning: 'Learning', range: 'Period', r7: '7d', r30: '30d', r90: '90d', custom: 'Custom', all: 'All', from: 'From', to: 'To', resetFilters: 'Reset',
     metric: 'Measure', stackBy: 'Stack by', cumulative: 'Cumulative', chartCost: 'Spend over time', chartTime: 'Processing time', chartTokens: 'Volume over time', chartRuns: 'Tasks over time', chartTokenSplit: 'Input vs reply', dailyTotals: 'Daily totals', cumulativeTotals: 'Running total',
@@ -13,6 +21,7 @@ export default {
     breakdown: 'Breakdown', tabByCategory: 'Category', tabByTask: 'Task', tabByTier: 'Size', tabRecentRuns: 'Recent tasks', name: 'Name', runCount: 'Tasks', avgCost: 'Avg cost', avgMin: 'Avg min', avgTime: 'Avg time', avgTokens: 'Avg volume', cacheHit: 'Reused', totalCost: 'Total cost', failRate: 'Fail rate', colDate: 'Date', colCourse: 'Course', colModel: 'Model', colStatus: 'Status', colDuration: 'Duration', noData: 'No tasks in this period', noDataHint: 'Try a longer period or clear filters.', loadFailed: 'Could not load analytics.',
     activityWindow: 'Period', kpiDueToday: 'Due today', overdueBadge: 'overdue', conceptsUnit: 'concepts', kpiMeanR: 'Recall chance', onTarget: 'On target', belowTarget: 'Below target', target90: 'Goal: 90%', kpiMedianS: 'Memory strength', matureLabel: 'solid', newLabel: 'new', kpiStreak: 'Active streak', lessonsUnit: 'lessons', kpiMeanScore: 'Mean exam score', finishedUnit: 'finished', forecastTitle: '30-day review forecast', forecastHint: 'Reviews coming up and overdue', dueSeries: 'Due', noDueCards: 'No reviews scheduled in the next 30 days', trajectoryTitle: 'Exam score trajectory', trajectoryHint: 'Exam scores out of 20 (pass line at 10)', scoreLabel: 'Score', noAttemptsYet: 'No graded attempts yet', studyHeatmapTitle: 'Study consistency', studyHeatmapHint: 'Daily reviews, lessons, and checks', actionsUnit: 'actions', reviewsUnit: 'reviews', quizzesUnit: 'quizzes', stabilityDist: 'Memory strength', stabilityDistHint: 'Days each concept stays fresh', difficultyDist: 'Concept difficulty', difficultyDistHint: 'Scale from 1 (easy) to 10 (hard)', cardsUnit: 'cards', noCardsYet: 'No reviewed cards yet', calibrationTitle: 'Confidence vs score', calibrationHint: 'How often you are right when you feel sure', calGuess: 'Guess', calUnsure: 'Unsure', calSure: 'Sure', accuracyLabel: 'Accuracy', overconfident: 'Overconfident', underconfident: 'Underconfident', noCalibration: 'Need more rated answers', weakConceptsTitle: 'Concepts to review first', weakConceptsHint: 'Confident mistakes and forgotten concepts come first', colConcept: 'Concept', colLapses: 'Forgotten', colFlag: 'Why', colRetention: 'Recall', colStability: 'Strength', colDue: 'Due', confidentError: 'Confident error', openLesson: 'Review lesson', practiceNow: 'Practice', noWeakConcepts: 'Nothing needs urgent review', loadLearningFailed: 'Could not load learning analytics.',
   },
+  // #end analytics
   ux: {
     copy: 'Copy',
     copied: 'Copied',
@@ -33,7 +42,9 @@ export default {
     selectNone: 'Clear',
     advancedAi: 'AI models & backups',
     localTools: 'Diagram and PDF tools',
+    // #slice analytics
     viewAnalytics: 'View analytics',
+    // #end analytics
     confirmLeaveUnsaved: 'You have unsaved course settings. Leave without saving?',
     confirmSkipPart: 'Skip this lesson? You can reopen or restore it anytime.',
     skip: 'Skip',
@@ -115,11 +126,13 @@ export default {
     sources: 'Sources',
     settings: 'Settings',
   },
+  // #slice changelog
   whatsNew: {
     title: 'What’s new in Carrel {version}',
     link: 'What’s new',
     loadFailed: 'Could not load release notes',
   },
+  // #end changelog
   update: {
     check: 'Check for updates',
     checking: 'Checking…',
@@ -267,56 +280,25 @@ export default {
     sections: 'Course sections',
   },
   share: {
+    // #slice packages
     menu: 'Share',
     hint: 'Shares lessons and questions, not your progress or original PDFs.',
     course: 'Share this course', exam: 'Share the exam questions',
     lesson: 'Share this lesson',
-    notebook: { title: 'Gemini Notebook', export: 'Export for Gemini Notebook', section: 'Export', carrelTitle: 'Carrel package', carrelCourse: 'Export course (.carrel)', carrelExam: 'Export exam bank (.carrel)', btnTxt: 'Download .txt', btnMd: 'Download .md', hint: 'Bundles your course into one file. Marks slides and exercises as your main source, notes as hints, and your own answers as practice work.', sectionHint: 'One file ready to upload to Gemini Notebook.', done: 'Downloaded {file}', failed: 'Could not export for Gemini Notebook', restricted: 'Restricted courses cannot be exported automatically.' },
+    // #end packages
+    notebook: {
+      // #slice packages
+      carrelTitle: 'Carrel package', carrelCourse: 'Export course (.carrel)', carrelExam: 'Export exam bank (.carrel)',
+      // #end packages
+      // #slice notebook
+      title: 'Gemini Notebook', export: 'Export for Gemini Notebook', section: 'Export',
+      btnTxt: 'Download .txt', btnMd: 'Download .md', hint: 'Bundles your course into one file. Marks slides and exercises as your main source, notes as hints, and your own answers as practice work.', sectionHint: 'One file ready to upload to Gemini Notebook.', done: 'Downloaded {file}', failed: 'Could not export for Gemini Notebook', restricted: 'Restricted courses cannot be exported automatically.',
+      // #end notebook
+    },
   },
-  pkg: {
-    title: 'Import a shared course',
-    noFile: 'No package to import',
-    loading: 'Reading the package…',
-    inspectFailed: 'This file cannot be imported: {error}',
-    unknown: 'Unknown',
-    kindLabel: 'Contents',
-    kind: { course: 'Whole course', lesson: 'One lesson', exam: 'Exam questions' },
-    courseLabel: 'Course',
-    lessonLabel: 'Lesson',
-    createdLabel: 'Shared on',
-    lessonsLabel: 'Lessons',
-    filesLabel: 'Files',
-    targetLabel: 'Where it goes',
-    newCourse: 'A new course',
-    folder: 'Folder: {name}',
-    nameLabel: 'Folder name',
-    namePh: 'Course folder',
-    lessonId: 'It becomes lesson {id}',
-    noTarget: 'Nothing here can take this package. Create a course first, then copy the file into the library folder.',
-    noProgress: 'Your progress and your own course files stay as they are.',
-    overwrite: 'Replace what exists',
-    overwriteHint: 'Replaces files of the same name in that course. Your progress and your questions stay.',
-    action: 'Import',
-    importFailed: 'Import failed',
-    createdCourse: 'Created the course {course}',
-    addedTo: 'Added to {course}',
-    added: '{terms} terms, {concepts} concepts and {topics} exam questions added',
-    renamed: 'Lesson {from} was already there: it is now {id}.',
-    lessonImported: 'Lesson {id} imported.',
-    moduleAdded: 'Added to module {module}.',
-    module: 'Module {module}.',
-    pendingDone: 'The file stays in the library as {name}.',
-    missingTitle: 'Put your own copies of these course files in the course folder:',
-    foundTitle: 'Already here:',
-    validationErrors: 'Issues found:',
-    validationWarnings: 'Warnings:',
-    pendingTitle: 'Packages ready to import',
-    pendingHint: 'Found .carrel files in your library.',
-    pendingImport: 'Import',
-    pendingError: 'Invalid package',
-    importButton: 'Import package',
-    dropHint: 'Drop a .carrel file anywhere on this page to import it.',
-  },
+  // #slice packages
+  pkg,
+  // #end packages
   courseIcon: {
     label: 'Icon',
     auto: 'Automatic',
@@ -411,6 +393,9 @@ export default {
     signIn: 'Sign in',
     test: 'Test',
     works: 'Works: {model} answered in {s} s',
+    // #slice quotas
+    quota,
+    // #end quotas
     state: { works: 'Works', installed: 'Installed', missing: 'Not installed' },
     about: {
       opencode: 'Free models, no account or API key.',
@@ -655,31 +640,7 @@ export default {
     selectHint: 'Tip: select a passage to ask about it.',
     saveFailed: 'Could not save your answer',
   },
-  quiz: {
-    format: {
-      mcq: 'Check yourself',
-      multi: 'Several answers',
-      truefalse: 'True or false',
-      short: 'In your own words',
-    },
-    correct: 'Right',
-    incorrect: 'Not quite',
-    yourAnswer: 'Your answer',
-    missed: 'missed',
-    check: 'Check',
-    true: 'True',
-    false: 'False',
-    shortPlaceholder: 'Write your answer before revealing the model one.',
-    reveal: 'Reveal the answer',
-    askTutor: 'Ask the tutor to check',
-    askedTutor: 'Sent to the tutor',
-    modelAnswer: 'Model answer',
-    selfRate: 'Compared with it, your answer was…',
-    gotIt: 'Right',
-    notQuite: 'Not quite',
-    why: 'Why',
-    again: 'Try again',
-  },
+  ...practice,
   threads: {
     toolbar: 'Ask about the selection',
     ask: 'Ask',
@@ -1350,12 +1311,19 @@ export default {
     switchLibrary: 'Open another library',
   },
   phone: {
+    privateLink: 'Or send this one-time link only to your phone. Keep this window open.',
+    newCode: 'Generate a new code',
+    validFor: 'New code in {time}',
+    copyLink: 'Copy pairing link',
+    copyCode: 'Copy code',
+    codeReady: 'Code recognised. Tap Connect to pair this phone.',
+    download: 'Download Tailscale',
     button: 'Use on your phone',
     offLead: 'Turn on phone access, then scan a QR code with your phone. Only the phones you pair can connect.',
     turnOn: 'Turn on phone access',
     turnOff: 'Turn off phone access',
     scanSimple: 'Scan this code with your phone’s camera.',
-    viaWifi: 'Over {name}: the phone must be on the same Wi-Fi as this PC.',
+    viaWifi: 'Connect your phone to the same Wi-Fi as this computer.',
     viaTailscale: 'Over Tailscale: works anywhere, encrypted.',
     viaOther: 'Over {name}.',
     pairedNow: '{name} is connected. You can close this window.',
@@ -1396,7 +1364,7 @@ export default {
     unpairBody: 'It loses access to Carrel until you scan a new QR code on the PC.',
     noAddressLocal: 'Home network access is off and Tailscale is not set up yet. Turn one of them on below.',
     tsTitle: 'Away from home (Tailscale)',
-    tsWhy: 'Access Carrel securely from anywhere over the internet. Free for personal use, and lets you install Carrel as a phone app.',
+    tsWhy: 'Tailscale is optional on home Wi-Fi. Use it away from home or when campus Wi-Fi blocks connections between devices. Install it on both devices, sign in with the same account and keep this computer on.',
     tsRun: 'Run this once on your PC to finish setup:',
     tsServing: 'Remote access is on: {url}.',
     lanAccess: 'Also allow same Wi-Fi',
@@ -1496,7 +1464,9 @@ export default {
     actions: 'Actions',
     home: 'Library home',
     newCourse: 'New course',
+    // #slice analytics
     analytics: 'Usage and analytics',
+    // #end analytics
     settings: 'Settings',
     tasks: 'Open tasks',
     toggleTheme: 'Switch light or dark theme',
@@ -1505,8 +1475,12 @@ export default {
     hintClose: 'Close',
     switchLibrary: 'Switch library',
     refreshTools: 'Check AI & tools',
+    // #slice assistant
     askCarrel: 'Ask Carrel…',
+    // #end assistant
+    // #slice assistant
     askCarrelHint: 'Assistant',
+    // #end assistant
   },
   lifecycle: {
     delete: 'Delete',
@@ -1580,16 +1554,30 @@ export default {
     switch: 'Switch',
     courses: 'Courses',
     dueReviews: 'Due',
+    // #slice analytics
     analytics: 'Analytics',
+    // #end analytics
     settings: 'Settings',
+    // #slice assistant
     assistantTitle: 'Assistant',
+    // #end assistant
+    // #slice assistant
     assistantIdle: 'Ask anything',
+    // #end assistant
     scope: {
       read: 'Read-only device',
       study: 'Study device',
     },
   },
+  // #slice assistant
   assistant: {
+    requestSize: 'This request is too large to send. Your messages are still here.',
+    hopPause: 'Paused after 16 actions. Send a message to continue.',
+    reuse: 'Edit as a new message',
+    queued: 'Waiting to send',
+    enqueue: 'Send after this task',
+    unqueue: 'Remove from queue',
+    latest: 'Jump to latest',
     title: 'Assistant',
     ephemeralHint: 'Not saved',
     clear: 'Clear',
@@ -1664,7 +1652,11 @@ export default {
     cmdSettings: 'Open Settings',
     cmdClear: 'Start a new chat',
   },
+  // #end assistant
   dashboard: {
+    quickReview: 'Quick review · 5 min',
+    resumeLesson: 'Resume lesson',
+    openLesson: 'Open lesson',
     kpiLabel: 'Overview',
     dueToday: 'due | due',
     reviewNow: 'Review',
