@@ -230,6 +230,9 @@ If the publish job is skipped solely because macOS jobs failed or were cancelled
 
 - Each language is its own page (`/` in English, `/fr/`, `/es/`...), so search engines and link previews see it. `/` sends visitors to the first of their browser's languages the site has, unless they chose one from the menu. The other pages never redirect.
 - `text/en.ts` is the original. Change a sentence in every language in the same commit; `web/tests/site-languages.test.ts` catches missing ones. To add a language, translate that file and list it in `build.ts`.
+- For search engines, `build.ts` writes each page's canonical address, translations and [schema.org](https://schema.org) facts, plus `sitemap.xml`, `robots.txt` and `404.html`. `title` and `description` in `text/` are what search results show: at most 60 and 160 characters, in words students search for. `shareTitle` is the line shown for shared links. Only claim what the page says: no invented ratings, and no "open source" while the repository has no licence.
+- `style.css` is written into every page, so there is no separate file to wait for. After replacing the film, update its date and length in `facts()`.
+- `site/publish.sh` waits until the new pages are up, then sends their addresses to IndexNow, which Bing, Yandex and others read. Google finds changes through the sitemap.
 - `bun site/share.ts` redraws the pictures shown for shared links. Run it after changing Butler or the top of the page, then build again.
 - `site/CNAME` holds the custom domain. Publishing replaces everything on `gh-pages`, so without that file GitHub drops the domain. Change the domain there, not only in the GitHub settings.
 - Download links are written into the page and refreshed from the latest GitHub release by file name ending. Keep those endings stable. After a release, update `RELEASE` in `site/build.ts` too, for visitors whose browser cannot reach the GitHub API.

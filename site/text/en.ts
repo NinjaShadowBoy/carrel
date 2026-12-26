@@ -3,8 +3,10 @@
 const text = {
   name: 'English',
   page: {
-    title: 'Carrel: use AI to study without feeling like a fraud',
-    description: 'Carrel turns your course files into lessons and marked exams. Free for Windows, Linux and macOS, with no account.',
+    // The title and description are what search results show: say what people search for.
+    title: 'Carrel: AI study app that turns slides and PDFs into exams',
+    description: 'Turn your lecture slides and PDFs into lessons and timed practice exams, marked strictly. A free AI study app for Windows, macOS and Linux, with no account.',
+    shareTitle: 'Carrel: use AI to study without feeling like a fraud',
     shareText: 'Lessons and marked exams from your own course files.',
     skip: 'Skip to content',
     navLabel: 'Main',
@@ -68,7 +70,7 @@ const text = {
     job_comfort: 'Go over what I got wrong',
     factsTitle: 'Before you download',
     need: 'What do I need?',
-    needText: 'Your course files and an AI. Carrel works with Claude Code, Codex, Copilot and 15 other command-line assistants, or any OpenAI-compatible server, such as Ollama. If you have none, it can install OpenCode, which has free models.',
+    needText: 'Your course files, such as slides or PDFs, and an AI. Carrel works with Claude Code, Codex, Copilot and 15 other command-line assistants, or any OpenAI-compatible server, such as Ollama. If you have none, it can install OpenCode, which has free models.',
     files: 'Where do my files go?',
     filesText: 'They stay in a folder on your computer. Carrel has no server. The AI you pick does receive the passages and answers it works on, unless it runs on your machine.',
     mistakes: 'Can the AI be wrong?',

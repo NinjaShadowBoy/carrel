@@ -3,8 +3,9 @@ import type { Text } from './en'
 export default {
   name: 'Deutsch',
   page: {
-    title: 'Carrel: mit KI lernen, ohne sich wie ein Hochstapler zu fühlen',
-    description: 'Carrel macht aus deinen Kursunterlagen Lektionen und korrigierte Prüfungen. Kostenlos für Windows, Linux und macOS, ohne Konto.',
+    title: 'Carrel: Lernen mit KI, Probeklausuren aus deinen PDFs',
+    description: 'Carrel macht aus deinen Folien und PDFs Lektionen und Probeklausuren auf Zeit, streng korrigiert. Kostenlos für Windows, macOS und Linux, ohne Konto.',
+    shareTitle: 'Carrel: mit KI lernen, ohne sich wie ein Hochstapler zu fühlen',
     shareText: 'Lektionen und korrigierte Prüfungen aus deinen eigenen Kursunterlagen.',
     skip: 'Zum Inhalt springen',
     navLabel: 'Hauptmenü',
@@ -68,7 +69,7 @@ export default {
     job_comfort: 'Meine Fehler durchgehen',
     factsTitle: 'Vor dem Download',
     need: 'Was brauche ich?',
-    needText: 'Deine Kursunterlagen und eine KI. Carrel funktioniert mit Claude Code, Codex, Copilot und 15 weiteren Kommandozeilen-Assistenten, oder mit jedem OpenAI-kompatiblen Server, etwa Ollama. Wenn du nichts davon hast, kann es OpenCode installieren, das kostenlose Modelle bietet.',
+    needText: 'Deine Kursunterlagen, zum Beispiel Folien oder PDFs, und eine KI. Carrel funktioniert mit Claude Code, Codex, Copilot und 15 weiteren Kommandozeilen-Assistenten, oder mit jedem OpenAI-kompatiblen Server, etwa Ollama. Wenn du nichts davon hast, kann es OpenCode installieren, das kostenlose Modelle bietet.',
     files: 'Wohin gehen meine Dateien?',
     filesText: 'Sie bleiben in einem Ordner auf deinem Computer. Carrel hat keinen Server. Die KI, die du wählst, bekommt allerdings die Stellen und Antworten, an denen sie arbeitet, außer sie läuft auf deinem Rechner.',
     mistakes: 'Kann die KI sich irren?',
