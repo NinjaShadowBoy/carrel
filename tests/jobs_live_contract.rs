@@ -924,8 +924,8 @@ async fn thread_answer_strips_misconceptions_and_records_them_in_the_bank() {
     assert_eq!(
         changed,
         vec![
-            &json!({"type":"changed","course":"C","what":"threads","id":"0001-a"}),
             &json!({"type":"changed","course":"C","what":"exam"}),
+            &json!({"type":"changed","course":"C","what":"threads","id":"0001-a"}),
         ]
     );
 }
@@ -2266,4 +2266,66 @@ async fn get_app_redacts_http_api_key_and_exposes_has_key() {
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert!(v["settings"].get("http_api_key").is_none());
     assert_eq!(v["settings"]["http_has_key"], true);
+}
+
+/// Writes a lesson the way an agent does: straight to disk, unreported.
+struct WritingProvider {
+    study: PathBuf,
+    outcome: Result<ProviderReply, String>,
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl ProviderCli for WritingProvider {
+    fn run(&self, request: ProviderRequest) -> Result<ProviderReply, String> {
+        self.requests.lock().unwrap().push(request);
+        for lesson in ["0090-other", "0091-mine"] {
+            let dir = self.study.join("lessons").join(lesson);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("lesson.en.md"), "# New").unwrap();
+        }
+        self.outcome.clone()
+    }
+}
+
+#[tokio::test]
+async fn files_the_agent_wrote_refresh_pages_even_when_the_job_fails() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    let _reset = PauseReset;
+    std::fs::write(
+        cfg.path().join("config.json"),
+        r#"{"settings":{"provider":"codex","agent_commands":"all"}}"#,
+    )
+    .unwrap();
+    let mut done = reply("written");
+    done.changed = vec!["lessons/0091-mine/lesson.en.md".to_owned()];
+    for (outcome, first) in [
+        (Ok(done), "lessons/0091-mine/lesson.en.md"),
+        (Err("boom".to_owned()), "lessons/0090-other/lesson.en.md"),
+    ] {
+        let failed = outcome.is_err();
+        let (dir, _) = build_library();
+        let hub = Arc::new(EventHub::default());
+        let mut rx = hub.subscribe();
+        let store = JobStore::default();
+        let provider = Arc::new(WritingProvider {
+            study: dir.path().join("C/study"),
+            outcome,
+            requests: Mutex::new(Vec::new()),
+        });
+        let finished = runtime(app_state(dir.path()), &store, &hub, provider.clone())
+            .enqueue(job("lesson.create"));
+        assert_eq!(finished.error.is_some(), failed);
+        assert!(provider.requests.lock().unwrap()[0].allow_commands);
+        let changed = finished.result.unwrap().changed;
+        assert_eq!(changed.len(), 2, "{changed:?}");
+        assert_eq!(changed[0], first);
+        let emitted = events(&mut rx);
+        for lesson in ["0090-other", "0091-mine"] {
+            assert!(
+                emitted
+                    .contains(&json!({"type":"changed","course":"C","what":"lesson","id":lesson}))
+            );
+        }
+    }
 }

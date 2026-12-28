@@ -2,6 +2,11 @@
 
 What changed in each version of Carrel, newest first.
 
+## 0.3.6 (2026-12-28)
+
+- New lessons appear as soon as they are written, without reloading the page.
+- Fixed Claude being refused permission to check its work, draw diagrams and add exam questions.
+
 ## 0.3.5 (2026-12-25)
 
 - Butler has been redrawn. He moves and holds things naturally, and stays sharp when you zoom in.

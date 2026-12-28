@@ -374,3 +374,22 @@ fn uses_env_node_detects_shebang_scripts_only() {
     fs::write(&elf, b"\x7fELF\x02\x01\x01\x00").unwrap();
     assert!(!crate::agent::detect::uses_env_node(&elf));
 }
+
+#[test]
+fn claude_may_run_carrel_and_other_commands_only_when_allowed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut spec = spec("claude");
+    spec.carrel = PathBuf::from("/opt/my apps/carrel");
+    let has = |spec: &Spec, rule: &str| {
+        let args = command_line(spec, tmp.path()).unwrap().args;
+        args.iter().any(|arg| arg == rule)
+    };
+    assert!(has(&spec, "Bash(/opt/my apps/carrel *)"));
+    assert!(has(&spec, "Bash(\"/opt/my apps/carrel\" *)"));
+    assert!(!has(&spec, "Bash"));
+    spec.allow_commands = true;
+    assert!(has(&spec, "Bash"));
+    spec.no_tools = true;
+    assert!(!has(&spec, "Bash"));
+    assert!(!has(&spec, "Bash(/opt/my apps/carrel *)"));
+}

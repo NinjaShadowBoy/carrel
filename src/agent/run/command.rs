@@ -140,8 +140,32 @@ fn claude(spec: &Spec, prompt: String) -> CommandPlan {
             "WebSearch".into(),
             "WebFetch".into(),
         ]);
+        args.extend(claude_command_rules(spec));
     }
     CommandPlan::with_stdin(args, prompt)
+}
+
+/// The shell commands Claude may run. A background task has nobody to approve
+/// a command, so one missing here is refused.
+fn claude_command_rules(spec: &Spec) -> Vec<String> {
+    let mut rules = Vec::new();
+    let carrel = path_text(&spec.carrel);
+    if !carrel.is_empty() {
+        // Rules match the command as typed: the prompt uses forward slashes,
+        // and quotes a path with spaces.
+        for path in [carrel.clone(), carrel.replace('\\', "/")] {
+            for rule in [format!("Bash({path} *)"), format!("Bash(\"{path}\" *)")] {
+                if !rules.contains(&rule) {
+                    rules.push(rule);
+                }
+            }
+        }
+    }
+    rules.extend(["Bash(java *)".into(), "Bash(pdftotext *)".into()]);
+    if spec.allow_commands {
+        rules.push("Bash".into());
+    }
+    rules
 }
 
 fn codex(spec: &Spec, prompt: String, work_dir: &Path, schema_file: Option<&Path>) -> CommandPlan {

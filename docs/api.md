@@ -93,7 +93,7 @@ interface Settings {
   show_butler?: boolean;
   auto_grade: boolean;
   max_parallel_jobs: number;     // default 2
-  agent_commands?: "" | "all" | "carrel";
+  agent_commands?: "" | "all" | "carrel"; // shell commands Claude jobs may run: "all" = any, else only carrel, java and pdftotext
 }
 interface DetectedRuntime {
   name: "kiri" | "podman" | "docker";
@@ -724,9 +724,13 @@ Job params:
 
 Any agent job also accepts `attach: string[]` (paths relative to the course
 folder). `result.changed` lists the study files the job added, changed or
-removed, relative to `study/` (for example `lessons/0004-x/lesson.en.md`).
-When the agent wrote study files and `validate` still reports errors, the job
-is `failed` with the errors in `error` (the files are kept). Jobs that were
+removed, relative to `study/` (for example `lessons/0004-x/lesson.en.md`), also
+when the job failed. It compares the folder before and after the run and leaves
+out files only the app writes (threads, progress, attempts). Files the agent
+reported writing come first; the rest can include those of a job that ran at the
+same time in the same course.
+The agent is told to run `carrel validate` itself; the server does not check the
+files again when the job ends. Jobs that were
 `queued` or `running` when the app stopped are `failed` with
 `error: "app restarted"`.
 
