@@ -81,6 +81,7 @@ impl JobRuntime {
             }),
             session: session.to_owned(),
             resume,
+            allow_commands: setting("agent_commands") == "all",
             cancel: Some(self.store.register_cancel(&job.id)),
             ..ProviderRequest::default()
         }

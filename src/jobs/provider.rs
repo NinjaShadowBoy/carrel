@@ -5,7 +5,7 @@ use crate::agent::stream::ActivityDetail;
 use crate::jobs::store::JobUsage;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,6 +23,8 @@ pub struct ProviderRequest {
     pub resume: bool,
     pub schema: String,
     pub no_tools: bool,
+    /// Any shell command is allowed (`settings.agent_commands` = `all`).
+    pub allow_commands: bool,
     pub system_prompt: String,
     pub cancel: Option<crate::procutil::CancelToken>,
 }
@@ -216,14 +218,22 @@ impl ProviderCli for CliProvider {
             resume: request.resume,
             schema: request.schema.clone(),
             no_tools: request.no_tools,
+            carrel: std::env::current_exe().unwrap_or_default(),
+            allow_commands: request.allow_commands,
             system_prompt: request.system_prompt.clone(),
             timeout: Some(timeout),
             cancel: request.cancel.clone(),
             ..agent::run::Spec::default()
         };
+        let mut changed: Vec<String> = Vec::new();
         let outcome = self.runner.run_with_usage(
             spec,
             &mut |log| {
+                if let Some(ActivityDetail::FileChanged { path, .. }) = &log.detail
+                    && !changed.contains(path)
+                {
+                    changed.push(path.clone());
+                }
                 on_log(ProviderLog {
                     kind: log.kind,
                     text: log.text,
@@ -240,9 +250,14 @@ impl ProviderCli for CliProvider {
                 } else {
                     result.session
                 };
+                // Tool calls also name refused writes and files elsewhere.
+                changed.retain(|path| {
+                    Path::new(path).is_relative() && request.study_dir.join(path).is_file()
+                });
                 Ok(ProviderReply {
                     text: result.text,
                     structured: result.structured,
+                    changed,
                     logs: Vec::new(),
                     usage: job_usage(result.usage),
                     provider: provider.to_owned(),
@@ -252,7 +267,6 @@ impl ProviderCli for CliProvider {
                     resumed: !session.is_empty(),
                     usage_by_provider: None,
                     usage_by_model: usage_map(result.usage_by_model),
-                    ..ProviderReply::default()
                 })
             }
             Err(error) => {

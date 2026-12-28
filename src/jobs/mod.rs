@@ -4,12 +4,14 @@
 //! - [`installer`]: managed tool installer seam (`ToolInstaller`, `LiveToolInstaller`)
 //! - [`queue`]: `JobRuntime`, concurrency semaphores, lifecycle transitions
 //! - [`failover`]: provider fallback chains, tutor session restart, usage merging
+//! - `changes`: study files a job touched, from before/after snapshots
 //! - [`handlers`]: prompt assembly, per-kind execution, tutor diagrams, exam grading
 //! - [`digest`]: PDF digesting (`materials.digest`) and classification (`materials.classify`)
 //! - [`analytics`]: `Job` -> `AnalyticsEvent` bridge (keeps `analytics` job-agnostic)
 
 #[cfg(feature = "analytics")]
 pub mod analytics;
+mod changes;
 pub mod digest;
 pub mod failover;
 pub mod handlers;

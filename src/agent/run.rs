@@ -38,6 +38,10 @@ pub struct Spec {
     pub session: String,
     pub resume: bool,
     pub no_tools: bool,
+    /// The Carrel binary the prompt tells the agent to call; empty = none.
+    pub carrel: PathBuf,
+    /// The learner allowed AI tasks to run any shell command.
+    pub allow_commands: bool,
     pub schema: String,
     pub system_prompt: String,
     pub timeout: Option<Duration>,

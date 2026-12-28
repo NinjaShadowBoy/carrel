@@ -211,8 +211,11 @@ claude -p --output-format stream-json --verbose
        [--model <model>] [--json-schema <schema>]
 ```
 
-cwd = course folder, `--add-dir <study dir>`. For restricted courses the list
-drops `Glob`, `Grep` and `Bash(...)`, except `Bash(<carrel> *)`.
+cwd = course folder, `--add-dir <study dir>`. A background task
+has nobody to approve a command, so one that no rule covers is refused. With
+`settings.agent_commands` = `all` the list also gets a plain `"Bash"`, which
+allows every command. Restricted courses never reach this point: they run no
+AI jobs.
 
 `--setting-sources ""` and `--strict-mcp-config` keep the learner's own
 Claude Code setup (plugins, skills, hooks, MCP servers, CLAUDE.md files,

@@ -4,6 +4,7 @@
 mod grading;
 mod tutor;
 
+use super::changes::StudySnapshot;
 use super::digest::classify_context_value;
 use super::failover::{add_usage, add_usage_maps, apply_reply, clip};
 use super::provider::{ProviderReply, ProviderRequest};
@@ -147,7 +148,7 @@ impl JobRuntime {
             "icon.generate" | "text.polish" => self.run_single_prompt_job(job),
             "materials.digest" => self.run_materials_digest(job),
             kind if prompt_for(kind).is_none() => Err(format!("unsupported job type \"{kind}\"")),
-            _ => self.run_course_job(job),
+            _ => self.run_tracking_changes(job),
         }
     }
 
@@ -176,6 +177,31 @@ impl JobRuntime {
             changed: Vec::new(),
         });
         Ok(false)
+    }
+
+    /// Run a course job and record the study files it touched, also when it
+    /// fails: open pages refresh and a resumed run knows what was written.
+    fn run_tracking_changes(&self, job: &mut Job) -> Result<bool, String> {
+        let study = match self.state.library().course_dir(&job.course) {
+            Ok(Some(dir)) => dir.join("study"),
+            _ => return self.run_course_job(job),
+        };
+        let before = StudySnapshot::take(&study);
+        let outcome = self.run_course_job(job);
+        let touched = before.changed_since(&study);
+        // A failed tutor answer already saved and published its thread.
+        if touched.is_empty() || (outcome.is_err() && job.kind == "thread.answer") {
+            return outcome;
+        }
+        // Paths the provider reported stay first: jobs running side by side
+        // share the folder, and the first lesson listed is the job's own.
+        let changed = &mut job.result.get_or_insert_with(JobResult::default).changed;
+        for path in touched {
+            if !changed.contains(&path) {
+                changed.push(path);
+            }
+        }
+        outcome
     }
 
     fn run_course_job(&self, job: &mut Job) -> Result<bool, String> {
