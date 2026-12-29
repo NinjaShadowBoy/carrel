@@ -224,13 +224,15 @@ Prefer a new version: installed apps are never offered a rebuilt one under the s
 
 If the publish job is skipped solely because macOS jobs failed or were cancelled, follow the platform policy in [AGENTS.md](../AGENTS.md#finishing-changes). Download the signed draft assets and successful standalone archives from the same tag run. Verify Linux and Windows installers, updater entries and signatures. Use the publish job’s checksum and release notes steps with the available archives, omit unavailable downloads from the notes, upload the archives and checksum list, then publish the draft and verify the downloads. When retrying other failures, target the individual Linux or Windows job ID.
 
+Source is MIT and binaries are GPL-3.0-only ([why](DECISIONS.md)). Archives and installers must carry both license texts and `THIRD_PARTY_NOTICES.md`, and the release tag must stay public: it is the source offered for that binary.
+
 ### The landing page
 
 `site/` is the website at <https://carrel.alexabena.space/>: `page.html`, its words in `text/<language>.ts`, `style.css`, and `main.ts`, which draws Butler with the app's own rig and figure. `site/publish.sh --build` writes the site to `site/dist/` for a local look (`python3 -m http.server -d site/dist`); `site/publish.sh` also pushes it to the `gh-pages` branch, which GitHub Pages serves.
 
 - Each language is its own page (`/` in English, `/fr/`, `/es/`...), so search engines and link previews see it. `/` sends visitors to the first of their browser's languages the site has, unless they chose one from the menu. The other pages never redirect.
 - `text/en.ts` is the original. Change a sentence in every language in the same commit; `web/tests/site-languages.test.ts` catches missing ones. To add a language, translate that file and list it in `build.ts`.
-- For search engines, `build.ts` writes each page's canonical address, translations and [schema.org](https://schema.org) facts, plus `sitemap.xml`, `robots.txt` and `404.html`. `title` and `description` in `text/` are what search results show: at most 60 and 160 characters, in words students search for. `shareTitle` is the line shown for shared links. Only claim what the page says: no invented ratings, and no "open source" while the repository has no licence.
+- For search engines, `build.ts` writes each page's canonical address, translations and [schema.org](https://schema.org) facts, plus `sitemap.xml`, `robots.txt` and `404.html`. `title` and `description` in `text/` are what search results show: at most 60 and 160 characters, in words students search for. `shareTitle` is the line shown for shared links. Only claim what the page says: no invented ratings.
 - `style.css` is written into every page, so there is no separate file to wait for. After replacing the film, update its date and length in `facts()`.
 - `site/publish.sh` waits until the new pages are up, then sends their addresses to IndexNow, which Bing, Yandex and others read. Google finds changes through the sitemap.
 - `bun site/share.ts` redraws the pictures shown for shared links. Run it after changing Butler or the top of the page, then build again.

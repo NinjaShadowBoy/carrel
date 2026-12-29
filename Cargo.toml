@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 description = "Local-first, single-binary study app with an embedded Nuxt 4 SPA, multi-domain diagram engines, and AI tutoring"
 repository = "https://github.com/NinjaShadowBoy/carrel"
+license = "MIT"
 readme = "README.md"
 keywords = ["study", "education", "learning", "local-first", "cli"]
 categories = ["command-line-utilities", "web-programming"]
