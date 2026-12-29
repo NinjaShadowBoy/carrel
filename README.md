@@ -117,3 +117,10 @@ The repo keeps its design memory in `docs/` and [AGENTS.md](AGENTS.md). If you c
 | [docs/roadmap.md](docs/roadmap.md) | Shipped Phase 0–4 status, guardrails, metrics, and deferred items |
 | `docs/archive/` | Frozen Go-era snapshots (read-only) |
 | `docs/diagrams/` | Historical Go-era C4 diagrams |
+
+## License
+
+- **Source code:** [MIT](LICENSE).
+- **Downloads (standalone binaries and desktop installers):** [GPL-3.0-only](licenses/GPL-3.0.txt), because they include the GPL-3.0 `pdfium` Rust crate. The source for each download is the matching `vX.Y.Z` tag of <https://github.com/NinjaShadowBoy/carrel>. The same applies to binaries you build and share yourself.
+
+Other components keep their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

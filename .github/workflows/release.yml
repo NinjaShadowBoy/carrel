@@ -231,6 +231,8 @@ jobs:
           cp "$BIN" "${STAGE}/carrel"
           chmod 755 "${STAGE}/carrel"
           cp README.md CHANGELOG.md THIRD_PARTY_NOTICES.md "$STAGE/"
+          cp LICENSE "$STAGE/LICENSE-SOURCE-MIT.txt"
+          cp licenses/GPL-3.0.txt "$STAGE/LICENSE-BINARY-GPL-3.0.txt"
           tar -C dist -czf "dist/carrel-${TAG}-${LABEL}.tar.gz" "carrel-${TAG}-${LABEL}"
 
       - name: Smoke test and package (Windows)
@@ -253,6 +255,8 @@ jobs:
           New-Item -ItemType Directory -Force $stage | Out-Null
           Copy-Item $bin (Join-Path $stage "carrel.exe")
           Copy-Item README.md, CHANGELOG.md, THIRD_PARTY_NOTICES.md $stage
+          Copy-Item LICENSE (Join-Path $stage "LICENSE-SOURCE-MIT.txt")
+          Copy-Item licenses/GPL-3.0.txt (Join-Path $stage "LICENSE-BINARY-GPL-3.0.txt")
           Compress-Archive -Path $stage -DestinationPath "dist\$pkgName.zip" -Force
 
       - name: Upload release archive
@@ -333,6 +337,8 @@ jobs:
               | **Linux** | ARM64 (aarch64) | `carrel-{tag}-{mask}-linux-aarch64.tar.gz` |
 
               Checksums are provided in `SHA256SUMS.txt`.
+
+              These downloads are licensed under GPL-3.0-only. Their source is the [`{tag}` tag](https://github.com/NinjaShadowBoy/carrel/tree/{tag}), itself under MIT.
 
               > **macOS note:** Prebuilt binaries are currently unsigned. On first launch, run `xattr -d com.apple.quarantine ./carrel` before running `./carrel`.
 

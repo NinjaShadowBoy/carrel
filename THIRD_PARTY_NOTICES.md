@@ -1,5 +1,10 @@
 # Third-Party Notices
 
+Carrel's own source code is MIT-licensed. Compiled Carrel binaries and installers
+are distributed under GPL-3.0-only because they link the `pdfium` Rust crate
+listed below. Their source is the matching `v<version>` tag of
+https://github.com/NinjaShadowBoy/carrel.
+
 Carrel includes or links against the following third-party open-source components:
 
 ## D2 (`oss.terrastruct.com/d2`)
