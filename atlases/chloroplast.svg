@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 420">
+  <g id="outer-membrane" data-anchor="98,162">
+    <ellipse cx="300" cy="210" rx="236" ry="126" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="5"/>
+  </g>
+  <g id="inner-membrane" data-anchor="118,266">
+    <ellipse cx="300" cy="210" rx="220" ry="112" fill="var(--diag-surface, #fafafa)" stroke="var(--diag-ok, #15803d)" stroke-width="3"/>
+  </g>
+  <g id="stroma" data-anchor="456,210">
+    <ellipse cx="300" cy="210" rx="212" ry="104" fill="var(--diag-ok-soft, #ecf8f0)" opacity="0.55"/>
+  </g>
+  <g id="lamella" data-anchor="244,210">
+    <line x1="212" y1="210" x2="266" y2="210" stroke="var(--diag-ok, #15803d)" stroke-width="5" stroke-linecap="round"/>
+    <line x1="334" y1="194" x2="382" y2="194" stroke="var(--diag-ok, #15803d)" stroke-width="5" stroke-linecap="round"/>
+    <line x1="212" y1="232" x2="266" y2="232" stroke="var(--diag-ok, #15803d)" stroke-width="5" stroke-linecap="round"/>
+  </g>
+  <g id="granum" data-anchor="180,210">
+    <rect x="148" y="168" width="66" height="14" rx="6" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-ok, #15803d)" stroke-width="2.4"/>
+    <rect x="148" y="186" width="66" height="14" rx="6" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-ok, #15803d)" stroke-width="2.4"/>
+    <rect x="148" y="204" width="66" height="14" rx="6" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-ok, #15803d)" stroke-width="2.4"/>
+    <rect x="148" y="222" width="66" height="14" rx="6" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-ok, #15803d)" stroke-width="2.4"/>
+    <rect x="148" y="240" width="66" height="14" rx="6" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-ok, #15803d)" stroke-width="2.4"/>
+  </g>
+  <g id="thylakoid" data-anchor="300,174">
+    <rect x="266" y="166" width="68" height="15" rx="7" fill="var(--diag-ok, #15803d)" opacity="0.85"/>
+    <rect x="266" y="186" width="68" height="15" rx="7" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-ok, #15803d)" stroke-width="2.4"/>
+    <rect x="266" y="206" width="68" height="15" rx="7" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-ok, #15803d)" stroke-width="2.4"/>
+    <rect x="266" y="226" width="68" height="15" rx="7" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-ok, #15803d)" stroke-width="2.4"/>
+    <rect x="382" y="180" width="62" height="14" rx="6" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-ok, #15803d)" stroke-width="2.4"/>
+    <rect x="382" y="198" width="62" height="14" rx="6" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-ok, #15803d)" stroke-width="2.4"/>
+    <rect x="382" y="216" width="62" height="14" rx="6" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-ok, #15803d)" stroke-width="2.4"/>
+  </g>
+  <g id="starch-granule" data-anchor="396,262">
+    <ellipse cx="396" cy="262" rx="24" ry="15" fill="var(--diag-cat-3-soft, #fffbeb)" stroke="var(--diag-cat-3, #d97706)" stroke-width="2.4"/>
+  </g>
+  <g id="chloroplast-dna" data-anchor="300,274">
+    <circle cx="300" cy="274" r="15" fill="none" stroke="var(--diag-cat-4, #7c3aed)" stroke-width="2.8"/>
+    <circle cx="300" cy="274" r="10" fill="none" stroke="var(--diag-cat-4, #7c3aed)" stroke-width="1.4" stroke-dasharray="3 3"/>
+  </g>
+</svg>

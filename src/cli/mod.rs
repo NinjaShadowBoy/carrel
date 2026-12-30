@@ -1,10 +1,12 @@
 //! Command-line argument parsing and dispatch.
 
+mod assets;
 mod commands;
 mod serve;
 #[cfg(test)]
 mod tests;
 
+use assets::{AssetAction, asset_command, icon_command};
 use carrel_rs::{doctor, visual};
 use clap::{Parser, Subcommand};
 use commands::{
@@ -69,6 +71,16 @@ pub(super) enum Commands {
     Guide {
         names: Vec<String>,
     },
+    /// Search, fetch and resolve drawings (bio:, servier:, wiki:, elec: and more).
+    Asset {
+        #[command(subcommand)]
+        action: AssetAction,
+    },
+    /// `icon search <query>` or `icon <spec> <out.svg>` for tech logos and icons.
+    Icon {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     Visual {
         #[command(subcommand)]
         action: VisualAction,
@@ -132,9 +144,9 @@ pub(super) enum SandboxAction {
 
 #[derive(Subcommand)]
 pub(super) enum ToolsAction {
-    /// Show status of external tools (D2, PDF).
+    /// Show status of external tools (D2, PlantUML, PDF).
     Status,
-    /// Install managed external tools (all, d2, pdf).
+    /// Install managed external tools (all, d2, plantuml, pdf).
     Install { targets: Vec<String> },
 }
 
@@ -230,6 +242,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             dpi,
         )
         .map_err(Into::into),
+        Commands::Asset { action } => asset_command(action),
+        Commands::Icon { args } => icon_command(&args),
         Commands::Guide { names }
         | Commands::Visual {
             action: VisualAction::Guide { names },

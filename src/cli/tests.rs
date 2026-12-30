@@ -1,3 +1,4 @@
+use super::assets::{asset_command, is_in_study_dir};
 use super::commands::*;
 use super::serve::*;
 use super::*;
@@ -6,7 +7,7 @@ use axum::{
     http::{Request, header},
 };
 use carrel_rs::{api, app};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tower::ServiceExt;
 
 fn test_state() -> (tempfile::TempDir, app::AppState) {
@@ -563,9 +564,98 @@ fn pending_rejects_non_course_path() {
 }
 
 #[test]
-fn removed_asset_and_icon_subcommands_are_rejected() {
-    assert!(Cli::try_parse_from(["carrel-rs", "asset", "search", "foo"]).is_err());
-    assert!(Cli::try_parse_from(["carrel-rs", "icon", "search", "rust"]).is_err());
+fn asset_and_icon_subcommands_parse_and_check_study_jail() {
+    let cli = Cli::try_parse_from(["carrel-rs", "asset", "search", "--pack", "elec", "resistor"])
+        .unwrap();
+    assert!(matches!(
+        cli.command,
+        Commands::Asset {
+            action: AssetAction::Search { .. }
+        }
+    ));
+
+    let cli = Cli::try_parse_from([
+        "carrel-rs",
+        "asset",
+        "fetch",
+        "elec:resistor",
+        "C/study/r.svg",
+        "--size",
+        "48",
+    ])
+    .unwrap();
+    assert!(matches!(
+        cli.command,
+        Commands::Asset {
+            action: AssetAction::Fetch { .. }
+        }
+    ));
+
+    let cli = Cli::try_parse_from([
+        "carrel-rs",
+        "asset",
+        "resolve",
+        "--dir",
+        "C/study/diagrams/assets",
+        "r=elec:resistor",
+    ])
+    .unwrap();
+    assert!(matches!(
+        cli.command,
+        Commands::Asset {
+            action: AssetAction::Resolve { .. }
+        }
+    ));
+
+    let cli = Cli::try_parse_from(["carrel-rs", "icon", "search", "rust"]).unwrap();
+    assert!(matches!(cli.command, Commands::Icon { .. }));
+    let cli =
+        Cli::try_parse_from(["carrel-rs", "icon", "devicon:rust", "C/study/rust.svg"]).unwrap();
+    assert!(matches!(cli.command, Commands::Icon { .. }));
+
+    assert!(is_in_study_dir(Path::new("C/study/diagrams/r.svg")));
+    assert!(!is_in_study_dir(Path::new("C/outside/r.svg")));
+    assert!(!is_in_study_dir(Path::new("C/study/../outside/r.svg")));
+}
+
+#[test]
+fn offline_elec_asset_search_and_fetch_work_in_study_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    let study_out = dir.path().join("C/study/diagrams/assets/resistor.svg");
+    let resolve_dir = dir.path().join("C/study/diagrams/resolved");
+
+    asset_command(AssetAction::Search {
+        pack: "elec".to_owned(),
+        query: vec!["resistor".to_owned()],
+    })
+    .unwrap();
+
+    asset_command(AssetAction::Fetch {
+        size: 48,
+        spec: "elec:resistor".to_owned(),
+        out: study_out.clone(),
+    })
+    .unwrap();
+    assert!(study_out.is_file());
+
+    asset_command(AssetAction::Resolve {
+        dir: resolve_dir.clone(),
+        size: 48,
+        items: vec!["r=elec:resistor".to_owned(), "bat=elec:battery".to_owned()],
+    })
+    .unwrap();
+    assert!(resolve_dir.join("r.svg").is_file());
+    assert!(resolve_dir.join("bat.svg").is_file());
+
+    let outside = dir.path().join("C/not_study/r.svg");
+    assert!(
+        asset_command(AssetAction::Fetch {
+            size: 48,
+            spec: "elec:resistor".to_owned(),
+            out: outside,
+        })
+        .is_err()
+    );
 }
 
 #[test]

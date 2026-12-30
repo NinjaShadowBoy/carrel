@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 420">
+  <g id="vena-cava" data-anchor="210,82">
+    <path d="M192,38 L192,148 L228,148 L228,38 Z" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="3"/>
+    <path d="M192,315 L192,382 L226,382 L226,315 Z" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="3"/>
+  </g>
+  <g id="aorta" data-anchor="306,66">
+    <path d="M274,158 L274,78 C274,38 358,38 358,86 L358,136 L332,136 L332,88 C332,68 300,68 300,88 L300,158 Z" fill="var(--diag-cat-5-soft, #fff1f2)" stroke="var(--diag-cat-5, #e11d48)" stroke-width="3"/>
+    <rect x="292" y="34" width="12" height="22" rx="3" fill="var(--diag-cat-5-soft, #fff1f2)" stroke="var(--diag-cat-5, #e11d48)" stroke-width="2.5"/>
+    <rect x="314" y="32" width="12" height="22" rx="3" fill="var(--diag-cat-5-soft, #fff1f2)" stroke="var(--diag-cat-5, #e11d48)" stroke-width="2.5"/>
+    <rect x="336" y="36" width="12" height="22" rx="3" fill="var(--diag-cat-5-soft, #fff1f2)" stroke="var(--diag-cat-5, #e11d48)" stroke-width="2.5"/>
+  </g>
+  <g id="pulmonary-artery" data-anchor="355,112">
+    <path d="M262,184 L262,118 C262,98 282,92 316,92 L396,92 L396,118 L314,118 C296,118 288,122 288,136 L288,184 Z" fill="var(--diag-cat-6-soft, #ecfeff)" stroke="var(--diag-cat-6, #0891b2)" stroke-width="3"/>
+  </g>
+  <g id="pulmonary-vein" data-anchor="438,176">
+    <rect x="406" y="154" width="66" height="18" rx="6" fill="var(--diag-cat-5-soft, #fff1f2)" stroke="var(--diag-cat-5, #e11d48)" stroke-width="2.5"/>
+    <rect x="406" y="182" width="66" height="18" rx="6" fill="var(--diag-cat-5-soft, #fff1f2)" stroke="var(--diag-cat-5, #e11d48)" stroke-width="2.5"/>
+  </g>
+  <g id="right-atrium" data-anchor="212,188">
+    <path d="M162,150 C142,175 148,225 184,234 L256,234 L256,148 L190,148 C176,148 168,144 162,150 Z" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="3"/>
+  </g>
+  <g id="left-atrium" data-anchor="375,186">
+    <path d="M326,148 L404,148 C428,158 432,216 400,234 L326,234 Z" fill="var(--diag-cat-5-soft, #fff1f2)" stroke="var(--diag-cat-5, #e11d48)" stroke-width="3"/>
+  </g>
+  <g id="right-ventricle" data-anchor="225,295">
+    <path d="M174,236 L278,236 L278,358 C230,352 178,314 174,236 Z" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="3.2"/>
+  </g>
+  <g id="left-ventricle" data-anchor="355,298">
+    <path d="M304,236 L416,236 C418,322 364,376 304,376 Z" fill="var(--diag-cat-5-soft, #fff1f2)" stroke="var(--diag-cat-5, #e11d48)" stroke-width="3.5"/>
+  </g>
+  <g id="septum" data-anchor="291,305">
+    <path d="M278,224 L304,224 L304,376 C292,374 284,368 278,358 Z" fill="var(--diag-surface-2, #f4f4f5)" stroke="var(--diag-rule-strong, #d4d4d8)" stroke-width="2.5"/>
+  </g>
+  <g id="tricuspid-valve" data-anchor="224,236">
+    <path d="M196,234 L220,248 L248,234" fill="none" stroke="var(--diag-warn, #a15c07)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g id="mitral-valve" data-anchor="362,236">
+    <path d="M336,234 L362,248 L388,234" fill="none" stroke="var(--diag-warn, #a15c07)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

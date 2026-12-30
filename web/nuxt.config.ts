@@ -80,6 +80,20 @@ function iconCollections(): Plugin {
   }
 }
 
+// wavedrom/lib/eva.js uses direct eval() to read inline <script> tags, which
+// Carrel never needs.
+function wavedromNoEval() {
+  return {
+    name: 'carrel-wavedrom-no-eval',
+    load(id: string) {
+      if (/[\\/]wavedrom[\\/]lib[\\/]eva\.js$/.test(id)) {
+        return 'module.exports = function () { throw new Error("wavedrom eva is disabled in Carrel") };'
+      }
+      return undefined
+    },
+  }
+}
+
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   ssr: false,
@@ -183,7 +197,7 @@ export default defineNuxtConfig({
   },
 
   vite: {
-    plugins: [iconCollections()],
+    plugins: [iconCollections(), wavedromNoEval()],
     resolve: {
       // Share the lazy ESM renderer between markdown-it and diagram labels.
       // Keep subpath imports (notably the stylesheet) on normal resolution.

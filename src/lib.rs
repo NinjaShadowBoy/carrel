@@ -3,6 +3,7 @@ pub mod agent;
 pub mod analytics;
 pub mod api;
 pub mod app;
+pub mod assets;
 pub mod config;
 pub mod digest;
 pub mod doctor;

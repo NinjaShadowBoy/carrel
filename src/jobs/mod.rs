@@ -108,6 +108,14 @@ mod tests {
 
         struct FakeInstaller(Mutex<Vec<String>>);
         impl super::ToolInstaller for FakeInstaller {
+            fn install_plantuml(
+                &self,
+                log: &(dyn Fn(&str) + Send + Sync),
+            ) -> Result<String, String> {
+                log("Downloading PlantUML");
+                self.0.lock().unwrap().push("plantuml".to_owned());
+                Ok("Installed PlantUML".to_owned())
+            }
             fn install_d2(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String> {
                 log("Downloading D2");
                 self.0.lock().unwrap().push("d2".to_owned());
@@ -138,7 +146,7 @@ mod tests {
             super::JobRuntime::new(state, store, events, Arc::new(super::OfflineProvider))
                 .with_tool_installer(installer.clone());
 
-        for kind in ["tools.d2", "tools.pdf", "tools.opencode"] {
+        for kind in ["tools.plantuml", "tools.d2", "tools.pdf", "tools.opencode"] {
             let job = super::Job::new(kind, "", "Install", serde_json::Map::new());
             let done = runtime.enqueue(job);
             assert_eq!(
@@ -149,7 +157,10 @@ mod tests {
             );
             assert!(!done.log.unwrap_or_default().is_empty());
         }
-        assert_eq!(*installer.0.lock().unwrap(), vec!["d2", "pdf", "opencode"]);
+        assert_eq!(
+            *installer.0.lock().unwrap(),
+            vec!["plantuml", "d2", "pdf", "opencode"]
+        );
     }
 
     #[test]

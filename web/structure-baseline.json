@@ -1,19 +1,19 @@
 {
   "longFiles": {
-    "app/api/types.ts": 1009,
-    "app/api/client.ts": 713,
-    "app/i18n/en.ts": 1688,
-    "app/i18n/fr.ts": 1692,
+    "app/api/types.ts": 961,
+    "app/api/client.ts": 709,
+    "app/i18n/en.ts": 1683,
+    "app/i18n/fr.ts": 1687,
     "app/pages/c/[id]/lessons/[lid].vue": 881,
-    "app/pages/c/[id]/index.vue": 841,
-    "app/pages/index.vue": 752,
-    "app/pages/settings.vue": 787,
-    "app/lib/actions.ts": 1434,
+    "app/pages/c/[id]/index.vue": 816,
+    "app/pages/index.vue": 707,
+    "app/pages/settings.vue": 797,
+    "app/lib/actions.ts": 1413,
+    "app/lib/engines/geo.ts": 987,
     "app/components/JobLog.vue": 642,
-    "app/components/lesson/DiagramFigure.vue": 790,
-    "app/components/AssistantPanel.vue": 1366,
-    "app/stores/chat.ts": 899,
-    "app/stores/jobs.ts": 616
+    "app/components/lesson/DiagramFigure.vue": 802,
+    "app/components/AssistantPanel.vue": 1037,
+    "app/stores/chat.ts": 890
   },
   "props": {},
   "any": {

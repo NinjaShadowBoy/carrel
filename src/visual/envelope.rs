@@ -38,17 +38,7 @@ impl Text {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Credit {
-    #[serde(default)]
-    pub asset: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub author: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub license: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-}
+pub use crate::assets::Credit;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Fig {

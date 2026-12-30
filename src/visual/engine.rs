@@ -1,4 +1,4 @@
-//! Injected seams for D2 diagram rendering. Defaults stay explicitly unported;
+//! Injected seams for engine-bound diagrams. Defaults stay explicitly unported;
 //! scripted doubles only serve fixture bytes and never spawn a process or write
 //! a placeholder SVG.
 
@@ -22,23 +22,37 @@ pub struct RenderOutcome {
 
 pub trait DiagramEngine {
     fn render_d2(&self, file: &str, src: &[u8]) -> Result<Vec<u8>, VisualError>;
+    fn render_puml(&self, file: &str) -> Result<Vec<u8>, VisualError>;
+    fn resolve_asset(&self, spec: &str, out_path: &Path) -> Result<(), VisualError>;
     fn note_render(&self, event: &RenderEvent) -> Result<(), VisualError>;
 }
 
-/// Offline default: never spawns D2 or writes render logs.
+/// Production default: no D2, PlantUML, asset pack or render-log write.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DefaultDiagramEngine;
 
 impl DiagramEngine for DefaultDiagramEngine {
     fn render_d2(&self, _file: &str, _src: &[u8]) -> Result<Vec<u8>, VisualError> {
         Err(VisualError::Unported(
-            "D2 engine: offline default".to_owned(),
+            "D2 engine: unported in Rust port".to_owned(),
+        ))
+    }
+
+    fn render_puml(&self, _file: &str) -> Result<Vec<u8>, VisualError> {
+        Err(VisualError::Unported(
+            "PlantUML engine: unported in Rust port".to_owned(),
+        ))
+    }
+
+    fn resolve_asset(&self, _spec: &str, _out_path: &Path) -> Result<(), VisualError> {
+        Err(VisualError::Unported(
+            "asset resolver: unported in Rust port".to_owned(),
         ))
     }
 
     fn note_render(&self, _event: &RenderEvent) -> Result<(), VisualError> {
         Err(VisualError::Unported(
-            "render log: offline default".to_owned(),
+            "render log: unported in Rust port".to_owned(),
         ))
     }
 }
@@ -81,6 +95,19 @@ impl DiagramEngine for ScriptedDiagramEngine {
             .ok_or_else(|| VisualError::Invalid(format!("no scripted SVG for {file:?}")))
     }
 
+    fn render_puml(&self, file: &str) -> Result<Vec<u8>, VisualError> {
+        self.record(format!("puml:{file}"));
+        self.svgs
+            .get(file)
+            .cloned()
+            .ok_or_else(|| VisualError::Invalid(format!("no scripted SVG for {file:?}")))
+    }
+
+    fn resolve_asset(&self, spec: &str, out_path: &Path) -> Result<(), VisualError> {
+        self.record(format!("asset:{spec}:{}", out_path.display()));
+        Ok(())
+    }
+
     fn note_render(&self, event: &RenderEvent) -> Result<(), VisualError> {
         self.record(format!(
             "render:{}:{}:{}",
@@ -90,7 +117,7 @@ impl DiagramEngine for ScriptedDiagramEngine {
     }
 }
 
-/// Dispatch, atomic SVG write and render-log emission for `.d2` sources.
+/// Dispatch, atomic SVG write and render-log emission for `.d2`/`.puml` sources.
 pub fn render_diagram(
     engine: &dyn DiagramEngine,
     source: &Path,
@@ -102,6 +129,7 @@ pub fn render_diagram(
     if !fsutil::valid_name(name) {
         return Err(VisualError::Invalid("invalid diagram file name".to_owned()));
     }
+    // Go stats the target before rendering and logs its absolute path.
     let target = std::path::absolute(source)
         .map_err(|error| VisualError::Invalid(error.to_string()))?
         .with_extension("svg");
@@ -110,11 +138,14 @@ pub fn render_diagram(
     let (kind, svg) = if lower.ends_with(".d2") {
         let src = std::fs::read(source)?;
         ("d2", engine.render_d2(name, &src)?)
+    } else if lower.ends_with(".puml") {
+        ("puml", engine.render_puml(name)?)
     } else {
         return Err(VisualError::Invalid(
-            "unsupported diagram format (expected .d2)".to_owned(),
+            "unsupported diagram format (expected .d2 or .puml)".to_owned(),
         ));
     };
+    // Go writes the stamped SVG first, then notes the render.
     super::write_svg(&target, &svg)?;
     engine.note_render(&RenderEvent {
         file: target.to_string_lossy().into_owned(),
@@ -136,7 +167,6 @@ mod tests {
     fn dispatch_rejects_unknown_sources() {
         let engine = ScriptedDiagramEngine::new();
         assert!(render_diagram(&engine, Path::new("a.txt")).is_err());
-        assert!(render_diagram(&engine, Path::new("a.puml")).is_err());
         assert!(engine.calls().is_empty());
     }
 }

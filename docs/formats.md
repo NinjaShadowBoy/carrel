@@ -355,7 +355,8 @@ GitHub-flavoured Markdown plus:
    ```
    ````
 
-   `kind`: `d2`, `timeline`, `pyramid`, `stack`, `strata`, `crop`, plus the
+   `kind`: `d2`, `puml`, `timeline`, `pyramid`, `stack`, `strata`, `crop`,
+   `atlas`, `plot`, `scene`, `chem`, `chart`, `geo`, `wave`, plus the
    existing D2/UML diagram kinds (`c4-context`, `c4-container`, `c4-component`,
    `sequence`, `activity`, `state`, `class`, `mindmap`, `other`). `caption` may
    be a plain string or a `Text`. Optional `mask: string[]` hides listed
@@ -537,24 +538,51 @@ Approach F hybrid interview coding/debugging workspaces live under `<course>/stu
 
 ## Diagrams
 
-Carrel keeps its visual pipeline focused on three active primitives
-(see [visual-engine.md](visual-engine.md) for schemas and semantic SVG tokens):
+Carrel supports Tier A (backend-rendered) and Tier B (browser-rendered) visual primitives
+(see [visual-engine.md](visual-engine.md) for full schemas and tokens):
 
 - **`d2`** (`<name>.d2`, optional `<name>.labels.json`): managed or system D2
   engine for nodes, flows, C4, UML, ER, sequences, states, pathways and
   legal/process maps.
-- **`structure`** (`<name>.fig.json`): pure-Rust `timeline`, `pyramid`, `stack`
-  and `strata`.
+- **`plot`** (`<name>.fig.json`): pure-Rust analytical curves, equilibria and
+  shaded regions.
+- **`structure`** (`<name>.fig.json`): `timeline`, `pyramid`, `stack` and
+  `strata` (with USGS rock patterns).
 - **`crop`** (`<name>.fig.json` + `<name>.crop.png`): cropped PDF figures
   (`carrel crop`) with vector callout pins.
+- **`atlas`** (`<name>.fig.json`): pure-Rust curated biology, medicine and
+  anatomy SVG plates with semantic region highlights and callouts.
+- **`scene`** (`<name>.fig.json`): pure-Rust 2D physics (free-body forces,
+  incline, springs, optics) and IEC electrical/logic circuit schematics.
+- **`chem`** (`<name>.fig.json`, Tier B): SMILES molecules and reaction schemes
+  rendered lazily via SmilesDrawer in the browser.
+- **`chart`** (`<name>.fig.json`, Tier B): Vega-Lite empirical and statistical
+  charts with inline `data.values`, rendered lazily in the browser.
+- **`geo`** (`<name>.fig.json`, Tier B): `d3-geo` + Natural Earth TopoJSON
+  choropleth and geopolitical maps with ISO region codes, markers and routes.
+- **`wave`** (`<name>.fig.json`, Tier B): WaveDrom digital timing waveforms and
+  register/packet header bitfields.
 
-Student-requested redraws are stored non-destructively as
-`<name>--v<N>.{d2|fig.json}` + `.svg` and tracked in `<name>.variants.json`
-(`{active, updated?, variants: [{id, src, preset?, label, note?, created?}]}`).
-Phase 0 (`ed1eb4c`) removed non-CS visual engines (`plot`, `atlas`, `scene`,
-`labelplace`, `layout`), remote icon/asset scrapers, PlantUML runner/probe, and
-Tier-B browser JS packages (`chem`, `chart`, `geo`, `wave`). Pre-existing
-rendered `.svg` files continue to display offline.
+For Tier B engines (`chem`, `chart`, `geo`, `wave`), `carrel render <file>`
+validates the JSON schema and domain syntax (such as SMILES grammar, inline
+data, ISO codes and WaveDrom structure) and prints `VALID` without needing a
+browser. When the UI renders a Tier B `.fig.json`, it serializes the resulting
+`<svg>` and caches it on disk as `<name>.svg` via
+`PUT /api/courses/:id/diagrams/cache` (for owner/study sessions) so print views,
+paper exams and `.carrel` exports always have self-contained static SVGs.
+
+Inline `alera` blocks ([Lessons](#lessons)) are not files here: readers draw
+them as 3D scenes. The biology and anatomy plates ship inside the app
+(`atlases/`).
+
+Fetched multi-domain SVG icons (`carrel asset fetch`) live in
+`diagrams/assets/<pack>-<slug>.svg` and are embedded into the rendered
+`<name>.svg` by `carrel render <file>`. Student-requested redraws are stored
+non-destructively as `<name>--v<N>.{d2|fig.json}` + `.svg` and tracked in
+`<name>.variants.json` (`{active, updated?, variants: [{id, src, preset?, label, note?, created?}]}`).
+Legacy `.puml` sources (with `carrel-c4.iuml` / `carrel.iuml` and
+`diagrams/icons/`) remain supported. Lessons and exams only need the rendered
+`.svg` to display offline.
 
 ## `.carrel` packages
 

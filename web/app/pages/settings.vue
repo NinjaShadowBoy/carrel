@@ -110,6 +110,14 @@ async function installD2() {
     reportError(e)
   }
 }
+async function installPlantuml() {
+  try {
+    await api.installPlantuml()
+    toast({ kind: 'ok', title: t('settings.plantumlStarted') })
+  } catch (e) {
+    reportError(e)
+  }
+}
 async function installPdf() {
   try {
     const j = await api.installPdf()
@@ -664,6 +672,13 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
                   </UBadge>
                   <JobButton v-if="!app.info!.tools.d2.installed" class="req-action" :job="d2Job" :label="$t('settings.installD2')" :running-label="$t('settings.installing')" variant="small" icon="download" @start="installD2" />
                   <UButton v-else-if="app.info!.tools.d2.managed" class="req-action" size="xs" variant="ghost" color="neutral" icon="i-lucide-trash-2" :loading="uninstalling === 'd2'" @click="uninstallTool('d2')">{{ $t('lifecycle.uninstall') }}</UButton>
+                </li>
+                <li v-if="app.info!.plantuml">
+                  <b>PlantUML</b>
+                  <UBadge :color="app.info!.plantuml.java && app.info!.plantuml.jar ? 'success' : 'warning'" variant="soft" size="sm">
+                    {{ !app.info!.plantuml.java ? $t('settings.javaMissing') : app.info!.plantuml.jar ? $t('settings.ok') : $t('settings.missing') }}<template v-if="app.info!.plantuml.jar_version"> · {{ app.info!.plantuml.jar_version }}</template>
+                  </UBadge>
+                  <UButton v-if="!app.info!.plantuml.jar" class="req-action" size="xs" variant="soft" icon="i-lucide-download" @click="installPlantuml">{{ $t('settings.installPlantuml') }}</UButton>
                 </li>
                 <li>
                   <b>{{ $t('settings.pdfTools') }}</b>

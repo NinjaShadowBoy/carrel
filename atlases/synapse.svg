@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 420">
+  <g id="presynaptic-terminal" data-anchor="300,92">
+    <path d="M232,24 L232,88 C176,108 158,162 174,202 C188,230 236,238 300,238 C364,238 412,230 426,202 C442,162 424,108 368,88 L368,24 Z" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="3.5"/>
+  </g>
+  <g id="calcium-channels" data-anchor="172,172">
+    <rect x="158" y="158" width="24" height="28" rx="6" fill="var(--diag-cat-3-soft, #fffbeb)" stroke="var(--diag-cat-3, #d97706)" stroke-width="2.6"/>
+    <line x1="170" y1="158" x2="170" y2="186" stroke="var(--diag-cat-3, #d97706)" stroke-width="2"/>
+  </g>
+  <g id="reuptake-transporter" data-anchor="424,172">
+    <rect x="414" y="158" width="24" height="28" rx="6" fill="var(--diag-cat-6-soft, #ecfeff)" stroke="var(--diag-cat-6, #0891b2)" stroke-width="2.6"/>
+    <path d="M426,184 L426,162" stroke="var(--diag-cat-6, #0891b2)" stroke-width="2.2"/>
+  </g>
+  <g id="synaptic-vesicles" data-anchor="268,158">
+    <circle cx="268" cy="158" r="22" fill="var(--diag-cat-4-soft, #faf5ff)" stroke="var(--diag-cat-4, #7c3aed)" stroke-width="2.6"/>
+    <circle cx="332" cy="166" r="22" fill="var(--diag-cat-4-soft, #faf5ff)" stroke="var(--diag-cat-4, #7c3aed)" stroke-width="2.6"/>
+    <circle cx="300" cy="212" r="20" fill="var(--diag-cat-4-soft, #faf5ff)" stroke="var(--diag-cat-4, #7c3aed)" stroke-width="2.6"/>
+  </g>
+  <g id="synaptic-cleft" data-anchor="200,264">
+    <rect x="156" y="242" width="288" height="44" rx="6" fill="var(--diag-surface-2, #f4f4f5)" opacity="0.65"/>
+  </g>
+  <g id="neurotransmitter" data-anchor="300,262">
+    <circle cx="264" cy="156" r="3.5" fill="var(--diag-cat-5, #e11d48)"/>
+    <circle cx="274" cy="162" r="3.5" fill="var(--diag-cat-5, #e11d48)"/>
+    <circle cx="328" cy="164" r="3.5" fill="var(--diag-cat-5, #e11d48)"/>
+    <circle cx="338" cy="170" r="3.5" fill="var(--diag-cat-5, #e11d48)"/>
+    <circle cx="294" cy="252" r="4" fill="var(--diag-cat-5, #e11d48)"/>
+    <circle cx="308" cy="258" r="4" fill="var(--diag-cat-5, #e11d48)"/>
+    <circle cx="278" cy="268" r="4" fill="var(--diag-cat-5, #e11d48)"/>
+    <circle cx="324" cy="272" r="4" fill="var(--diag-cat-5, #e11d48)"/>
+    <circle cx="300" cy="278" r="4" fill="var(--diag-cat-5, #e11d48)"/>
+  </g>
+  <g id="postsynaptic-membrane" data-anchor="300,342">
+    <path d="M148,298 C218,284 382,284 452,298 L452,388 L148,388 Z" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="3.5"/>
+  </g>
+  <g id="receptors" data-anchor="356,294">
+    <path d="M236,280 L236,304 L256,304 L256,280 L250,280 L250,294 L242,294 L242,280 Z" fill="var(--diag-cat-2, #059669)"/>
+    <path d="M290,278 L290,302 L310,302 L310,278 L304,278 L304,292 L296,292 L296,278 Z" fill="var(--diag-cat-2, #059669)"/>
+    <path d="M346,280 L346,304 L366,304 L366,280 L360,280 L360,294 L352,294 L352,280 Z" fill="var(--diag-cat-2, #059669)"/>
+  </g>
+</svg>

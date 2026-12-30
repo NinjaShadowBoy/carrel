@@ -1,8 +1,13 @@
 # Carrel Visual Engine Specification
 
-> **Current Status (`2026-12-19`, post-Phase 0 `ed1eb4c`):** Carrel's file-based visual engine supports **D2**, PDF **`crop`**, and pure-Rust **`structure`** diagrams only (plus `icons::sanitize_course_svg` for course SVG sanitization). Non-CS visual engines (`plot`, `atlas`, `scene`, `labelplace`, `layout`), embedded `atlases/` & `assets/`, remote icon/asset scrapers, the PlantUML runner/probe, and Tier-B browser JS packages (`chem`, `chart`, `geo`, `wave`) were removed in Phase 0 (`ed1eb4c`). Pre-existing rendered `.svg` files continue to display offline.
+> **Current status (2026-12-30):** the engines that Phase 0 (`ed1eb4c`) and
+> `9b55508` had removed are back: `atlas`, `plot`, `scene`, PlantUML, the asset
+> and icon commands, and the browser engines `chem`, `chart`, `geo` and `wave`.
+> Software and system diagrams in lessons default to `alera` blocks. PlantUML
+> needs Java on the computer that renders; the other engines do not.
 >
-> The detailed sections below remain as design reference for the semantic SVG contract, D2 rendering, `structure`, `crop`, redraw variants, and visual exam formats (`label_diagram`, `hotspot`).
+> Parts of the text below still name the retired Go sources (`internal/...`).
+> Read them as design notes, not as file paths.
 
 This document specifies Carrel's diagram and illustration system: active
 rendering engines (`d2`, `crop`, `structure`), semantic SVG contract,

@@ -55,14 +55,23 @@ in the syllabus and write the first part. Preserve the reasoning and sources.
    math for equations and fenced code for runnable snippets. Keep paragraphs
    short. Cut repeated definitions, warm-up chatter and recap paragraphs.
 3. Put a diagram beside any mechanism, structure, flow or key slide it makes
-   easier to understand.
-   For the parts of a software system and the messages they exchange
-   (architecture, deployment, C4, protocol or request sequences), prefer an
-   `alera` block from the lesson format: a short PlantUML or Mermaid diagram
-   that readers see as an animated 3D scene.
-   For other connections use D2,
-   for timelines or layers use structure, and for irreplaceable figures use
-   crop. Give colors consistent meanings. Point out exactly what to follow.
+   easier to understand. Pick the engine by subject (guides under Diagrams):
+   - Parts of a software system and the messages they exchange (architecture,
+     deployment, C4, protocol or request sequences): an `alera` block from the
+     lesson format, a short PlantUML or Mermaid diagram that readers see as an
+     animated 3D scene.
+   - Other UML, ER, mindmap, WBS, Gantt, network and JSON/YAML: `puml`.
+   - Anything real and spatial (biology, anatomy, relief or climate geography,
+     geology, astronomy, art, historical maps, mechanical cutaways): `atlas`
+     with a real plate (`wiki:`, `servier:`, `bio:`). Never stand a grid of
+     text boxes in for a picture.
+   - Curves and functions: `plot`. Data charts: `chart`. Molecules and
+     reactions: `chem`. Forces, optics and circuits: `scene`. Border, route and
+     choropleth maps: `geo`. Waveforms and packet fields: `wave`.
+   - Timelines, pyramids, stacks and strata: `structure`. A figure that cannot
+     be redrawn: `crop`. Comparison grids and step animations: `d2`.
+
+   Give colors consistent meanings. Point out exactly what to follow.
 4. Insert one `quiz` after the decisive idea. End with `## Check yourself`
    and 2–3 short quizzes that apply it to fresh cases. Mix interactions to
    suit the skill. Use `order` for a procedure, `match` for distinctions,

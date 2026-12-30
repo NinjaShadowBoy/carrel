@@ -57,6 +57,7 @@ tar = "0.4"
 if-addrs = "0.13"
 hostname = "0.4"
 pdfium = "0.10.5"
+rust-embed = "8"
 
 [build-dependencies]
 flate2 = "1"

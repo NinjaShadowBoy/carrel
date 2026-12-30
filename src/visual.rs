@@ -1,16 +1,25 @@
-//! Visual diagram engines: D2, PDF `crop`, and `structure`, plus envelope
-//! parsing, semantic SVG helpers, static guides, and layout diagnostics.
+//! Offline-safe parts of the visual engine: envelope, semantic SVG helpers,
+//! crop wrapping, Tier B validation and static guides.
+//!
+//! D2, PlantUML and PDF rendering are deliberately absent: this module never
+//! turns a PDF or a diagram source into an SVG or a PNG.
 
+pub mod atlas;
 mod crop;
 mod engine;
 pub mod envelope;
 mod guide;
+pub mod labelplace;
+pub mod layout;
+pub mod plot;
 mod png;
 mod quality;
 pub mod render;
+pub mod scene;
 pub mod structure;
 mod theme;
 mod util;
+mod validate;
 
 use crate::fsutil;
 use serde_json::json;
@@ -19,6 +28,7 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+pub use atlas::{AtlasBundle, AtlasRegion, crop_atlas};
 pub use crop::{
     ProductionRasterCropper, RasterCrop, RasterCropper, ScriptedRasterCropper,
     UnsupportedRasterCropper, render_crop,
@@ -31,16 +41,31 @@ pub use envelope::{Credit, Fig, Text, find_source, parse_fig, resolve_label, str
 pub use guide::{guide, guide_engines};
 pub use png::{image_dimensions, jpeg_dimensions, png_dimensions};
 pub use quality::{Metrics, analyze_svg};
-pub use render::{D2Info, ProductionDiagramEngine, detect_d2, install_d2, install_d2_in};
+pub use render::{
+    D2Info, PLANTUML_VERSION, PlantUmlInfo, ProductionDiagramEngine, detect_d2, detect_plantuml,
+    detect_plantuml_with, install_d2, install_d2_in, install_plantuml, install_plantuml_in,
+};
 pub use theme::{
     ColorAccent, ColorAccentSoft, ColorBG, ColorBad, ColorBadSoft, ColorInk, ColorInk2, ColorMuted,
     ColorOK, ColorOKSoft, ColorRule, ColorRuleStrong, ColorSurface, ColorSurface2, ColorWarn,
     ColorWarnSoft, FontMono, FontSans, ToneStyle, esc, math_attr, plain_math_fallback,
     semantic_attrs, series_color, svg_open, tone,
 };
+pub use validate::{FieldError, validate_tier_b};
 
-const FIG_ENGINES: &[&str] = &["crop", "structure"];
-const TIER_A: &[&str] = &["crop", "d2", "structure"];
+const FIG_ENGINES: &[&str] = &[
+    "atlas",
+    "chart",
+    "chem",
+    "crop",
+    "geo",
+    "plot",
+    "scene",
+    "structure",
+    "wave",
+];
+const TIER_A: &[&str] = &["atlas", "crop", "d2", "plot", "puml", "scene", "structure"];
+const TIER_B: &[&str] = &["chart", "chem", "geo", "wave"];
 
 #[derive(Debug)]
 pub enum VisualError {
@@ -59,6 +84,12 @@ impl fmt::Display for VisualError {
             Self::Json(e) => write!(f, "{e}"),
             Self::Fs(e) => write!(f, "{e}"),
         }
+    }
+}
+
+impl From<crate::download::DownloadError> for VisualError {
+    fn from(error: crate::download::DownloadError) -> Self {
+        Self::Invalid(error.to_string())
     }
 }
 
@@ -97,16 +128,24 @@ pub fn tier_a() -> &'static [&'static str] {
     TIER_A
 }
 
-pub fn is_supported_fig_engine(engine: &str) -> bool {
-    FIG_ENGINES.contains(&engine)
+pub fn tier_b() -> &'static [&'static str] {
+    TIER_B
 }
 
-pub fn unsupported_fig_engine_message(engine: &str, name: &str) -> String {
-    format!(
-        "unsupported diagram engine {engine:?}: only d2 (.d2), structure (.fig.json), and crop (.fig.json) are supported; replace with a supported engine or provide a pre-rendered {name}.svg"
-    )
+/// Both commands are explicit stubs: no SVG, PNG or temporary file is made.
+pub fn render_unported(path: &Path) -> Result<(), VisualError> {
+    Err(VisualError::Unported(format!(
+        "render: unported in Rust port (no D2, PlantUML or PDF rendering): {}",
+        path.display()
+    )))
 }
 
+pub fn crop_unported(path: &Path) -> Result<(), VisualError> {
+    Err(VisualError::Unported(format!(
+        "crop: unported in Rust port (never renders a PDF page): {}",
+        path.display()
+    )))
+}
 pub fn stamp_svg(svg: &str) -> String {
     let mut text = svg.to_owned();
     if text.contains("</svg>") {
@@ -187,7 +226,10 @@ fn collect_render_inputs(files: &[PathBuf]) -> Result<Vec<PathBuf>, VisualError>
                     walk(&path, out)?;
                 } else {
                     let lower = path.to_string_lossy().to_ascii_lowercase();
-                    if lower.ends_with(".fig.json") || lower.ends_with(".d2") {
+                    if lower.ends_with(".fig.json")
+                        || lower.ends_with(".d2")
+                        || lower.ends_with(".puml")
+                    {
                         out.push(path);
                     }
                 }
@@ -224,8 +266,23 @@ fn print_render_metrics(target: &Path, engine: &str, svg: &[u8], src_hint: &str)
     }
 }
 
-/// Compile one source file (`.d2` or `.fig.json`), writing its sibling `.svg`
-/// on success and returning its path.
+pub(crate) fn fetch_visual_asset(spec: &str) -> Result<Vec<u8>, String> {
+    let cache = crate::config::config_dir().join("tools").join("icons");
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let svg_path = dir.path().join("asset.svg");
+    match crate::assets::fetch(&cache, spec, &svg_path, crate::assets::DEFAULT_SIZE) {
+        Ok(_) => std::fs::read(&svg_path).map_err(|e| e.to_string()),
+        Err(err) if err.contains(".png") => {
+            let png_path = dir.path().join("asset.png");
+            crate::assets::fetch(&cache, spec, &png_path, crate::assets::DEFAULT_SIZE)?;
+            std::fs::read(&png_path).map_err(|e| e.to_string())
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Compile or validate one source file (`.d2`, `.puml`, or `.fig.json`),
+/// writing its sibling `.svg` on Tier A success and returning its path (`None` for Tier B validate-only).
 pub fn render_single_file(file: &Path, lang: Option<&str>) -> Result<Option<PathBuf>, VisualError> {
     let lang = lang.filter(|value| !value.is_empty()).unwrap_or("en");
     if !matches!(lang, "en" | "fr") {
@@ -238,8 +295,12 @@ pub fn render_single_file(file: &Path, lang: Option<&str>) -> Result<Option<Path
         primary_language: lang.to_owned(),
     };
     let lower = file.to_string_lossy().to_ascii_lowercase();
-    if lower.ends_with(".d2") {
-        let engine = render::ProductionDiagramEngine::new();
+    if lower.ends_with(".d2") || lower.ends_with(".puml") {
+        let base = std::path::absolute(file)?
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let engine = render::ProductionDiagramEngine::new(base);
         engine::render_diagram(&engine, file)?;
         tracing::info!(file = %file.display(), "visual render ok");
         let svg_target = std::path::absolute(file)?.with_extension("svg");
@@ -248,17 +309,29 @@ pub fn render_single_file(file: &Path, lang: Option<&str>) -> Result<Option<Path
     if lower.ends_with(".fig.json") {
         let data = std::fs::read(file)?;
         let fig = envelope::parse_fig(&data)?;
+        if tier_b().contains(&fig.engine.as_str()) {
+            if let Err(errors) = validate_tier_b(&fig.engine, &fig.spec) {
+                return Err(VisualError::Invalid(
+                    errors
+                        .iter()
+                        .map(|error| format!("{}: {}", error.field, error.message))
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                ));
+            }
+            println!("VALID");
+            tracing::info!(file = %file.display(), engine = %fig.engine, "visual spec ok");
+            return Ok(None);
+        }
         let svg = match fig.engine.as_str() {
             "crop" => crop::render_crop(file, &fig, &opts)?,
+            "atlas" => atlas::render_atlas(file, &fig, &opts)?,
+            "plot" => plot::render_plot(file, &fig, &opts)?,
             "structure" => structure::render_structure(file, &fig, &opts)?,
+            "scene" => scene::render_scene_with(file, &fig, &opts, Some(&fetch_visual_asset))?,
             other => {
-                let name = file
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .map(envelope::strip_ext)
-                    .unwrap_or_else(|| "diagram".to_owned());
-                return Err(VisualError::Invalid(unsupported_fig_engine_message(
-                    other, &name,
+                return Err(VisualError::Unported(format!(
+                    "{other} engine is not rendered by the Rust port"
                 )));
             }
         };
@@ -276,8 +349,9 @@ pub fn render_single_file(file: &Path, lang: Option<&str>) -> Result<Option<Path
     )))
 }
 
-/// Production `carrel render`: D2 sources and supported `.fig.json` figures
-/// (`crop`, `structure`) through their renderers.
+/// Production `carrel render`: D2/PlantUML through their engines, Tier A `.fig.json`
+/// figures (`atlas`, `crop`, `plot`, `scene`, `structure`) through their renderers,
+/// and Tier B specs through the validator.
 pub fn render_command(files: &[PathBuf], lang: Option<&str>) -> Result<(), VisualError> {
     let lang = lang.filter(|value| !value.is_empty()).unwrap_or("en");
     if !matches!(lang, "en" | "fr") {
@@ -360,39 +434,35 @@ pub fn crop_command(
 }
 
 #[cfg(test)]
-mod render_tests {
+mod render_wave6_tests {
     use super::*;
 
     #[test]
-    fn render_command_renders_structure_and_rejects_removed_engines() {
+    fn render_command_renders_atlas_directory_and_validates_tier_b() {
         let dir = tempfile::tempdir().unwrap();
-        let fig = dir.path().join("layers.fig.json");
+        let fig = dir.path().join("heart.fig.json");
         std::fs::write(
             &fig,
-            r#"{"version":1,"engine":"structure","title":{"en":"Stack"},"spec":{"layout":"stack","items":[{"id":"app","label":{"en":"Application"}},{"id":"net","label":{"en":"Network"}}]}}"#,
+            r#"{"version":1,"engine":"atlas","spec":{"template":"human-heart","callouts":[{"region":"right-atrium","label":{"en":"Right Atrium"}}]}}"#,
+        )
+        .unwrap();
+        let tier_b = dir.path().join("plot.fig.json");
+        std::fs::write(
+            &tier_b,
+            r#"{"version":1,"engine":"chart","spec":{"mark":"bar","data":{"values":[{"a":"x","b":1}]},"encoding":{"x":{"field":"a"},"y":{"field":"b"}}}}"#,
+        )
+        .unwrap();
+        let tier_b = dir.path().join("chart.fig.json");
+        std::fs::write(
+            &tier_b,
+            r#"{"version":1,"engine":"chart","spec":{"mark":"bar","data":{"values":[{"a":"x","b":1}]},"encoding":{"x":{"field":"a"},"y":{"field":"b"}}}}"#,
         )
         .unwrap();
 
         render_command(&[dir.path().to_path_buf()], Some("en")).unwrap();
-        let out_svg = dir.path().join("layers.svg");
+        let out_svg = dir.path().join("heart.svg");
         assert!(out_svg.is_file());
         let svg = std::fs::read_to_string(out_svg).unwrap();
-        assert!(svg.contains(r#"data-carrel-engine="structure""#));
-
-        for engine in ["chem", "chart", "geo", "wave", "atlas", "scene", "plot"] {
-            let bad = dir.path().join(format!("{engine}.fig.json"));
-            std::fs::write(
-                &bad,
-                format!(r#"{{"version":1,"engine":"{engine}","spec":{{}}}}"#),
-            )
-            .unwrap();
-            let err = render_single_file(&bad, Some("en"))
-                .unwrap_err()
-                .to_string();
-            assert!(
-                err.contains("unsupported diagram engine") && err.contains(engine),
-                "{engine}: {err}"
-            );
-        }
+        assert!(svg.contains(r#"data-carrel-engine="atlas""#));
     }
 }

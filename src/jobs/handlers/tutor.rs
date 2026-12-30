@@ -203,7 +203,15 @@ impl JobRuntime {
             src: &str,
             render_lang: Option<&str>,
         ) -> Result<Option<PathBuf>, crate::visual::VisualError> {
-            let norm = src.trim();
+            let mut norm = src.trim().to_owned();
+            if file.extension().is_some_and(|ext| ext == "puml") {
+                if !norm.starts_with("@start") {
+                    norm = format!("@startuml\n{norm}");
+                }
+                if !norm.contains("@end") {
+                    norm.push_str("\n@enduml");
+                }
+            }
             std::fs::write(file, format!("{norm}\n"))?;
             crate::visual::render_single_file(file, render_lang)
         }

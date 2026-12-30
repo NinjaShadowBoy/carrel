@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 420">
+  <g id="nasal-cavity" data-anchor="284,48">
+    <path d="M256,56 C256,34 294,28 312,42 L312,62 L256,62 Z" fill="var(--diag-cat-6-soft, #ecfeff)" stroke="var(--diag-cat-6, #0891b2)" stroke-width="2.5"/>
+  </g>
+  <g id="pharynx" data-anchor="300,76">
+    <rect x="288" y="60" width="24" height="32" rx="6" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.5"/>
+  </g>
+  <g id="larynx" data-anchor="300,104">
+    <path d="M284,92 L316,92 L312,116 L288,116 Z" fill="var(--diag-cat-4-soft, #faf5ff)" stroke="var(--diag-cat-4, #7c3aed)" stroke-width="2.5"/>
+  </g>
+  <g id="right-lung" data-anchor="192,248">
+    <path d="M268,162 C218,154 148,196 134,268 C124,316 144,344 196,342 C236,340 268,324 272,296 L272,172 Z" fill="var(--diag-cat-5-soft, #fff1f2)" stroke="var(--diag-cat-5, #e11d48)" stroke-width="3"/>
+    <path d="M148,244 C192,238 232,246 270,236 M142,292 C188,284 228,292 270,282" fill="none" stroke="var(--diag-cat-5, #e11d48)" stroke-width="1.5" opacity="0.45"/>
+  </g>
+  <g id="left-lung" data-anchor="408,248">
+    <path d="M332,162 C382,154 452,196 466,268 C476,316 456,344 404,342 C368,340 342,326 332,298 C346,284 346,260 332,248 Z" fill="var(--diag-cat-5-soft, #fff1f2)" stroke="var(--diag-cat-5, #e11d48)" stroke-width="3"/>
+    <path d="M334,244 C376,238 416,246 452,236" fill="none" stroke="var(--diag-cat-5, #e11d48)" stroke-width="1.5" opacity="0.45"/>
+  </g>
+  <g id="trachea" data-anchor="300,150">
+    <rect x="288" y="116" width="24" height="72" rx="4" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2.8"/>
+    <line x1="289" y1="128" x2="311" y2="128" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2"/>
+    <line x1="289" y1="140" x2="311" y2="140" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2"/>
+    <line x1="289" y1="152" x2="311" y2="152" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2"/>
+    <line x1="289" y1="164" x2="311" y2="164" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2"/>
+    <line x1="289" y1="176" x2="311" y2="176" stroke="var(--diag-cat-1, #2563eb)" stroke-width="2"/>
+  </g>
+  <g id="bronchi" data-anchor="258,208">
+    <path d="M294,186 L242,218 M306,186 L358,218" fill="none" stroke="var(--diag-cat-1, #2563eb)" stroke-width="10" stroke-linecap="round"/>
+  </g>
+  <g id="bronchioles" data-anchor="388,244">
+    <path d="M242,218 L206,232 M242,218 L218,262 M242,218 L188,274 M358,218 L394,232 M358,218 L382,262 M358,218 L412,274" fill="none" stroke="var(--diag-cat-6, #0891b2)" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <g id="alveoli" data-anchor="416,282">
+    <circle cx="412" cy="278" r="7" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="2"/>
+    <circle cx="422" cy="284" r="7" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="2"/>
+    <circle cx="410" cy="290" r="7" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="2"/>
+    <circle cx="186" cy="278" r="7" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="2"/>
+    <circle cx="176" cy="286" r="7" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="2"/>
+  </g>
+  <g id="diaphragm" data-anchor="300,364">
+    <path d="M132,366 C204,334 396,334 468,366 C452,382 396,368 300,368 C204,368 148,382 132,366 Z" fill="var(--diag-cat-3-soft, #fffbeb)" stroke="var(--diag-cat-3, #d97706)" stroke-width="3"/>
+  </g>
+</svg>

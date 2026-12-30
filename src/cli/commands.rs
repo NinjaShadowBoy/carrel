@@ -290,6 +290,23 @@ pub(super) fn tools_command(action: ToolsAction) -> Result<(), Box<dyn std::erro
             } else {
                 println!("  D2:       missing (run `carrel tools install d2`)");
             }
+            let puml = visual::detect_plantuml(true);
+            println!(
+                "  Java:     {}",
+                if puml.java {
+                    format!("OK ({})", puml.java_version)
+                } else {
+                    "missing".to_owned()
+                }
+            );
+            println!(
+                "  PlantUML: {}",
+                if puml.jar {
+                    format!("OK ({})", puml.jar_version)
+                } else {
+                    "missing (run `carrel tools install plantuml`)".to_owned()
+                }
+            );
             if pdf.installed {
                 let kind = if pdf.managed { "managed" } else { "system" };
                 println!("  PDF:      OK ({} {} {kind})", pdf.backend, pdf.version);
@@ -301,14 +318,14 @@ pub(super) fn tools_command(action: ToolsAction) -> Result<(), Box<dyn std::erro
         ToolsAction::Install { targets } => {
             let expanded: Vec<String> =
                 if targets.is_empty() || targets.iter().any(|t| t.eq_ignore_ascii_case("all")) {
-                    vec!["d2".to_owned(), "pdf".to_owned()]
+                    vec!["d2".to_owned(), "plantuml".to_owned(), "pdf".to_owned()]
                 } else {
                     targets
                         .into_iter()
                         .map(|t| t.to_ascii_lowercase())
                         .collect()
                 };
-            let explicit_all = expanded == ["d2", "pdf"];
+            let explicit_all = expanded == ["d2", "plantuml", "pdf"];
             let progress = |msg: &str| println!("{msg}");
             for target in expanded {
                 match target.as_str() {
@@ -316,6 +333,11 @@ pub(super) fn tools_command(action: ToolsAction) -> Result<(), Box<dyn std::erro
                         let path = visual::install_d2(&progress)?;
                         let info = visual::detect_d2(true);
                         println!("D2 ready: {} ({})", info.version, path.display());
+                    }
+                    "plantuml" => {
+                        let path = visual::install_plantuml(&progress)?;
+                        let info = visual::detect_plantuml(true);
+                        println!("PlantUML ready: {} ({})", info.jar_version, path.display());
                     }
                     "pdf" => {
                         if explicit_all && !cfg!(windows) {
@@ -334,7 +356,7 @@ pub(super) fn tools_command(action: ToolsAction) -> Result<(), Box<dyn std::erro
                     }
                     other => {
                         return Err(format!(
-                            "unknown tool target {other:?} (expected all, d2, pdf)"
+                            "unknown tool target {other:?} (expected all, d2, plantuml, pdf)"
                         )
                         .into());
                     }

@@ -67,3 +67,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Biology and anatomy plates (`atlases/`)
+
+81 plates are from [Servier Medical Art](https://smart.servier.com/), licensed
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). One plate is CC BY
+4.0 and the others are CC0. `atlases/manifest.json` records the author and
+licence of each plate.

@@ -51,6 +51,7 @@ pub struct PromptVars {
     pub params: Map<String, Value>,
     pub today: String,
     pub ui_lang: String,
+    pub c4_style: String,
     pub context: Value,
     pub materials: String,
     pub attach: Vec<String>,
@@ -419,7 +420,7 @@ fn assemble_template(tmpl: &str, vars: &PromptVars, formats_spec: &str) -> Resul
         trimmed_carrel.to_owned()
     };
     let languages = vars.languages.join(", ");
-    let base: [(&str, &str); 11] = [
+    let base: [(&str, &str); 12] = [
         ("{{carrel}}", &carrel_cmd),
         ("{{library_dir}}", &vars.library_dir),
         ("{{course_dir}}", &vars.course_dir),
@@ -431,6 +432,7 @@ fn assemble_template(tmpl: &str, vars: &PromptVars, formats_spec: &str) -> Resul
         ("{{formats_spec}}", formats_spec),
         ("{{today}}", &vars.today),
         ("{{ui_lang}}", &vars.ui_lang),
+        ("{{c4_style}}", &vars.c4_style),
     ];
 
     let restricted = if vars.restricted {
@@ -1098,6 +1100,7 @@ mod tests {
             formats_doc: "/runtime/docs/formats.md".to_owned(),
             today: "2026-03-01".to_owned(),
             ui_lang: "en".to_owned(),
+            c4_style: "/runtime/assets/carrel-c4.iuml".to_owned(),
             materials: "- slides.pdf (course)".to_owned(),
             ..PromptVars::default()
         }

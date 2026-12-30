@@ -235,7 +235,7 @@ fn line_end_positions(text: &str) -> Vec<(usize, usize, usize)> {
     lines
 }
 
-/// Extract ```` ```(d2|fig|fig.json) ```` fenced diagram blocks in order.
+/// Extract ```` ```(d2|puml|plantuml|fig|fig.json) ```` fenced diagram blocks in order.
 pub fn find_diagram_fences(text: &str) -> Vec<DiagramFence> {
     let lines = line_end_positions(text);
     let mut out = Vec::new();
@@ -245,7 +245,10 @@ pub fn find_diagram_fences(text: &str) -> Vec<DiagramFence> {
         let trimmed_end = text[l_start..l_end].trim_end_matches([' ', '\t']);
         if let Some(tag_raw) = trimmed_end.strip_prefix("```") {
             let tag = tag_raw.to_ascii_lowercase();
-            if matches!(tag.as_str(), "d2" | "fig" | "fig.json") {
+            if matches!(
+                tag.as_str(),
+                "d2" | "puml" | "plantuml" | "fig" | "fig.json"
+            ) {
                 let mut j = i + 1;
                 while j < lines.len() {
                     let (c_start, c_end, c_next) = lines[j];
@@ -288,6 +291,7 @@ pub fn find_diagram_fences(text: &str) -> Vec<DiagramFence> {
 pub fn tutor_diagram_format(lang: &str) -> (&'static str, &'static str, &'static str) {
     match lang.to_ascii_lowercase().as_str() {
         "fig" | "fig.json" => (".fig.json", "fig", "Visual engine"),
+        "puml" | "plantuml" => (".puml", "plantuml", "PlantUML"),
         _ => (".d2", "d2", "D2"),
     }
 }
@@ -307,6 +311,7 @@ pub fn tutor_diagram_meta(lang: &str, src: &str) -> (String, String) {
                 (String::new(), "fig".to_owned())
             }
         }
+        "puml" | "plantuml" => (String::new(), "puml".to_owned()),
         _ => (String::new(), "d2".to_owned()),
     }
 }
