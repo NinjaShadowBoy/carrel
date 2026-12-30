@@ -763,6 +763,11 @@ export async function renderGeo(
     const lon = mk.coords ? mk.coords[0] : mk.lon
     const lat = mk.coords ? mk.coords[1] : mk.lat
     if (lon == null || lat == null) continue
+    // A globe shows one hemisphere; the projection still places the far side.
+    if (projName === 'orthographic') {
+      const [spin, tilt] = projection.rotate()
+      if (d3Geo.geoDistance([lon, lat], [-spin, -tilt]) > Math.PI / 2) continue
+    }
     const pt = projection([lon, lat])
     if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue
     const [x, y] = pt

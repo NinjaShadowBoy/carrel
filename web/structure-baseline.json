@@ -9,7 +9,7 @@
     "app/pages/index.vue": 707,
     "app/pages/settings.vue": 797,
     "app/lib/actions.ts": 1413,
-    "app/lib/engines/geo.ts": 987,
+    "app/lib/engines/geo.ts": 992,
     "app/components/JobLog.vue": 642,
     "app/components/lesson/DiagramFigure.vue": 802,
     "app/components/AssistantPanel.vue": 1037,
