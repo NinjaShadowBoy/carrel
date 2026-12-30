@@ -2,6 +2,11 @@
 
 What changed in each version of Carrel, newest first.
 
+## Unreleased
+
+- Lessons can show software and network diagrams as animated 3D scenes you can turn and step through.
+- The mixing-desk comparison figures are gone. In older lessons they now appear as plain text.
+
 ## 0.3.6 (2026-12-28)
 
 - New lessons appear as soon as they are written, without reloading the page.

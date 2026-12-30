@@ -54,8 +54,6 @@ const owners: Record<string, string[]> = {
   rewards: ['components/rewards', 'components/ui/ButlerFigure.vue', 'lib/rewards'],
   quotas: ['i18n/quotas.en.ts', 'i18n/quotas.fr.ts'],
   rounds: ['components/lesson/PracticeRound.vue'],
-  anatomy: ['components/lesson/AnatomyFigure.vue', 'components/lesson/AnatomyStacks.vue',
-    'lib/anatomy/iso.ts', 'lib/anatomy/solid.ts', 'lib/anatomy/mixer.ts', 'lib/anatomy/stacks.ts'],
 }
 
 export function includeSource(path: string, names: string[]) {

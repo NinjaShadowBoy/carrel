@@ -126,16 +126,6 @@ fn main() {
             continue;
         }
         let mut text = fs::read_to_string(Path::new("agent").join(&name)).unwrap();
-        if name == "lesson.create.md" {
-            let (before, tail) = text.split_once("<!-- #slice anatomy -->").unwrap();
-            let (instructions, after) = tail.split_once("<!-- #end anatomy -->").unwrap();
-            text = [
-                before,
-                if enabled("anatomy") { instructions } else { "" },
-                after,
-            ]
-            .concat();
-        }
         if !enabled("analytics") && name == "app.chat.md" {
             text = text.replace("`inspect_usage`, ", "");
         }

@@ -6,4 +6,3 @@
 5 rewards
 6 quotas
 7 rounds
-8 anatomy

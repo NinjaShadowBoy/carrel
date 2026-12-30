@@ -1,16 +1,10 @@
 export default {
-  // #slice anatomy
-  anatomy: {
-    top: 'Vue de dessus',
-    iso: 'Vue isométrique',
-    hint: 'Sélectionnez un canal pour suivre son évolution.',
-    pin: 'Épingler cette étape',
-    unpin: 'Détacher',
-    from: 'Écart depuis {label}',
-    delta: 'Écart avec l’étape précédente',
-    step: 'Étape',
+  alera: {
+    title: 'Schéma 3D interactif',
+    source: 'Source du schéma',
+    full: 'Plein écran',
+    failed: 'Impossible de dessiner ce schéma : {message}',
   },
-  // #end anatomy
   // #slice rewards
   rewards: {
     piano: 'Piano doux',

@@ -14,17 +14,18 @@ It extends [design.md](design.md) and [formats.md](formats.md).
 
 ## Interactive lesson comparisons
 
-The [anatomy Markdown fence](formats.md#lessons) runs offline alongside the
-file-based engines. A lazy Vue figure uses the MIT Anatomy Vue projection,
-extrusion and Solid code in `web/app/lib/anatomy/`. Its mixing desk represents
-one quantity per channel on a common zero-to-peak scale across all steps.
-Moving through the steps shifts faders and level lamps. Selecting a channel
-shows its signed change since the preceding step or a pinned reference step.
-The stacks view counts discrete units with individual tiles. Switching to
-the overhead camera lays them out in pairs so no tile hides another. Numeric values and keyboard controls remain available with
-reduced motion. Both the Rust lesson validator and the renderer check channel
-counts and values. The fence stores data only, has no SVG sidecar and needs
-no rendering command. Use the existing engines for exam figures and redraws.
+The [`alera` Markdown fence](formats.md#lessons) runs offline alongside the
+file-based engines. It holds PlantUML or Mermaid text, which the vendored Alera
+code (`web/alera/`) lays out with elkjs and draws with three.js. No Java, Node or
+server rendering is involved.
+
+`web/scripts/build-alera.ts` packs it into `public/alera/frame.html`.
+`AleraFigure.vue` shows that page as the `srcdoc` of a sandboxed frame without
+`allow-same-origin`, and the page's own CSP blocks all network access, so diagram
+text never runs with access to Carrel. The parent sends the source by
+`postMessage`. A frame loads only when the reader scrolls near it, because each
+one holds a WebGL context. A diagram Alera cannot draw shows its error and
+source. The page is outside the JS bundle budget (about 3 MB before gzip).
 
 ## 1. Goals and Non-Goals
 

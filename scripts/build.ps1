@@ -20,9 +20,9 @@ function Get-WebStamp {
         if (Test-Path $p) { $inputs += @(Get-Item $p) }
     }
     $inputs += @(Get-ChildItem (Join-Path $webRoot "bun.lock*") -File -ErrorAction SilentlyContinue)
-    foreach ($dir in @("app", "public", "pwa", "scripts")) {
+    foreach ($dir in @("alera", "app", "public", "pwa", "scripts")) {
         $sub = Join-Path $webRoot $dir
-        if (Test-Path $sub) { $inputs += @(Get-ChildItem $sub -Recurse -File) }
+        if (Test-Path $sub) { $inputs += @(Get-ChildItem $sub -Recurse -File | Where-Object { $_.FullName -notmatch '[\\/]public[\\/]alera[\\/]' }) }
     }
     $lines = foreach ($f in ($inputs | Sort-Object FullName)) {
         $rel = $f.FullName.Substring($webRoot.Length).TrimStart('\', '/')

@@ -56,15 +56,11 @@ in the syllabus and write the first part. Preserve the reasoning and sources.
    short. Cut repeated definitions, warm-up chatter and recap paragraphs.
 3. Put a diagram beside any mechanism, structure, flow or key slide it makes
    easier to understand.
-<!-- #slice anatomy -->
-   For quantities changing together (queue sizes,
-   memory, latency), prefer the interactive `anatomy` block in the lesson
-   format. Use a single unit, verified values and a short cause for each
-   change. Use `"view":"stacks"` for small discrete counts (integers 0–12,
-   e.g. jobs moving between queues), otherwise use `"view":"mixer"`.
-   Ask the reader to pin the starting step and predict a specific change.
-<!-- #end anatomy -->
-   For connections use D2,
+   For the parts of a software system and the messages they exchange
+   (architecture, deployment, C4, protocol or request sequences), prefer an
+   `alera` block from the lesson format: a short PlantUML or Mermaid diagram
+   that readers see as an animated 3D scene.
+   For other connections use D2,
    for timelines or layers use structure, and for irreplaceable figures use
    crop. Give colors consistent meanings. Point out exactly what to follow.
 4. Insert one `quiz` after the decisive idea. End with `## Check yourself`
@@ -110,6 +106,6 @@ Leave hidden `carrel:...` Markdown footers and generated SVG comments in place.
 ## Finish
 
 1. When needed, run independent WebSearches in parallel in one turn. Load all needed visual guides in one `{{carrel}} visual guide <path>...` call.
-2. Render file-based diagrams (skip inline `anatomy` blocks) with one `{{carrel}} render --validate "{{course_dir}}" lessons/<id>/diagrams` call; fix every WARN.
+2. Render file-based diagrams (skip inline `alera` blocks) with one `{{carrel}} render --validate "{{course_dir}}" lessons/<id>/diagrams` call; fix every WARN.
 3. Write a learning record only if this lesson changed the plan (for example
    you split a planned lesson in two, or found a prerequisite gap).

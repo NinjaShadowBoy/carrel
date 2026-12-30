@@ -16,7 +16,7 @@ codegen-units = 1
 strip = "symbols"
 
 [features]
-default = ["assistant", "analytics", "packages", "notebook", "changelog", "rewards", "quotas", "rounds", "anatomy"]
+default = ["assistant", "analytics", "packages", "notebook", "changelog", "rewards", "quotas", "rounds"]
 assistant = []
 analytics = []
 packages = []
@@ -24,7 +24,6 @@ notebook = []
 changelog = []
 quotas = []
 rounds = []
-anatomy = []
 rewards = []
 
 [dependencies]

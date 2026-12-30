@@ -6,9 +6,9 @@
   "type": "module",
   "scripts": {
     "postinstall": "nuxt prepare",
-    "dev": "nuxt dev",
-    "build": "nuxt generate && bun scripts/build-sw.ts && bun scripts/check-bundle.ts",
-    "generate": "nuxt generate && bun scripts/build-sw.ts",
+    "dev": "bun scripts/build-alera.ts && nuxt dev",
+    "build": "bun scripts/build-alera.ts && nuxt generate && bun scripts/build-sw.ts && bun scripts/check-bundle.ts",
+    "generate": "bun scripts/build-alera.ts && nuxt generate && bun scripts/build-sw.ts",
     "typecheck": "nuxt typecheck",
     "test": "vitest run",
     "check:bundle": "bun scripts/check-bundle.ts",

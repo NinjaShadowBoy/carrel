@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
-import { fireEvent, render, within } from '@testing-library/vue'
+import { fireEvent, render, waitFor, within } from '@testing-library/vue'
 import { createPinia } from 'pinia'
 import { renderCarrel } from '~/lib/markdown'
 import { loadMath } from '~/lib/mathAssets'
@@ -8,10 +8,8 @@ import { isCorrect, practiceQuestions } from '~/components/lesson/quiz'
 import type { QuizBlock } from '~/api/types'
 import QuestionText from '~/components/QuestionText.vue'
 import ChallengeInput from '~/components/lesson/ChallengeInput.vue'
-import AnatomyFigure from '~/components/lesson/AnatomyFigure.vue'
+import AleraFigure from '~/components/lesson/AleraFigure.vue'
 import InlineText from '~/components/ui/InlineText.vue'
-import { stacks } from '~/lib/anatomy/stacks'
-import { mixer } from '~/lib/anatomy/mixer'
 import en from '~/i18n/en'
 
 const global = () => ({
@@ -24,14 +22,8 @@ const global = () => ({
   },
 })
 const content = { course: 'test', alertLabel: () => 'Note' }
-const model = {
-  title: 'Load', unit: 'jobs', channels: ['A', 'B'],
-  steps: [
-    { label: 'Start', detail: 'B is idle.', values: [8, 0] },
-    { label: 'Balance', detail: 'B takes **half**.', values: [4, 4] },
-  ],
-}
-const block = (name: string, value: unknown) => renderCarrel('```' + name + '\n' + JSON.stringify(value) + '\n```', content).blocks[0]
+const fenced = (name: string, body: string) => renderCarrel('```' + name + '\n' + body + '\n```', content).blocks[0]
+const block = (name: string, value: unknown) => fenced(name, JSON.stringify(value))
 const order: QuizBlock = { id: 'a', format: 'order', prompt: 'Order', options: ['send', 'build'], key: [1, 0] }
 const match: QuizBlock = { ...order, id: 'b', format: 'match', terms: ['first', 'second'] }
 const estimate: QuizBlock = { id: 'c', format: 'estimate', prompt: 'Guess', min: -5, max: 5, key: 0, tolerance: 1 }
@@ -80,38 +72,28 @@ describe('interactive lesson blocks', () => {
     expect(dial.emitted('check')).toEqual([[1]])
   })
 
-  it('rejects broken models and renders finite geometry for both cameras', () => {
-    expect(block('anatomy', model)).toEqual({ type: 'anatomy', data: model })
-    for (const values of [[-1, 0], [1], [1, '3']]) {
-      expect(block('anatomy', { ...model, steps: [model.steps[0], { ...model.steps[1], values }] }).type).toBe('error')
-    }
-    for (const overhead of [true, false]) for (let count = 2; count <= 6; count++) {
-      const tray = stacks(count, overhead)
-      expect(tray.lanes[0].tokens).toHaveLength(12)
-      expect(JSON.stringify(tray)).not.toMatch(/NaN|Infinity|undefined/)
-      const art = mixer(count, overhead)
-      expect(art.lanes).toHaveLength(count)
-      expect(JSON.stringify(art)).not.toMatch(/NaN|Infinity|undefined/)
-    }
+  it('passes alera text through and rejects an empty block', () => {
+    const source = 'sequenceDiagram\n  A->>B: {not JSON}'
+    expect(fenced('alera', source)).toEqual({ type: 'alera', data: { source: source + '\n' } })
+    expect(fenced('alera', '  ').type).toBe('error')
   })
 
-  it('counts tiles, spreads them overhead and compares any two steps', async () => {
-    const data = { ...model, view: 'stacks' as const }
-    expect(block('anatomy', { ...model, view: 'unknown' }).type).toBe('error')
-    for (const n of [1.5, 13]) {
-      expect(block('anatomy', { ...data, steps: [model.steps[0], { ...model.steps[1], values: [0, n] }] }).type).toBe('error')
-    }
-    const view = render(AnatomyFigure, { props: { model: data }, global: global() })
-    const counts = () => [...view.container.querySelectorAll('.lane')].map(g => g.querySelectorAll('.paint').length)
-    expect(counts()).toEqual([8, 0])
-    await fireEvent.click(view.getByLabelText('Next'))
-    await fireEvent.click(view.getByText('Pin this step'))
-    await fireEvent.click(view.getByText('Top view'))
-    expect(counts()).toEqual([4, 4])
-    await fireEvent.click(view.getByLabelText('Previous'))
-    expect(view.getByText('+4 jobs')).toBeTruthy()
-    await fireEvent.click(view.getByText('Unpin'))
-    expect(view.queryByText('+4 jobs')).toBeNull()
+  it('draws in a sandboxed frame and answers only that frame', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<p>frame</p>')))
+    const view = render(AleraFigure, { props: { source: 'flowchart LR\n  a --> b' }, global: global() })
+    const frame = await waitFor(() => {
+      const found = view.container.querySelector('iframe')
+      expect(found).toBeTruthy()
+      return found!
+    })
+    expect(frame.getAttribute('sandbox')).not.toContain('allow-same-origin')
+    const send = vi.spyOn(frame.contentWindow!, 'postMessage')
+    const ready = (from: Window | null) => window.dispatchEvent(new MessageEvent('message', { data: { type: 'alera:ready' }, source: from }))
+    ready(window)
+    expect(send).not.toHaveBeenCalled()
+    ready(frame.contentWindow)
+    expect(send).toHaveBeenCalledWith({ type: 'alera:draw', source: 'flowchart LR\n  a --> b', dark: false }, '*')
+    vi.unstubAllGlobals()
   })
 
   it('keeps literal code intact and excludes links and images inside rich labels', async () => {
@@ -121,19 +103,6 @@ describe('interactive lesson blocks', () => {
     expect(view.container.querySelector('a,img')).toBeNull()
     await view.rerender({ text, literal: true })
     expect(view.container.textContent).toBe(text)
-  })
-
-  it('moves faders, reports the selected change and switches camera', async () => {
-    const view = render(AnatomyFigure, { props: { model }, global: global() })
-    const position = () => view.container.querySelector<SVGGElement>('.fader')?.style.transform
-    const initial = position()
-    await fireEvent.click(view.getByText('B'))
-    await fireEvent.click(view.getByLabelText('Next'))
-    expect(view.getByText('+4 jobs')).toBeTruthy()
-    expect(view.container.querySelector('figcaption .study-text strong')?.textContent).toBe('half')
-    expect(position()).not.toBe(initial)
-    await fireEvent.click(view.getByText('Top view'))
-    expect(view.getByText('Isometric view')).toBeTruthy()
   })
 
   it('renders bilingual block content, math and code without nested controls or active study links', async () => {

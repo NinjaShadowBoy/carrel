@@ -196,7 +196,7 @@ The frontend is a standalone Nuxt 4 SPA (`ssr: false`, hash mode, Pinia, `@nuxt/
 
 ### Build variants
 
-`slices.txt` assigns permanent bit numbers. Bits 0 through 8 select `assistant`, `analytics`, `packages`, `notebook`, `changelog`, `rewards`, `quotas`, `rounds` and `anatomy` respectively. The last two select quick practice and interactive comparison figures. A reader without them still renders quizzes inline and shows saved comparisons as accessible tables. Append new bits and mirror them in both Cargo manifests. The study reader, quizzes, exams, progress, provider execution and offline reader remain shared.
+`slices.txt` assigns permanent bit numbers. Bits 0 through 7 select `assistant`, `analytics`, `packages`, `notebook`, `changelog`, `rewards`, `quotas` and `rounds` respectively. Bit 8 belonged to the removed `anatomy` figures; never reuse it. A reader without `rounds` (quick practice) still renders quizzes inline. Append new bits and mirror them in both Cargo manifests. The study reader, quizzes, exams, progress, provider execution and offline reader remain shared.
 
 The [build scripts](../README.md#choose-a-build) accept `all` (default), `none`, comma-separated names or a hex mask. They pass matching Cargo features to the server and shell. For direct builds, generate the matching UI first. For example, on Linux:
 

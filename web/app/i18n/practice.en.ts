@@ -1,16 +1,10 @@
 export default {
-  // #slice anatomy
-  anatomy: {
-    top: 'Top view',
-    iso: 'Isometric view',
-    hint: 'Select a channel to track its change.',
-    pin: 'Pin this step',
-    unpin: 'Unpin',
-    from: 'Change since {label}',
-    delta: 'Change from the previous step',
-    step: 'Step',
+  alera: {
+    title: 'Interactive 3D diagram',
+    source: 'Diagram source',
+    full: 'Full screen',
+    failed: 'This diagram could not be drawn: {message}',
   },
-  // #end anatomy
   // #slice rewards
   rewards: {
     piano: 'Soft piano',
