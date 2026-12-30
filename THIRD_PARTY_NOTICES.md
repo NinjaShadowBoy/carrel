@@ -35,13 +35,20 @@ Carrel embeds the Latin variable WOFF2 files from Fontsource 5.3.2 for
 Both use the SIL Open Font License 1.1. The files and notices ship together
 in [web/public/fonts](web/public/fonts/).
 
-## Anatomy Vue
+## Alera 3D diagrams
 
-Selected geometry and Vue Solid code from the local Anatomy Vue kit in `web/app/lib/anatomy/`.
+`web/alera/vendor/` contains [three.js](https://threejs.org) 0.188.0 (MIT),
+[elkjs](https://github.com/kieler/elkjs) 0.12.2 (Eclipse Layout Kernel,
+EPL-2.0, source at that link), logos from [Simple Icons](https://simpleicons.org)
+(CC0-1.0; the logos remain trademarks of their owners) and the
+[Figtree](https://github.com/erikdkennedy/figtree) font (SIL OFL 1.1). Carrel
+ships them as one page that runs in its own sandboxed frame.
+
+three.js is distributed under this licence:
 
 MIT License
 
-Copyright (c) 2026 Ryan
+Copyright (c) 2010-2026 three.js authors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

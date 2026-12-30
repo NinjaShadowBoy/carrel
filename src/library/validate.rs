@@ -548,40 +548,41 @@ fn nonblank(value: &Value) -> bool {
     value.as_str().is_some_and(|s| !s.trim().is_empty())
 }
 
-fn valid_anatomy(model: &Value) -> bool {
-    let Some(channels) = model["channels"].as_array() else {
+/// Alera draws component, deployment, use case, C4 and sequence diagrams
+/// (PlantUML), and flowchart, C4, architecture and sequence diagrams (Mermaid).
+/// Other kinds have no 3D view.
+fn valid_alera(source: &str) -> bool {
+    let lines: Vec<&str> = source
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("%%") && !line.starts_with('\''))
+        .collect();
+    let Some(first) = lines.first() else {
         return false;
     };
-    let Some(steps) = model["steps"].as_array() else {
-        return false;
-    };
-    let stacks = match model.get("view") {
-        None => false,
-        Some(v) => match v.as_str() {
-            Some("mixer") => false,
-            Some("stacks") => true,
-            _ => return false,
-        },
-    };
-    nonblank(&model["title"])
-        && nonblank(&model["unit"])
-        && (2..=6).contains(&channels.len())
-        && channels.iter().all(nonblank)
-        && (2..=12).contains(&steps.len())
-        && steps.iter().all(|step| {
-            nonblank(&step["label"])
-                && nonblank(&step["detail"])
-                && step["values"].as_array().is_some_and(|values| {
-                    values.len() == channels.len()
-                        && values.iter().all(|v| {
-                            v.as_f64().is_some_and(|n| {
-                                n.is_finite()
-                                    && n >= 0.0
-                                    && (!stacks || (n.fract() == 0.0 && n <= 12.0))
-                            })
-                        })
-                })
-        })
+    if first.starts_with("@startuml") {
+        return lines.contains(&"@enduml")
+            && !lines.iter().any(|line| {
+                ["class ", "abstract ", "enum ", "[*]"]
+                    .iter()
+                    .any(|other| line.starts_with(other))
+                    || *line == "start"
+            });
+    }
+    let kind = first.split_whitespace().next().unwrap_or("");
+    matches!(
+        kind,
+        "flowchart"
+            | "graph"
+            | "sequenceDiagram"
+            | "C4Context"
+            | "C4Container"
+            | "C4Component"
+            | "C4Dynamic"
+            | "C4Deployment"
+            | "architecture"
+            | "architecture-beta"
+    )
 }
 
 // Lesson quizzes are graded by JavaScript. Keep the integer domain identical.
@@ -947,7 +948,7 @@ fn validate_lesson(
                 continue;
             }
             let at = format!("{where_}:{}", fence.line);
-            if fence.inner && matches!(kind, "quiz" | "diagram" | "anatomy") {
+            if fence.inner && matches!(kind, "quiz" | "diagram" | "alera") {
                 out.errors.push(format!("{at}: unterminated {kind} block"));
                 continue;
             }
@@ -975,13 +976,9 @@ fn validate_lesson(
                         ids.push(id.to_owned());
                     }
                 }
-                "anatomy" => match serde_json::from_str::<Value>(&fence.body) {
-                    Err(error) => out.errors.push(format!("{at}: anatomy block is not valid JSON: {error}")),
-                    Ok(model) if !valid_anatomy(&model) => out.errors.push(format!(
-                        "{at}: anatomy needs title, unit, 2–6 channels and 2–12 steps, each with a label, detail and one nonnegative value per channel. Use view mixer or stacks (integers 0–12)"
-                    )),
-                    Ok(_) => {}
-                },
+                "alera" if !valid_alera(&fence.body) => out.errors.push(format!(
+                    "{at}: alera needs a PlantUML (@startuml … @enduml) component, deployment, use case, C4 or sequence diagram, or a Mermaid flowchart, C4, architecture-beta or sequenceDiagram"
+                )),
                 "diagram" => {
                     let diagram: Value = match serde_json::from_str(&fence.body) {
                         Ok(diagram) => diagram,
@@ -1118,24 +1115,24 @@ mod learning_tests {
     }
 
     #[test]
-    fn anatomy_preserves_channel_alignment() {
-        let step = json!({"label":"Start","detail":"Two jobs.","values":[2,0]});
-        let mut model =
-            json!({"title":"Load","unit":"jobs","channels":["A","B"],"steps":[step,step]});
-        assert!(valid_anatomy(&model));
-        model["view"] = json!("invalid");
-        assert!(!valid_anatomy(&model));
-        model["view"] = json!("stacks");
-        assert!(valid_anatomy(&model));
-        for values in [
-            json!([1]),
-            json!([1, -1]),
-            json!([1, "2"]),
-            json!([13, 0]),
-            json!([1.5, 0]),
+    fn alera_accepts_only_diagrams_with_a_3d_view() {
+        for good in [
+            "@startuml\n[App] --> [API]\n@enduml",
+            "' a note\n@startuml\nactor User\nUser -> Web : Hi\n@enduml",
+            "sequenceDiagram\n  A->>B: Hi",
+            "%% title\nflowchart LR\n  a --> b",
         ] {
-            model["steps"][1]["values"] = values;
-            assert!(!valid_anatomy(&model));
+            assert!(valid_alera(good), "{good}");
+        }
+        for bad in [
+            "",
+            "@startuml\n[App]",
+            "@startuml\nclass Order\n@enduml",
+            "@startuml\nstart\n:Work;\nstop\n@enduml",
+            "classDiagram\n  class Order",
+            "{\"title\":\"x\"}",
+        ] {
+            assert!(!valid_alera(bad), "{bad}");
         }
     }
 }

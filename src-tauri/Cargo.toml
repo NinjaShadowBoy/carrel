@@ -11,7 +11,7 @@ license = "MIT"
 tauri-build = { version = "2.8", features = [] }
 
 [features]
-default = ["assistant", "analytics", "packages", "notebook", "changelog", "rewards", "quotas", "rounds", "anatomy"]
+default = ["assistant", "analytics", "packages", "notebook", "changelog", "rewards", "quotas", "rounds"]
 assistant = ["carrel-rs/assistant"]
 analytics = ["carrel-rs/analytics"]
 packages = ["carrel-rs/packages"]
@@ -19,7 +19,6 @@ notebook = ["carrel-rs/notebook"]
 changelog = ["carrel-rs/changelog"]
 quotas = ["carrel-rs/quotas"]
 rounds = ["carrel-rs/rounds"]
-anatomy = ["carrel-rs/anatomy"]
 rewards = ["carrel-rs/rewards"]
 
 [dependencies]

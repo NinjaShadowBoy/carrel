@@ -50,7 +50,7 @@ if (readFileSync(join(dist, 'slices.txt'), 'utf8').trim() !== hex) {
 const markers = {
   assistant: 'chat/turn', analytics: 'learning-analytics', notebook: 'export/notebook',
   packages: 'imports/pending', changelog: 'changelog', rewards: 'study-days',
-  quotas: 'providers/quotas', rounds: 'Start practice', anatomy: 'Isometric view',
+  quotas: 'providers/quotas', rounds: 'Start practice',
 }
 for (const [feature, marker] of Object.entries(markers)) {
   const present = files.some(f => f.text.includes(marker))

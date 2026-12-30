@@ -70,11 +70,11 @@ get_web_stamp() {
         [[ -f "$f" ]] && files+=("$f")
     done
     shopt -u nullglob
-    for dir in app public pwa scripts; do
+    for dir in alera app public pwa scripts; do
         if [[ -d "$web_root/$dir" ]]; then
             while IFS= read -r f; do
                 files+=("$f")
-            done < <(find "$web_root/$dir" -type f)
+            done < <(find "$web_root/$dir" -type f -not -path "$web_root/public/alera/*")
         fi
     done
 

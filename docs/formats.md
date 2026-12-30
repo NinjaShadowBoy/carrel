@@ -387,18 +387,28 @@ GitHub-flavoured Markdown plus:
    Prompts, options and explanations support Markdown, fenced code, tables and
    KaTeX. Escape backslashes and newlines in JSON. Put citations in explanations.
 
-6. **Interactive comparisons** use a self-contained `anatomy` fence in lesson
-   Markdown. Supply 2–6 short channel names and 2–12 steps. Each step has a
-   label, a brief Markdown explanation and one finite nonnegative number per
-   channel, in order. All values use one unit and scale. The optional `view` defaults to
-   `mixer`. Choose `stacks` for integer counts from 0 to 12 inclusive.
-   Builds without interactive diagrams display the same steps in a table.
+6. **3D system diagrams** use an `alera` fence in lesson Markdown. Its content
+   is the diagram itself, PlantUML (component, deployment, use case, C4,
+   sequence) or Mermaid (`flowchart`, C4, `architecture-beta`,
+   `sequenceDiagram`). Class, state and activity diagrams have no 3D view. Use 4
+   to 15 elements with clear names ("Redis cache", "Order service"), which pick
+   the 3D models, and a few words on each arrow. Optional comment lines:
+   `' @flow Name: a -> b -> c` adds a walkthrough (short names, joined by
+   arrows), `' @info a Text` explains an element on click, `' @model a gateway`
+   forces a model. In Mermaid they start with `%%`.
 
    ````markdown
-   ```anatomy
-   {"view":"stacks","title":"Work stealing","unit":"jobs","channels":["A","B"],
-    "steps":[{"label":"Start","values":[8,0],"detail":"Worker B is idle."},
-             {"label":"Transfer","values":[4,4],"detail":"B takes half of A’s pending jobs."}]}
+   ```alera
+   @startuml
+   title Signing in
+   actor "User" as user
+   participant "Web app" as web
+   database "User database" as db
+   user -> web : Types the password
+   web -> db : Finds the user
+   db --> web : User found
+   web --> user : Welcome page
+   @enduml
    ```
    ````
 

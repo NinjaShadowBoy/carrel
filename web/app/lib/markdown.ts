@@ -1,15 +1,14 @@
 // Carrel Markdown (docs/formats.md): GFM + KaTeX + alerts + source: links +
-// ```diagram ```quiz and ```anatomy fenced JSON blocks.
+// ```diagram and ```quiz fenced JSON blocks, and ```alera diagrams.
 //
 // Rendering returns HTML with placeholders for the interactive blocks
-// (<div data-carrel-block="quiz|diagram|anatomy" data-index="N">) plus the parsed
+// (<div data-carrel-block="quiz|diagram|alera" data-index="N">) plus the parsed
 // blocks, which CarrelMarkdown.vue mounts as Vue components.
 import markdownit from 'markdown-it'
 import type { MarkdownIt, Token } from 'markdown-it'
 import DOMPurify from 'dompurify'
 import { mathReady, loadMath, loadedPlugin, needsMath } from './mathAssets'
 import { courseFileUrl, lessonAssetUrl } from '../api/client'
-import { isAnatomyModel, type AnatomyModel } from './anatomy/model'
 import { validChallenge } from '../components/lesson/quiz'
 import type { DiagramBlock, QuizBlock } from '../api/types'
 
@@ -17,7 +16,7 @@ export type AlertType = 'note' | 'tip' | 'warning' | 'exam' | 'source' | 'import
 const ALERT_RE = /^\[!(NOTE|TIP|WARNING|EXAM|SOURCE|IMPORTANT|CAUTION)\][ \t]*/i
 
 export type ParsedBlock =
-  | { type: 'anatomy'; data: AnatomyModel }
+  | { type: 'alera'; data: { source: string } }
   | { type: 'quiz'; data: QuizBlock }
   | { type: 'diagram'; data: DiagramBlock }
   | { type: 'error'; kind: string; message: string; raw: string }
@@ -286,13 +285,14 @@ function fenceRules(md: MarkdownIt) {
     const tok: Token = tokens[idx]
     const info = tok.info.trim().split(/\s+/)[0]
     if (MATH_FENCES.has(info)) return defaultFence(tokens, idx, options, envIn, self)
-    if (env.question || !['quiz', 'diagram', 'anatomy'].includes(info)) return codeBlock(tok.content, info, env.copyLabel ?? 'Copy')
+    if (env.question || !['quiz', 'diagram', 'alera'].includes(info)) return codeBlock(tok.content, info, env.copyLabel ?? 'Copy')
     let block: ParsedBlock
     try {
-      const data = JSON.parse(tok.content)
-      if (info === 'anatomy') {
-        if (!isAnatomyModel(data)) throw new Error('Expected title, unit, 2–6 channels and 2–12 steps with one value per channel')
-        block = { type: 'anatomy', data }
+      // An alera block is diagram text, the other two are JSON.
+      const data = info === 'alera' ? { source: tok.content } : JSON.parse(tok.content)
+      if (info === 'alera') {
+        if (!tok.content.trim()) throw new Error('alera needs a PlantUML or Mermaid diagram')
+        block = { type: 'alera', data }
       } else if (info === 'quiz') {
         if (!data || typeof data.id !== 'string' || typeof data.prompt !== 'string') throw new Error('quiz needs id and prompt')
         if (['order', 'match', 'estimate'].includes(data.format) && !validChallenge(data)) {

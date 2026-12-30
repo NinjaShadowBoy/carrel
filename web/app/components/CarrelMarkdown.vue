@@ -12,18 +12,7 @@ import ImageLightbox from './ui/ImageLightbox.vue'
 import type { QuizCtx } from './lesson/quiz'
 import { reportError } from '../stores/toasts'
 
-const anatomyViews = {
-  // #slice anatomy
-  interactive: () => import('./lesson/AnatomyFigure.vue'),
-  // #end anatomy
-  table: () => import('./lesson/AnatomyTable.vue'),
-}
-const AnatomyFigure = defineAsyncComponent(
-  // #slice anatomy
-  anatomyViews.interactive ??
-  // #end anatomy
-  anatomyViews.table,
-)
+const AleraFigure = defineAsyncComponent(() => import('./lesson/AleraFigure.vue'))
 
 const props = withDefaults(
   defineProps<{
@@ -112,8 +101,8 @@ function mountBlocks() {
         ? h(QuizBlockView, { quiz: b.data, ctx: props.quiz, course: props.course })
         : b.type === 'diagram'
           ? h(DiagramFigure, { diagram: b.data, course: props.course, lesson: props.lesson, lang: props.lang })
-          : b.type === 'anatomy'
-            ? h(AnatomyFigure, { model: b.data })
+          : b.type === 'alera'
+            ? h(AleraFigure, { source: b.data.source })
             : h('div', [t('lesson.blockError', { kind: b.kind, message: b.message }), h('pre', b.raw)])
     vnode.appContext = inst.appContext
     render(vnode, host)
