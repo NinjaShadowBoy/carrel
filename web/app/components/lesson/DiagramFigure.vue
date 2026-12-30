@@ -9,6 +9,8 @@ import type { DiagramBlock, DiagramCredit, DiagramRef, DiagramVariant, GlossaryT
 import { api, examAssetUrl, lessonAssetUrl } from '../../api/client'
 import { resolveText } from '../../lib/text'
 import { safeHttpUrl } from '../../lib/paths'
+import { reportClientError } from '../../lib/diag'
+import { isTierBEngine, renderTierB, type TierBFigure } from '../../lib/engines'
 import {
   getCourseGlossary,
   hydrateDiagramSvg,
@@ -168,6 +170,7 @@ async function loadSvgAndSidecar() {
   } catch {
     // ignore
   }
+  const needsDrawing = !rawSvgText.value && !!loadedFig && isTierBEngine((loadedFig as TierBFigure).engine)
   if (!loadedFig) {
     try {
       const r2 = await fetch(urls.labelsJson)
@@ -179,6 +182,24 @@ async function loadSvgAndSidecar() {
     } catch {
       // ignore
     }
+  }
+
+  // Maps, molecules, charts and waveforms are drawn here when no .svg exists yet.
+  if (needsDrawing) await drawInBrowser(loadedFig as TierBFigure, seq)
+}
+
+async function drawInBrowser(fig: TierBFigure, seq: number) {
+  try {
+    const svg = await renderTierB(fig, activeLang.value, primaryLang.value)
+    if (seq !== fetchSeq || !svg) return
+    rawSvgText.value = svg
+    failed.value = false
+    const base = activeVariantSrc.value || lessonBaseName.value
+    if (props.examMode || !props.lesson) return
+    // A read-only device or an offline reader simply keeps its own drawing.
+    void api.cacheDiagramSvg(props.course, { scope: 'lesson', lesson: props.lesson, name: base, svg }).catch(() => {})
+  } catch (err) {
+    reportClientError({ kind: 'diagram', message: `${fig.engine}: ${err instanceof Error ? err.message : String(err)}` })
   }
 }
 

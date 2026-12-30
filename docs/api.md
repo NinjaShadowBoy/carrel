@@ -66,6 +66,7 @@ interface AppInfo {
   settings: Settings;
   providers: ProviderInfo[];
   tools?: { sandbox?: SandboxStatus; [k: string]: unknown }; // binary paths stripped on paired phones
+  plantuml?: { java: boolean; java_version?: string; jar: boolean; jar_version?: string };
   routing: RoutingInfo;          // built-in tier defaults and default_fallbacks
 }
 type ProviderId = "claude" | "codex" | "opencode" | "http";
@@ -161,6 +162,7 @@ interface ProviderInfo {
 | POST | `/app/shutdown` | | `{ok: true}` (owner only; answers first, then drains the server and exits the desktop shell) |
 | GET | `/fs/dirs?path=` | | `{path, parent, dirs: string[], files: number}` (folder picker; empty path = home and drives; `files` counts the files directly inside) |
 | POST | `/tools/d2/install` | | `Job` (`type: "tools.d2"`, `course: ""`) |
+| POST | `/tools/plantuml/install` | | `Job` (`type: "tools.plantuml"`, `course: ""`); downloads the PlantUML jar, Java is not installed |
 | POST | `/tools/pdf/install` | | `Job` (`type: "tools.pdf"`, `course: ""`) |
 | POST | `/tools/opencode/install` | | `Job` (downloads OpenCode, checks a free model; `type: "tools.opencode"`) |
 | POST | `/tools/sandbox/pull` | `{preset: string}` | `PullResult` (owner only; validates 14-preset allowlist across 11 unique images, returns `503 SANDBOX_UNAVAILABLE` if runtime missing) |
@@ -650,7 +652,7 @@ type JobType = "course.plan" | "lesson.create" | "lesson.translate" | "thread.an
              | "diagram.redraw" | "bank.build" | "bank.extend" | "exam.grade"
              | "reference.create" | "resources.find" | "materials.classify"
              | "materials.digest" | "text.polish" | "icon.generate"
-             | "tools.d2" | "tools.pdf" | "tools.opencode"; // tools.* not accepted by POST /jobs
+             | "tools.d2" | "tools.plantuml" | "tools.pdf" | "tools.opencode"; // tools.* not accepted by POST /jobs
 interface Job {
   id: string; type: JobType; course: string; params: Record<string, unknown>;
   title: string;                 // human label, e.g. "Writing lesson: Two-phase commit"

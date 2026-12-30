@@ -133,21 +133,11 @@ pub(super) fn validate_diagram_ref(
     } else {
         None
     };
-    let has_svg = diag_dir.join(format!("{name}.svg")).exists();
-    if let Some(fig) = fig.as_ref()
-        && !crate::visual::is_supported_fig_engine(&fig.engine)
-    {
-        let msg = format!(
-            "{vid}: {field} {:?}: {}",
-            diagram.src,
-            crate::visual::unsupported_fig_engine_message(&fig.engine, &name)
-        );
-        if has_svg {
-            warnings.push(msg);
-        } else {
-            errors.push(msg);
-        }
-    } else if !has_svg {
+    // Browser engines draw their .svg on first view, so it may not exist yet.
+    let drawn_in_browser = fig
+        .as_ref()
+        .is_some_and(|fig| crate::visual::tier_b().contains(&fig.engine.as_str()));
+    if !drawn_in_browser && !diag_dir.join(format!("{name}.svg")).exists() {
         warnings.push(format!(
             "{vid}: {field} {:?}: {name}.svg not rendered yet",
             diagram.src

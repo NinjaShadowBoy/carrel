@@ -142,7 +142,9 @@ impl JobRuntime {
     /// extra `changed(exam)` part alongside the thread change.
     pub(super) fn run(&self, job: &mut Job) -> Result<bool, String> {
         match job.kind.as_str() {
-            "tools.d2" | "tools.pdf" | "tools.opencode" if self.tool_installer.is_some() => {
+            "tools.plantuml" | "tools.d2" | "tools.pdf" | "tools.opencode"
+                if self.tool_installer.is_some() =>
+            {
                 self.run_tool_install(job)
             }
             "icon.generate" | "text.polish" => self.run_single_prompt_job(job),
@@ -168,6 +170,7 @@ impl JobRuntime {
                 .publish(json!({ "type": "job.log", "id": job.id, "entry": entry }));
         };
         let summary = match job.kind.as_str() {
+            "tools.plantuml" => installer.install_plantuml(&log),
             "tools.d2" => installer.install_d2(&log),
             "tools.pdf" => installer.install_pdf(&log),
             _ => installer.install_opencode(&log),
@@ -678,6 +681,7 @@ impl JobRuntime {
 
         PromptVars {
             carrel,
+            c4_style: crate::config::runtime_asset("carrel-c4.iuml"),
             library_dir: self.state.library_root_display(),
             course_dir: course_dir.to_string_lossy().into_owned(),
             study_dir: study_dir.to_string_lossy().into_owned(),

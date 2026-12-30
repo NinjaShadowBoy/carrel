@@ -320,6 +320,10 @@ export const api = {
   refreshProviderQuota: (provider: ProviderId) => post<QuotaWindow[]>(`providers/${enc(provider)}/quota`),
   // #end quotas
   installD2: () => post<Job>('tools/d2/install'),
+  installPlantuml: () => post<Job>('tools/plantuml/install'),
+  /** Keeps the SVG a browser engine drew, so the next reader gets it at once. */
+  cacheDiagramSvg: (course: string, body: { scope: 'lesson' | 'exam'; lesson?: string; name: string; svg: string }) =>
+    put<{ ok: boolean }>(`${c(course)}/diagrams/cache`, body),
   installPdf: () => post<Job>('tools/pdf/install'),
   installOpenCode: () => post<Job>('tools/opencode/install'),
   pullSandboxPreset: (preset: string) => post<{ ok: boolean; preset: string; image?: string }>('tools/sandbox/pull', { preset }),

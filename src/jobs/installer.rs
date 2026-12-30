@@ -1,4 +1,4 @@
-//! Managed tool installer seam (D2, PDFium, OpenCode).
+//! Managed tool installer seam (D2, PlantUML, PDFium, OpenCode).
 
 use crate::agent;
 use crate::config::Config;
@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 pub trait ToolInstaller: Send + Sync {
+    fn install_plantuml(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String>;
     fn install_d2(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String>;
     fn install_pdf(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String>;
     fn install_opencode(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String>;
@@ -73,6 +74,13 @@ fn install_managed_provider(
 }
 
 impl ToolInstaller for LiveToolInstaller {
+    fn install_plantuml(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String> {
+        let progress = |msg: &str| log(msg);
+        crate::visual::install_plantuml(&progress).map_err(|e| e.to_string())?;
+        let info = crate::visual::detect_plantuml(true);
+        Ok(format!("Installed PlantUML {}", info.jar_version))
+    }
+
     fn install_d2(&self, log: &(dyn Fn(&str) + Send + Sync)) -> Result<String, String> {
         let progress = |msg: &str| log(msg);
         let path = crate::visual::install_d2(&progress).map_err(|e| e.to_string())?;

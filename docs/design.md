@@ -152,6 +152,7 @@ final message) always goes in. `thread.answer` adds `diagrams` only for a
 | Placeholder | Value |
 |---|---|
 | `{{carrel}}` | absolute path of the running executable |
+| `{{c4_style}}` | absolute path of the extracted `carrel-c4.iuml` PlantUML style |
 | `{{library_dir}}`, `{{course_dir}}`, `{{study_dir}}` | absolute paths |
 | `{{course_json}}` | contents of `course.json` |
 | `{{languages}}`, `{{primary_language}}` | e.g. `fr, en` and `en` |

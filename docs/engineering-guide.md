@@ -167,7 +167,7 @@ The frontend is a standalone Nuxt 4 SPA (`ssr: false`, hash mode, Pinia, `@nuxt/
 ## 5. Visual Engine & Agent Prompts
 
 1. **Lean visual pipeline ([docs/visual-engine.md](visual-engine.md)):**
-   - Managed **D2**, PDF **`crop`**, and pure-Rust **`structure`** diagrams compile to semantic `.svg` files; legacy rendered `.svg` files still display. Non-CS engines (`scene`, `labelplace`, `atlas`, `plot`, `layout`), PlantUML, `atlases/`, `assets/`, remote icon scrapers, and Tier-B browser JS packages were removed in Phase 0.
+   - `.d2`, `.puml` and Tier A `.fig.json` (`atlas`, `plot`, `scene`, `structure`, `crop`) compile to semantic `.svg` files on the server. Tier B (`chem`, `chart`, `geo`, `wave`) is validated by `carrel render` and drawn lazily in the browser (`web/app/lib/engines/`). Each browser library stays in its own chunk.
    - PDF extraction/cropping uses `pdf::production_engine(root)` (native PDFium first, falling back to Poppler/mutool).
 2. **SVG contract:** Adaptive `var(--diag-*, #fallback)` colors and semantic `data-label-id`, `data-region`, `data-term`, `data-math` attributes.
 3. **Prompt registry (`src/agent/prompt.rs`):** Embeds local `./agent` and `./docs`. Only registered placeholders are allowed; unknown `{{...}}` placeholders fail loudly. Preserve `## ` headings in `docs/formats.md` because `prompt.rs` slices job sections by heading.

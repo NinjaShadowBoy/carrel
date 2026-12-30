@@ -20,6 +20,7 @@ const JOB_ACTS: Record<JobType, ButlerAct> = {
   'materials.digest': 'read',
   'materials.classify': 'sort',
   'diagram.redraw': 'write',
+  'tools.plantuml': 'serve',
   'tools.d2': 'serve',
   'tools.pdf': 'serve',
 }

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 420">
+  <g id="frontal-lobe" data-anchor="182,148">
+    <path d="M112,216 C100,152 138,76 226,64 C264,59 294,66 306,82 L288,188 L194,222 C152,232 118,234 112,216 Z" fill="var(--diag-cat-1-soft, #eff6ff)" stroke="var(--diag-cat-1, #2563eb)" stroke-width="3"/>
+    <path d="M148,130 C182,122 214,136 244,126 M136,174 C172,166 208,180 238,170" fill="none" stroke="var(--diag-cat-1, #2563eb)" stroke-width="1.8" opacity="0.5"/>
+  </g>
+  <g id="parietal-lobe" data-anchor="362,118">
+    <path d="M306,82 C368,62 442,88 468,144 L408,194 L288,188 Z" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="3"/>
+    <path d="M326,118 C362,110 392,124 426,118 M316,154 C354,146 386,162 418,154" fill="none" stroke="var(--diag-cat-2, #059669)" stroke-width="1.8" opacity="0.5"/>
+  </g>
+  <g id="occipital-lobe" data-anchor="456,204">
+    <path d="M468,144 C498,178 498,236 456,266 L396,246 L408,194 Z" fill="var(--diag-cat-3-soft, #fffbeb)" stroke="var(--diag-cat-3, #d97706)" stroke-width="3"/>
+  </g>
+  <g id="temporal-lobe" data-anchor="296,244">
+    <path d="M194,222 L288,188 L408,194 L396,246 C352,278 242,286 196,258 C184,248 184,232 194,222 Z" fill="var(--diag-cat-4-soft, #faf5ff)" stroke="var(--diag-cat-4, #7c3aed)" stroke-width="3"/>
+    <path d="M228,236 C272,226 322,238 368,226" fill="none" stroke="var(--diag-cat-4, #7c3aed)" stroke-width="1.8" opacity="0.5"/>
+  </g>
+  <g id="corpus-callosum" data-anchor="298,166">
+    <path d="M228,174 C248,142 338,142 362,172 C342,162 258,162 228,174 Z" fill="var(--diag-surface, #fafafa)" stroke="var(--diag-ink-2, #3f3f46)" stroke-width="2.5"/>
+  </g>
+  <g id="thalamus" data-anchor="306,198">
+    <ellipse cx="306" cy="198" rx="28" ry="15" fill="var(--diag-cat-6-soft, #ecfeff)" stroke="var(--diag-cat-6, #0891b2)" stroke-width="2.5"/>
+  </g>
+  <g id="hypothalamus" data-anchor="274,222">
+    <path d="M260,214 L290,214 L282,234 L264,230 Z" fill="var(--diag-warn-soft, #fdf6e3)" stroke="var(--diag-warn, #a15c07)" stroke-width="2.2"/>
+  </g>
+  <g id="hippocampus" data-anchor="346,232">
+    <path d="M324,218 C346,210 370,224 362,242 C354,254 334,250 326,238" fill="none" stroke="var(--diag-cat-5, #e11d48)" stroke-width="6" stroke-linecap="round"/>
+  </g>
+  <g id="cerebellum" data-anchor="418,308">
+    <path d="M356,276 C394,264 468,274 470,312 C472,346 418,358 364,340 C346,332 342,292 356,276 Z" fill="var(--diag-cat-5-soft, #fff1f2)" stroke="var(--diag-cat-5, #e11d48)" stroke-width="3"/>
+    <path d="M366,296 L456,296 M364,312 L458,312 M370,328 L448,328" stroke="var(--diag-cat-5, #e11d48)" stroke-width="1.5" opacity="0.6"/>
+  </g>
+  <g id="brainstem" data-anchor="320,342">
+    <path d="M294,252 L344,258 L352,320 L342,388 L302,388 L298,326 C284,310 284,274 294,252 Z" fill="var(--diag-surface-2, #f4f4f5)" stroke="var(--diag-rule-strong, #d4d4d8)" stroke-width="3"/>
+  </g>
+</svg>

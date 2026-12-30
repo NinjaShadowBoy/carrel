@@ -53,6 +53,7 @@ export interface AppInfo {
   recent_libraries: string[]
   settings: Settings
   providers: ProviderInfo[]
+  plantuml?: { java: boolean; java_version?: string; jar: boolean; jar_version?: string }
   tools?: {
     d2: { installed: boolean; managed?: boolean; version?: string; path?: string }
     pdf: { installed: boolean; backend?: string; managed?: boolean; version?: string; auto_installable?: boolean; hint?: string }
@@ -467,6 +468,7 @@ export type JobType =
   | 'materials.classify'
   | 'diagram.redraw'
   | 'tools.d2' // POST /tools/d2/install, course ""
+  | 'tools.plantuml' // POST /tools/plantuml/install, course ""
   | 'tools.pdf' // POST /tools/pdf/install, course ""
 export type MaterialRole = 'course' | 'exercise' | 'notes' | 'work' | 'ignore'
 /** A course file with its role (study/materials.json). */
@@ -754,7 +756,7 @@ export interface SubmitBody {
 
 // ---------------------------------------------------------------- Carrel Markdown blocks
 
-export type DiagramKind = 'd2' | 'structure' | 'crop'
+export type DiagramKind = 'd2' | 'puml' | 'structure' | 'crop' | 'atlas' | 'plot' | 'scene' | 'chem' | 'chart' | 'geo' | 'wave'
 export interface DiagramBlock {
   src: string
   caption?: Text

@@ -169,6 +169,13 @@ impl api::jobs::JobExecutor for AsyncJobExecutor {
     }
 }
 
+fn plantuml_detector() -> app::InfoDetector {
+    Arc::new(|force| {
+        serde_json::to_value(crate::visual::detect_plantuml(force))
+            .unwrap_or_else(|_| serde_json::json!({"java": false, "jar": false}))
+    })
+}
+
 fn provider_detector() -> app::InfoDetector {
     Arc::new(|force| {
         let providers = agent::detect::detect(force);
@@ -304,7 +311,7 @@ pub async fn start(options: StartOptions) -> Result<StartOutcome, ServerError> {
         Some(root) => app::AppState::new(root, env!("CARREL_VERSION"))?,
         None => app::AppState::new_without_library(env!("CARREL_VERSION")),
     }
-    .with_detectors(provider_detector())
+    .with_detectors(provider_detector(), plantuml_detector())
     .with_tools_detector(tools_detector())
     .with_sandbox(Arc::new(sandbox::OciRuntime));
     if let Err(err) = state.enable_instance_lock(port) {
