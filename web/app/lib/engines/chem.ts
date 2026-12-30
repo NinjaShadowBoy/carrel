@@ -71,10 +71,19 @@ function escapeXml(s: string): string {
  * Rewrites neutral carbon/bond/background colors from SmilesDrawer output into
  * Carrel's adaptive CSS tokens while preserving semantic heteroatom colors.
  */
-function adaptChemMarkup(markup: string): string {
+export function adaptChemMarkup(markup: string): string {
+  // SmilesDrawer hides bonds behind atom names with a mask, where white means
+  // "show" and black means "hide". Recolouring a mask would erase every bond.
+  return markup
+    .split(/(<mask\b[\s\S]*?<\/mask>)/i)
+    .map((part, i) => (i % 2 ? part : adaptColours(part)))
+    .join('')
+}
+
+function adaptColours(markup: string): string {
   // Remove full-canvas opaque background rects if emitted
   let out = markup.replace(
-    /<rect\b[^>]*fill="(?:#fff|#ffffff|white|rgb\(255,\s*255,\s*255\))"[^>]*\/?>/gi,
+    /<rect\b[^>]*fill="(?:#fff|#ffffff|white|rgb\(255,\s*255,\s*255\))"[^>]*>(?:\s*<\/rect>)?/gi,
     '',
   )
   // Neutral dark ink -> adaptive --diag-ink
