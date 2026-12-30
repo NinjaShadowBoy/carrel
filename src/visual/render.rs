@@ -715,6 +715,15 @@ pub fn plantuml_command(
     spec
 }
 
+/// Without Graphviz, PlantUML draws a picture of an error for class, component,
+/// state and other graph diagrams. Its built-in Java layout needs no extra
+/// program. On Windows the jar brings its own Graphviz.
+fn needs_builtin_layout() -> bool {
+    !cfg!(windows)
+        && env::var_os("GRAPHVIZ_DOT").is_none()
+        && crate::procutil::find_in_path(&["dot"]).is_none()
+}
+
 /// Mark D2 output for the frontend's adaptive theme rules, as Go does.
 pub fn stamp_d2_svg(svg: &[u8]) -> Vec<u8> {
     let mut text = String::from_utf8_lossy(svg).into_owned();
@@ -846,13 +855,16 @@ impl DiagramEngine for ProductionDiagramEngine {
         })?;
         let path = fsutil::safe_join(&self.base, file)?;
         let source = fs::read(&path)?;
-        let spec = plantuml_command(
+        let mut spec = plantuml_command(
             java,
             jar,
             &self.include_dir,
             &source,
             path.parent().unwrap_or(&self.base),
         );
+        if needs_builtin_layout() {
+            spec.args.push("-Playout=smetana".to_owned());
+        }
         let output = self.runner.run(&spec)?;
         let stderr = String::from_utf8_lossy(&output.stderr);
         if !output.success || stderr.contains("ERROR") {
