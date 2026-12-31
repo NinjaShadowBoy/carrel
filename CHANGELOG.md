@@ -4,6 +4,7 @@ What changed in each version of Carrel, newest first.
 
 ## Unreleased
 
+- 3D system diagrams use far fewer bends, and lines no longer run on top of each other.
 - Forces in physics figures are named at their arrow head, not on the arrow.
 - Timing diagrams show their signals; they were blank.
 - Small molecules are drawn as real structures, and water reads H₂O.

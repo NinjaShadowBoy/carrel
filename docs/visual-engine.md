@@ -25,6 +25,11 @@ file-based engines. It holds PlantUML or Mermaid text, which the vendored Alera
 code (`web/alera/`) lays out with AleraLay (`src/aleralay.js`) and draws with three.js. No Java, Node or
 server rendering is involved.
 
+Boxes are lined up with a neighbour wherever the ones beside them allow it (`align`),
+so that lines between them need no turn. Sharing a stretch with another line costs
+more than a detour, including the stretch next to a box. `core` tells the engine how
+wide a model is when its label needs a wider place, so lines end on the model itself.
+
 The layout scores candidate arrangements on line crossings, detours, size and how
 many models would sit under another element's label. While the scene runs, `seats`
 in `src/stage.js` puts each name under, beside or above its model, wherever it
