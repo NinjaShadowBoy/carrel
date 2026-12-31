@@ -7,8 +7,11 @@ diagram (`params.lesson`, `params.diagram`, `params.preset`, `params.note`,
 ## Presets
 
 - `simplify`: strip secondary clutter and focus strictly on the core mechanism.
-- `redraw_clean`: turn a noisy PDF crop or dense figure into a crisp native
-  `d2`, `puml`, `plot`, `structure` or `atlas` diagram.
+- `redraw_clean`: the learner finds the diagram hard to read or beside the
+  point and did not say why. Compare it with the section of the lesson it
+  sits in, find what gets in the way (wrong focus, too much on it, labels that
+  are not the lesson's words, a noisy crop) and draw the version that makes that
+  section clear.
 - `step_by_step`: annotate numbered causal steps (`1 -> 2 -> 3`); use `d2/steps`
   when the steps should animate into one SVG.
 - `custom`: follow `params.note` closely.

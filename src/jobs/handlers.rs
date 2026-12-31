@@ -3,6 +3,9 @@
 
 mod grading;
 mod tutor;
+mod tutor_input;
+
+pub(super) use tutor_input::TUTOR_SYSTEM_PROMPT;
 
 use super::changes::StudySnapshot;
 use super::digest::classify_context_value;
@@ -129,8 +132,10 @@ impl Session {
 #[derive(Default)]
 struct JobInputs {
     session: Session,
-    /// The tutor thread, for `thread.answer`.
+    /// The tutor thread, lesson meta and earlier threads, for `thread.answer`.
     thread: BTreeMap<String, Value>,
+    /// The lesson, its place in the course and its pages, for `thread.answer`.
+    tutor_docs: Vec<agent::prompt::Doc>,
     /// The attempt still to be graded, for `exam.grade`.
     pending: Option<exam::PendingAttempt>,
     /// Everything fits in one prompt, so the provider runs without tools.
@@ -228,7 +233,7 @@ impl JobRuntime {
         };
         let mut inputs = JobInputs::default();
         if job.kind == "thread.answer" {
-            self.load_thread(job, &provider, &mut inputs);
+            self.load_thread(job, &target, &provider, &mut inputs);
         } else if job.kind == "materials.classify" {
             inputs.single_call = true;
         } else if !attempt_id.is_empty()
@@ -368,14 +373,47 @@ impl JobRuntime {
     }
 
     /// Load the question thread and the lesson's tutor session, if they exist.
-    fn load_thread(&self, job: &Job, provider: &str, inputs: &mut JobInputs) {
+    fn load_thread(
+        &self,
+        job: &Job,
+        target: &CourseTarget,
+        provider: &str,
+        inputs: &mut JobInputs,
+    ) {
         let lesson = param_str(&job.params, "lesson");
         let root = self.state.library_root_display();
         let root = Path::new(&root);
         let thread_id = param_str(&job.params, "thread");
-        if let Ok(Some(thread)) = crate::tutor::thread_context(root, &job.course, lesson, thread_id)
+        let threads = crate::tutor::threads_path_in(root, &job.course, lesson)
+            .and_then(|path| crate::tutor::load_threads(&path))
+            .unwrap_or_else(|error| {
+                tracing::warn!(job_id = %job.id, error = ?error, "could not read the lesson's threads");
+                Default::default()
+            })
+            .threads;
+        if let Some(thread) = threads.iter().find(|thread| thread.id == thread_id)
+            && let Ok(value) = serde_json::to_value(thread)
         {
-            inputs.thread.insert("thread".to_owned(), thread);
+            inputs.thread.insert("thread".to_owned(), value);
+            if let Some(meta) = tutor_input::lesson_meta(&target.study_dir, lesson) {
+                inputs.thread.insert("lesson".to_owned(), meta);
+            }
+            let earlier = tutor_input::earlier(&threads, thread_id);
+            if !earlier.is_empty() {
+                inputs.thread.insert("earlier".to_owned(), json!(earlier));
+            }
+            let syllabus = self
+                .state
+                .library()
+                .syllabus(&job.course)
+                .unwrap_or_default();
+            let course = tutor_input::TutorCourse {
+                course_dir: &target.course_dir,
+                study_dir: &target.study_dir,
+                primary_lang: &target.course.primary_language,
+                syllabus: &syllabus,
+            };
+            inputs.tutor_docs = tutor_input::docs(&course, lesson, thread);
         }
         if let Ok((id, resume)) = crate::tutor::tutor_session(root, &job.course, lesson, provider) {
             inputs.session = Session { id, resume };
@@ -412,6 +450,8 @@ impl JobRuntime {
             }
             "thread.answer" if !inputs.thread.is_empty() => {
                 vars.context = serde_json::to_value(&inputs.thread).unwrap_or(Value::Null);
+                vars.docs.clone_from(&inputs.tutor_docs);
+                vars.extra = tutor_input::ANSWER_NOW.to_owned();
             }
             _ => {}
         }
@@ -434,12 +474,6 @@ impl JobRuntime {
             vars.extra = CODEX_GRADE_NOTE.to_owned();
         }
         let mut prompt = agent::prompt::assemble(&job.kind, &vars)?;
-        if job.kind == "thread.answer" && !inputs.thread.is_empty() {
-            let block = crate::tutor::input_context(&inputs.thread);
-            if !prompt.contains(&block) {
-                prompt.push_str(&block);
-            }
-        }
         if is_repair(job) {
             prompt.push_str(REPAIR_NOTE);
         }
@@ -472,10 +506,18 @@ impl JobRuntime {
         let resume = attempt == 0 && inputs.session.can_resume();
         if job.kind == "thread.answer" && resume {
             let vars = crate::tutor::TutorVars {
-                docs: Vec::new(),
+                docs: inputs
+                    .tutor_docs
+                    .iter()
+                    .map(|doc| crate::tutor::TutorDoc {
+                        title: doc.title.clone(),
+                        body: doc.body.clone(),
+                    })
+                    .collect(),
                 context: inputs.thread.clone(),
             };
             prompt = crate::tutor::followup_prompt(&crate::tutor::followup_context(&vars));
+            prompt.push_str(&format!("\n{}\n", tutor_input::ANSWER_NOW));
             if is_repair(job) {
                 prompt.push_str(REPAIR_NOTE);
             }
@@ -489,7 +531,7 @@ impl JobRuntime {
             request.effort = Some(step.effort.clone());
         }
         request.schema = schema;
-        request.no_tools = inputs.single_call || step.provider == "http";
+        request.no_tools |= inputs.single_call || step.provider == "http";
         Ok(request)
     }
 

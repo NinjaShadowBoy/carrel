@@ -60,18 +60,20 @@ pub struct PromptVars {
     pub extra: String,
 }
 
-const ALL_PARTS: &[&str] = &["formats", "sources", "writing", "diagrams"];
+const ALL_PARTS: &[&str] = &["formats", "sources", "writing", "diagrams", "summary"];
 
 fn job_parts(job_type: &str) -> &'static [&'static str] {
     match job_type {
-        "course.plan" => &["formats", "sources", "writing"],
+        "course.plan" => &["formats", "sources", "writing", "summary"],
         "lesson.create" | "bank.build" | "bank.extend" | "reference.create" | "diagram.redraw" => {
-            &["formats", "sources", "writing", "diagrams"]
+            &["formats", "sources", "writing", "diagrams", "summary"]
         }
-        "lesson.translate" => &["formats", "writing"],
-        "thread.answer" | "exam.grade" => &["writing"],
-        "resources.find" => &["formats", "sources"],
-        "materials.digest" | "materials.classify" => &[],
+        "lesson.translate" => &["formats", "writing", "summary"],
+        // The reply is the answer itself: a summary would be part of it.
+        "thread.answer" => &["writing"],
+        "exam.grade" => &["writing", "summary"],
+        "resources.find" => &["formats", "sources", "summary"],
+        "materials.digest" | "materials.classify" => &["summary"],
         _ => ALL_PARTS,
     }
 }
@@ -396,7 +398,7 @@ pub fn assemble_followup(name: &str, vars: &PromptVars) -> Result<String, String
     let mut tmpl = format!("{}\n", task.trim_end_matches('\n'));
     if !vars.parts.is_empty() {
         let common = read_agent_file("common.md").ok_or_else(|| "missing common.md".to_owned())?;
-        let keep = part_set("materials.digest", &vars.parts);
+        let keep: HashSet<&str> = vars.parts.iter().map(String::as_str).collect();
         for span in find_part_spans(&common) {
             if keep.contains(span.name) {
                 tmpl.push('\n');

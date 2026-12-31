@@ -94,7 +94,12 @@ pub fn key(course_dir: &Path, lid: &str) -> String {
     format!("{}|{lid}", course_dir.to_string_lossy().to_lowercase())
 }
 
-/// `lang:modTimeUnixNanos:size` per lesson file, sorted like Go's `lessonStamp`.
+/// Last part of a stamp. Raise it when the first prompt of a session changes
+/// so much that continuing an older session gives worse answers.
+const SESSION_INPUT: &str = "input:2";
+
+/// `lang:modTimeUnixNanos:size` per lesson file, sorted, then
+/// [`SESSION_INPUT`].
 pub fn lesson_stamp(dir: &Path) -> String {
     let mut parts = Vec::new();
     for lang in LANGS {
@@ -109,6 +114,7 @@ pub fn lesson_stamp(dir: &Path) -> String {
         parts.push(format!("{lang}:{nanos}:{}", meta.len()));
     }
     parts.sort();
+    parts.push(SESSION_INPUT.to_owned());
     parts.join(",")
 }
 
@@ -175,23 +181,10 @@ pub fn input_context(context: &BTreeMap<String, Value>) -> String {
     format!("\n\n# Input\n\nContext from the app:\n\n```json\n{body}\n```\n")
 }
 
-/// Prompt for the next question in an existing lesson tutor session. Mirrors
-/// `agent/thread.followup.md`; no registered placeholders are used.
+/// Prompt for the next question in an existing lesson tutor session:
+/// `agent/thread.followup.md`, which uses no placeholders, and the new input.
 pub fn followup_prompt(vars: &TutorVars) -> String {
-    let mut out = String::from(
-        "# Next question on the same lesson\n\n\
-This conversation is this lesson's tutor session. The learner asked another\n\
-question, either in a new thread or as a reply in an earlier one. Answer it\n\
-with the same rules as your first task in this session (\"answer the learner\n\
-inside a lesson\"): no tools, same output format, same length table, same\n\
-`NEED:` line for missing pages, same drawing rules, same `MISCONCEPTION` line.\n\n\
-The thread, with all its messages, is in the input at the end of this\n\
-prompt. The lesson and its course pages are earlier in this conversation.\n\
-Answer in the thread's language even if the lesson you saw is in another\n\
-one.\n\n\
-The learner sees each thread on its own, next to its passage. Never write\n\
-\"as I said above\" about another thread: restate what this answer needs.\n",
-    );
+    let mut out = include_str!("../agent/thread.followup.md").replace("\r\n", "\n");
     for doc in &vars.docs {
         out.push_str(&format!("\n\n## {}\n\n{}", doc.title, doc.body));
     }
@@ -459,28 +452,6 @@ pub fn tutor_session(
     } else {
         Ok((String::new(), false))
     }
-}
-
-/// The current thread as prompt context: its anchor and all its messages.
-pub fn thread_context(
-    library_root: &Path,
-    course: &str,
-    lid: &str,
-    tid: &str,
-) -> Result<Option<Value>, FsError> {
-    if !fsutil::valid_name(tid) {
-        return Err(FsError::Invalid("invalid thread id".into()));
-    }
-    let path = threads_path_in(library_root, course, lid)?;
-    let thread = load_threads(&path)?
-        .threads
-        .into_iter()
-        .find(|thread| thread.id == tid);
-    thread
-        .map(|thread| {
-            serde_json::to_value(thread).map_err(|error| FsError::Invalid(error.to_string()))
-        })
-        .transpose()
 }
 
 /// Drop a lesson's stale provider session after a failed continuation.

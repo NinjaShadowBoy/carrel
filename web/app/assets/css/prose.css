@@ -172,6 +172,7 @@
   box-shadow: 0 2px 0 -1px color-mix(in srgb, var(--course-deco) 60%, transparent);
   transition: background var(--t-fast);
 }
+::highlight(carrel-asked) { background-color: var(--highlight-active); }
 .prose mark.anchor.active, .prose mark.anchor:hover, .prose mark.anchor:focus-visible { background: var(--highlight-active); }
 .prose mark.anchor.pending { background: color-mix(in srgb, var(--highlight) 45%, transparent); }
 

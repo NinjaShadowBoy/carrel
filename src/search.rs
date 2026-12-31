@@ -116,14 +116,7 @@ pub fn need_prompt(course_dir: &Path, query: &str) -> String {
     let mut blocks = String::new();
     let mut used = 0;
     for hit in pages(course_dir, query) {
-        let block = format!(
-            "### {} p. {} (cite as `source:{}#page={}`)\n\n{}\n\n",
-            hit.file,
-            hit.page,
-            hit.file,
-            hit.page,
-            hit.text.trim()
-        );
+        let block = page_block(&hit);
         if used + block.len() > NEED_BUDGET {
             break;
         }
@@ -135,6 +128,15 @@ pub fn need_prompt(course_dir: &Path, query: &str) -> String {
     }
     format!(
         "Course pages found for {query:?}:\n\n{blocks}Answer the learner now, with the same rules. NEED is no longer available."
+    )
+}
+
+/// A page as a prompt shows it, with how to cite it.
+pub fn page_block(hit: &Hit) -> String {
+    let (file, page) = (&hit.file, hit.page);
+    format!(
+        "### {file} p. {page} (cite as `source:{file}#page={page}`)\n\n{}\n\n",
+        hit.text.trim()
     )
 }
 
