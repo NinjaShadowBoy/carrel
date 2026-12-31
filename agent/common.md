@@ -121,16 +121,17 @@ terms.
 <!-- part:diagrams -->
 # Diagrams
 
-Draw when structure, flow, space, curves, timelines or hierarchy is the point. Put files in `lessons/<id>/diagrams/` or `exam/diagrams/`; never read the raw `.svg`. Keep labels concise (≤ 25 chars) and fix every `WARN` printed by `render` (aspect ratio, clipping, overlapping labels, missing legend).
+Draw when structure, flow, space, curves, timelines or hierarchy is the point. A figure must answer one question the text raises. Before drawing, write that question down, list the terms of the lesson it needs, and draw only those: same names, same numbers, same worked example. If the figure would make sense in another course, it does not explain this one. Start over.
+
+Put files in `lessons/<id>/diagrams/` or `exam/diagrams/`; never read the raw `.svg`. Keep labels concise (≤ 25 chars) and fix every `WARN` printed by `render` (aspect ratio, clipping, overlapping labels, missing legend).
 
 **Universal Plate-vs-Schematic Rule**: use symbolic engines below for formal/conceptual/data diagrams, and use `atlas` + `wiki:` (real Wikimedia Commons plates) for ANY real-world spatial subject (anatomy, physical/relief/climate geography, geology/tectonics, astronomy, art/architecture, historical maps, mechanical cutaways). Never substitute a D2 text-box grid or WBS tree for a spatial/physical diagram.
-
-In lesson Markdown, software-system architecture and message sequences go in an inline `alera` block (see the lesson format). The table covers everything else.
 
 | If the diagram is... | Load guides together in one `{{carrel}} visual guide <path>...` call |
 |---|---|
 | **DEFAULT for CS / software / systems / networks** — ALL UML 2.x (class, sequence, use case, activity, state, component, deployment, object/metamodel, timing), C4 architecture, ER / crow's foot, mindmap, WBS, Gantt, network topology, JSON/YAML (`.puml`) | `puml`, then one leaf: `puml/class`, `puml/sequence`, `puml/usecase`, `puml/activity`, `puml/state`, `puml/component`, `puml/deployment`, `puml/object`, `puml/timing`, `puml/c4`, `puml/er`, `puml/mindmap`, `puml/wbs`, `puml/gantt`, `puml/nwdiag`, `puml/json` |
-| animated multi-step walkthroughs or memory/comparison grids that PlantUML cannot draw cleanly (D2 `.d2` — never use D2 for UML, C4, ER, sequence, or real-world spatial maps/anatomy) | `d2`, then one leaf: `d2/steps` or `d2/grid` |
+| a mechanism whose parts hold, pass or lose something over time (queues, memory, votes, budgets, reservoirs, organs): inline `anatomy` block, no file | `anatomy` |
+| whatever PlantUML has no diagram for: concepts with pictures, pathways, cause and effect, layers, memory and comparison grids, animated steps (D2 `.d2`, hand-drawn sketch style by default; never for UML, C4, ER, sequences or real-world plates) | `d2`, plus `d2/steps` or `d2/grid` when it fits |
 | analytical math, economics (supply/demand, DWL), physics or stats curves $f(x)$ | `plot` |
 | historical timeline, Kelsen/trophic pyramid, layered stack, geological strata | `structure` |
 | crop from a course PDF + vector callouts (histology, X-rays, dense slide figures) | `crop` |
@@ -140,9 +141,13 @@ In lesson Markdown, software-system architecture and message sequences go in an 
 | physics free-body/optics schematic or IEC/IEEE electrical/logic circuit | `scene` |
 | geopolitical, border, corridor, historical-state or choropleth map (`scope: "custom"` for a country + neighbors) | `geo` |
 | digital logic timing waveform or register/packet bitfield | `wave` |
-| icons/plates, tinting, batch fetch | `assets` |
+| real logos, icons, pictures and plates for any of the above | `assets` |
 
-For real objects (vehicles, balls, people, animals, planets, tools), search `{{carrel}} asset search --pack illus "<thing>"` (or `wiki` for real photos/plates); never build them from primitive shapes. In scenes, use `{"type":"image","x":centerX,"y":centerY,"w":width,"h":height,"asset":"illus:<set>/<name>"}`. Render all diagrams in one `{{carrel}} render --validate <course-dir> <diagram-dir>` call; fix every `WARN`. Declare icon dependencies in D2 headers or batch them with `{{carrel}} asset resolve`; use semantic styles and a compact legend. Crop only when the PDF figure has irreplaceable fidelity.
+Logos and icons: name them in the source (`$logo("tech:postgresql")` in PlantUML, `icon: tech:postgresql` in D2) and `render` fetches and embeds them. Use the official logo (`logo:`, `tech:`, `infra:`) when the lesson names a product or organisation. Find several at once with `{{carrel}} asset find <word> "<two words>" ...`.
+
+Legend: always, when a colour, shape or line style carries meaning. PlantUML and D2 add one for you; name each colour in the lesson's words with a `carrel: legend=focus:Elected leader,danger:Crashed` comment line.
+
+For real objects (vehicles, balls, people, animals, planets, tools), search `{{carrel}} asset search --pack illus "<thing>"` (or `wiki` for real photos/plates); never build them from primitive shapes. In scenes, use `{"type":"image","x":centerX,"y":centerY,"w":width,"h":height,"asset":"illus:<set>/<name>"}`. Render all diagrams in one `{{carrel}} render --validate <course-dir> <diagram-dir>` call; fix every error and `WARN` it lists for all files at once. `most words here are not in the lesson` means the figure is off topic: redraw it from the lesson's terms. Crop only when the PDF figure has irreplaceable fidelity.
 
 <!-- /part -->
 

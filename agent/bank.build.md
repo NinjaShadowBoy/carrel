@@ -42,7 +42,7 @@ Rules:
   `study/exam/diagrams/<name>.{puml|d2|fig.json}` (`puml` default for anything
    PlantUML can draw: UML 2.x class/sequence/activity/state/use case/component/
    deployment/object/timing, C4, ER, mindmap, WBS, Gantt, network; `d2` only for
-   comparison/memory grids or animated steps; `plot`, `structure`,
+   what PlantUML has no diagram for; `plot`, `structure`,
   `atlas`, `chem`, `chart`, `scene`, `geo`, `wave`, `crop`, rendered with
   `{{carrel}} render`).
 - For zero-token grading include a `code_trace` variant (`code`, optional

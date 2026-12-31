@@ -10,7 +10,7 @@ definitions, rules, formulas, algorithms as numbered steps, tables that
 compare close concepts, one small diagram if it saves words, and common traps.
 For that diagram, use `puml` by default for anything PlantUML can draw (all UML
 2.x diagrams, C4, ER, mindmap, WBS, Gantt, network, JSON/YAML); use `d2` only
-for comparison/memory grids or animated walkthroughs. No narrative, no quizzes. Every item cites its
+for what PlantUML has no diagram for. No narrative, no quizzes. Every item cites its
 lesson or source page. Use the glossary terms exactly.
 
 Run `validate` until it prints `OK`.

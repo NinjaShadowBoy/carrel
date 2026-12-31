@@ -413,7 +413,25 @@ GitHub-flavoured Markdown plus:
    ```
    ````
 
-7. **Lesson end**: the last section is `## Check yourself` with 2 to 4 quiz
+7. **Anatomy figures** use an `anatomy` fence holding JSON: a mechanism shown as
+   solid objects on one floor that the reader steps through. The objects are the
+   lesson's own things, never generic channels.
+   - `title`, and `unit` when something is counted.
+   - `parts` (2 to 8): `id`, `label`, `kind` (`stack`, `queue`, `tank`, `disk`,
+     `server`, `chip`, `block`), optional `at: [column, row]` (0 to 7) and `max`
+     (full level of a tank; default: the largest value of any step). `stack` and
+     `queue` hold whole numbers from 0 to 12.
+   - `links` (up to 14, optional): `id`, `from`, `to`, `label`.
+   - `steps` (2 to 12): `label`, `detail` (Markdown), and what changes: `values`
+     by part id (parts left out keep theirs), `states` by part id (`focus`, `ok`,
+     `warn`, `danger`, `off`; they last one step), `flow` (ids of active links).
+   - `legend` (optional) says what each state means here.
+
+   Example: `carrel visual guide anatomy`. `carrel validate` checks ids, places
+   and values, and rejects a step that shows nothing new. Blocks of the first
+   version (`channels` with one value each) are still drawn.
+
+8. **Lesson end**: the last section is `## Check yourself` with 2 to 4 quiz
    blocks, then `## Next` with one sentence and the primary source.
 
 Quiz ids are unique within a lesson and identical across language files, so
@@ -541,9 +559,10 @@ Approach F hybrid interview coding/debugging workspaces live under `<course>/stu
 Carrel supports Tier A (backend-rendered) and Tier B (browser-rendered) visual primitives
 (see [visual-engine.md](visual-engine.md) for full schemas and tokens):
 
-- **`d2`** (`<name>.d2`, optional `<name>.labels.json`): managed or system D2
-  engine for nodes, flows, C4, UML, ER, sequences, states, pathways and
-  legal/process maps.
+- **`puml`** (`<name>.puml`): PlantUML, the default for UML, C4, ER, networks,
+  mindmaps, WBS, Gantt and JSON, in Carrel's own style.
+- **`d2`** (`<name>.d2`, optional `<name>.labels.json`): D2 in sketch mode, for
+  concepts, pathways, grids and animated steps PlantUML has no diagram for.
 - **`plot`** (`<name>.fig.json`): pure-Rust analytical curves, equilibria and
   shaded regions.
 - **`structure`** (`<name>.fig.json`): `timeline`, `pyramid`, `stack` and

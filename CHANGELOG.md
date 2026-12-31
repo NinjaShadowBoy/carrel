@@ -6,8 +6,12 @@ What changed in each version of Carrel, newest first.
 
 - Diagrams are back for every subject: biology and anatomy plates, maps, graphs, physics and circuits, molecules, charts, timing and PlantUML.
 - Lessons can find real pictures, logos and icons for their diagrams again.
-- Lessons can show software and network diagrams as animated 3D scenes you can turn and step through.
-- The mixing-desk comparison figures are gone. In older lessons they now appear as plain text.
+- UML, C4, database, network and other PlantUML diagrams now draw without installing Java.
+- Other concept diagrams have a hand-drawn look.
+- Diagrams show official logos of the products and organisations a lesson names.
+- Diagrams come with a legend that says what the colours mean in that lesson.
+- New step-by-step figures show a lesson's own parts (queues, servers, organs) filling, emptying and reacting. They replace the mixing-desk figures.
+- Ask for a 3D view to see a software or network diagram as a scene you can turn.
 
 ## 0.3.6 (2026-12-28)
 
