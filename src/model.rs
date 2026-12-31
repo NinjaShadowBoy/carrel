@@ -133,7 +133,7 @@ pub const PROVIDER_MODELS: [(&str, [&str; 3]); 18] = [
         [
             "opencode/deepseek-v4.1-flash-free",
             "opencode/big-pickle",
-            "opencode/subq-savant-1.4-free",
+            "opencode/big-pickle",
         ],
     ),
     ("qwen", ["", "", ""]),

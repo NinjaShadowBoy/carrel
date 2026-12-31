@@ -45,7 +45,7 @@ localhost-owner ephemeral OCI containers (`src/sandbox/`).
 | Desktop shell | Tauri 2.13 (`src-tauri/`, Wry/WebKitGTK), workspace member | Starts the in-process server on an ephemeral loopback port, hosts the SPA in a resizable native window (`1280×860`, min `320×480`), shuts the server down on exit; no API logic of its own |
 | Web UI | Nuxt 4 (`ssr: false`, Pinia, `@nuxt/ui` v4, `@ui-sdk/vue`, lazy CodeMirror 6), embedded by `build.rs` | All screens, `TaskQueueBar.vue`, `AssistantPanel.vue`, `CodeEditor.vue`, `ExecResultsPanel.vue`, semantic SVG hydration; talks only to the API |
 | Library | Folder of plain files (`docs/formats.md`) | Course materials and all study data |
-| Agent process / HTTP | `claude -p`, `codex exec`, `opencode --pure`, or `ureq` OpenAI-compatible HTTP | Writes lessons, banks, answers, redraws, grades, and chat turns |
+| Agent process / HTTP | `claude -p`, `codex exec`, `opencode run`, or `ureq` OpenAI-compatible HTTP | Writes lessons, banks, answers, redraws, grades, and chat turns |
 | External tools *(managed / optional)* | `d2`, Poppler/mutool fallback, `podman`/`docker` for opt-in practical exams | `d2`/Poppler auto-install into `<config>/tools/`; OCI preset images are pulled explicitly |
 
 **Components of the binary** (Rust modules under `src/`):
@@ -240,7 +240,7 @@ codex exec --json -C <course dir> --sandbox workspace-write --skip-git-repo-chec
 OpenCode:
 
 ```
-opencode run --pure --auto --format json [-m <model>] [-s <session>]
+opencode run [--standalone | --pure] --auto --format json [-m <model>] [-s <session>]
 ```
 
 Direct HTTP (`"http"` via `src/agent/http.rs`): OpenAI-compatible

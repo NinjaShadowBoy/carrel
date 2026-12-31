@@ -10,7 +10,7 @@ All 18 native coding-agent CLI adapters are declared once in `model::PROVIDER_ID
 |---|---|---|---|---|
 | `claude` | `claude` CLI | Claude subscription | no | Supports `--tools ""`, `--setting-sources ""`, `--include-partial-messages`, paired `tool_use`/`tool_result` durations |
 | `codex` | `codex` CLI | ChatGPT plan | no | Parses `reasoning`, `todo_list`, `item.id` lifecycle, `file_change` `target_ref`, and checks `exit_code != 0` |
-| `opencode` | `opencode` CLI | none required | free pool (`opencode/*-free`) | One-click install into `<config>/tools/opencode/`; uses `--pure` (replacing removed `--standalone`), `--thinking`/`--variant`, `--auto`, `callID` dedup, and per-model free-pool rotation |
+| `opencode` | `opencode` CLI | none required | free pool (`opencode/*-free`) | One-click install into `<config>/tools/opencode/`; asks the installed CLI for its isolation flag (`--standalone` in version 2, `--pure` in version 1), `--thinking`/`--variant`, `--auto`, `callID` dedup, and per-model free-pool rotation |
 | `antigravity` | `agy` CLI | Google account | no | `--input-format/--output-format stream-json`, `--sandbox` when `no_tools` else `--mode accept-edits --dangerously-skip-permissions`; `--json-schema`, `--conversation <id>` resume, prompt as a JSON event on stdin |
 | `copilot` | `copilot` CLI | GitHub Copilot | no | `--output-format json --allow-all-tools --allow-all-urls --no-ask-user --disable-builtin-mcps --add-dir <dir>`; `--resume=<id>` |
 | `cursor` | `cursor-agent` CLI | Cursor account | no | `-p --output-format stream-json --force --trust --workspace <course>`; prompt written to `prompt.md`, `--resume <id>` |

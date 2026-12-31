@@ -19,15 +19,15 @@ pub const OPENCODE_FREE: [(&str, &[&str]); 3] = [
         &[
             "opencode/big-pickle",
             "opencode/deepseek-v4.1-flash-free",
-            "opencode/subq-savant-1.4-free",
+            "opencode/hy4-flash-free",
         ],
     ),
     (
         "deep",
         &[
-            "opencode/subq-savant-1.4-free",
             "opencode/big-pickle",
             "opencode/deepseek-v4.1-flash-free",
+            "opencode/hy4-flash-free",
         ],
     ),
 ];
@@ -269,29 +269,20 @@ pub fn parse_live_models(id: &str, raw_stdout: &str) -> Vec<String> {
     }
 }
 
-/// Port of Go's `liveModels`: queries a provider CLI for its live model list
-/// with a 30-minute memory+disk cache and a 20-second timeout. When `force` is
-/// true, skips the cache so newly added provider/CLI models show up immediately;
-/// on transient CLI failure (e.g. offline), falls back to the last known live
-/// catalog instead of returning an empty list.
-pub fn live_models_with_options(id: &str, bin: &Path, force: bool) -> Vec<String> {
+/// Runs a short metadata command of a provider CLI and stops it at `timeout`.
+/// The outer error means it could not start; the flag means it timed out.
+fn run_probe(
+    id: &str,
+    bin: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> std::io::Result<(std::io::Result<std::process::Output>, bool)> {
     use std::process::{Command, Stdio};
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     };
 
-    if !force && let Some(list) = cached_live_models_for(id, Some(bin), false) {
-        return list;
-    }
-
-    let args: &[&str] = match id {
-        "opencode" => &["models", "--pure"],
-        "antigravity" | "kilo" | "cursor" => &["models"],
-        "kiro" => &["chat", "--list-models", "--format", "json"],
-        _ => return Vec::new(),
-    };
-    let started = Instant::now();
     let mut cmd = Command::new(bin);
     cmd.args(args)
         .current_dir(std::env::temp_dir())
@@ -301,25 +292,14 @@ pub fn live_models_with_options(id: &str, bin: &Path, force: bool) -> Vec<String
     super::run::apply_managed_env(&mut cmd, id, bin);
     crate::procutil::hide_window(&mut cmd);
     crate::procutil::configure_process_group(&mut cmd);
-    let child = match cmd.spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            tracing::warn!(
-                provider = id,
-                bin = %bin.display(),
-                error = %error,
-                "failed to spawn provider CLI for model discovery"
-            );
-            return fallback_cached_models(id, bin);
-        }
-    };
+    let child = cmd.spawn()?;
     let pid = child.id();
     let done = Arc::new(AtomicBool::new(false));
     let timed_out = Arc::new(AtomicBool::new(false));
     let done_bg = Arc::clone(&done);
     let timed_out_bg = Arc::clone(&timed_out);
     std::thread::spawn(move || {
-        let deadline = Instant::now() + LIVE_MODELS_TIMEOUT;
+        let deadline = Instant::now() + timeout;
         while !done_bg.load(Ordering::Relaxed) {
             let now = Instant::now();
             if now >= deadline {
@@ -332,6 +312,87 @@ pub fn live_models_with_options(id: &str, bin: &Path, force: bool) -> Vec<String
     });
     let output = child.wait_with_output();
     done.store(true, Ordering::Relaxed);
+    Ok((output, timed_out.load(Ordering::Relaxed)))
+}
+
+const HELP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The flag that keeps a run apart from the user's own OpenCode. Version 2
+/// hands work to a shared background service unless `--standalone` starts a
+/// private one: only a private server sees Carrel's environment and stops
+/// with the job. Version 1 has `--pure` (no user plugins) instead. An unknown
+/// flag ends the run, so the CLI's own help decides; the answer is kept until
+/// the binary changes.
+pub fn isolation_flag(bin: &Path) -> Option<&'static str> {
+    type Known = std::sync::Mutex<Vec<(BinFingerprint, Option<&'static str>)>>;
+    static KNOWN: Known = std::sync::Mutex::new(Vec::new());
+
+    let fingerprint = bin_fingerprint(bin)?;
+    let known = |list: &[(BinFingerprint, Option<&'static str>)]| {
+        list.iter()
+            .find(|(fp, _)| *fp == fingerprint)
+            .map(|(_, flag)| *flag)
+    };
+    if let Some(flag) = known(&KNOWN.lock().unwrap_or_else(|e| e.into_inner())) {
+        return flag;
+    }
+    let help = match run_probe("opencode", bin, &["run", "--help"], HELP_TIMEOUT) {
+        Ok((Ok(out), false)) if out.status.success() => {
+            let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+            text.push_str(&String::from_utf8_lossy(&out.stderr));
+            text
+        }
+        _ => {
+            tracing::warn!(bin = %bin.display(), "could not read OpenCode's options");
+            return None;
+        }
+    };
+    let flag = isolation_flag_in(&help);
+    KNOWN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((fingerprint, flag));
+    flag
+}
+
+fn isolation_flag_in(help: &str) -> Option<&'static str> {
+    ["--standalone", "--pure"].into_iter().find(|flag| {
+        help.lines()
+            .any(|line| line.split_whitespace().next() == Some(*flag))
+    })
+}
+
+/// Port of Go's `liveModels`: queries a provider CLI for its live model list
+/// with a 30-minute memory+disk cache and a 20-second timeout. When `force` is
+/// true, skips the cache so newly added provider/CLI models show up immediately;
+/// on transient CLI failure (e.g. offline), falls back to the last known live
+/// catalog instead of returning an empty list.
+pub fn live_models_with_options(id: &str, bin: &Path, force: bool) -> Vec<String> {
+    if !force && let Some(list) = cached_live_models_for(id, Some(bin), false) {
+        return list;
+    }
+
+    let mut args: Vec<&str> = match id {
+        "opencode" | "antigravity" | "kilo" | "cursor" => vec!["models"],
+        "kiro" => vec!["chat", "--list-models", "--format", "json"],
+        _ => return Vec::new(),
+    };
+    if id == "opencode" {
+        args.extend(isolation_flag(bin));
+    }
+    let started = Instant::now();
+    let (output, timed_out) = match run_probe(id, bin, &args, LIVE_MODELS_TIMEOUT) {
+        Ok(done) => done,
+        Err(error) => {
+            tracing::warn!(
+                provider = id,
+                bin = %bin.display(),
+                error = %error,
+                "failed to spawn provider CLI for model discovery"
+            );
+            return fallback_cached_models(id, bin);
+        }
+    };
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let out = match output {
         Ok(out) => out,
@@ -346,7 +407,7 @@ pub fn live_models_with_options(id: &str, bin: &Path, force: bool) -> Vec<String
             return fallback_cached_models(id, bin);
         }
     };
-    if timed_out.load(Ordering::Relaxed) || !out.status.success() {
+    if timed_out || !out.status.success() {
         let stderr_preview: String =
             super::fallback::strip_ansi(&String::from_utf8_lossy(&out.stderr))
                 .trim()
@@ -357,7 +418,7 @@ pub fn live_models_with_options(id: &str, bin: &Path, force: bool) -> Vec<String
             provider = id,
             bin = %bin.display(),
             elapsed_ms,
-            timed_out = timed_out.load(Ordering::Relaxed),
+            timed_out,
             status = %out.status,
             stderr = %stderr_preview,
             "provider live model discovery failed"
@@ -530,10 +591,24 @@ mod tests {
     fn free_models_are_tiered_and_recognised() {
         assert_eq!(free_models("fast")[0], "opencode/deepseek-v4.1-flash-free");
         assert_eq!(free_models("balanced")[0], "opencode/big-pickle");
-        assert_eq!(free_models("deep")[0], "opencode/subq-savant-1.4-free");
+        assert_eq!(free_models("deep")[0], "opencode/big-pickle");
         assert!(is_free_model("opencode/deepseek-v4.1-flash-free"));
         assert!(is_free_model("opencode/big-pickle"));
         assert!(!is_free_model("gpt-4.1"));
+    }
+
+    #[test]
+    fn isolation_flag_follows_the_installed_version() {
+        let v2 = "GLOBAL FLAGS\n  --print-logs   Print logs to stderr (server logs require --standalone)\n  --standalone   Run with a private server\n";
+        let v1 = "Options:\n      --print-logs  print logs to stderr\n      --pure        run without external plugins\n";
+        let none = "  --print-logs  Print logs (server logs require --standalone)\n";
+        assert_eq!(super::isolation_flag_in(v2), Some("--standalone"));
+        assert_eq!(super::isolation_flag_in(v1), Some("--pure"));
+        assert_eq!(super::isolation_flag_in(none), None);
+        assert_eq!(
+            super::isolation_flag(std::path::Path::new("/nonexistent/opencode")),
+            None
+        );
     }
 
     #[test]

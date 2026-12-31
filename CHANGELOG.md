@@ -4,6 +4,7 @@ What changed in each version of Carrel, newest first.
 
 ## Unreleased
 
+- Carrel works again with the current OpenCode and its free models.
 - Questions about a highlighted passage work again, and the box grows as you type.
 - The tutor now reads the lesson and the course plan before it answers, and keeps answers short.
 - Practice appears at the top of a lesson only once you have finished it.

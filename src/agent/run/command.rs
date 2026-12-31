@@ -265,14 +265,9 @@ fn antigravity(spec: &Spec, prompt: String, schema_file: Option<&Path>) -> Comma
 fn opencode(spec: &Spec, prompt: String) -> CommandPlan {
     let model = spec.model.as_str();
     let session = spec.session.as_str();
-    let mut args = vec![
-        "run".into(),
-        "--pure".into(),
-        "--format".into(),
-        "json".into(),
-        "--thinking".into(),
-        "--auto".into(),
-    ];
+    let mut args = vec!["run".into()];
+    args.extend(crate::agent::opencode::isolation_flag(&spec.bin).map(String::from));
+    args.extend(["--format", "json", "--thinking", "--auto"].map(String::from));
     if !model.is_empty() {
         args.extend(["-m".into(), model.into()]);
     }
