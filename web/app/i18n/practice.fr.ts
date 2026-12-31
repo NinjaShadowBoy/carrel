@@ -1,4 +1,10 @@
 export default {
+  anatomy: {
+    pin: 'Comparer avec cette étape',
+    from: 'Comparé à {label}',
+    step: 'Étape',
+    state: { focus: 'Actif', ok: 'En marche', warn: 'Attention', danger: 'En panne', off: 'Inactif' },
+  },
   alera: {
     title: 'Schéma 3D interactif',
     source: 'Source du schéma',
