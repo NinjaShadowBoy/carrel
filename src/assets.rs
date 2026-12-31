@@ -1133,6 +1133,45 @@ struct WikiQuery {
 struct WikiQueryResp {
     #[serde(deserialize_with = "deserialize_null_default")]
     query: WikiQuery,
+    error: Option<WikiApiError>,
+}
+
+/// Commons reports failures, such as an overloaded search, with status 200.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct WikiApiError {
+    code: String,
+    info: String,
+}
+
+/// Pauses before asking an overloaded search again.
+const WIKI_BUSY_PAUSES: [Duration; 3] = [
+    Duration::from_millis(500),
+    Duration::from_millis(1500),
+    Duration::from_millis(3000),
+];
+
+fn wiki_query(url: &str, get: HttpGet<'_>, pauses: &[Duration]) -> Result<WikiQueryResp, String> {
+    let mut pauses = pauses.iter();
+    loop {
+        let (bytes, _) = get(url)?;
+        let resp: WikiQueryResp =
+            serde_json::from_slice(fsutil::strip_bom(&bytes)).map_err(|e| e.to_string())?;
+        let Some(error) = &resp.error else {
+            return Ok(resp);
+        };
+        if !error.code.contains("too-busy") {
+            return Err(format!("Wikimedia Commons: {}", error.info));
+        }
+        let Some(pause) = pauses.next() else {
+            return Err(
+                "Wikimedia Commons search is too busy right now. This does not mean that \
+                 there is no picture: run the same search again in a few seconds."
+                    .to_owned(),
+            );
+        };
+        std::thread::sleep(*pause);
+    }
 }
 
 fn wiki_meta_str(meta: &BTreeMap<String, WikiMetaValue>, key: &str) -> String {
@@ -1242,9 +1281,7 @@ fn search_wiki_commons(
             endpoints.wiki_api,
             query_escape(gsr)
         );
-        let (bytes, _) = get(&url)?;
-        let resp: WikiQueryResp =
-            serde_json::from_slice(fsutil::strip_bom(&bytes)).map_err(|e| e.to_string())?;
+        let resp = wiki_query(&url, get, &WIKI_BUSY_PAUSES)?;
         let nq = norm_query(query);
         let mut res = Vec::new();
         for p in resp.query.pages.values() {
@@ -1275,7 +1312,11 @@ fn search_wiki_commons(
         Ok(res)
     };
 
-    let mut matches = run(&format!("{query} filetype:drawing"))?;
+    // A busy search may still answer the plain question.
+    let mut matches = match run(&format!("{query} filetype:drawing")) {
+        Ok(found) => found,
+        Err(_) => return run(query),
+    };
     if matches.len() < 4
         && let Ok(more) = run(query)
     {
@@ -1693,7 +1734,7 @@ fn search_with(
         }
     }
 
-    if out.is_empty() && !errs.is_empty() && !pack.is_empty() {
+    if out.is_empty() && !errs.is_empty() {
         return Err(errs[0].clone());
     }
 
@@ -2688,6 +2729,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(wiki_res.credit.unwrap().author.as_deref(), Some("OpenStax"));
+    }
+
+    #[test]
+    fn a_busy_commons_search_is_asked_again_and_never_reads_as_no_result() {
+        let busy = br#"{"error":{"code":"cirrussearch-too-busy-error","info":"busy"}}"#;
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let once = |_: &str| {
+            let first = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+            let body: &[u8] = if first {
+                busy
+            } else {
+                br#"{"query":{"pages":{}}}"#
+            };
+            Ok((body.to_vec(), "application/json".to_owned()))
+        };
+        assert!(wiki_query("x", &once, &[Duration::ZERO]).is_ok());
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        let always = |_: &str| Ok((busy.to_vec(), "application/json".to_owned()));
+        let error = wiki_query("x", &always, &[Duration::ZERO]).err().unwrap();
+        assert!(error.contains("too busy"), "{error}");
     }
 
     #[test]
