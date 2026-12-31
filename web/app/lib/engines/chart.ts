@@ -60,7 +60,7 @@ function mergeConfig(
   return out
 }
 
-function postProcessChartSvg(svg: string): string {
+export function postProcessChartSvg(svg: string): string {
   // Tag root <svg> as Carrel adaptive chart
   let out = svg.replace(
     /<svg\b([^>]*)>/i,
@@ -70,6 +70,8 @@ function postProcessChartSvg(svg: string): string {
 
   // Rewrite Carrel hex placeholders into adaptive CSS custom properties
   out = out.replace(/#18181b/gi, 'var(--diag-ink, #18181b)')
+  // Vega draws rules and texts without a colour of their own in black.
+  out = out.replace(/(fill|stroke)="(?:black|#000|#000000)"/gi, '$1="var(--diag-ink, #18181b)"')
   out = out.replace(/#67676f/gi, 'var(--diag-muted, #67676f)')
   out = out.replace(/#e7e7ea/gi, 'var(--diag-rule, #e7e7ea)')
   out = out.replace(/#d4d4d8/gi, 'var(--diag-rule-strong, #d4d4d8)')
