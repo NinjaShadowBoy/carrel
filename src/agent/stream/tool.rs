@@ -41,7 +41,7 @@ pub(super) fn tool_target(name: &str, input: Option<&Value>, strip: &[String]) -
             .find(|s| !s.is_empty())
             .unwrap_or("")
             .to_owned(),
-        "Bash" | "PowerShell" | "bash" => {
+        "Bash" | "PowerShell" | "bash" | "shell" => {
             let cmd = strip_prefixes(str_field("command"), strip);
             clip(first_line(&cmd), 120)
         }
@@ -145,7 +145,7 @@ pub(super) fn opencode_tool_summary(name: &str, input: Option<&Value>, strip: &[
         "read" => tool_summary("Read", Some(&val), strip),
         "write" => tool_summary("Write", Some(&val), strip),
         "edit" | "patch" | "multiedit" => tool_summary("Edit", Some(&val), strip),
-        "bash" => tool_summary("Bash", Some(&val), strip),
+        "bash" | "shell" => tool_summary("Bash", Some(&val), strip),
         "glob" => tool_summary("Glob", Some(&val), strip),
         "grep" => tool_summary("Grep", Some(&val), strip),
         "webfetch" => tool_summary("WebFetch", Some(&val), strip),

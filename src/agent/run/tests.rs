@@ -73,7 +73,8 @@ fn args_follow_each_cli_contract() {
     let opencode = command_line(&spec("opencode"), PathBuf::new().as_path())
         .unwrap()
         .args;
-    assert!(opencode.contains(&"--pure".to_owned()));
+    // No installed CLI to ask: neither generation's flag may be guessed.
+    assert!(!opencode.contains(&"--pure".to_owned()));
     assert!(opencode.contains(&"--thinking".to_owned()));
     assert!(!opencode.contains(&"--standalone".to_owned()));
     assert!(opencode.contains(&"-s".to_owned()));
