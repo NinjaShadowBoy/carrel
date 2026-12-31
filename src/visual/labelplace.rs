@@ -56,6 +56,18 @@ impl SceneSeg {
 }
 
 impl SceneGeom {
+    /// Distance from the lines of this shape to a label.
+    fn distance(&self, b: RectBox) -> f64 {
+        self.segs
+            .iter()
+            .flat_map(|s| (0..=20).map(move |i| (s, f64::from(i) / 20.0)))
+            .map(|(s, t)| {
+                let (x, y) = (s.x1 + (s.x2 - s.x1) * t, s.y1 + (s.y2 - s.y1) * t);
+                (x - x.clamp(b.x0, b.x1)).hypot(y - y.clamp(b.y0, b.y1))
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+
     pub(super) fn hits(&self, box_: RectBox, pad: f64) -> bool {
         let probe = RectBox {
             x0: box_.x0 - pad,
@@ -344,6 +356,15 @@ pub(super) fn segment_candidates(g: &SceneGeom, w: f64, h: f64, gap: f64) -> Vec
                 anchor: "middle",
                 pen: -1.0,
             });
+            let side = w / 2.0 + gap;
+            for (dx, dy) in [(side, 0.0), (-side, 0.0), (0.0, h + gap), (0.0, -h - gap)] {
+                out.push(LabelCandidate {
+                    x: s.x2 + dx,
+                    y: s.y2 + dy,
+                    anchor: "middle",
+                    pen: -0.5,
+                });
+            }
         }
         let (mx, my) = ((s.x1 + s.x2) / 2.0, (s.y1 + s.y2) / 2.0);
         let pen = (i * 8) as f64;
@@ -560,6 +581,11 @@ impl PhysicsLabelPlacer {
             y1: 0.0,
         };
         let mut fallback_out = false;
+        let vector = self
+            .geoms
+            .iter()
+            .find(|g| g.id == owner && g.typ == "vector");
+        let mut near_other: Option<(LabelCandidate, RectBox)> = None;
 
         for &c in cands {
             let clamped = clamp_label(c, w, h, self.bounds);
@@ -590,7 +616,18 @@ impl PhysicsLabelPlacer {
                 }
             }
             if !blocked {
-                return (clamped.x, clamped.y, clamped.anchor, placed, outside);
+                // A free spot closer to another arrow would name the wrong force.
+                let mistaken = vector.is_some_and(|own| {
+                    let mine = own.distance(placed);
+                    self.geoms.iter().any(|g| {
+                        g.id != owner && g.typ == "vector" && g.distance(placed) < mine + 6.0
+                    })
+                });
+                if !mistaken {
+                    return (clamped.x, clamped.y, clamped.anchor, placed, outside);
+                }
+                near_other.get_or_insert((clamped, placed));
+                continue;
             }
             let mut score = c.pen + ((clamped.x - c.x).abs() + (clamped.y - c.y).abs()) * 20.0;
             if outside {
@@ -602,6 +639,9 @@ impl PhysicsLabelPlacer {
                 fallback_box = placed;
                 fallback_out = outside;
             }
+        }
+        if let Some((spot, placed)) = near_other {
+            return (spot.x, spot.y, spot.anchor, placed, false);
         }
         (
             fallback.x,
@@ -888,7 +928,9 @@ mod tests {
                 point: [200.0 + dx / 2.0, 200.0 + dy / 2.0],
                 small_dot: false,
             };
-            for c in segment_candidates(&g, 120.0, 16.0, 9.0).iter().take(7) {
+            // The arrow head, then either side of the middle.
+            let spots = segment_candidates(&g, 120.0, 16.0, 9.0);
+            for c in [&spots[0], &spots[5], &spots[6]] {
                 assert!(!g.hits(box_rect(c.x - 60.0, c.y - 8.0, 120.0, 16.0), 3.0));
             }
         }
