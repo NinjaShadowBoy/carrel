@@ -11,8 +11,9 @@ glossary terms are already in `# Input` / `Context` — do not re-read them.
   `source:` links. Translate the text fields inside quiz blocks,
   including `terms` and `options` in the same order. Keep all numeric fields.
   In `alera` blocks translate the title, element names, arrow labels, `@flow`
-  names and `@info` text, but keep aliases and keywords,
-  preserving the view, channel order, steps, values and unit scale.
+  names and `@info` text, but keep aliases and keywords.
+  In `anatomy` blocks translate title, unit, labels, details and legend texts,
+  and keep ids, kinds, places, values, states and flow.
 - Technical terms: use the term the course materials use in that language;
   `glossary.json` gives both. The first time a term appears, put the other
   language's term in parentheses.

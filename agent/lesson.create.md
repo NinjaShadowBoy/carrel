@@ -56,11 +56,12 @@ in the syllabus and write the first part. Preserve the reasoning and sources.
    short. Cut repeated definitions, warm-up chatter and recap paragraphs.
 3. Put a diagram beside any mechanism, structure, flow or key slide it makes
    easier to understand. Pick the engine by subject (guides under Diagrams):
-   - Parts of a software system and the messages they exchange (architecture,
-     deployment, C4, protocol or request sequences): an `alera` block from the
-     lesson format, a short PlantUML or Mermaid diagram that readers see as an
-     animated 3D scene.
-   - Other UML, ER, mindmap, WBS, Gantt, network and JSON/YAML: `puml`.
+   - All UML, C4, ER, protocol and request sequences, networks, mindmap, WBS,
+     Gantt and JSON/YAML: `puml`. It is the default for software and systems.
+   - A mechanism where something is held, moved or lost step by step (jobs,
+     memory, votes, money, glucose): an inline `anatomy` block whose parts are
+     the things this lesson names, with the numbers of its worked example.
+   - An `alera` 3D scene only when the learner asked for a 3D view.
    - Anything real and spatial (biology, anatomy, relief or climate geography,
      geology, astronomy, art, historical maps, mechanical cutaways): `atlas`
      with a real plate (`wiki:`, `servier:`, `bio:`). Never stand a grid of
@@ -69,9 +70,12 @@ in the syllabus and write the first part. Preserve the reasoning and sources.
      reactions: `chem`. Forces, optics and circuits: `scene`. Border, route and
      choropleth maps: `geo`. Waveforms and packet fields: `wave`.
    - Timelines, pyramids, stacks and strata: `structure`. A figure that cannot
-     be redrawn: `crop`. Comparison grids and step animations: `d2`.
+     be redrawn: `crop`. Everything else (concepts with pictures, pathways, cause
+     and effect, comparison grids, step animations): `d2`, in sketch style.
 
-   Give colors consistent meanings. Point out exactly what to follow.
+   Each figure answers one question you have just raised, with the terms and
+   numbers of this lesson, and carries a legend. Use official logos for the
+   products you name. Give colors consistent meanings. Point out exactly what to follow.
 4. Insert one `quiz` after the decisive idea. End with `## Check yourself`
    and 2–3 short quizzes that apply it to fresh cases. Mix interactions to
    suit the skill. Use `order` for a procedure, `match` for distinctions,
@@ -115,6 +119,6 @@ Leave hidden `carrel:...` Markdown footers and generated SVG comments in place.
 ## Finish
 
 1. When needed, run independent WebSearches in parallel in one turn. Load all needed visual guides in one `{{carrel}} visual guide <path>...` call.
-2. Render file-based diagrams (skip inline `alera` blocks) with one `{{carrel}} render --validate "{{course_dir}}" lessons/<id>/diagrams` call; fix every WARN.
+2. Render file-based diagrams (skip inline `anatomy` and `alera` blocks) with one `{{carrel}} render --validate "{{course_dir}}" lessons/<id>/diagrams` call; fix every WARN.
 3. Write a learning record only if this lesson changed the plan (for example
    you split a planned lesson in two, or found a prerequisite gap).

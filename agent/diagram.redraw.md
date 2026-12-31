@@ -32,8 +32,9 @@ diagram (`params.lesson`, `params.diagram`, `params.preset`, `params.note`,
    object/metamodel -> `puml/object`, timing -> `puml/timing`, C4 -> `puml/c4`,
    ER -> `puml/er`, mindmap -> `puml/mindmap`, WBS -> `puml/wbs`,
    Gantt -> `puml/gantt`, network -> `puml/nwdiag`, JSON/YAML -> `puml/json`.
-   Use `d2/steps` for animated multi-step walkthroughs, `d2/grid` for comparison
-   or memory grids, `plot`/`structure`/`atlas`/`scene`/`chem`/`chart`/`geo`/`wave`
+   Use `d2` (sketch style) for concepts, pathways and pictures PlantUML has no
+   diagram for, `d2/steps` for animated multi-step walkthroughs, `d2/grid` for
+   comparison or memory grids, `plot`/`structure`/`atlas`/`scene`/`chem`/`chart`/`geo`/`wave`
    for domain visuals. Follow strict UML/C4 rules: use semantic colors, shapes,
    logos, and icons where they genuinely clarify the diagram (never as clutter),
    document every color, shape, icon, or line style in a clean compact legend,
@@ -41,8 +42,8 @@ diagram (`params.lesson`, `params.diagram`, `params.preset`, `params.note`,
    dense or nested diagrams where orthogonal ELK routing avoids crossings.
 4. Author `<diagram>--v<N>.d2`, `<diagram>--v<N>.puml`, or `<diagram>--v<N>.fig.json`. Match the course
    languages (`params.lang` and bilingual `labels` when the course has two
-   languages). Declare required icons once in the D2 header, or batch them with
-   `{{carrel}} asset resolve --dir <diagrams folder>/assets alias=spec ...`.
+   languages). Name logos and icons in the source (`$logo("tech:go")`, `icon: tech:go`);
+   `render` fetches them. Keep the terms and numbers of the lesson.
 5. Render with `{{carrel}} render --validate "{{course_dir}}" "<file>"`; add
    `--lang en|fr` when the fallback SVG text language matters. Fix every error
    and every `WARN` about aspect ratio, clipped text, missing legend or unresolved

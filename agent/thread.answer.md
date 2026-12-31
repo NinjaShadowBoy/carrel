@@ -59,12 +59,19 @@ this once per question.
 Draw only for `diagram` threads or when the learner asks for a drawing. Put the
 diagram source inline in a fenced block:
 
-- ```` ```d2 ```` (preferred for flows, architectures, sequences, states and
-  pathways)
+- ```` ```plantuml ```` (default: all UML, C4, ER, sequences, states, networks,
+  mindmaps, Gantt; from `@startuml` to `@enduml`)
+- ```` ```d2 ```` (what PlantUML has no diagram for: concepts, pathways, cause and
+  effect, comparisons; drawn as a sketch)
 - ```` ```fig ```` (JSON envelope for `plot`, `structure`, `atlas`, `chem`,
   `chart`, `scene`, `geo` or `wave`)
-- ```` ```plantuml ```` (legacy fallback only, starting with `@startuml` and
-  ending with `@enduml`)
+
+Draw the exact thing the learner asks about, with the lesson's terms and at most
+10 boxes. The app adds the style, so write no colours or skinparam. Mark what
+matters with `<<focus>>` (PlantUML) or `{ class: focus }` (D2), and say what it
+means in a first line: `' carrel: legend=focus:Elected leader` (PlantUML) or
+`# carrel: legend=focus:Elected leader` (D2). Add an official logo with
+`"$logo("tech:postgresql")\nOrders"` (PlantUML) or `{ icon: tech:postgresql }` (D2).
 
 The app saves, compiles and renders the block automatically in place; if
 rendering reports an error you will be asked to fix it once. You cannot run

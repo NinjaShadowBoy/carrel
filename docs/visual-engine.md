@@ -1,16 +1,17 @@
 # Carrel Visual Engine Specification
 
-> **Current status (2026-12-30):** the engines that Phase 0 (`ed1eb4c`) and
-> `9b55508` had removed are back: `atlas`, `plot`, `scene`, PlantUML, the asset
-> and icon commands, and the browser engines `chem`, `chart`, `geo` and `wave`.
-> Software and system diagrams in lessons default to `alera` blocks. PlantUML
-> needs Java on the computer that renders; the other engines do not.
+> **Current status (2026-12-31):** PlantUML, in Carrel's own style, draws every
+> diagram type it supports. D2, in sketch mode, draws the rest. Domain engines
+> (`atlas`, `plot`, `scene`, `structure`, `chem`, `chart`, `geo`, `wave`) are
+> chosen by subject, and `anatomy` blocks show mechanisms step by step. `alera`
+> 3D scenes are drawn when a learner asks for one. No engine needs Java, except
+> PlantUML on Intel Macs.
 >
 > Parts of the text below still name the retired Go sources (`internal/...`).
 > Read them as design notes, not as file paths.
 
 This document specifies Carrel's diagram and illustration system: active
-rendering engines (`d2`, `crop`, `structure`), semantic SVG contract,
+rendering engines, semantic SVG contract,
 student-driven redraws, and visual exam questions.
 
 It extends [design.md](design.md) and [formats.md](formats.md).
@@ -36,6 +37,15 @@ text never runs with access to Carrel. The parent sends the source by
 `postMessage`. A frame loads only when the reader scrolls near it, because each
 one holds a WebGL context. A diagram Alera cannot draw shows its error and
 source. The page is outside the JS bundle budget (about 1.4 MB before gzip).
+
+The [`anatomy` fence](formats.md#lessons) keeps the isometric drawing kit of the
+first version (`web/app/lib/anatomy/iso.ts` and `solid.ts`, MIT Anatomy Vue) but
+draws the lesson's own parts. `model.ts` checks a block and carries values from
+step to step, `scene.ts` places the parts on one floor, and `AnatomyFigure.vue`
+shows contents, states and active links for the current step.
+`anatomy_errors` in `src/library/validate.rs` applies the same rules, so a block
+that validates also draws. With states, colour means state; without them each
+part has its own colour.
 
 ## 1. Goals and Non-Goals
 
@@ -69,8 +79,7 @@ source. The page is outside the JS bundle budget (about 1.4 MB before gzip).
   learners steer regeneration with presets or prompts).
 - Photorealistic AI image generation (academic diagrams require factual,
   verifiable geometry and exact labels).
-- Removing legacy PlantUML support (existing `.puml` files continue to render
-  and display).
+- Photo editing or tracing: real pictures come from open collections as they are.
 
 ---
 
@@ -216,57 +225,56 @@ For Tier B engines (`chem`, `chart`, `geo`, `wave`):
 
 ---
 
-## 4. Embedded D2 Engine (`internal/visual/d2`)
+## 4. PlantUML and D2
 
-D2 (`oss.terrastruct.com/d2`) is compiled directly into the `carrel` Go binary
-as the default engine for node-and-edge, architecture, sequence, state, ER,
-flowchart, and conceptual diagrams.
+Both are separate programs that Carrel downloads into `<config>/tools` the first
+time a diagram needs them (`src/visual/render.rs`). `CARREL_PLANTUML_BIN` and
+`CARREL_D2_BIN` name other copies. `CARREL_NO_AUTO_INSTALL=1` turns downloads off.
 
-### 4.1 Compilation Pipeline
+### 4.1 What both do
 
-- Uses `d2lib.Compile` + `d2svg.Render` with **pure-Go layout engines**:
-  - `d2dagrelayout` (default for clean directed flows, sequences, hierarchies)
-  - `d2elklayout` (selected via `# carrel: layout=elk` or automatically when
-    nested container depth $\ge 2$, ideal for C4 container/component diagrams)
-- **Zero CGO, zero browser dependency:** D2's Playwright-based `latex` and
-  `markdown` block renderers are disabled in Go. Inline math (`$...$`) in node
-  or edge labels is preserved as plain text in D2 and upgraded to KaTeX in Vue
-  via `data-math` post-processing (with clean Unicode fallback in standalone
-  SVGs).
-- **Carrel D2 theme & classes:** Before compilation, Carrel prepends a compact
-  hidden style prelude defining standard semantic classes so agents write terse,
-  consistent D2:
-  - `class: focus` — course accent border + soft accent fill
-  - `class: external` — dashed muted border
-  - `class: ok`, `class: warn`, `class: danger` — semantic status styling
-  - `class: muted` — de-emphasized background context
-- **Post-processing pass (Go):**
-  1. Rewrites Carrel theme palette hex placeholders emitted by D2 into
-     `var(--diag-*, #fallback)` tokens and adds `data-carrel-engine="d2" data-carrel-theme="adaptive"`.
-  2. Attaches `data-region="<d2-node-id>"` onto D2 shape groups so D2 diagrams
-     participate in focus highlighting and `hotspot` exams.
-  3. Attaches `data-label-id` and optional `data-term` when a sibling
-     `<name>.labels.json` is present (for bilingual D2 or `label_diagram` exam
-     masking).
-  4. Embeds local `assets/*.svg` icons as data URIs so the resulting `.svg` is
-     100% self-contained.
-- **Error formatting:** D2 compile errors are formatted as
-  `<file>:<line>:<col>: <message>` so agents fix syntax mistakes in one turn.
+- **Directives** are comment lines, `' carrel:` in PlantUML and `# carrel:` in D2
+  (`src/visual/source.rs`): `legend=class:meaning,...` or `legend=none`, and
+  `assets=alias:spec,...`. `legend=` and `assets=` take the rest of their line.
+- **Logos and icons** named in the source are fetched in parallel into
+  `diagrams/assets/` and embedded. `assets/sources.json` remembers the spec and
+  credit of each. One that cannot be fetched is left out with a `WARN`; the
+  diagram is still drawn.
+- **Legend:** added whenever colours or symbols carry meaning and the author
+  wrote none. Styles without a stated meaning get a general one and a `WARN`.
+- **Errors** give the line in the author's file, without the lines Carrel adds.
+- **Unchanged files** are not drawn again: the SVG ends with a `carrel:from`
+  comment, a hash of everything it was made from.
 
-### 4.2 Licensing
+### 4.2 PlantUML (`src/visual/puml.rs`)
 
-`oss.terrastruct.com/d2` is licensed under **MPL-2.0** (file-level copyleft).
-Importing it as an unmodified Go module dependency does not require relicensing
-Carrel; Carrel includes D2's MPL-2.0 notice in `THIRD_PARTY_NOTICES.md`.
+`!include carrel.iuml` (or `carrel-c4.iuml` for C4 calls) is added when missing,
+and the style's `<<focus>>` words are hidden, since the legend explains them.
+`$logo("spec", size)` becomes an embedded image. The program is PlantUML's native
+build, pinned in `PLANTUML_VERSION` and checked against its SHA-256. It needs no
+Java or Graphviz. Platforms without one use the jar and Java.
 
-### 4.3 PlantUML Legacy Fallback
+### 4.3 D2 (`src/visual/d2.rs`)
 
-- Existing `.puml` files continue to render through `internal/render/` when
-  Java and `plantuml.jar` are installed, and existing `.svg` outputs continue to
-  display without Java.
-- Onboarding and default Settings no longer prompt new learners to install Java
-  or PlantUML; PlantUML status moves under an "Advanced / Legacy" disclosure in
-  Settings.
+- Sketch mode by default, off for `sql_table` and `class` shapes or with
+  `sketch=false`. Other directives: `layout=elk|dagre` (ELK when containers are
+  nested) and `animate=<ms>` for `steps`.
+- A prelude defines the classes (`focus`, `ok`, `db`, `cloud`, ...). Afterwards
+  its colours become `var(--diag-*)`, shapes get `data-region`, and
+  `<name>.labels.json` supplies translated labels, terms and math.
+
+### 4.4 Checks when rendering
+
+`carrel render` draws three files at a time and reports every file, then exits
+with an error if any failed. For each drawing it prints the size and `WARN`
+lines (`src/visual/quality.rs`): too wide or tall, clipped or overlapping text,
+too many boxes, missing legend. `src/visual/relevance.rs` also compares the words
+of a lesson figure with its lesson and glossary, and warns when more than half
+are absent, which marks a figure that does not explain its lesson.
+
+`carrel visual guide <topic>` prints the syntax guides in `src/visual/guides/`.
+`cargo test --test diagram_tools -- --ignored` draws every PlantUML and D2 example
+in them with the real programs.
 
 ---
 
@@ -281,7 +289,7 @@ lesson and exam remains self-contained for `.carrel` export:
 study/
   lessons/<lesson-id>/
     diagrams/
-      <name>.d2                  D2 source (or <name>.fig.json, or legacy .puml)
+      <name>.d2                  D2 source (or <name>.puml, or <name>.fig.json)
       <name>.svg                 Rendered semantic SVG (always served/exported)
       <name>.labels.json         Optional bilingual label/term map for D2
       <name>.crop.png            Cropped PDF raster (only for engine: "crop")
@@ -478,20 +486,26 @@ remains supported as an alias for `carrel asset`.
 
 | Prefix | Source | License | Best For |
 |---|---|---|---|
+| `logo:` | Iconify logo set, then `tech:`, then the logo Wikidata records for that name, on Commons | CC0 / per file | Official logo of any product, company, institution or project |
 | `tech:` (alias `devicon:`, `simple:`) | Devicon + Simple Icons *(existing)* | MIT / CC0 | Databases, frameworks, cloud, languages, protocols |
 | `ui:` | Lucide Icons | ISC | Law (scale, gavel, landmark), Econ, generic roles (user, shield, lock, clock) |
 | `bio:` | Bioicons + NIH BioArt + PhyloPic | CC0 / MIT / CC-BY | Cells, organelles, receptors, DNA, proteins, organisms |
 | `med:` | Health Icons + Servier Medical Art | CC0 / CC-BY | Organs, medical devices, clinical symbols, anatomy |
 | `elec:` | ElectricalSymbolLibrary / IEC symbols | CC0 / MIT | Resistors, op-amps, transistors, logic gates, sensors |
 | `geo:` | Weather Icons + Mapbox Maki | CC0 / OFL | Meteorology, cartography, infrastructure POIs |
+| `infra:` | Terrastruct icons | Brand | AWS, GCP, Azure and Kubernetes services |
+| `illus:` | Iconify colour sets (Fluent, Noto, Twemoji, OpenMoji) | MIT / Apache / CC-BY | Pictures of real things |
+| `wiki:` | Wikimedia Commons | Open licences only | Plates, maps, photographs |
 | `https://...` | Official institution / brand SVG | Caller-verified | Specific courts, standards bodies, brands |
 
 ### Behavior
 
 1. **Search:** `carrel asset search [--pack bio] <query>` searches cached pack
    indexes (30-day TTL in Carrel's cache dir; falls back to stale cache
-   offline) and returns up to 12 ranked matches with `spec`, `title`, and
-   `license`.
+   offline) and returns up to 8 ranked matches with `spec`, `title`, and
+   `license`. Without `--pack`, all packs are asked at once and one that fails
+   is skipped. `carrel asset find <query>...` runs several searches together and
+   prints the best 3 of each. Curated packs rank above Commons files.
 2. **Fetch:** `carrel asset fetch <spec> <out.svg> [--size 48]` downloads,
    sanitizes (`Normalize`: strips scripts/event handlers, normalizes `viewBox`),
    writes `<out.svg>`, and prints a JSON credit line when the license requires
@@ -574,7 +588,7 @@ simpler, or differently structured visual.
 compile:
 - ```` ```d2 ```` blocks → saved as `t-<thread>-<n>.d2` and compiled via embedded D2
 - ```` ```fig ```` blocks → saved as `t-<thread>-<n>.fig.json` and compiled via Go Tier A renderer
-- ```` ```plantuml ```` blocks → legacy fallback
+- ```` ```plantuml ```` blocks → saved as `t-<thread>-<n>.puml` and drawn with PlantUML; the preferred block
 
 Just like today, a compile error gets one automatic repair turn before falling
 back cleanly.
