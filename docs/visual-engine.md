@@ -21,7 +21,7 @@ It extends [design.md](design.md) and [formats.md](formats.md).
 
 The [`alera` Markdown fence](formats.md#lessons) runs offline alongside the
 file-based engines. It holds PlantUML or Mermaid text, which the vendored Alera
-code (`web/alera/`) lays out with elkjs and draws with three.js. No Java, Node or
+code (`web/alera/`) lays out with its own `src/layered.js` and draws with three.js. No Java, Node or
 server rendering is involved.
 
 `web/scripts/build-alera.ts` packs it into `public/alera/frame.html`.
@@ -30,7 +30,7 @@ server rendering is involved.
 text never runs with access to Carrel. The parent sends the source by
 `postMessage`. A frame loads only when the reader scrolls near it, because each
 one holds a WebGL context. A diagram Alera cannot draw shows its error and
-source. The page is outside the JS bundle budget (about 3 MB before gzip).
+source. The page is outside the JS bundle budget (about 1.4 MB before gzip).
 
 ## 1. Goals and Non-Goals
 

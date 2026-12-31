@@ -38,8 +38,7 @@ in [web/public/fonts](web/public/fonts/).
 ## Alera 3D diagrams
 
 `web/alera/vendor/` contains [three.js](https://threejs.org) 0.188.0 (MIT),
-[elkjs](https://github.com/kieler/elkjs) 0.12.2 (Eclipse Layout Kernel,
-EPL-2.0, source at that link), logos from [Simple Icons](https://simpleicons.org)
+logos from [Simple Icons](https://simpleicons.org)
 (CC0-1.0; the logos remain trademarks of their owners) and the
 [Figtree](https://github.com/erikdkennedy/figtree) font (SIL OFL 1.1). Carrel
 ships them as one page that runs in its own sandboxed frame.

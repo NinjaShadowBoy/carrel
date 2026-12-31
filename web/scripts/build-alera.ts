@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 // @ts-expect-error Alera is plain JavaScript, kept as copied
-import { core, elkSource, engine, read } from '../alera/src/build.js'
+import { core, engine, read } from '../alera/src/build.js'
 
 const web = dirname(dirname(fileURLToPath(import.meta.url)))
 const out = join(web, 'public', 'alera', 'frame.html')
@@ -18,7 +18,7 @@ addEventListener('message', async e => {
   if (e.source !== parent || e.data?.type !== 'alera:draw') return;
   const me = ++turn, { source, dark } = e.data;
   try {
-    const r = await Core.compile(Core.extract(source)[0], { LOGOS, ELK, include: () => null });
+    const r = await Core.compile(Core.extract(source)[0], { LOGOS, include: () => null });
     if (me !== turn) return;
     if (r.error) throw new Error([r.error, ...r.warnings.map(w => w.why)].join(' '));
     view?.destroy();
@@ -44,7 +44,6 @@ writeFileSync(out, `<!DOCTYPE html>
 <style>${read('vendor/figtree.css')}${read('src/view.css')}</style></head>
 <body><main id="view"></main>
 <script>${engine()}</script>
-<script>${elkSource()}</script>
 <script>${core()}</script>
 <script>const LOGOS=${logos};${bridge}</script>
 </body></html>
