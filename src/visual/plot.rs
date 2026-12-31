@@ -829,6 +829,8 @@ pub fn render_plot(_file_path: &Path, fig: &Fig, opts: &Options) -> Result<Vec<u
         b.push_str("</g>\n");
     }
 
+    // Region names are drawn last: a guide line must not cross them out.
+    let mut region_names = String::new();
     // Shaded regions (clipped to plot area).
     for (i, rr) in regions.iter().enumerate() {
         let r = rr.reg;
@@ -893,8 +895,8 @@ pub fn render_plot(_file_path: &Path, fig: &Fig, opts: &Options) -> Result<Vec<u
             let cx = sum_x / count;
             let cy = sum_y / count;
             let _ = writeln!(
-                b,
-                r#"  <text x="{cx:.1}" y="{:.1}" text-anchor="middle" font-size="11.5" font-weight="600" fill="{}"{}>{}</text>"#,
+                region_names,
+                r#"<text x="{cx:.1}" y="{:.1}" text-anchor="middle" font-size="11.5" font-weight="600" fill="{}"{HALO_ATTR}{}>{}</text>"#,
                 cy + 4.0,
                 st.stroke,
                 semantic_attrs(&reg_id, "", &term, &lbl),
@@ -1435,6 +1437,7 @@ pub fn render_plot(_file_path: &Path, fig: &Fig, opts: &Options) -> Result<Vec<u
         b.push_str("</g>\n");
     }
 
+    b.push_str(&region_names);
     b.push_str("</svg>\n");
     Ok(b.into_bytes())
 }

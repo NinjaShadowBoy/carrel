@@ -29,7 +29,9 @@ Spec keys:
   fit:        auto (default) | scope (force full continent framing)
   projection: naturalEarth1 | mercator | orthographic | equirectangular (optional)
   graticule:  true (default) | false (lat/lon grid + degree ticks)
-  legend:     true (default) | false (compact tone/route legend bar)
+  legend:     what each tone means, in the lesson's words:
+              {"focus": {"en": "Studied country"}, "cat-1": {"en": "EU member"}, "warn": {"en": "Outside the EU"}}
+              (without it the key only lists country names; false hides it)
   regions:    [{"id": "CM|CMR|120", "tone": "focus|ok|warn|bad|cat-1..cat-6", "value?": 42, "label?": {...}, "term?": "..."}]
               (accepts ISO 3166-1 alpha-2, alpha-3, or numeric codes)
   markers:    [{"id": "yaounde", "lon": 11.52, "lat": 3.87, "label": {"en":"Yaoundé","fr":"Yaoundé"}, "tone?": "focus", "term?": "..."}]
@@ -41,6 +43,7 @@ Example (regional border & transit map):
     "title": {"en": "Cameroon & neighboring transit corridors", "fr": "Cameroun et corridors de transit"},
     "spec": {
       "scope": "custom",
+      "legend": {"focus": {"en": "Transit country", "fr": "Pays de transit"}, "cat-1": {"en": "Coastal neighbor", "fr": "Voisin côtier"}, "cat-2": {"en": "Customs union partner", "fr": "Partenaire douanier"}, "warn": {"en": "Landlocked, depends on Douala", "fr": "Enclavé, dépend de Douala"}},
       "regions": [
         {"id": "CM", "tone": "focus", "label": {"en": "Cameroon", "fr": "Cameroun"}},
         {"id": "NG", "tone": "cat-1", "label": {"en": "Nigeria (1,975 km)", "fr": "Nigeria (1 975 km)"}},

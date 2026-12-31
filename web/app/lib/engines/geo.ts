@@ -50,7 +50,8 @@ export interface GeoSpec {
   bounds?: [[number, number], [number, number]] | [number, number, number, number]
   center?: [number, number]
   graticule?: boolean
-  legend?: boolean
+  /** `false` hides the key; a map gives each tone its meaning. */
+  legend?: boolean | Record<string, Text>
   regions?: GeoRegion[]
   routes?: GeoRoute[]
   markers?: GeoMarker[]
@@ -195,6 +196,29 @@ function boundsToGeoJson(b: [number, number, number, number]): GeoJSON.MultiPoin
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v))
+}
+
+/**
+ * A country's main landmass and what lies near it. France's overseas islands
+ * must not stretch a map of Europe across the world, nor move its label.
+ */
+export function mainland(
+  feature: GeoJSON.Feature,
+  areaOf: (obj: GeoJSON.Feature) => number,
+  boundsOf: (obj: GeoJSON.Feature) => [[number, number], [number, number]],
+): GeoJSON.Feature {
+  if (feature.geometry?.type !== 'MultiPolygon') return feature
+  const parts = feature.geometry.coordinates.map((coordinates) => {
+    const part: GeoJSON.Feature = { ...feature, geometry: { type: 'Polygon', coordinates } }
+    return { coordinates, area: areaOf(part), box: boundsOf(part) }
+  })
+  const main = parts.reduce((a, b) => (b.area > a.area ? b : a))
+  const [[x0, y0], [x1, y1]] = main.box
+  const reach = clamp(Math.max(x1 - x0, y1 - y0), 6, 15)
+  const near = parts.filter(({ box: [[a0, b0], [a1, b1]] }) =>
+    a0 <= x1 + reach && a1 >= x0 - reach && b0 <= y1 + reach && b1 >= y0 - reach && (a1 >= a0 || x1 < x0))
+  const kept = near.includes(main) ? near : [main]
+  return { ...feature, geometry: { type: 'MultiPolygon', coordinates: kept.map(p => p.coordinates) } }
 }
 
 function collectGeoBounds(
@@ -489,8 +513,9 @@ export async function renderGeo(
 
   // Determine active geographic bounds
   let activeBounds: [number, number, number, number] | null = null
+  const mainOf = (f: GeoJSON.Feature) => mainland(f, d3Geo.geoArea, d3Geo.geoBounds)
   const contentBounds = collectGeoBounds(
-    matchedFeatures,
+    matchedFeatures.map(mainOf),
     spec.markers ?? [],
     spec.routes ?? [],
     d3Geo.geoBounds,
@@ -563,10 +588,13 @@ export async function renderGeo(
       const bucket = toneLabels.get(key)!
       if (shortName && !bucket.names.includes(shortName)) bucket.names.push(shortName)
     }
-    if (toneLabels.size >= 2) {
-      for (const [, info] of toneLabels) {
-        const summary =
-          info.names.length <= 2
+    const meanings = typeof spec.legend === 'object' ? spec.legend : {}
+    if (toneLabels.size >= 2 || Object.keys(meanings).length > 0) {
+      for (const [tone, info] of toneLabels) {
+        const meaning = meanings[tone] ? resolveText(meanings[tone], lang, primaryLang).text : ''
+        const summary = meaning
+          ? meaning
+          : info.names.length <= 2
             ? info.names.join(', ')
             : `${info.names.slice(0, 2).join(', ')} +${info.names.length - 2}`
         legendItems.push({ kind: 'box', fill: info.tone.fill, stroke: info.tone.stroke, label: summary })
@@ -698,8 +726,9 @@ export async function renderGeo(
       const labelId = reg.label_id ?? reg.id
       const labelText = resolveMaybeLabel(reg.label, labelId, fig.labels, lang, primaryLang)
       if (labelText) {
-        const [cx, cy] = pathGen.centroid(feat)
-        const area = pathGen.area(feat)
+        const main = mainOf(feat)
+        const [cx, cy] = pathGen.centroid(main)
+        const area = pathGen.area(main)
         if (Number.isFinite(cx) && Number.isFinite(cy)) {
           pendingRegionLabels.push({ cx, cy, area, text: labelText, labelId, termId, isFocus })
         }

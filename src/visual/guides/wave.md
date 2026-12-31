@@ -7,6 +7,8 @@ Two formats inside spec (pick one):
   1. Timing diagram:
      signal: [{"name": "clk", "wave": "p......"}, {"name": "data", "wave": "x.345x.", "data": ["A","B","C"]}]
              (wave chars: 0 1 p n P N l h . = 2..9 x z u d |)
+             (one character per clock cycle; "." holds the last value; a one-bit signal uses 0 and 1,
+              2..9 are coloured bands for bus values named in "data"; clock "p", or "P" to mark rising edges)
      edge:   ["a~>b t_su", "c->d hold"] (optional timing arrows between node letters)
   2. Register / packet bitfield:
      reg:    [{"bits": 4, "name": "Ver", "type": 2}, {"bits": 4, "name": "IHL"}, {"bits": 8, "name": "DSCP"}]

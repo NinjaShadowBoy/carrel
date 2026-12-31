@@ -67,6 +67,34 @@ function escapeXml(s: string): string {
     .replace(/'/g, '&#39;')
 }
 
+/** One heavy atom has no skeleton to draw: SmilesDrawer would write water as "OH2". */
+const SMALL_MOLECULES: Record<string, string> = {
+  O: 'H2O', '[OH2]': 'H2O', N: 'NH3', C: 'CH4', S: 'H2S', Cl: 'HCl', Br: 'HBr', F: 'HF', I: 'HI',
+  '[H][H]': 'H2', '[H]O[H]': 'H2O',
+}
+
+const ATOM_COLOURS: Record<string, string> = { O: '#dc2626', N: '#2563eb', S: '#d97706', F: '#059669', Cl: '#059669', Br: '#0d9488', I: '#7c3aed' }
+
+export function drawFormula(formula: string): DrawnMolecule {
+  const parts = formula.match(/[A-Z][a-z]?|\d+/g) ?? []
+  const text = parts
+    .map((part, i) => {
+      if (/\d/.test(part)) return `<tspan dy="3" font-size="8">${part}</tspan>`
+      const back = i > 0 && /\d/.test(parts[i - 1]!) ? ' dy="-3"' : ''
+      return `<tspan${back} fill="${ATOM_COLOURS[part] ?? 'var(--diag-ink, #18181b)'}">${part}</tspan>`
+    })
+    .join('')
+  return {
+    inner: `<text x="30" y="24" text-anchor="middle" font-size="11" font-family="var(--diag-font-sans, system-ui, sans-serif)">${text}</text>`,
+    vbX: 0, vbY: 0, vbW: 60, vbH: 40,
+  }
+}
+
+/** Molecules side by side share one scale, so bonds and letters match. */
+function sharedScale(drawn: DrawnMolecule[], slotW: number, slotH: number): number {
+  return Math.min(2.4, ...drawn.map(d => Math.min((slotW - 22) / d.vbW, slotH / d.vbH)))
+}
+
 /**
  * Rewrites neutral carbon/bond/background colors from SmilesDrawer output into
  * Carrel's adaptive CSS tokens while preserving semantic heteroatom colors.
@@ -260,6 +288,8 @@ export async function renderChem(
   const layout = spec.layout ?? (spec.reactants || spec.products || spec.steps ? 'reaction' : 'molecule')
 
   const drawSmiles = async (smiles: string, width: number, height: number): Promise<DrawnMolecule> => {
+    const formula = SMALL_MOLECULES[smiles.trim()]
+    if (formula) return drawFormula(formula)
     const tree = await new Promise<unknown>((resolve, reject) => {
       SmilesDrawer.parse(
         smiles,
@@ -278,7 +308,7 @@ export async function renderChem(
       bondSpacing: 0.18 * 18,
       fontSizeLarge: 11,
       fontSizeSmall: 7,
-      compactDrawing: true,
+      compactDrawing: false,
       themes: {
         carrel: {
           C: '#18181b',
@@ -320,12 +350,13 @@ export async function renderChem(
     y: number,
     slotW: number,
     slotH: number,
+    maxScale: number,
   ): string => {
     const parts: string[] = []
     const coeffText = mol.coeff != null && String(mol.coeff).trim() !== '' ? String(mol.coeff).trim() : ''
     const coeffW = coeffText ? 22 : 0
     const drawW = slotW - coeffW
-    const scale = Math.min(drawW / drawn.vbW, slotH / drawn.vbH)
+    const scale = Math.min(maxScale, drawW / drawn.vbW, slotH / drawn.vbH)
     const renderedW = drawn.vbW * scale
     const renderedH = drawn.vbH * scale
     const tx = x + coeffW + (drawW - renderedW) / 2 - drawn.vbX * scale
@@ -406,6 +437,7 @@ export async function renderChem(
         Promise.all(products.map((m) => drawSmiles(m.smiles, molW, molH))),
       ])
 
+      const scale = sharedScale([...drawnR, ...drawnP], molW, molH)
       const rCount = reactants.length
       const pCount = products.length
       const rowW =
@@ -426,7 +458,7 @@ export async function renderChem(
           )
           curX += plusW
         }
-        rowEls.push(renderMoleculeSlot(m, drawnR[i], curX, curY, molW, molH))
+        rowEls.push(renderMoleculeSlot(m, drawnR[i], curX, curY, molW, molH, scale))
         curX += molW
       })
 
@@ -440,7 +472,7 @@ export async function renderChem(
           )
           curX += plusW
         }
-        rowEls.push(renderMoleculeSlot(m, drawnP[i], curX, curY, molW, molH))
+        rowEls.push(renderMoleculeSlot(m, drawnP[i], curX, curY, molW, molH, scale))
         curX += molW
       })
 
@@ -480,10 +512,11 @@ export async function renderChem(
     const hasCaption = mols.some((m) => m.label || m.name || m.label_id || m.formula)
     const captionH = hasCaption ? 52 : 0
 
+    const scale = sharedScale(drawn, slotW, slotH)
     let curX = padX
     const startY = padY + titleOffset
     mols.forEach((m, i) => {
-      bodyParts.push(renderMoleculeSlot(m, drawn[i], curX, startY, slotW, slotH))
+      bodyParts.push(renderMoleculeSlot(m, drawn[i], curX, startY, slotW, slotH, scale))
       curX += slotW + gap
     })
 

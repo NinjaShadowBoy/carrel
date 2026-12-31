@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { adaptChemMarkup } from '~/lib/engines/chem'
+import { adaptChemMarkup, drawFormula } from '~/lib/engines/chem'
+
+describe('small molecules', () => {
+  it('writes water as a chemist does', () => {
+    const text = drawFormula('H2O').inner.replace(/<[^>]*>/g, '')
+    expect(text).toBe('H2O')
+  })
+})
 
 describe('molecule colours', () => {
   it('leaves the bond mask alone and adapts the rest', () => {

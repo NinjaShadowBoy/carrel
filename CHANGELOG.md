@@ -4,6 +4,10 @@ What changed in each version of Carrel, newest first.
 
 ## Unreleased
 
+- Timing diagrams show their signals; they were blank.
+- Small molecules are drawn as real structures, and water reads H₂O.
+- A stage of a timeline is visible even when it holds a single event.
+- Maps zoom in on the countries a lesson is about, and their key says what each colour means.
 - Pictures from Wikimedia and other libraries always show their credit.
 - Biology plates are clearer: no unrelated picture behind them, always labelled, and a new heart that shows where the blood goes.
 - Arrows in diagrams no longer run through their own labels.
