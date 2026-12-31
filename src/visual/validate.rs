@@ -419,6 +419,17 @@ fn wave(spec: &Value) -> Result<(), Vec<FieldError>> {
                         format!("invalid character {c:?} at index {at}"),
                     ));
                 }
+                let ticks = wave.chars().filter(|c| "pPnN".contains(*c)).count();
+                if ticks > 2 && wave.contains('.') && wave.chars().all(|c| "pPnN.".contains(c)) {
+                    let every = wave.chars().count();
+                    errors.push(err(
+                        format!("signal[{i}].wave"),
+                        format!(
+                            "this clock ticks {every} times, once per character, not {ticks} times: write {ticks} characters and \"period\": {}",
+                            every.div_ceil(ticks)
+                        ),
+                    ));
+                }
             } else if signal.is_object() {
                 // An empty spacer object is valid; other objects must carry a wave.
                 if !signal.as_object().is_some_and(Map::is_empty) {
@@ -468,6 +479,14 @@ pub fn validate_tier_b(engine: &str, spec: &Value) -> Result<(), Vec<FieldError>
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_clock_that_repeats_its_ticks_is_refused_with_the_right_form() {
+        let clock = |w: &str| wave(&serde_json::json!({"signal": [{"name": "CLK", "wave": w}]}));
+        assert!(clock("p.....").is_ok());
+        let errors = clock("p..p..p..").unwrap_err();
+        assert!(errors[0].message.contains("\"period\": 3"), "{errors:?}");
+    }
 
     #[test]
     fn validators_report_fields() {
