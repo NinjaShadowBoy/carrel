@@ -750,6 +750,25 @@ impl JobStore {
         count
     }
 
+    /// Cancel everything because the app is closing, and wait until the runs
+    /// have stopped or `limit` has passed. An agent CLI is its own process
+    /// group: without this it goes on writing files and spending quota.
+    pub async fn stop_all(&self, hub: &EventHub, limit: std::time::Duration) -> usize {
+        let stopped = self.cancel_all(hub);
+        let running = || {
+            !self
+                .cancel_tokens
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty()
+        };
+        let deadline = tokio::time::Instant::now() + limit;
+        while stopped > 0 && running() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        stopped
+    }
+
     /// Remove a job by id from the store, returning it if it existed.
     pub fn remove(&self, id: &str) -> Option<Job> {
         let removed = {
@@ -1267,6 +1286,29 @@ mod tests {
         } else {
             panic!("expected tool detail");
         }
+    }
+
+    #[tokio::test]
+    async fn closing_the_app_cancels_tasks_and_waits_for_their_agents() {
+        let store = JobStore::default();
+        let running: Job = serde_json::from_value(
+            json!({"id": "j-1", "type": "lesson.create", "status": "running"}),
+        )
+        .unwrap();
+        store.insert(running);
+        let token = store.register_cancel("j-1");
+        let agent = store.clone();
+        let seen = std::thread::spawn(move || {
+            while !token.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            agent.remove_cancel("j-1");
+        });
+        let hub = EventHub::default();
+        assert_eq!(store.stop_all(&hub, Duration::from_secs(5)).await, 1);
+        assert!(seen.is_finished() || seen.join().is_ok());
+        assert_eq!(store.get("j-1").unwrap().status, JobStatus::Cancelled);
+        assert_eq!(store.stop_all(&hub, Duration::from_secs(5)).await, 0);
     }
 
     #[test]

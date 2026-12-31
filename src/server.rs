@@ -39,6 +39,9 @@ pub enum StartOutcome {
     AlreadyRunning { url: String },
 }
 
+/// How long closing the app waits for running AI tasks to stop.
+const STOP_AGENTS: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Handle to a running server. Dropping it without [`ServerHandle::shutdown`]
 /// leaves the server running until the process exits; call `shutdown` for a
 /// clean drain (SSE streams closed, LAN listener stopped, locks released).
@@ -403,6 +406,7 @@ pub async fn start(options: StartOptions) -> Result<StartOutcome, ServerError> {
     }));
     state.warm_up();
     let store = api::jobs::JobStore::open(config::config_dir().join("jobs").join("store.json"));
+    let store_at_close = store.clone();
     #[cfg(feature = "analytics")]
     {
         let analytics_store =
@@ -506,6 +510,7 @@ pub async fn start(options: StartOptions) -> Result<StartOutcome, ServerError> {
     });
 
     let mut serve_shutdown = shutdown_rx;
+    let (closing_store, closing_events) = (store_at_close, shutdown_events.clone());
     let join = tokio::spawn(async move {
         let result = axum::serve(
             listener,
@@ -517,6 +522,10 @@ pub async fn start(options: StartOptions) -> Result<StartOutcome, ServerError> {
             shutdown_events.close();
         })
         .await;
+        let stopped = closing_store.stop_all(&closing_events, STOP_AGENTS).await;
+        if stopped > 0 {
+            info!(stopped, "stopped the running tasks");
+        }
         remote.sync_controller(Some(false));
         state.release_lock();
         match result {
