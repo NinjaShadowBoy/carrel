@@ -2,7 +2,7 @@
   "name": "carrel-web",
   "license": "MIT",
   "private": true,
-  "version": "0.3.6",
+  "version": "0.3.7",
   "type": "module",
   "scripts": {
     "postinstall": "nuxt prepare",

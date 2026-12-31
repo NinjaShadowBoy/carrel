@@ -2,7 +2,7 @@
 
 What changed in each version of Carrel, newest first.
 
-## Unreleased
+## 0.3.7 (2027-01-01)
 
 - On ARM computers, Carrel starts on older Linux systems, such as Ubuntu 22.04 and Debian 12.
 - Intel Macs draw UML diagrams without installing Java first.
