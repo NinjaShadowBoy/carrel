@@ -332,7 +332,19 @@ pub(super) fn segment_candidates(g: &SceneGeom, w: f64, h: f64, gap: f64) -> Vec
         }
         let (ux, uy) = (dx / len, dy / len);
         let (nx, ny) = (-uy, ux);
-        let off = h / 2.0 + gap + 4.0;
+        // Distance at which the whole label clears a line of this slope.
+        let clear = |vx: f64, vy: f64| vx.abs() * w / 2.0 + vy.abs() * h / 2.0;
+        let off = clear(nx, ny) + gap;
+        if g.typ == "vector" {
+            // Forces are named at the arrow head, as in a physics textbook.
+            let tip = clear(ux, uy) + gap;
+            out.push(LabelCandidate {
+                x: s.x2 + ux * tip,
+                y: s.y2 + uy * tip,
+                anchor: "middle",
+                pen: -1.0,
+            });
+        }
         let (mx, my) = ((s.x1 + s.x2) / 2.0, (s.y1 + s.y2) / 2.0);
         let pen = (i * 8) as f64;
         out.push(LabelCandidate {
@@ -567,7 +579,8 @@ impl PhysicsLabelPlacer {
             }
             if !blocked {
                 for g in &self.geoms {
-                    if g.id == owner {
+                    let line = matches!(g.typ.as_str(), "vector" | "line" | "spring" | "ray");
+                    if g.id == owner && !line {
                         continue;
                     }
                     if g.hits(placed, 3.0) {
@@ -858,6 +871,28 @@ mod tests {
     use crate::visual::quality::analyze_svg;
     use crate::visual::scene::render_scene;
     use std::path::Path;
+
+    #[test]
+    fn a_force_is_named_beside_its_arrow_never_on_it() {
+        for (dx, dy) in [(0.0, 90.0), (90.0, 0.0), (45.0, -78.0), (-60.0, 20.0)] {
+            let g = SceneGeom {
+                id: "f".to_owned(),
+                typ: "vector".to_owned(),
+                boxes: Vec::new(),
+                segs: vec![SceneSeg {
+                    x1: 200.0,
+                    y1: 200.0,
+                    x2: 200.0 + dx,
+                    y2: 200.0 + dy,
+                }],
+                point: [200.0 + dx / 2.0, 200.0 + dy / 2.0],
+                small_dot: false,
+            };
+            for c in segment_candidates(&g, 120.0, 16.0, 9.0).iter().take(7) {
+                assert!(!g.hits(box_rect(c.x - 60.0, c.y - 8.0, 120.0, 16.0), 3.0));
+            }
+        }
+    }
 
     #[test]
     fn label_placement_avoids_line_and_dot() {
