@@ -4,15 +4,17 @@
 // Beautiful UI's PromptBar / ChatComposer (MIT, beautifului.dev). Enter
 // sends, Shift+Enter starts a new line, Escape emits `cancel`.
 import { onMounted, ref } from 'vue'
+import { useAutoGrow } from '~/composables/useAutoGrow'
 import PolishButton from './PolishButton.vue'
 
 const model = defineModel<string>({ required: true })
 const props = withDefaults(
-  defineProps<{ id?: string; placeholder?: string; sendLabel: string; disabled?: boolean; rows?: number; autofocus?: boolean; size?: 'sm' | 'md'; polishKind?: 'prompt' | 'instructions' | 'generic' }>(),
-  { id: undefined, placeholder: undefined, disabled: false, rows: 2, autofocus: false, size: 'md' },
+  defineProps<{ id?: string; label?: string; placeholder?: string; sendLabel: string; disabled?: boolean; rows?: number; autofocus?: boolean; size?: 'sm' | 'md'; polishKind?: 'prompt' | 'instructions' | 'generic' }>(),
+  { id: undefined, label: undefined, placeholder: undefined, disabled: false, rows: 2, autofocus: false, size: 'md' },
 )
 const emit = defineEmits<{ submit: []; cancel: [] }>()
 const field = ref<HTMLTextAreaElement | null>(null)
+useAutoGrow(field, model)
 
 function submit() {
   if (!props.disabled && model.value.trim()) emit('submit')
@@ -34,6 +36,7 @@ defineExpose({ focus: () => field.value?.focus() })
       ref="field"
       v-model="model"
       :rows="rows"
+      :aria-label="label"
       :disabled="disabled"
       class="composer-field w-full min-w-0 resize-none bg-transparent px-1.5 py-1 leading-5 text-highlighted outline-none placeholder:text-dimmed disabled:opacity-50 pointer-coarse:text-base"
       :class="size === 'sm' ? 'min-h-9 text-[13px]' : 'min-h-[52px] text-[14px]'"
@@ -59,7 +62,7 @@ defineExpose({ focus: () => field.value?.focus() })
 </template>
 
 <style scoped>
-.composer-field { field-sizing: content; max-height: 40vh; }
+.composer-field { field-sizing: content; max-height: var(--composer-max, 40vh); }
 .composer-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
 @media (max-width: 420px) { .composer-actions { flex-wrap: wrap; justify-content: flex-end; } }
 </style>

@@ -447,8 +447,6 @@ export const api = {
     put<DiagramVariantsManifest>(`${l(course, lesson)}/diagrams/${enc(name)}/active`, { active }),
   deleteDiagramVariant: (course: string, lesson: string, name: string, vid: string) =>
     del<DiagramVariantsManifest>(`${l(course, lesson)}/diagrams/${enc(name)}/variants/${enc(vid)}`),
-  drillDiagram: (course: string, lesson: string, name: string) =>
-    post<Attempt>(`${l(course, lesson)}/diagrams/${enc(name)}/drill`),
 
   // exam
   examSummary: (id: string) => get<ExamSummary>(studyPaths.examSummary(id)),

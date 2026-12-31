@@ -1,22 +1,20 @@
 <script setup lang="ts">
+// The box that opens over a selected passage: a question field that grows with
+// the text, and three ready-made questions while the field is empty.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import {
-  Toolbar,
-  ToolbarButton,
-  ToolbarInput,
-  ToolbarSeparator,
-} from '@ui-sdk/vue/toolbar'
 import Icon from '../Icon.vue'
+import PromptBar from '../ui/PromptBar.vue'
 import type { IconName } from '../icons'
 import type { ThreadKind } from '~/api/types'
 
-const props = defineProps<{ rect: DOMRect | null; quote: string }>()
+const props = defineProps<{ rect: DOMRect | null }>()
 const emit = defineEmits<{ act: [kind: ThreadKind, text: string]; close: [] }>()
+/** The question typed so far. The page keeps the passage selected while there is one. */
+const text = defineModel<string>({ required: true })
 
-const text = ref('')
 const bar = ref<HTMLElement | null>(null)
-const width = ref(0)
-const coarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
+const size = ref({ w: 360, h: 84 })
+const coarse = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
 const typing = computed(() => text.value.trim().length > 0)
 const actions: { kind: ThreadKind; icon: IconName }[] = [
   { kind: 'explain', icon: 'explain' },
@@ -24,97 +22,70 @@ const actions: { kind: ThreadKind; icon: IconName }[] = [
   { kind: 'example', icon: 'example' },
 ]
 
-watch(
-  () => props.rect,
-  () => {
-    text.value = ''
-  },
-)
-
 let ro: ResizeObserver | null = null
 watch(bar, (el) => {
   ro?.disconnect()
-  if (!el) return
-  ro = new ResizeObserver(() => {
-    width.value = el.offsetWidth
-  })
+  if (!el || typeof ResizeObserver === 'undefined') return
+  ro = new ResizeObserver(() => { size.value = { w: el.offsetWidth, h: el.offsetHeight } })
   ro.observe(el)
 })
 onBeforeUnmount(() => ro?.disconnect())
 
+const GAP = 10
+const EDGE = 12
 const style = computed(() => {
   const r = props.rect
   if (!r || typeof window === 'undefined') return {}
-  const w = Math.min(width.value || 360, window.innerWidth - 24)
-  const left = Math.max(12, Math.min(window.innerWidth - w - 12, r.left + r.width / 2 - w / 2))
-  const below = coarse || r.top < 120
-  return below
-    ? { left: `${left}px`, top: `${r.bottom + 10}px` }
-    : { left: `${left}px`, top: `${r.top - 10}px`, transform: 'translateY(-100%)' }
+  const { innerWidth: vw, innerHeight: vh } = window
+  const left = Math.max(EDGE, Math.min(vw - size.value.w - EDGE, r.left + r.width / 2 - size.value.w / 2))
+  // Above the passage it grows upwards, so the text being asked about stays visible.
+  if (!coarse && r.top >= 240) {
+    const bottom = Math.max(EDGE, vh - r.top + GAP)
+    return { left: `${left}px`, bottom: `${bottom}px`, '--composer-max': `${Math.min(vh * 0.4, vh - bottom - 90)}px` }
+  }
+  const top = Math.max(EDGE, Math.min(vh - size.value.h - EDGE, r.bottom + GAP))
+  return { left: `${left}px`, top: `${top}px` }
 })
 
 function submit() {
   if (typing.value) emit('act', 'ask', text.value.trim())
 }
-const ease = 'ease-[cubic-bezier(0.23,1,0.32,1)]'
+/** A press on the box itself must not clear the selection in the lesson. */
+function keepSelection(ev: MouseEvent) {
+  if (!(ev.target as HTMLElement).closest('textarea')) ev.preventDefault()
+}
 </script>
 
 <template>
   <div
     v-if="rect"
     ref="bar"
-    class="seltool fixed z-40 w-fit max-w-[calc(100vw-24px)] overflow-x-auto [scrollbar-width:none] rounded-full bg-default p-1 font-sans text-highlighted shadow-lg ring ring-default"
+    class="seltool fixed z-40 w-[360px] max-w-[calc(100vw-24px)] rounded-[14px] bg-default p-1 font-sans text-highlighted shadow-lg ring ring-default"
+    role="group"
+    :aria-label="$t('threads.toolbar')"
     :style="style"
-    @mousedown.stop
+    @mousedown.stop="keepSelection"
     @keydown.esc="emit('close')"
   >
-    <Toolbar
-      class="flex h-7 items-center gap-0.5"
-      :aria-label="$t('threads.toolbar')"
-    >
-      <form class="flex h-7 min-w-0 items-center" @submit.prevent="submit">
-        <span class="ps-2 text-dimmed"><Icon name="ask" class="size-3.5" /></span>
-        <ToolbarInput
-          v-model="text"
-          :aria-label="$t('threads.yourQuestion')"
-          :placeholder="$t('threads.askShort')"
-          class="h-7 bg-transparent ps-2 pe-2.5 text-[12.5px] text-highlighted outline-none transition-[width] duration-300 placeholder:text-dimmed max-w-[calc(100vw-110px)]"
-          :class="[ease, typing ? 'w-[220px] sm:w-[280px]' : 'w-[104px] sm:w-[140px]']"
-        />
-      </form>
-
-      <div
-        class="flex min-w-0 items-center gap-0.5 overflow-hidden transition-[max-width,opacity,transform] duration-300"
-        :class="[ease, typing ? 'max-w-0 -translate-x-2 opacity-0 pointer-events-none' : 'max-w-[320px] opacity-100']"
-        :aria-hidden="typing"
+    <PromptBar
+      v-model="text"
+      size="sm"
+      :rows="1"
+      :label="$t('threads.yourQuestion')"
+      :placeholder="$t('threads.askShort')"
+      :send-label="$t('threads.send')"
+      @submit="submit"
+    />
+    <div v-if="!typing" class="flex gap-0.5 pt-1">
+      <button
+        v-for="a in actions"
+        :key="a.kind"
+        type="button"
+        class="inline-flex h-7 flex-1 cursor-pointer items-center justify-center gap-1 rounded-[10px] px-2 text-[12px] leading-none whitespace-nowrap transition-colors duration-150 select-none hover:bg-muted focus-visible:bg-muted pointer-coarse:h-10"
+        @click="emit('act', a.kind, '')"
       >
-        <ToolbarSeparator class="mx-1 h-4 w-px shrink-0 bg-(--ui-border-accented)" />
-        <ToolbarButton
-          v-for="a in actions"
-          :key="a.kind"
-          :disabled="typing"
-          :focusable-when-disabled="false"
-          class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[12px] leading-none whitespace-nowrap text-highlighted transition-[background-color,transform] duration-150 select-none hover:bg-muted active:scale-[0.96] focus-visible:bg-muted"
-          @click="emit('act', a.kind, '')"
-        >
-          <Icon :name="a.icon" class="size-3.5" /> {{ $t(`threads.${a.kind}`) }}
-        </ToolbarButton>
-      </div>
-
-      <div
-        class="flex min-w-0 items-center overflow-hidden transition-[max-width,opacity,transform] duration-300"
-        :class="[ease, typing ? 'max-w-[32px] scale-100 opacity-100' : 'max-w-0 scale-[0.88] opacity-0 pointer-events-none']"
-      >
-        <ToolbarButton
-          :aria-label="$t('threads.send')"
-          :disabled="!typing"
-          :focusable-when-disabled="false"
-          class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-inverted text-inverted transition-[opacity,transform] duration-200 active:scale-[0.94]"
-          @click="submit"
-        >
-          <Icon name="send" class="size-3.5" />
-        </ToolbarButton>
-      </div>
-    </Toolbar>
+        <Icon :name="a.icon" class="size-3.5" /> {{ $t(`threads.${a.kind}`) }}
+      </button>
+    </div>
   </div>
 </template>

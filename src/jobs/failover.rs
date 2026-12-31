@@ -67,8 +67,17 @@ impl JobRuntime {
             Ok(Some(dir)) => (dir.clone(), dir.join("study")),
             _ => (PathBuf::new(), PathBuf::new()),
         };
+        // The prompt already holds the lesson and its pages: with tools the tutor
+        // would wander through the course folder instead of answering.
+        let tutor = job.kind == "thread.answer";
         ProviderRequest {
             kind: job.kind.clone(),
+            no_tools: tutor,
+            system_prompt: if tutor {
+                super::handlers::TUTOR_SYSTEM_PROMPT.to_owned()
+            } else {
+                String::new()
+            },
             prompt,
             course: job.course.clone(),
             course_dir,

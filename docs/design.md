@@ -173,12 +173,14 @@ Context per job:
 - `lesson.create`: the target syllabus entry, list of existing lessons with
   status, exam summary of the related concepts, last 5 records, open threads
   of the previous lesson.
-- `thread.answer`: lesson meta, the thread with all messages, the lesson file
-  path for the thread's language, and `earlier`: up to 8 other answered
-  threads of the lesson, each clipped to its question and the first 240
-  characters of the answer. Documents: the lesson text and the digest pages
-  the syllabus lists in the lesson's `sources` (up to 24 KB). The agent
-  answers without reading them again. A resumed tutor session
+- `thread.answer` (`src/jobs/handlers/tutor_input.rs`): lesson meta, the
+  thread with all messages, and `earlier`: up to 8 other answered threads of
+  the lesson, each clipped to its question and the first 240 characters of the
+  answer. Documents: the mission, the course plan with this lesson marked, the
+  lesson text in the thread's language, the digest pages the syllabus lists in
+  the lesson's `sources`, and the pages that match the question. It runs
+  without tools, so what is missing here is missing from the answer. The prompt
+  ends by repeating what to answer and how short. A resumed tutor session
   (`thread.followup`) gets neither, since the session already holds them; a
   session lasts at most 8 questions.
 - `exam.grade`: the v1 `pending` output for that attempt (items with prompt,
@@ -277,7 +279,7 @@ prompt's input, so the job costs one request instead of one per file read.
 
 | Job | What the app puts in the input | Budget |
 |---|---|---|
-| `thread.answer` | lesson text, the digest pages of the lesson's syllabus `sources`, the best search hits for the question, `earlier` threads | 24 KB of source pages, 10 KB of search hits |
+| `thread.answer` | mission, course plan, lesson text, the digest pages of the lesson's syllabus `sources`, the best 3 pages for the question, `earlier` threads | 48,000 characters of lesson, 24 KB of source pages, 6 KB of question pages |
 | `materials.classify` | `peek`: first page or first lines of up to 20 pending files | 500 B per file |
 | `exam.grade` (typed, no contest) | the digest pages the items cite | 32 KB |
 

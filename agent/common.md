@@ -151,7 +151,9 @@ For real objects (vehicles, balls, people, animals, planets, tools), search `{{c
 
 <!-- /part -->
 
+<!-- part:summary -->
 # Final message
 
 End with a short plain-text summary for the learner (two to five sentences in
 {{ui_lang}}): what you made, anything you could not do, and why.
+<!-- /part -->

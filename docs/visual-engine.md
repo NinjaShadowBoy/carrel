@@ -793,7 +793,8 @@ on-demand discovery:
    - Upgrade `DiagramFigure.vue` + `ImageLightbox.vue`: sanitized inline SVG,
      adaptive dark/light tokens, EN/FR label swap, KaTeX `$...$` math
      hydration, glossary hover popovers, attribution micro-footer.
-   - Add "Redraw" popover (`simplify`, `redraw_clean`, `step_by_step`, `custom`),
+   - Add "Redraw" popover: one optional note (`custom`; `redraw_clean` when it is
+     empty; the API also takes `simplify` and `step_by_step`),
      non-destructive `<name>.variants.json` switcher, API endpoints, and
      `diagram.redraw` job.
    - Upgrade `tutorpost.go` to compile ```` ```d2 ```` and ```` ```fig ```` blocks

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Tabs, TabsList, TabsTab } from '@ui-sdk/vue/tabs'
 import Icon from '../Icon.vue'
@@ -36,7 +35,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{ selectRegion: [regionId: string] }>()
 
-const router = useRouter()
 const { t } = useI18n()
 const ctx = useCourseOptional()
 
@@ -266,31 +264,24 @@ function variantLabel(v: DiagramVariant): string {
   return v.id
 }
 
-// "Redraw clearer" popover
+// Redraw: one optional sentence about what is wrong, then send.
 const redrawOpen = ref(false)
 const redrawBusy = ref(false)
-const customMode = ref(false)
-const customNote = ref('')
+const redrawNote = ref('')
 
-const PRESETS = ['simplify', 'redraw_clean', 'step_by_step', 'custom'] as const
-
-async function submitRedraw(preset: string) {
-  if (!props.lesson || !lessonBaseName.value) return
-  if (preset === 'custom' && !customMode.value) {
-    customMode.value = true
-    return
-  }
+async function submitRedraw() {
+  if (!props.lesson || !lessonBaseName.value || redrawBusy.value) return
+  const note = redrawNote.value.trim()
   redrawBusy.value = true
   try {
     await api.redrawDiagram(props.course, props.lesson, lessonBaseName.value, {
-      preset,
-      note: preset === 'custom' ? customNote.value.trim() : undefined,
+      preset: note ? 'custom' : 'redraw_clean',
+      note: note || undefined,
       lang: activeLang.value,
     })
     toast({ kind: 'info', title: t('lesson.redrawStarted') })
     redrawOpen.value = false
-    customMode.value = false
-    customNote.value = ''
+    redrawNote.value = ''
   } catch (e) {
     reportError(e)
   } finally {
@@ -407,32 +398,6 @@ watch(
   { flush: 'post' },
 )
 
-// Zero-token "Drill this diagram" button (lesson mode only)
-const drillBusy = ref(false)
-const canDrill = computed(() => {
-  if (props.examMode || !props.lesson || !lessonBaseName.value || !sidecar.value) return false
-  if (Object.keys(sidecar.value.labels ?? {}).length >= 2) return true
-  const spec = sidecar.value.spec
-  if (spec && typeof spec === 'object' && 'regions' in spec) {
-    const regions = spec.regions
-    if (Array.isArray(regions) && regions.length >= 2) return true
-  }
-  return false
-})
-
-async function startDrill() {
-  if (!props.lesson || !lessonBaseName.value || drillBusy.value) return
-  drillBusy.value = true
-  try {
-    const attempt = await api.drillDiagram(props.course, props.lesson, lessonBaseName.value)
-    await router.push({ name: 'attempt', params: { id: props.course, aid: attempt.id } })
-  } catch (e) {
-    reportError(e)
-  } finally {
-    drillBusy.value = false
-  }
-}
-
 onBeforeUnmount(() => {
   fetchSeq++
 })
@@ -501,65 +466,33 @@ onBeforeUnmount(() => {
       <p v-else class="missing">{{ $t('lesson.diagramMissing', { name: rawSrc }) }}</p>
 
       <div v-if="!failed && assetUrls.svg" class="plate-actions noprint">
-        <button
-          v-if="canDrill"
-          type="button"
-          class="act-btn"
-          :disabled="drillBusy"
-          :aria-label="$t('lesson.drillDiagram')"
-          :title="$t('lesson.drillDiagram')"
-          @click="startDrill"
-        >
-          <Icon name="check" />
-          <span class="act-lbl">{{ drillBusy ? $t('lesson.drillStarting') : $t('lesson.drillDiagram') }}</span>
-        </button>
-
         <UPopover v-if="!examMode && lesson" v-model:open="redrawOpen">
           <button
             type="button"
             class="act-btn"
             :aria-label="$t('lesson.redraw')"
-            :title="$t('lesson.redrawTitle')"
+            :title="$t('lesson.redraw')"
           >
             <Icon name="refresh" />
             <span class="act-lbl">{{ $t('lesson.redraw') }}</span>
           </button>
           <template #content>
-            <div class="redraw-pop">
-              <p class="rp-title">{{ $t('lesson.redrawTitle') }}</p>
-              <div class="rp-presets">
-                <UButton
-                  v-for="p in PRESETS"
-                  :key="p"
-                  size="xs"
-                  variant="soft"
-                  color="neutral"
-                  block
-                  :loading="redrawBusy && !customMode"
-                  @click="submitRedraw(p)"
-                >
-                  {{ $t(`lesson.redrawPreset.${p}`) }}
-                </UButton>
-              </div>
-              <form v-if="customMode" class="rp-custom" @submit.prevent="submitRedraw('custom')">
-                <UTextarea
-                  v-model="customNote"
-                  :rows="2"
-                  autoresize
-                  class="w-full"
-                  :placeholder="$t('lesson.redrawCustomPh')"
-                />
-                <UButton
-                  type="submit"
-                  size="xs"
-                  color="primary"
-                  :loading="redrawBusy"
-                  :disabled="!customNote.trim()"
-                >
-                  {{ $t('lesson.redrawSubmit') }}
-                </UButton>
-              </form>
-            </div>
+            <form class="redraw-pop" @submit.prevent="submitRedraw">
+              <label class="rp-title" :for="`redraw-${lessonBaseName}`">{{ $t('lesson.redrawTitle') }}</label>
+              <UTextarea
+                :id="`redraw-${lessonBaseName}`"
+                v-model="redrawNote"
+                :rows="2"
+                autoresize
+                autofocus
+                class="w-full"
+                :placeholder="$t('lesson.redrawCustomPh')"
+                @keydown.enter.exact.prevent="submitRedraw"
+              />
+              <UButton type="submit" size="xs" color="primary" class="justify-self-end" :loading="redrawBusy">
+                {{ $t('lesson.redrawSubmit') }}
+              </UButton>
+            </form>
           </template>
         </UPopover>
 
@@ -759,7 +692,7 @@ onBeforeUnmount(() => {
 .act-btn .ico { width: 14px; height: 14px; }
 
 .redraw-pop {
-  width: 220px;
+  width: 280px;
   padding: 10px;
   display: grid;
   gap: 8px;
@@ -769,17 +702,6 @@ onBeforeUnmount(() => {
   font: 600 var(--fs-xs) var(--sans);
   color: var(--ink);
 }
-.rp-presets {
-  display: grid;
-  gap: 4px;
-}
-.rp-custom {
-  display: grid;
-  gap: 6px;
-  padding-top: 4px;
-  border-top: 1px solid var(--rule);
-}
-
 .missing { margin: 0; padding: 30px 10px; text-align: center; color: var(--muted); font: var(--fs-sm) var(--sans); }
 figcaption { margin-top: 8px; font: italic 400 .95rem/1.45 var(--serif); color: var(--muted); text-align: center; }
 .fig-label { font: 600 var(--fs-sm) var(--sans); font-style: normal; margin-right: 4px; }

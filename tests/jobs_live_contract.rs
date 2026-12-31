@@ -1100,6 +1100,92 @@ async fn scripted_tutor_session_id_is_reused_and_turns_increment() {
 }
 
 #[tokio::test]
+async fn tutor_prompt_holds_the_lesson_its_place_in_the_course_and_its_pages() {
+    let cfg = tempfile::tempdir().unwrap();
+    let _env = ConfigEnv::set(cfg.path());
+    write_provider_config(cfg.path());
+    let (dir, _) = build_library();
+    let study = dir.path().join("C/study");
+    let write = |rel: &str, text: &str| {
+        let path = study.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("mission.md", "Pass the final exam.");
+    write(
+        "syllabus.json",
+        r#"{"modules":[{"id":"m1","title":{"en":"Storage"},"lessons":[
+        {"id":"0000-z","title":"Disks"},
+        {"id":"0001-a","title":"Quorums","summary":"Reads meet writes.","sources":["C/cours.pdf p.2"]},
+        {"id":"0002-b","title":"Raft"}]}]}"#,
+    );
+    write(
+        "lessons/0001-a/lesson.en.md",
+        "# Quorums\n\nThe lesson body.",
+    );
+    write(
+        "digest/cours.pdf.md",
+        "# cours\n\n## p. 1\n\nCover page.\n\n## p. 2\n\nA quorum is a majority.\n\n## p. 7\n\nSloppy quorum with hinted handoff.\n",
+    );
+    write(
+        "lessons/0001-a/threads.json",
+        r#"{"threads":[{"id":"t-old","kind":"ask","lang":"en","status":"answered","created":"2026-11-23T10:00:00Z",
+        "messages":[{"role":"learner","text":"Old question"},{"role":"tutor","text":"Old answer"}]},
+        {"id":"t-test","kind":"ask","lang":"en","anchor":{"quote":"hinted handoff"},"status":"pending",
+        "messages":[{"role":"learner","text":"Why?"}],"created":"2026-11-24T10:00:00Z"}]}"#,
+    );
+    let hub = Arc::new(EventHub::default());
+    let store = JobStore::default();
+    let first = ProviderReply {
+        session: "ses-1".to_owned(),
+        ..reply("First answer.")
+    };
+    let provider = ScriptedProviderCli::with_replies(vec![Ok(first), Ok(reply("Second."))]);
+    let state = app_state(dir.path());
+    let runtime = runtime(state, &store, &hub, provider.clone());
+    for _ in 0..2 {
+        let mut asked = job("thread.answer");
+        asked.params =
+            serde_json::from_value(json!({"lesson": "0001-a", "thread": "t-test"})).unwrap();
+        runtime.enqueue(asked);
+    }
+
+    let calls = provider.calls();
+    assert_eq!(calls.len(), 2);
+    let prompt = &calls[0].prompt;
+    for part in [
+        "Pass the final exam.",
+        "- Storage",
+        "[before] Disks",
+        "[THIS LESSON] Quorums: Reads meet writes.",
+        "[later] Raft",
+        "The lesson body.",
+        "cite as `source:cours.pdf#page=N`",
+        "A quorum is a majority.",
+        "source:cours.pdf#page=7",
+        "Old answer",
+    ] {
+        assert!(prompt.contains(part), "missing {part:?} in {prompt}");
+    }
+    assert!(!prompt.contains("Cover page."));
+    assert!(
+        !prompt.contains("# Final message"),
+        "the reply is the answer"
+    );
+    assert_eq!(prompt.matches("\"id\": \"t-test\"").count(), 1);
+    assert!(prompt.trim_end().ends_with("one to three sentences."));
+
+    let followup = &calls[1].prompt;
+    assert!(calls[1].resume);
+    assert!(followup.contains("source:cours.pdf#page=7"));
+    assert!(!followup.contains("The lesson body."));
+    for call in &calls {
+        assert!(call.no_tools);
+        assert!(call.system_prompt.contains("You are the tutor"));
+    }
+}
+
+#[tokio::test]
 async fn resumed_job_prompt_carries_the_handoff() {
     let (dir, _) = build_library();
     let hub = Arc::new(EventHub::default());

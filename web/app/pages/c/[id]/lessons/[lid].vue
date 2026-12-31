@@ -215,7 +215,7 @@ function onRendered(lang: Lang, root: HTMLElement, entries: TocEntry[], blocks: 
   anchors.applyAnchors(lang)
   void nextTick(spy)
 }
-const { sel } = useTextSelection(roots)
+const { sel, draft } = useTextSelection(roots)
 
 watch(columns, () => {
   for (const l of [...roots.keys()]) if (!columns.value.some((c) => c.shown === l)) roots.delete(l)
@@ -415,7 +415,7 @@ async function onAct(kind: ThreadKind, text: string) {
   if (!s) return
   sel.value = null
   window.getSelection()?.removeAllRanges()
-  await createThread(kind, text, s.anchor, s.lang)
+  if (!(await createThread(kind, text, s.anchor, s.lang)) && text) { sel.value = s; draft.value = text }
 }
 
 // ---------------------------------------------------------------- lesson-level actions
@@ -570,7 +570,7 @@ onBeforeUnmount(() => {
         </p>
         <!-- #slice rounds -->
         <PracticeRound
-          v-if="!editingLesson && canStudy() && quizzes[headLang]?.length"
+          v-if="d.status === 'done' && !editingLesson && canStudy() && quizzes[headLang]?.length"
           :key="lid + ':' + headLang"
           :questions="quizzes[headLang]!"
           :ctx="quizCtx"
@@ -707,7 +707,7 @@ onBeforeUnmount(() => {
       </div>
       </div>
 
-      <SelectionToolbar :rect="sel?.rect ?? null" :quote="sel?.anchor.quote ?? ''" @act="onAct" @close="sel = null" />
+      <SelectionToolbar v-model="draft" :rect="sel?.rect ?? null" @act="onAct" @close="sel = null" />
     <Transition name="fade">
       <aside v-if="inspectorOpen && inspectorSources.length" class="src-inspector noprint" :aria-label="$t('lesson.sources')">
         <header class="src-insp-head">
