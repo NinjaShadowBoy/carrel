@@ -4,6 +4,7 @@ What changed in each version of Carrel, newest first.
 
 ## Unreleased
 
+- Forces in physics figures are named at their arrow head, not on the arrow.
 - Timing diagrams show their signals; they were blank.
 - Small molecules are drawn as real structures, and water reads H₂O.
 - A stage of a timeline is visible even when it holds a single event.
