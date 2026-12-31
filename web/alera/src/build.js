@@ -7,8 +7,7 @@ export const read = f => fs.readFileSync(path.join(HOME, f), 'utf8');
 const plain = f => read(`src/${f}.js`).replace(/^import .*$/gm, '').replace(/^export \{.*\};?$/gm, '').replace(/^export /gm, '');
 const guard = s => s.replace(/<\/script/gi, '<\\/script');
 export const engine = () => guard(read('vendor/three.js') + `\nconst Alera=(()=>{\n${['kit', 'models-a', 'models-b', 'stage', 'arch', 'seq', 'view'].map(plain).join('\n')}\nreturn{mount,gallery,M};\n})();`);
-export const core = () => guard(`const Core=(()=>{\n${['catalog', 'look', 'infer', 'parse', 'layout', 'compile'].map(plain).join('\n')}\nreturn{CATALOG,CATEGORIES,COLORS,compile,extract,findModel,suggest};\n})();`);
-export const elkSource = () => guard(read('vendor/elk.js'));
+export const core = () => guard(`const Core=(()=>{\n${['catalog', 'look', 'infer', 'parse', 'layered', 'layout', 'compile'].map(plain).join('\n')}\nreturn{CATALOG,CATEGORIES,COLORS,compile,extract,findModel,suggest};\n})();`);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 export function page(ir, { still = false } = {}) {
   return `<!DOCTYPE html>
@@ -32,7 +31,7 @@ export function showcase(examples) {
 <section id="models"><div class="find"><input id="q" type="search" placeholder="Search by keyword (${n} models, ${Object.keys(logos).length} logos)" aria-label="Search models and logos"></div><div class="cats"></div><div id="grid"></div><div id="logosec"><h2>Logos</h2><div class="logos" id="logos"></div></div><p class="none" id="none" hidden>No matches. Try another keyword or select All.</p></section>
 <section id="diagrams" hidden><div class="src"><label for="ex">Example diagram</label><select id="ex"></select><label for="src">PlantUML or Mermaid source</label><textarea id="src" spellcheck="false" autocomplete="off"></textarea><details class="opt"><summary>Customize the diagram</summary><div id="opts"></div></details><div class="out" id="out" aria-live="polite"></div></div><div id="stage"></div></section>
 <dialog></dialog>
-<script>${engine()}</script><script>${elkSource()}</script><script>${core()}</script>
+<script>${engine()}</script><script>${core()}</script>
 <script>const LOGOS=${JSON.stringify(logos)},EXAMPLES=${JSON.stringify(examples).replace(/</g, '\\u003c')};
 ${guard(read('src/showcase.js'))}</script>
 </body></html>
