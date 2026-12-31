@@ -64,8 +64,32 @@ describe.each([['across', false], ['down', true]])('AleraLay, %s', (_, down) => 
   it('keeps a chain straight, also beside a line that skips ahead', () => {
     const turns = (e: Edge) => e.points.length - 2
     expect(draw(down, ['a', 'b', 'c', 'd'].map(leaf), 'a>b b>c c>d').edges.map(turns)).toEqual([0, 0, 0])
-    const skip = draw(down, ['a', 'b', 'c', 'd'].map(leaf), 'a>b b>c c>d a>d a>c').edges.map(turns)
-    expect(skip.reduce((x, y) => x + y)).toBeLessThanOrEqual(4)
+    const skip = draw(down, ['a', 'b', 'c', 'd'].map(leaf), 'a>b b>c c>d a>d a>c')
+    expect(skip.edges.slice(0, 3).map(turns)).toEqual([0, 0, 0])
+    // A line that skips ahead leaves its row once and comes back once.
+    for (const e of skip.edges.slice(3)) expect(turns(e)).toBeLessThanOrEqual(4)
+  })
+
+  it('mirrors matching branches around the box they share', () => {
+    const middle = (b: Box) => down ? b.x + b.width / 2 : b.y + b.height / 2
+    const [a, b, c, d] = draw(down, ['a', 'b', 'c', 'd'].map(leaf), 'a>b a>c b>d c>d').children!.map(middle)
+    expect(a).toBeCloseTo((b! + c!) / 2, 1)
+    expect(d).toBeCloseTo(a!, 1)
+    expect(b!).toBeLessThan(c!)
+  })
+
+  it('keeps a place for the text of a line, clear of the boxes', () => {
+    const graph = {
+      id: 'root', down, node: 90, layer: 70, edgeNode: 21, edge: 15, part: 70, aspect: 2.2,
+      children: ['a', 'b', 'c'].map(leaf),
+      edges: [{ from: 'a', to: 'b', label: { width: 60, height: 20 } }, { from: 'a', to: 'c', label: { width: 90, height: 20 } }],
+    }
+    aleralay(graph).finish()
+    const g = graph as unknown as Box & { edges: (Edge & { labelAt: { x: number; y: number }; label: { width: number; height: number } })[] }
+    for (const e of g.edges) for (const n of leaves(g)) {
+      const over = Math.abs(e.labelAt.x - n.x - n.width / 2) < (e.label.width + n.width) / 2 && Math.abs(e.labelAt.y - n.y - n.height / 2) < (e.label.height + n.height) / 2
+      expect(over, `text of ${e.from}>${e.to} on ${n.id}`).toBe(false)
+    }
   })
 
   it('never lays one line over another', () => {

@@ -18,11 +18,11 @@ function hidden(nodes) {
   return (graph, box) => {
     const px = Math.min(872 / (graph.width / K + 1.5), 418 / ((graph.height / K + 1) * .72 + 1.7)) / K; let sum = 0;
     for (const a of L) {
-      if (!a.wide) continue; const p = box.get(a.n.id), w = a.wide / px / 2, tall = a.high / px / .72, x = p.x + p.width / 2;
+      if (!a.wide) continue; const p = box.get(a.n.id); if (!p) continue; const w = a.wide / px / 2, tall = a.high / px / .72, x = p.x + p.width / 2;
       // the name goes under its model or above it, wherever it hides less
       const under = p.y + p.height, over = p.y + p.height * .15 - 1.1 * K - tall; let low = 0, high = .15;
       for (const b of L) {
-        if (a == b) continue; const q = box.get(b.n.id), m = Math.min(q.width, 1.6 * K) * .35, c = q.x + q.width / 2, y0 = q.y + q.height * .15 - 1.1 * K, y1 = q.y + q.height * .85;
+        if (a == b) continue; const q = box.get(b.n.id); if (!q) continue; const m = Math.min(q.width, 1.6 * K) * .35, c = q.x + q.width / 2, y0 = q.y + q.height * .15 - 1.1 * K, y1 = q.y + q.height * .85;
         const across = Math.min(x + w, c + m) - Math.max(x - w, c - m); if (across <= 0) continue; const part = across / (2 * m * (y1 - y0));
         low += Math.max(0, Math.min(under + tall, y1) - Math.max(under, y0)) * part; high += Math.max(0, Math.min(over + tall, y1) - Math.max(over, y0)) * part;
       }
@@ -41,16 +41,18 @@ export function layoutArch(ir) {
   const size = n => { const c = CATALOG[n.model]; return [c.w * (n.scale || 1) + .3, c.d * (n.scale || 1) + .3]; };
   const penalty = hidden(ir.nodes), run = dir => {
     const gap = (dir == 'RIGHT' ? [1.95, 1.45] : [1.25, 2]).map(x => x * (ir.spacing || 1));
-    const space = { down: dir == 'DOWN', aspect: 2.2, node: gap[0] * K, layer: gap[1] * K, edgeNode: .42 * K, edge: .3 * K, part: 1.4 * K, penalty };
+    const space = { down: dir == 'DOWN', aspect: 2.2, node: gap[0] * K, layer: gap[1] * K, edgeNode: .42 * K, edge: .3 * K, part: 1.4 * K, penalty, mode: ir.arrange, curved: ir.curved };
+    // Room for the text of a connection only if the page always shows it.
+    const text = e => ir.look?.links == 'all' && (e.label || e.tech) ? { width: Math.min(4, [e.label, e.tech].filter(Boolean).join(' ').length * .13 + .4) * K, height: .5 * K } : undefined;
     const box = id => kids.get(id).map(n => isGroup.has(n.id)
       ? { id: n.id, pad: { top: .55 * K, left: .55 * K, bottom: (n.label ? 2 : 1.2) * K, right: .55 * K }, min: [Math.min(9, (n.label || '').length * .17 + .8) * K, 1.5 * K], children: box(n.id) }
       : { id: n.id, core: size(n)[0] * K, width: Math.max(size(n)[0], Math.min(2.5, many ? 0 : n.label.length * LABEL)) * K, height: size(n)[1] * K });
-    const g = { ...space, id: '\u0000root', children: box(null), edges: ir.edges.map((e, i) => back.has(i) ? { from: e.to, to: e.from } : { from: e.from, to: e.to }) }, plan = aleralay(g);
+    const g = { ...space, id: '\u0000root', children: box(null), edges: ir.edges.map((e, i) => back.has(i) ? { from: e.to, to: e.from, fromAt: e.toAt, toAt: e.fromAt, label: text(e) } : { from: e.from, to: e.to, fromAt: e.fromAt, toAt: e.toAt, label: text(e) }) }, plan = aleralay(g);
     return { g, dir, w: plan.width / K, d: plan.height / K, finish: plan.finish };
   };
   // two arrangements: one for a wide screen, one for a phone held upright
   const view = (r, a) => { const w = r.w + 1.5, h = (r.d + 1) * .72 + 1.7; return Math.min(a / w, 1 / h) * (ir.hint == r.dir ? 1.12 : 1); }, best = (L, a) => L.reduce((x, y) => view(y, a) > view(x, a) ? y : x);
-  const L = ir.direction ? [run(ir.direction)] : [run('RIGHT'), run('DOWN')], wide = best(L, 1.85), tall = best(L, .62), f = x => Math.round(x * 1000) / 1000;
+  const free = ir.arrange == 'radial' || ir.arrange == 'force', L = ir.direction || free ? [run(ir.direction || 'RIGHT')] : [run('RIGHT'), run('DOWN')], wide = ir.look?.links == 'all' && ir.edges.length > 6 && ir.hint != 'DOWN' ? L[0] : best(L, 1.85), tall = best(L, .62), f = x => Math.round(x * 1000) / 1000;
   Object.assign(ir, place(wide));
   // Drawn only if someone asks: a phone held upright, or a page written to a file.
   let kept; if (tall != wide) Object.defineProperty(ir, 'tall', { enumerable: true, configurable: true, get: () => kept ||= place(tall) }); return ir;
@@ -65,7 +67,7 @@ export function layoutArch(ir) {
       const pts = r.g.edges[i].points.map(p => [f(p.x / K - ox), f(p.y / K - oz)]); if (back.has(i)) pts.reverse();
       // the place kept for a long name is wider than the model: bring the cable to the model itself
       for (const [id, a, b] of [[e.from, 0, 1], [e.to, pts.length - 1, pts.length - 2]]) { const n = near.get(id); if (n && Math.abs(pts[a][1] - pts[b][1]) < .01 && Math.abs(pts[a][0] - n.x) > n.w / 2) pts[a] = [f(n.x + Math.sign(pts[a][0] - n.x) * n.w / 2), pts[a][1]]; }
-      return { ...e, path: pts };
+      const at = r.g.edges[i].labelAt; return { ...e, path: pts, ...(at ? { labelAt: [f(at.x / K - ox), f(at.y / K - oz)] } : {}) };
     });
     return { nodes, groups, edges, size: [f(r.w), f(r.d)], dir: r.dir };
   }

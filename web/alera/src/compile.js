@@ -32,8 +32,9 @@ export async function compile(part, { LOGOS, include, extra } = {}) {
   } else {
     ir.groups = [...doc.groups.values()].map(g => { const logo = chooseLogo({ ...g, label: g.label }, LOGOS); if (logo) used[logo] = { t: LOGOS[logo].t, c: LOGOS[logo].c, p: LOGOS[logo].p }; return { id: g.id, label: (g.label || '').trim(), tech: g.tech || '', desc: g.desc || '', info: g.info || '', note: g.note || '', quiet: !!g.quiet, tint: g.tint || '', parent: g.parent ?? null, logo: logo || '' }; });
     const byId = new Map(nodes.map(n => [n.id, n]));
-    ir.edges = doc.edges.map(e => { const to = byId.get(e.to), load = e.load || payload(e.label), cat = to && CATALOG[to.model].cat; return { from: e.from, to: e.to, label: e.label, tech: e.tech || '', desc: e.desc || '', info: e.info || '', dashed: e.dashed, both: e.both, load, tint: !!e.tint, color: e.tint || (load == 'coin' ? COLORS.gold : { data: COLORS.teal, messaging: COLORS.gold, ai: COLORS.violet, security: COLORS.gold, ops: COLORS.green }[cat] || COLORS.blue) }; });
-    ir.flows = doc.flows.map(({ name, path }) => ({ name, path })); ir.hint = doc.hint; ir.direction = doc.direction; ir.spacing = doc.spacing;
+    const turned = (e, t) => e.attach?.[t] || undefined;
+    ir.edges = doc.edges.map(e => { const to = byId.get(e.to), load = e.load || payload(e.label), cat = to && CATALOG[to.model].cat; return { from: e.from, to: e.to, label: e.label, tech: e.tech || '', desc: e.desc || '', info: e.info || '', fromAt: turned(e, 0), toAt: turned(e, 1), dashed: e.dashed, both: e.both, load, tint: !!e.tint, color: e.tint || (load == 'coin' ? COLORS.gold : { data: COLORS.teal, messaging: COLORS.gold, ai: COLORS.violet, security: COLORS.gold, ops: COLORS.green }[cat] || COLORS.blue) }; });
+    ir.flows = doc.flows.map(({ name, path }) => ({ name, path })); ir.hint = doc.hint; ir.direction = doc.direction; ir.spacing = doc.spacing; ir.arrange = doc.arrange; ir.curved = !!doc.curved;
     for (const f of ir.flows) for (let i = 1; i < f.path.length; i++) { const [a, b] = [f.path[i - 1], f.path[i]]; if (!ir.edges.some(e => (e.from == a && e.to == b) || (e.from == b && e.to == a))) warnings.push({ line: 0, text: `@flow ${f.name}`, why: `there is no line between “${a}” and “${b}”; the walk jumps there` }); }
     layoutArch(ir);
   }
