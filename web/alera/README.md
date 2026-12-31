@@ -6,5 +6,5 @@ A copy of the Alera skill, which draws PlantUML and Mermaid diagrams as animated
 Carrel uses it for `alera` lesson blocks ([format](../../docs/formats.md#lessons)).
 `scripts/build-alera.ts` packs `src/` and `vendor/` into `public/alera/frame.html`.
 
-`src/` and `vendor/` are unchanged copies. Fix things in Alera itself, then copy
+`src/` and `vendor/` are unchanged copies of Alera 1.0.0. Fix things in Alera itself, then copy
 the files again. Licences: [THIRD-PARTY.md](THIRD-PARTY.md).
