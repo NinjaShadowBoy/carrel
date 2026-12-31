@@ -79,7 +79,7 @@ export function drawFormula(formula: string): DrawnMolecule {
   const parts = formula.match(/[A-Z][a-z]?|\d+/g) ?? []
   const text = parts
     .map((part, i) => {
-      if (/\d/.test(part)) return `<tspan dy="3" font-size="8">${part}</tspan>`
+      if (/\d/.test(part)) return `<tspan dy="3" font-size="8" fill="var(--diag-ink, #18181b)">${part}</tspan>`
       const back = i > 0 && /\d/.test(parts[i - 1]!) ? ' dy="-3"' : ''
       return `<tspan${back} fill="${ATOM_COLOURS[part] ?? 'var(--diag-ink, #18181b)'}">${part}</tspan>`
     })
@@ -116,11 +116,11 @@ function adaptColours(markup: string): string {
   )
   // Neutral dark ink -> adaptive --diag-ink
   out = out.replace(
-    /(fill|stroke)="(#000000|#000|#111111|#111|#222222|#222|#18181b|black|rgb\(0,\s*0,\s*0\)|rgb\(34,\s*34,\s*34\))"/gi,
+    /(fill|stroke|stop-color)="(#000000|#000|#111111|#111|#222222|#222|#18181b|black|rgb\(0,\s*0,\s*0\)|rgb\(34,\s*34,\s*34\))"/gi,
     '$1="var(--diag-ink, #18181b)"',
   )
   out = out.replace(
-    /(fill|stroke):\s*(#000000|#000|#111111|#111|#222222|#222|#18181b|black)/gi,
+    /(fill|stroke|stop-color):\s*(#000000|#000|#111111|#111|#222222|#222|#18181b|black)/gi,
     '$1:var(--diag-ink, #18181b)',
   )
   // Remaining white fills -> transparent
