@@ -68,14 +68,37 @@ export function framing(cam, ctl) {
   return s;
 }
 
+// Chooses a seat for each name: under its model, slid to a side, or above it, wherever it covers least.
+// g: x, y (middle and top of the usual place), w, h, box (the model on the screen), seat (the last choice).
+const SEATS = [[0, 0, 0], [-.2, 0, 1], [.2, 0, 1], [0, 1, 2], [-.4, 0, 3], [.4, 0, 3], [-.2, 1, 3], [.2, 1, 3], [0, 2, 5], [-.25, 2, 6], [.25, 2, 6], [-.45, 2, 8], [.45, 2, 8]];
+function seats(G, W, H) {
+  const spot = (g, k) => { const [a, b] = SEATS[k], x = Math.max(g.w / 2 + 4, Math.min(W - g.w / 2 - 4, g.x + a * g.w)), y = b == 2 ? g.box[1] - g.h - 2 : g.y + b * 11; return [x - g.w / 2, y, x + g.w / 2, y + g.h]; };
+  const shared = (p, q, m) => Math.max(0, Math.min(p[2], q[2]) - Math.max(p[0], q[0]) + m) * Math.max(0, Math.min(p[3], q[3]) - Math.max(p[1], q[1]) + m);
+  const size = q => Math.max(1, (q[2] - q[0]) * (q[3] - q[1])); for (const g of G) { g.seat ??= 0; g.at = spot(g, g.seat); }
+  for (let pass = 0, moved = true; moved && pass < 5; pass++) {
+    moved = false; for (const g of G) {
+      let best = 1e9, pick = g.seat; for (let k = 0; k < SEATS.length; k++) {
+        const p = spot(g, k); let c = SEATS[k][2] - (k == g.seat ? 2.5 : 0); if (p[1] < 2 || p[3] > H - 2) c += 40;
+        for (const o of G) { if (o == g) continue; const over = shared(p, o.at, 3); if (over) c += 25 + 60 * over / size(p); const hid = shared(p, o.box, 0) / size(o.box); if (hid > .03) c += 32 * hid; } if (c < best) { best = c; pick = k; }
+      } if (pick != g.seat) { g.seat = pick; g.at = spot(g, pick); moved = true; }
+    }
+  } return G;
+}
+
 // ---- labels: HTML above the canvas; a label that would cover another one moves up
 export function labels(layer, cam) {
   const px = v => { const r = devicePixelRatio || 1; return Math.round(v * r) / r; };
-  const L = [], v = V(0, 0, 0); let fresh = true;
+  const L = [], v = V(0, 0, 0); let fresh = true, turn = 0;
   return { L, add(html, p, cls = '', rank = 0, side = 0) { const e = document.createElement('div'); e.className = 'tag ' + cls; e.innerHTML = html; layer.append(e); const o = { e, p, o: 0, rank, side, on: true, w: 0, h: 0 }; L.push(o); return o; }, clear() { L.length = 0; layer.innerHTML = ''; }, measure() { for (const g of L) { g.w = g.e.offsetWidth; g.h = g.e.offsetHeight; } fresh = true; }, refresh() { fresh = true; },
     // side: 0 above its point, 1 below it (under a model), -1 to its right
     tick(W, H, dt = .03) { const pull = 1 - Math.exp(-dt * 11), done = []; for (const g of L) { if (g.on != g.shown) { g.shown = g.on; g.e.classList.toggle('off', !g.on); } if (!g.on) continue; v.copy(g.p).project(cam); g.x = (v.x + 1) / 2 * W + (g.side < 0 ? g.w / 2 : 0); g.y = (1 - v.y) / 2 * H - (g.side > 0 ? 0 : g.h); if (g.x > -20 && g.x < W + 20) g.x = Math.max(g.w / 2 + 4, Math.min(W - g.w / 2 - 4, g.x)); }
-      for (const g of L.filter(g => g.on).sort((a, b) => a.rank - b.rank || (a.side > 0 ? a.y - b.y : b.y - a.y))) { let y = g.y; for (let k = 0; k < 7; k++) { const c = done.find(d => abs(d.x - g.x) < (d.w + g.w) / 2 + 4 && y < d.at + d.h + 3 && y + g.h > d.at - 3); if (!c) break; y = g.side > 0 ? c.at + c.h + 3.5 : c.at - g.h - 3.5; } g.at = y; done.push(g); const o = y - g.y; g.o = fresh ? o : g.o + (o - g.o) * pull; const to = `translate(${px(g.x - g.w / 2)}px,${px(g.y + g.o)}px)`; if (to != g.to) g.e.style.transform = g.to = to; } fresh = false; } };
+      // names of models take turns choosing a seat; the others keep out of their way
+      const held = L.filter(g => g.on && g.solid); if (held.length && (fresh || turn++ % 12 == 0)) {
+        for (const g of held) { const q = g.box ||= [0, 0, 0, 0]; q[0] = q[1] = 1e9; q[2] = q[3] = -1e9; for (const c of g.solid) { v.copy(c).project(cam); const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H; q[0] = Math.min(q[0], x); q[1] = Math.min(q[1], y); q[2] = Math.max(q[2], x); q[3] = Math.max(q[3], y); } }
+        for (const g of seats(held, W, H)) { g.sx = (g.at[0] + g.at[2]) / 2 - g.x; g.sy = g.at[1] - g.y; }
+      }
+      for (const g of held) { const k = fresh ? 1 : pull; g.ox = (g.ox || 0) + (g.sx - (g.ox || 0)) * k; g.o += (g.sy - g.o) * k; done.push({ x: g.x + g.sx, w: g.w, h: g.h, at: g.y + g.sy }); const to = `translate(${px(g.x + g.ox - g.w / 2)}px,${px(g.y + g.o)}px)`; if (to != g.to) g.e.style.transform = g.to = to; }
+      for (const g of L.filter(g => g.on && !g.solid).sort((a, b) => a.rank - b.rank || (a.side > 0 ? a.y - b.y : b.y - a.y))) { let y = g.y; for (let k = 0; k < 7; k++) { const c = done.find(d => abs(d.x - g.x) < (d.w + g.w) / 2 + 4 && y < d.at + d.h + 3 && y + g.h > d.at - 3); if (!c) break; y = g.side > 0 ? c.at + c.h + 3.5 : c.at - g.h - 3.5; } g.at = y; done.push(g); const o = y - g.y; g.o = fresh ? o : g.o + (o - g.o) * pull; const to = `translate(${px(g.x - g.w / 2)}px,${px(g.y + g.o)}px)`; if (to != g.to) g.e.style.transform = g.to = to; } fresh = false; } };
 }
 // On a slow graphics card: sharpness goes first, then the shadows. A step that changes nothing is taken back: the screen itself is slow, not the card.
 export function pacer(R, scene, again) {

@@ -11,6 +11,23 @@ function backwards(ir) {
   const visit = id => { const stack = [[id, 0]]; mark.set(id, 1); while (stack.length) { const s = stack.at(-1), L = out.get(s[0]) || []; if (s[1] >= L.length) { mark.set(s[0], 2); stack.pop(); continue; } const [to, i] = L[s[1]++]; if (mark.get(to) == 1 && to != s[0]) back.add(i); else if (!mark.has(to)) { mark.set(to, 1); stack.push([to, 0]); } } };
   for (const id of ids) if (!mark.has(id)) visit(id); return back;
 }
+// How many models end up under the label of another element, seen from the usual camera in a
+// figure of about 900 by 560. A label is as wide on the screen whatever the size of the scene.
+function hidden(nodes) {
+  const L = nodes.map(n => ({ n, wide: n.quiet || !n.label ? 0 : Math.max(n.label.length * 7, Math.min(34, n.tech.length) * 6) + 20, high: n.tech ? 40 : 25 }));
+  return (graph, box) => {
+    const px = Math.min(872 / (graph.width / K + 1.5), 418 / ((graph.height / K + 1) * .72 + 1.7)) / K; let sum = 0;
+    for (const a of L) {
+      if (!a.wide) continue; const p = box.get(a.n.id), w = a.wide / px / 2, x = p.x + p.width / 2, y = p.y + p.height, y1 = y + a.high / px / .72;
+      for (const b of L) {
+        if (a == b) continue; const q = box.get(b.n.id), m = Math.min(q.width, 1.6 * K) * .35, c = q.x + q.width / 2, top = q.y + q.height * .15 - 1.1 * K, low = q.y + q.height * .85;
+        const over = Math.min(x + w, c + m) - Math.max(x - w, c - m), down = Math.min(y1, low) - Math.max(y, top); if (over > 0 && down > 0) sum += over * down / (2 * m * (low - top));
+      }
+    }
+    return sum * HIDE;
+  };
+}
+const HIDE = 9;
 export function layoutArch(ir) {
   const back = backwards(ir);
   const kids = new Map([[null, []]]);
@@ -18,9 +35,9 @@ export function layoutArch(ir) {
   for (const g of ir.groups) (kids.get(g.parent) || kids.get(null)).push(g); for (const n of ir.nodes) (kids.get(n.parent) || kids.get(null)).push(n);
   const isGroup = new Set(ir.groups.map(g => g.id)), many = ir.nodes.length > 24;
   const size = n => { const c = CATALOG[n.model]; return [c.w * (n.scale || 1) + .3, c.d * (n.scale || 1) + .3]; };
-  const run = dir => {
+  const penalty = hidden(ir.nodes), run = dir => {
     const gap = (dir == 'RIGHT' ? [1.95, 1.45] : [1.25, 2]).map(x => x * (ir.spacing || 1));
-    const space = { down: dir == 'DOWN', aspect: 2.2, node: gap[0] * K, layer: gap[1] * K, edgeNode: .42 * K, edge: .3 * K, part: 1.4 * K };
+    const space = { down: dir == 'DOWN', aspect: 2.2, node: gap[0] * K, layer: gap[1] * K, edgeNode: .42 * K, edge: .3 * K, part: 1.4 * K, penalty };
     const box = id => kids.get(id).map(n => isGroup.has(n.id)
       ? { id: n.id, pad: { top: .55 * K, left: .55 * K, bottom: (n.label ? 2 : 1.2) * K, right: .55 * K }, min: [Math.min(9, (n.label || '').length * .17 + .8) * K, 1.5 * K], children: box(n.id) }
       : { id: n.id, width: Math.max(size(n)[0], Math.min(2.5, many ? 0 : n.label.length * LABEL)) * K, height: size(n)[1] * K });
