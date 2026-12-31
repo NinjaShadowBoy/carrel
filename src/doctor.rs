@@ -103,7 +103,7 @@ pub fn render_live_for(
             format!("Java {}", puml.java_version)
         }
     } else {
-        "Java missing".to_owned()
+        "Java missing (downloaded with PlantUML)".to_owned()
     };
     let jar_part = if puml.native {
         puml.jar_version.clone()
@@ -113,10 +113,8 @@ pub fn render_live_for(
         } else {
             format!("jar {}", puml.jar_version)
         }
-    } else if puml.java || cfg!(not(all(target_os = "macos", target_arch = "x86_64"))) {
-        "PlantUML missing (auto-installs on use, or run: carrel tools install plantuml)".to_owned()
     } else {
-        "jar missing".to_owned()
+        "PlantUML missing (auto-installs on use, or run: carrel tools install plantuml)".to_owned()
     };
     let _ = writeln!(out, "  {:<12} {java_part}, {jar_part}", "PlantUML:");
 

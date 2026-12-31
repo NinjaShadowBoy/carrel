@@ -4,8 +4,8 @@
 > diagram type it supports. D2, in sketch mode, draws the rest. Domain engines
 > (`atlas`, `plot`, `scene`, `structure`, `chem`, `chart`, `geo`, `wave`) are
 > chosen by subject, and `anatomy` blocks show mechanisms step by step. `alera`
-> 3D scenes are drawn when a learner asks for one. No engine needs Java, except
-> PlantUML on Intel Macs.
+> 3D scenes are drawn when a learner asks for one. Nobody installs Java:
+> on Intel Macs, which have no native PlantUML, Carrel downloads its own.
 >
 > Parts of the text below still name the retired Go sources (`internal/...`).
 > Read them as design notes, not as file paths.
@@ -267,7 +267,10 @@ time a diagram needs them (`src/visual/render.rs`). `CARREL_PLANTUML_BIN` and
 and the style's `<<focus>>` words are hidden, since the legend explains them.
 `$logo("spec", size)` becomes an embedded image. The program is PlantUML's native
 build, pinned in `PLANTUML_VERSION` and checked against its SHA-256. It needs no
-Java or Graphviz. Platforms without one use the jar and Java.
+Java or Graphviz. Platforms without one (Intel Macs) use the jar with the Java
+already installed, or else with a private Java 21 runtime (Eclipse Temurin) that
+Carrel downloads into `<config>/tools/java` and checks against its SHA-256. The
+`/usr/bin/java` of a Mac without Java only asks to install it, so it is ignored.
 
 PlantUML centres the label of a short vertical arrow on the line itself;
 `puml::clear_labels` puts a white background behind such labels only.
