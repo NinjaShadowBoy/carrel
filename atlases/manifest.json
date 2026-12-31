@@ -6,8 +6,7 @@
     "category": "Cell Biology",
     "author": "Carrel",
     "license": "CC0",
-    "url": "",
-    "art": "bio-cell-complete"
+    "url": ""
   },
   {
     "id": "bio-actin-myosin",
@@ -781,8 +780,7 @@
     "category": "Cell Biology",
     "author": "Carrel",
     "license": "CC0",
-    "url": "",
-    "art": "bio-empty-cell"
+    "url": ""
   },
   {
     "id": "chloroplast",
@@ -791,8 +789,7 @@
     "category": "Plant Biology",
     "author": "Carrel",
     "license": "CC0",
-    "url": "",
-    "art": "bio-leaf"
+    "url": ""
   },
   {
     "id": "digestive-system",
@@ -801,8 +798,7 @@
     "category": "Human Anatomy",
     "author": "Carrel",
     "license": "CC0",
-    "url": "",
-    "art": "bio-digestive-system"
+    "url": ""
   },
   {
     "id": "dna-structure",
@@ -811,8 +807,7 @@
     "category": "Molecular Biology",
     "author": "Carrel",
     "license": "CC0",
-    "url": "",
-    "art": "bio-dna"
+    "url": ""
   },
   {
     "id": "human-brain",
@@ -821,8 +816,7 @@
     "category": "Neuroanatomy",
     "author": "Carrel",
     "license": "CC0",
-    "url": "",
-    "art": "bio-brain"
+    "url": ""
   },
   {
     "id": "human-heart",
@@ -831,8 +825,7 @@
     "category": "Cardiovascular Anatomy",
     "author": "Carrel",
     "license": "CC0",
-    "url": "",
-    "art": "bio-heart"
+    "url": ""
   },
   {
     "id": "mitochondrion",
@@ -841,8 +834,7 @@
     "category": "Cell Biology",
     "author": "Carrel",
     "license": "CC0",
-    "url": "",
-    "art": "bio-mitochondrion"
+    "url": ""
   },
   {
     "id": "nephron",
@@ -851,8 +843,7 @@
     "category": "Renal Physiology",
     "author": "Carrel",
     "license": "CC0",
-    "url": "",
-    "art": "bio-kidney"
+    "url": ""
   },
   {
     "id": "neuron",
@@ -861,8 +852,7 @@
     "category": "Neurobiology",
     "author": "Carrel",
     "license": "CC0",
-    "url": "",
-    "art": "bio-pyramidal-neuron"
+    "url": ""
   },
   {
     "id": "plant-cell",
@@ -871,8 +861,7 @@
     "category": "Plant Biology",
     "author": "Carrel",
     "license": "CC0",
-    "url": "",
-    "art": "bio-strawberry"
+    "url": ""
   },
   {
     "id": "prokaryote-cell",
@@ -881,8 +870,7 @@
     "category": "Microbiology",
     "author": "Carrel",
     "license": "CC0",
-    "url": "",
-    "art": "bio-bacterium"
+    "url": ""
   },
   {
     "id": "respiratory-system",
@@ -891,8 +879,7 @@
     "category": "Human Anatomy",
     "author": "Carrel",
     "license": "CC0",
-    "url": "",
-    "art": "bio-lung"
+    "url": ""
   },
   {
     "id": "sarcomere",
@@ -901,8 +888,7 @@
     "category": "Muscle Physiology",
     "author": "Carrel",
     "license": "CC0",
-    "url": "",
-    "art": "bio-sarcomere"
+    "url": ""
   },
   {
     "id": "synapse",
@@ -911,7 +897,6 @@
     "category": "Neurobiology",
     "author": "Carrel",
     "license": "CC0",
-    "url": "",
-    "art": "bio-neurons"
+    "url": ""
   }
 ]

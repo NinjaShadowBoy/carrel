@@ -299,6 +299,19 @@ fn recompute_rejects_non_course_path() {
 }
 
 #[test]
+fn lesson_folders_are_found_from_any_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let diagrams = dir.path().join("study/lessons/0001/diagrams");
+    std::fs::create_dir_all(&diagrams).unwrap();
+    for given in ["lessons/0001/diagrams", "study/lessons/0001/diagrams"] {
+        assert_eq!(in_course(given.into(), Some(dir.path())), diagrams);
+    }
+    let absent = PathBuf::from("lessons/none");
+    assert_eq!(in_course(absent.clone(), Some(dir.path())), absent);
+    assert_eq!(in_course(absent.clone(), None), absent);
+}
+
+#[test]
 fn merge_subcommands_parse() {
     for (kind, expected) in [("glossary", "glossary"), ("bank", "bank")] {
         let cli = Cli::try_parse_from(["carrel-rs", kind, "add", "C", "input.json"]).unwrap();

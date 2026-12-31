@@ -40,7 +40,9 @@ Render:   carrel render diagrams/<name>.fig.json  ->  diagrams/<name>.svg
   3. Add normalized [0..1] callout "pins" on BLANK/unlabeled maps & plates (pins
      map directly onto the image's exact aspect-fitted rectangle, origin top-left),
      OR omit pins when the Wikimedia plate is already cleanly labeled. Always
-     record the license credit in "credits" (CC BY / CC BY-SA attribution).
+     record the license credit in "credits", next to "spec":
+       "credits": [{"asset": "wiki:File.svg", "author": "...", "license": "CC BY-SA 4.0", "url": "https://..."}]
+     (a downloaded wiki:/servier:/bio: plate is credited for you).
 
 Pins & callouts use NORMALIZED [0..1] coordinates, origin top-left, so you never
 guess raw SVG pixels: 'pins: [{"id":"p1","at":[0.62,0.34],"label":{...}}]'
@@ -70,6 +72,11 @@ Spec keys:
   chloroplast:        outer-membrane, inner-membrane, stroma, thylakoid, granum, lamella, starch-granule, chloroplast-dna
   synapse:            presynaptic-terminal, synaptic-vesicles, neurotransmitter, synaptic-cleft, postsynaptic-membrane, receptors, calcium-channels, reuptake-transporter
   sarcomere:          z-disc, a-band, i-band, h-zone, m-line, actin-thin, myosin-thick, titin
+
+The templates are clean cutaways, already coloured, and human-heart shows the direction
+of the blood. Give callouts for the parts the lesson explains, in its own words and
+numbered when the lesson follows a path ("1 Vena cava"); "detail" adds a short second
+line. Without callouts every part gets its plain English name and a warning.
 
 Example (diagrams/cell-energy.fig.json):
   {

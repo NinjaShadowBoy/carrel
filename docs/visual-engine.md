@@ -343,7 +343,7 @@ envelope:
   into `labels`) gains instant EN/FR switching and exam masking.
 - `terms`: Optional map of `labelId|regionId -> glossary term id` for
   hover-to-glossary popovers.
-- `credits`: Automatically populated by `carrel asset fetch` or `carrel crop`
+- `credits`: a list, or one plain sentence. Automatically populated by `carrel asset fetch` or `carrel crop`
   when attribution is required; shown as a subtle caption credit in the UI.
 
 ### 5.3 Wave 1 Engine Schemas

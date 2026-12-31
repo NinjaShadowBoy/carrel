@@ -176,6 +176,17 @@ pub(super) fn normalize_cli_args(mut args: Vec<std::ffi::OsString>) -> Vec<std::
     args
 }
 
+/// `lessons/<id>/diagrams` is found from any folder once the course is known.
+fn in_course(file: PathBuf, course: Option<&std::path::Path>) -> PathBuf {
+    let Some(course) = course.filter(|_| file.is_relative() && !file.exists()) else {
+        return file;
+    };
+    [course.join("study").join(&file), course.join(&file)]
+        .into_iter()
+        .find(|path| path.exists())
+        .unwrap_or(file)
+}
+
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     carrel_rs::server::init_tracing();
 
@@ -214,6 +225,10 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             files,
         } => {
             use std::io::Write;
+            let files: Vec<PathBuf> = files
+                .into_iter()
+                .map(|file| in_course(file, validate.as_deref()))
+                .collect();
             visual::render_command(&files, lang.as_deref())?;
             if let Some(course_dir) = validate {
                 let flag = validate_command(&course_dir);

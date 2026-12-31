@@ -52,10 +52,40 @@ pub struct Fig {
     pub labels: BTreeMap<String, Text>,
     #[serde(default)]
     pub terms: BTreeMap<String, String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_credits")]
     pub credits: Vec<Credit>,
     #[serde(default)]
     pub spec: serde_json::Value,
+}
+
+/// Credits as a list of objects, or as the plain sentence people often write.
+fn read_credits<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<Credit>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum One {
+        Full(Credit),
+        Plain(String),
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Many {
+        List(Vec<One>),
+        Single(One),
+    }
+    let list = match Many::deserialize(from)? {
+        Many::List(list) => list,
+        Many::Single(one) => vec![one],
+    };
+    Ok(list
+        .into_iter()
+        .map(|one| match one {
+            One::Full(credit) => credit,
+            One::Plain(asset) => Credit {
+                asset,
+                ..Credit::default()
+            },
+        })
+        .collect())
 }
 
 pub fn parse_fig(data: &[u8]) -> Result<Fig, VisualError> {
@@ -126,6 +156,25 @@ pub fn term_for(fig: &Fig, id: &str, inline: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credits_may_be_a_list_or_a_sentence() {
+        let credits = |json: &str| {
+            parse_fig(
+                format!(r#"{{"version":1,"engine":"atlas","credits":{json},"spec":{{}}}}"#)
+                    .as_bytes(),
+            )
+            .unwrap()
+            .credits
+        };
+        assert_eq!(
+            credits(r#""Plate by A, CC BY""#)[0].asset,
+            "Plate by A, CC BY"
+        );
+        assert_eq!(credits(r#"["One","Two"]"#).len(), 2);
+        let full = credits(r#"[{"asset":"wiki:x","author":"A","license":"CC BY"}]"#);
+        assert_eq!(full[0].author.as_deref(), Some("A"));
+    }
 
     #[test]
     fn envelope_validation_and_text() {

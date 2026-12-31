@@ -1,17 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 420">
-  <g id="outer-membrane" data-anchor="110,145">
+  <g id="outer-membrane" data-anchor="64,210">
     <rect x="64" y="102" width="472" height="216" rx="108" fill="var(--diag-cat-5-soft, #fff1f2)" stroke="var(--diag-cat-5, #e11d48)" stroke-width="5"/>
   </g>
-  <g id="intermembrane-space" data-anchor="144,122">
+  <g id="intermembrane-space" data-anchor="86,170">
     <rect x="78" y="116" width="444" height="188" rx="94" fill="var(--diag-cat-3-soft, #fffbeb)" stroke="none"/>
   </g>
-  <g id="inner-membrane" data-anchor="160,290">
+  <g id="inner-membrane" data-anchor="200,292">
     <path d="M168,128 L432,128 C482,128 508,164 508,210 C508,256 482,292 432,292 L168,292 C118,292 92,256 92,210 C92,164 118,128 168,128 Z" fill="var(--diag-surface, #fafafa)" stroke="var(--diag-cat-3, #d97706)" stroke-width="3.5"/>
   </g>
   <g id="matrix" data-anchor="300,210">
     <rect x="128" y="144" width="344" height="132" rx="64" fill="var(--diag-cat-3-soft, #fffbeb)" opacity="0.65"/>
   </g>
-  <g id="cristae" data-anchor="226,178">
+  <g id="cristae" data-anchor="191,180">
     <path d="M180,128 L180,194 C180,208 202,208 202,194 L202,128 M262,292 L262,226 C262,212 284,212 284,226 L284,292 M344,128 L344,194 C344,208 366,208 366,194 L366,128 M418,292 L418,226 C418,212 440,212 440,226 L440,292" fill="var(--diag-cat-3-soft, #fffbeb)" stroke="var(--diag-cat-3, #d97706)" stroke-width="3.5" stroke-linejoin="round"/>
   </g>
   <g id="atp-synthase" data-anchor="355,212">
