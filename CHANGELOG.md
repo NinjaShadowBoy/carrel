@@ -4,10 +4,12 @@ What changed in each version of Carrel, newest first.
 
 ## Unreleased
 
+- On ARM computers, Carrel starts on older Linux systems, such as Ubuntu 22.04 and Debian 12.
+- Intel Macs draw UML diagrams without installing Java first.
 - Molecules, charts and the heart plate are fully readable in dark mode.
 - Arrow labels in grid diagrams no longer cover the boxes.
 - Lessons no longer miss a real picture because Wikimedia was busy for a moment.
-- 3D system diagrams use far fewer bends, and lines no longer run on top of each other.
+- 3D system diagrams are ordered and balanced, with far fewer bends and no lines on top of each other.
 - Forces in physics figures are named at their arrow head, not on the arrow.
 - Timing diagrams show their signals; they were blank.
 - Small molecules are drawn as real structures, and water reads H₂O.

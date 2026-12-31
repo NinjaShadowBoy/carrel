@@ -411,7 +411,8 @@ impl ToolProbe for SystemToolProbe {
     }
 }
 
-/// `$JAVA_HOME/bin/java`, then PATH, then the usual macOS Homebrew locations.
+/// `$JAVA_HOME/bin/java`, then PATH, then the usual macOS Homebrew locations,
+/// then the copy Carrel downloaded.
 pub fn find_java() -> Option<PathBuf> {
     let exe = if cfg!(windows) { "java.exe" } else { "java" };
     if let Some(home) = env::var_os("JAVA_HOME")
@@ -422,7 +423,9 @@ pub fn find_java() -> Option<PathBuf> {
             return Some(candidate);
         }
     }
-    if let Some(found) = find_in_path(&[exe]) {
+    if let Some(found) = find_in_path(&[exe])
+        && !is_macos_java_stub(&found)
+    {
         return Some(found);
     }
     #[cfg(target_os = "macos")]
@@ -435,7 +438,29 @@ pub fn find_java() -> Option<PathBuf> {
             return Some(path);
         }
     }
-    None
+    find_managed_java_in(&crate::config::config_dir().join("tools"))
+}
+
+/// Every Mac has `/usr/bin/java`. Without a Java installation it only opens a
+/// window that asks for one.
+fn is_macos_java_stub(found: &Path) -> bool {
+    if !cfg!(target_os = "macos") || found != Path::new("/usr/bin/java") {
+        return false;
+    }
+    let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    ![PathBuf::from("/"), home].iter().any(|root| {
+        fs::read_dir(root.join("Library/Java/JavaVirtualMachines"))
+            .is_ok_and(|mut found| found.next().is_some())
+    })
+}
+
+/// The Java that Carrel downloaded. macOS archives keep it in `Contents/Home`.
+fn find_managed_java_in(tools_dir: &Path) -> Option<PathBuf> {
+    let exe = if cfg!(windows) { "java.exe" } else { "java" };
+    ["Contents/Home/bin", "bin"]
+        .map(|folder| tools_dir.join("java").join(folder).join(exe))
+        .into_iter()
+        .find(|p| p.is_file())
 }
 
 fn version_parts(value: &str) -> [u32; 3] {
@@ -683,8 +708,79 @@ fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// Adoptium's listing of the current Java 21 runtime for this computer.
+fn java_release_url() -> Option<String> {
+    let os = match std::env::consts::OS {
+        "macos" => "mac",
+        "linux" => "linux",
+        _ => return None,
+    };
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "aarch64",
+        _ => return None,
+    };
+    Some(format!(
+        "https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture={arch}&image_type=jre&os={os}&vendor=eclipse"
+    ))
+}
+
+/// Downloads a private Java runtime (Eclipse Temurin) into `tools_dir/java`,
+/// checked against its published SHA-256.
+fn install_java_in(
+    tools_dir: &Path,
+    downloader: &dyn Downloader,
+    progress: &dyn Progress,
+) -> Result<PathBuf, VisualError> {
+    if let Some(java) = find_managed_java_in(tools_dir) {
+        return Ok(java);
+    }
+    let bad = |what: String| VisualError::Invalid(format!("Java download: {what}"));
+    let url = java_release_url().ok_or_else(|| {
+        VisualError::Invalid(
+            "PlantUML needs Java 11 or newer on this computer; install it from https://adoptium.net"
+                .to_owned(),
+        )
+    })?;
+    progress.log("Looking up the current Java 21 runtime");
+    let listing: serde_json::Value =
+        serde_json::from_slice(&downloader.get(&url, Some("application/json"))?)
+            .map_err(|error| bad(error.to_string()))?;
+    let package = &listing[0]["binary"]["package"];
+    let (Some(link), Some(checksum)) = (package["link"].as_str(), package["checksum"].as_str())
+    else {
+        return Err(bad("no runtime is listed for this computer".to_owned()));
+    };
+    progress.log(&format!(
+        "Downloading {link} ({:.1} MB)",
+        package["size"].as_u64().unwrap_or_default() as f64 / 1_000_000.0
+    ));
+    let bytes = downloader.get(link, None)?;
+    if sha256(&bytes) != checksum {
+        return Err(bad("it does not match its published checksum".to_owned()));
+    }
+    fs::create_dir_all(tools_dir)?;
+    // Unpacked aside and moved in one step, so a half-written runtime is never run.
+    let part = tempfile::Builder::new()
+        .prefix(".java-")
+        .tempdir_in(tools_dir)?;
+    // `unpack` refuses entries that would land outside the folder.
+    tar::Archive::new(flate2::read::GzDecoder::new(bytes.as_slice())).unpack(part.path())?;
+    let root = fs::read_dir(part.path())?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| path.is_dir())
+        .ok_or_else(|| bad("the archive is empty".to_owned()))?;
+    let dest = tools_dir.join("java");
+    if dest.exists() {
+        fs::remove_dir_all(&dest)?;
+    }
+    fs::rename(root, &dest)?;
+    find_managed_java_in(tools_dir).ok_or_else(|| bad("the archive has no Java in it".to_owned()))
+}
+
 /// Installs PlantUML into `tools_dir`: the native program where one exists,
-/// otherwise the jar, which needs Java.
+/// otherwise the jar, with a private Java if the computer has none.
 pub fn install_plantuml_in(
     tools_dir: &Path,
     downloader: &dyn Downloader,
@@ -695,7 +791,14 @@ pub fn install_plantuml_in(
         .unwrap_or_else(|e| e.into_inner());
     let dest = match native_plantuml_asset() {
         Some(asset) => install_native_plantuml(tools_dir, &asset, downloader, progress)?,
-        None => install_plantuml_jar(tools_dir, downloader, progress)?,
+        None => {
+            let jar = install_plantuml_jar(tools_dir, downloader, progress)?;
+            if find_java().is_none() {
+                let java = install_java_in(tools_dir, downloader, progress)?;
+                progress.log(&format!("Installed {}", java.display()));
+            }
+            jar
+        }
     };
     progress.log(&format!("Installed {}", dest.display()));
     Ok(dest)
@@ -1087,7 +1190,7 @@ impl DiagramEngine for ProductionDiagramEngine {
                 installed = self.auto_install.then(find_plantuml).flatten();
                 installed.as_ref().ok_or_else(|| {
                     VisualError::Invalid(
-                        "PlantUML is not installed (run `carrel tools install plantuml`; computers without a native version also need Java 11 or newer)"
+                        "PlantUML is not installed (run `carrel tools install plantuml`)"
                             .to_owned(),
                     )
                 })?
@@ -1160,7 +1263,7 @@ mod tests {
             url: &str,
             _accept: Option<&str>,
         ) -> Result<Vec<u8>, crate::download::DownloadError> {
-            if url.contains("api.github.com") {
+            if url.starts_with("https://api.") {
                 Ok(self.release.clone())
             } else {
                 Ok(self.jar.clone())
@@ -1264,6 +1367,66 @@ mod tests {
                 .any(|m| m.contains("Downloading"))
         );
         assert!(!installed.with_extension("jar.part").exists());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn java_is_unpacked_and_checked() {
+        for folder in ["jdk-21-jre/Contents/Home/bin", "jdk-21-jre/bin"] {
+            let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+                Vec::new(),
+                flate2::Compression::fast(),
+            ));
+            let mut header = tar::Header::new_gnu();
+            header.set_size(7);
+            header.set_mode(0o755);
+            tar.append_data(&mut header, format!("{folder}/java"), &b"program"[..])
+                .unwrap();
+            let jar = tar.into_inner().unwrap().finish().unwrap();
+            let tmp = tempfile::tempdir().unwrap();
+            let install = |checksum: &str| {
+                let release = format!(
+                    r#"[{{"binary":{{"package":{{"link":"https://example.test/j.tar.gz","size":7,"checksum":"{checksum}"}}}}}}]"#
+                );
+                let from = FakeDownloader {
+                    release: release.into_bytes(),
+                    jar: jar.clone(),
+                };
+                install_java_in(tmp.path(), &from, &|_: &str| {})
+            };
+            assert!(install("00").unwrap_err().to_string().contains("checksum"));
+            assert_eq!(find_managed_java_in(tmp.path()), None);
+            let java = install(&sha256(&jar)).unwrap();
+            assert_eq!(fs::read(&java).unwrap(), b"program");
+            assert_eq!(find_managed_java_in(tmp.path()), Some(java));
+            assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+        }
+    }
+
+    /// The way Intel Macs draw: the jar, run by the Java that Carrel downloads.
+    #[test]
+    #[ignore = "downloads about 80 MB"]
+    fn downloaded_java_runs_the_jar() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = |m: &str| eprintln!("{m}");
+        let jar = install_plantuml_jar(tmp.path(), &HttpDownloader, &log).unwrap();
+        let java = install_java_in(tmp.path(), &HttpDownloader, &log).unwrap();
+        for source in ["class A\nA --> B", "A -> B : hello", "[*] --> Ready"] {
+            let mut spec = plantuml_command(
+                &PlantUml::Java {
+                    java: java.clone(),
+                    jar: jar.clone(),
+                },
+                tmp.path(),
+                format!("@startuml\n{source}\n@enduml\n").as_bytes(),
+                tmp.path(),
+            );
+            spec.args.push("-Playout=smetana".to_owned());
+            let output = SystemCommandRunner.run(&spec).unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.success && !stderr.contains("ERROR"), "{stderr}");
+            assert!(String::from_utf8_lossy(&output.stdout).contains("</svg>"));
+        }
     }
 
     #[test]
