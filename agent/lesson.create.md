@@ -16,7 +16,7 @@
 
 `mission.md`, `notes.md`, `resources.md`, the syllabus and target (`Context`),
 glossary terms and the bank's existing concept and variant ids are already in
-`# Input` / `Context`. Work from them; submit `terms.json` with `{{carrel}} glossary add "{{course_dir}}" terms.json` and `concepts.json` with `{{carrel}} bank add "{{course_dir}}" concepts.json` (use `-` for stdin), never read or rewrite those files.
+`# Input` / `Context`. Work from them; submit `terms.json` with `{{carrel}} glossary add "{{course_dir}}" terms.json` and `concepts.json` with `{{carrel}} bank add "{{course_dir}}" concepts.json` (use `-` for stdin), never read or rewrite those files. `terms.json` holds `{"terms": [...]}` and `concepts.json` holds `{"concepts": [...]}`, each entry as in File formats above; the app adds the bank's topics from the syllabus. Both commands say exactly what is wrong when they refuse. Everything you need is in this prompt and in `visual guide`: do not search the `carrel` program itself.
 
 ## Finish a lesson that stopped partway
 

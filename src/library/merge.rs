@@ -195,6 +195,47 @@ fn bootstrap_bank(course_dir: &Path) -> Result<OMap, FsError> {
     Ok(root)
 }
 
+/// Bank topics are the syllabus modules, so a module without a topic gets one.
+/// Without this the first concepts of a course, or of a new module, could never
+/// be added: validation refuses a bank that misses a module.
+fn add_module_topics(course_dir: &Path, root: &mut OMap) -> Result<(), FsError> {
+    let path = fsutil::safe_join(course_dir, "study/syllabus.json")?;
+    let Some(bytes) = read_optional(&path)? else {
+        return Ok(());
+    };
+    let syllabus = parse_json(&bytes)
+        .map_err(|error| FsError::Invalid(format!("study/syllabus.json: {error}")))?;
+    let Some(syllabus) = syllabus.as_object() else {
+        return Ok(());
+    };
+    let mut topics = array_from(root, "topics")?;
+    let mut known: HashSet<String> = topics
+        .iter()
+        .filter_map(Json::as_object)
+        .map(id_of)
+        .collect();
+    for module in array_from(syllabus, "modules")? {
+        let Some(module) = module.as_object() else {
+            continue;
+        };
+        let id = id_of(module);
+        if id.is_empty() || !known.insert(id.clone()) {
+            continue;
+        }
+        let title = module
+            .get("title")
+            .filter(|title| !text_empty(Some(title)))
+            .cloned()
+            .unwrap_or_else(|| Json::String(id.clone()));
+        let mut topic = OMap::default();
+        topic.insert("id".into(), Json::String(id));
+        topic.insert("title".into(), title);
+        topics.push(Json::Object(topic));
+    }
+    root.insert("topics".into(), Json::Array(topics));
+    Ok(())
+}
+
 fn check_term_input(items: &[Json]) -> Result<(), FsError> {
     for item in items {
         let Some(map) = item.as_object() else {
@@ -471,6 +512,7 @@ fn merge_bank(course_dir: &Path, path: &Path, additions: &[Json]) -> Result<usiz
         }
     }
     root.insert("concepts".into(), Json::Array(concepts));
+    add_module_topics(course_dir, &mut root)?;
     finish_merge(course_dir, path, old, root, added, &now)
 }
 
@@ -658,6 +700,28 @@ mod tests {
             serde_json::from_slice(&fs::read(bank_path(&dir)).unwrap()).unwrap();
         assert_eq!(doc["concepts"].as_array().unwrap().len(), 1);
         assert_eq!(doc["concepts"][0]["id"], "c1");
+    }
+
+    #[test]
+    fn first_concepts_of_a_course_bring_its_modules_as_topics() {
+        let dir = course();
+        fs::write(
+            course_dir(&dir).join("study/syllabus.json"),
+            format!(
+                r#"{{"created":"{STAMP}","modules":[{{"id":"m1","title":"Module","lessons":[]}},{{"id":"m2","title":{{"fr":"Suite"}},"lessons":[]}}]}}"#
+            ),
+        )
+        .unwrap();
+        add_bank_concepts(
+            &course_dir(&dir),
+            &concept_input(&concept("c1", &valid_variants(), &["l1"])),
+        )
+        .unwrap();
+        let doc: serde_json::Value =
+            serde_json::from_slice(&fs::read(bank_path(&dir)).unwrap()).unwrap();
+        assert_eq!(doc["topics"][0]["title"], "Module");
+        assert_eq!(doc["topics"][1]["id"], "m2");
+        assert_eq!(doc["concepts"][0]["topic"], "m1");
     }
 
     #[test]
