@@ -5,6 +5,9 @@ are distributed under GPL-3.0-only because they link the `pdfium` Rust crate
 listed below. Their source is the matching `v<version>` tag of
 https://github.com/NinjaShadowBoy/carrel.
 
+This file covers components that need explanation. `THIRD_PARTY_LICENSES.txt`
+(in `licenses/` in the source) lists every Rust and npm package with its license text.
+
 Carrel includes or links against the following third-party open-source components:
 
 ## D2 (`oss.terrastruct.com/d2`)

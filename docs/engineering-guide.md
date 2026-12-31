@@ -224,7 +224,7 @@ Prefer a new version: installed apps are never offered a rebuilt one under the s
 
 If the publish job is skipped solely because macOS jobs failed or were cancelled, follow the platform policy in [AGENTS.md](../AGENTS.md#finishing-changes). Download the signed draft assets and successful standalone archives from the same tag run. Verify Linux and Windows installers, updater entries and signatures. Use the publish job’s checksum and release notes steps with the available archives, omit unavailable downloads from the notes, upload the archives and checksum list, then publish the draft and verify the downloads. When retrying other failures, target the individual Linux or Windows job ID.
 
-Source is MIT and binaries are GPL-3.0-only ([why](DECISIONS.md)). Archives and installers must carry both license texts and `THIRD_PARTY_NOTICES.md`, and the release tag must stay public: it is the source offered for that binary.
+Source is MIT and binaries are GPL-3.0-only ([why](DECISIONS.md)). Archives and installers must carry both license texts, `THIRD_PARTY_NOTICES.md` and `THIRD_PARTY_LICENSES.txt`, and the release tag must stay public: it is the source offered for that binary. After changing dependencies, run `python3 scripts/third_party_licenses.py` and commit the result.
 
 ### The landing page
 

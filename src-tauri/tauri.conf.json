@@ -20,7 +20,8 @@
     "resources": {
       "../LICENSE": "LICENSE-SOURCE-MIT.txt",
       "../licenses/GPL-3.0.txt": "LICENSE-BINARY-GPL-3.0.txt",
-      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+      "../licenses/THIRD_PARTY_LICENSES.txt": "THIRD_PARTY_LICENSES.txt"
     },
     "shortDescription": "Local-first study app",
     "longDescription": "Carrel is a local-first study app: plain files in your library folder are the source of truth, with a Nuxt SPA and an in-process Axum server.",
