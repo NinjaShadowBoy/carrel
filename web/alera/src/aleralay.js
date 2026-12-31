@@ -4,7 +4,8 @@
 //
 // graph: { down, node, layer, edgeNode, edge, part, aspect, children, edges }. The five
 // distances are between boxes, between layers, from line to box, between lines, and
-// between unconnected parts. A box is { id, width, height }, a group { id, children,
+// between unconnected parts. A box is { id, width, height, core }, where core
+// is how wide its visible part is if narrower, a group { id, children,
 // pad: { top, left, bottom, right }, min: [width, height] }, an edge { from, to }.
 // penalty(graph, boxes), if given, adds to the score of an arrangement; lower is better.
 // The answer has the width and height to expect, and finish(), which does the long part:
@@ -21,7 +22,7 @@ export function aleralay(graph) {
     const a = chain(e.from), b = chain(e.to);
     let i = 0; while (i < a.length && a[i] == b[i]) i++;
     if (i == a.length || i == b.length) continue;
-    (links.get(a[i - 1]) || links.set(a[i - 1], []).get(a[i - 1])).push([a[i], b[i]]);
+    (links.get(a[i - 1]) || links.set(a[i - 1], []).get(a[i - 1])).push([a[i], b[i], e.from, e.to]);
     for (const id of [...a.slice(i + 1), ...b.slice(i + 1)]) tied.add(id);
     ends.push([a, b, i], [b, a, i]);
   }
@@ -32,7 +33,7 @@ export function aleralay(graph) {
   const tried = new Set(), good = [], done = new Map();
   const attempt = (hints, moves) => {
     const known = { hints, tied, moves, done, options: [] };
-    size(graph, S, links, known);
+    size(graph, S, links, known, box, parent);
     (function absolute(b, x, y) { b.x = x; b.y = y; for (const c of b.children || []) absolute(c, x + c.x, y + c.y); })(graph, 0, 0);
     const boxes = [graph, ...box.values()].map(b => [b, b.x, b.y, b.width, b.height]);
     const key = boxes.map(([, x, y]) => `${Math.round(x)},${Math.round(y)}`).join(' ');
@@ -121,21 +122,32 @@ function judge(graph, box, S, routed) {
       if (t > .02 && t < .98 && (p.x + t * dx - c.x) ** 2 + (p.y + t * dy - c.y) ** 2 < reach * reach) blocked++;
     }
   }
-  return crossings * (routed ? 16 : 12) + blocked * 4 + bends * (routed ? 1.6 : 1) + length / S.node + graph.width * graph.height / (S.node * S.node * 8) + (S.penalty?.(graph, box) || 0);
+  return crossings * (routed ? 16 : 12) + blocked * 4 + bends * (routed ? 3 : 1) + length / S.node + graph.width * graph.height / (S.node * S.node * 8) + (S.penalty?.(graph, box) || 0);
 }
 
 // Sizes a group from its content, deepest first; children end up relative to it.
-function size(b, S, links, known) {
-  for (const c of b.children || []) if (c.children) size(c, S, links, known);
+function size(b, S, links, known, box, parent) {
+  for (const c of b.children || []) if (c.children) size(c, S, links, known, box, parent);
+  // How far from the middle of a child its line really ends, across the flow.
+  const off = (child, id) => {
+    if (child == id) return 0;
+    const [at, wide] = S.down ? ['x', 'width'] : ['y', 'height'];
+    let sum = box.get(id)[wide] / 2;
+    for (let k = id; k != child; k = parent.get(k)) sum += box.get(k)[at];
+    return sum - box.get(child)[wide] / 2;
+  };
+  // Lines reach a box anywhere on the middle part of its side.
+  const reach = id => { const e = box.get(id); return (S.down ? e.core || e.width : e.height) * .3; };
+  const own = (links.get(b.id) || []).map(([x, y, from, to]) => [x, y, off(x, from), off(y, to), reach(from), reach(to)]);
   const p = { top: 0, left: 0, bottom: 0, right: 0, ...b.pad }, min = b.min || [0, 0];
   const list = b.children || [], moves = known.moves.filter(m => m[2] == b.id);
   // Most tries change one group only: the others are taken from the last time.
-  const key = JSON.stringify([b.id, moves, list.map(c => [c.width, c.height, known.hints.get(c.id)])]);
+  const key = JSON.stringify([b.id, moves, list.map(c => [c.width, c.height, known.hints.get(c.id)]), own.map(l => l.slice(2).map(Math.round))]);
   let inner = known.done.get(key);
   if (inner) list.forEach((c, i) => { [c.x, c.y] = inner.at[i]; });
   else {
     const options = [];
-    inner = { ...arrange(list, links.get(b.id) || [], S, { ...known, moves, options }), at: list.map(c => [c.x, c.y]), options: options.map(m => [...m, b.id]) };
+    inner = { ...arrange(list, own, S, { ...known, moves, options }), at: list.map(c => [c.x, c.y]), options: options.map(m => [...m, b.id]) };
     known.done.set(key, inner);
   }
   known.options.push(...inner.options);
@@ -154,6 +166,8 @@ function arrange(children, links, S, { hints, tied, moves, options }) {
   const find = i => (root[i] == i ? i : (root[i] = find(root[i])));
   const edges = links.map(([a, b]) => [byId.get(a), byId.get(b)]).filter(([a, b]) => a && b && a != b);
   for (const [a, b] of edges) { a.out.push(b); root[find(a.i)] = find(b.i); }
+  for (const n of nodes) n.off = new Map();
+  for (const [a, b, x, y, h, k] of links) { const p = byId.get(a), q = byId.get(b); if (p && q && p != q && !p.off.has(q)) { p.off.set(q, { at: x, reach: h }); q.off.set(p, { at: y, reach: k }); } }
   const parts = new Map();
   for (const n of nodes) (parts.get(find(n.i)) || parts.set(find(n.i), []).get(find(n.i))).push(n);
   const where = part => { const l = part.filter(n => n.hint != null); return l.length ? l.reduce((s, n) => s + n.hint, 0) / l.length : Infinity; };
@@ -182,6 +196,56 @@ function trade(row, name, moves, options) {
   for (let i = 0; i + 1 < row.length; i++) options.push([name(row[i]), name(row[i + 1])]);
   for (let i = 0; i + 2 < row.length; i++) options.push([name(row[i]), name(row[i + 2])]);
 }
+
+// Lines boxes up with a neighbour, so that the line between them needs no turn. Boxes
+// already in line move together, and push aside what is in their way.
+function align(layers, gap, S) {
+  const all = layers.flat(), none = { at: 0, reach: 0 };
+  layers.forEach(L => L.forEach((n, i) => { n.pos = i; n.joints = []; n.row = L; }));
+  for (const n of all) for (const m of n.down) {
+    const a = n.dummy ? n.ends[0] : n, b = m.dummy ? m.ends[1] : m;
+    const x = n.dummy ? none : a.off.get(b) || none, y = m.dummy ? none : b.off.get(a) || none;
+    const j = { n, m, off: y.at - x.at, slack: n.dummy || m.dummy ? x.reach + y.reach : Math.min(x.reach, y.reach), soft: n.dummy || m.dummy };
+    n.joints.push(j); m.joints.push(j);
+  }
+  const lean = j => j.m.mid + j.off - j.n.mid;
+  const price = j => { const d = Math.abs(lean(j)); return (j.soft ? Math.max(0, d - j.slack) : d) / S.node + (d > j.slack + .5 ? STEP : !j.soft && d > .5 ? STEP / 3 : 0); };
+  // Moves a block and whatever it bumps into; the answer is what was moved, and by how much.
+  const shift = (block, by) => {
+    const moved = new Map(), queue = [...block], way = Math.sign(by);
+    for (const n of block) { moved.set(n, by); n.mid += by; }
+    for (const n of queue) {
+      const next = n.row[n.pos + way]; if (!next) continue;
+      const short = (way > 0 ? gap(n, next) : gap(next, n)) - (next.mid - n.mid) * way;
+      if (short > 1e-6) { moved.set(next, (moved.get(next) || 0) + short * way); next.mid += short * way; queue.push(next); }
+    }
+    return moved;
+  };
+  const back = moved => { for (const [n, by] of moved) n.mid -= by; };
+  // Large drawings get fewer tries: this runs again for every arrangement.
+  const large = all.length > 30;
+  for (let pass = 0, better = true; better && pass < (large ? 2 : 10); pass++) {
+    better = false;
+    for (const alone of [false, true]) { const seen = new Set(); for (const start of all) {
+      // Boxes in line are tried once, together; the places kept for a line only move with others.
+      if (alone ? start.dummy : seen.has(start)) continue;
+      const block = new Set([start]);
+      if (!alone) for (const n of block) for (const j of n.joints) if (Math.abs(lean(j)) <= .5) { block.add(j.n); block.add(j.m); }
+      if (!alone) for (const n of block) seen.add(n);
+      const wants = new Set();
+      for (const n of block) for (const j of n.joints) if (block.has(j.n) != block.has(j.m)) wants.add(Math.round((block.has(j.m) ? -lean(j) : lean(j)) * 100) / 100);
+      let best = 0, gain = .01;
+      for (const by of large ? [...wants].sort((a, b) => Math.abs(a) - Math.abs(b)).slice(0, 4) : wants) {
+        if (Math.abs(by) < .02) continue;
+        const moved = shift(block, by), touched = new Set([...moved.keys()].flatMap(n => n.joints)), sum = () => { let t = 0; for (const j of touched) t += price(j); return t; };
+        const after = sum(); back(moved);
+        const won = sum() - after; if (won > gain) { gain = won; best = by; }
+      }
+      if (best) { shift(block, best); better = true; }
+    } }
+  }
+}
+const STEP = 1.2; // what a line that is not straight costs, in box distances
 
 function component(nodes, S, moves, options) {
   // 1. Turn round the lines that close a cycle.
@@ -224,7 +288,7 @@ function component(nodes, S, moves, options) {
   for (const a of order) for (const b of down.get(a)) {
     let last = a;
     for (let l = a.layer + 1; l < b.layer; l++) {
-      const d = { id: `${a.c.id}>${b.c.id}@${l}`, dummy: true, du: 0, dv: 0, layer: l, up: [last], down: [] };
+      const d = { id: `${a.c.id}>${b.c.id}@${l}`, dummy: true, du: 0, dv: 0, layer: l, up: [last], down: [], ends: [a, b] };
       last.down.push(d); add(d); last = d;
     }
     last.down.push(b); b.up.push(last);
@@ -264,7 +328,9 @@ function component(nodes, S, moves, options) {
   best.forEach((L, i) => { layers[i] = L; trade(L, n => n.id || n.c.id, moves, options); }); index();
 
   // 4. Across the flow: pull every box to the middle of its neighbours without overlapping.
-  const gap = (a, b) => (a.dv + b.dv) / 2 + (a.dummy && b.dummy ? S.edge : a.dummy || b.dummy ? S.edgeNode : S.node);
+  // Two boxes with a line between them stay as far apart as two boxes side by side.
+  const aside = Math.max(S.edgeNode, S.node / 2);
+  const gap = (a, b) => (a.dv + b.dv) / 2 + (a.dummy && b.dummy ? S.edge : a.dummy || b.dummy ? aside : S.node);
   for (const L of layers) { let at = 0; L.forEach((n, i) => { at += i ? gap(L[i - 1], n) : 0; n.mid = at; }); for (const n of L) n.mid -= at / 2; }
   const median = a => { const s = a.map(m => m.mid).sort((x, y) => x - y), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
   const settle = (L, sides) => {
@@ -285,6 +351,7 @@ function component(nodes, S, moves, options) {
     for (const L of [...layers].reverse()) settle(L, ['down']);
   }
   for (const L of layers) settle(L, ['up', 'down']);
+  align(layers, gap, S);
 
   // 5. Along the flow: one band per layer, wider where many lines must turn.
   let u = 0;
@@ -304,11 +371,13 @@ function component(nodes, S, moves, options) {
 // Lines are found one at a time on a fine grid: short, few turns, around the boxes,
 // and dearer where another line already runs.
 const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-const TURN = 14, CROSS = 18, STRICT = 45, ALONG = 60, BESIDE = 3, OUTSIDE = 1.5;
+const TURN = 36, CROSS = 50, STRICT = 110, ALONG = 160, SHARED = 200, BESIDE = 6, OUTSIDE = 1.5;
 
 function route(graph, box, S, quick) {
   // Large drawings use a coarser grid, which is four times quicker to search.
   const cell = graph.width * graph.height > (quick ? 4000 : 30000) * (S.edge / 2) ** 2 ? S.edge : S.edge / 2;
+  // Lines one fine cell apart are too close; one coarse cell apart is the distance wanted.
+  const near = cell < S.edge ? BESIDE : 0;
   const clear = Math.max(1, Math.round(S.edgeNode * .9 / cell)), margin = clear * 4;
   const W = Math.ceil(graph.width / cell) + 2 * margin + 1, H = Math.ceil(graph.height / cell) + 2 * margin + 1, N = W * H;
   const gx = x => Math.round(x / cell) + margin, px = i => (i - margin) * cell;
@@ -330,16 +399,19 @@ function route(graph, box, S, quick) {
   const ports = (b, out, leaving) => {
     const found = [];
     DIRS.forEach(([dx, dy], dir) => {
-      const along = dx ? b.height : b.width, at = dx ? b.y : b.x, inset = Math.min(along * .18, S.edge);
+      const along = dx ? b.height : b.core || b.width, at = dx ? b.y : b.x + (b.width - along) / 2, inset = Math.min(along * .18, S.edge);
       const mid = at + along / 2, flow = S.down ? 1 : 0, wanted = leaving ? flow : (flow + 2) % 4;
       // In the scene, the model hides a line at the back of its box and the label one at the front.
-      const side = dir == wanted ? 0 : ((dir + 2) % 4 == wanted ? 24 : 16) + (dir == 3 ? 6 : 0);
-      const first = Math.ceil((at + inset) / cell), last = Math.floor((at + along - inset) / cell), step = last - first > 7 ? 2 : 1, middle = Math.round(mid / cell);
-      for (let i = first + (Math.abs(middle - first) % step); i <= last; i += step) {
+      const side = dir == wanted ? 0 : ((dir + 2) % 4 == wanted ? 24 : 16) + (dir == 3 ? 6 : dir == 1 && !S.down ? 12 : 0);
+      const first = Math.ceil((at + inset) / cell), last = Math.floor((at + along - inset) / cell), middle = Math.round(mid / cell);
+      for (let i = first; i <= last; i++) {
         const t = i * cell, edge = dx ? (dx > 0 ? b.x + b.width : b.x) : (dy > 0 ? b.y + b.height : b.y);
         const x = dx ? gx(edge) + dx * clear : i + margin, y = dx ? i + margin : gx(edge) + dy * clear;
         if (x < 0 || y < 0 || x >= W || y >= H) continue;
-        found.push({ cell: y * W + x, dir: out ? dir : (dir + 2) % 4, cost: side + Math.abs(t - mid) / cell * .8, point: dx ? { x: edge, y: t } : { x: t, y: edge } });
+        // The stretch next to the box is outside the search: pay here for sharing it.
+        const axis = dx ? 0 : 1, beside = axis ? 1 : W; let taken = 0;
+        for (let k = 0, c = y * W + x; k <= clear; k++, c -= dy * W + dx) taken = Math.max(taken, used[axis][c] ? SHARED : used[axis][c - beside] || used[axis][c + beside] ? near * 2 : 0);
+        found.push({ cell: y * W + x, dir: out ? dir : (dir + 2) % 4, cost: side + taken + Math.abs(t - mid) / cell * .8, point: dx ? { x: edge, y: t } : { x: t, y: edge } });
       }
     });
     return found;
@@ -411,7 +483,7 @@ function route(graph, box, S, quick) {
         const c = y * W + x;
         if (x >= 0 && y >= 0 && x < W && y < H) {
           const was = used[axis][c]; used[axis][c] += step;
-          if (!was != !used[axis][c]) { const by = was ? -1 : 1; toll[axis][c] += by * ALONG; if (c >= side) toll[axis][c - side] += by * BESIDE; if (c + side < N) toll[axis][c + side] += by * BESIDE; }
+          if (!was != !used[axis][c]) { const by = was ? -1 : 1; toll[axis][c] += by * ALONG; if (c >= side) toll[axis][c - side] += by * near; if (c + side < N) toll[axis][c + side] += by * near; }
         }
         if (axis) y += sy; else x += sx;
       }
@@ -436,7 +508,8 @@ function route(graph, box, S, quick) {
       const at = c => ({ x: px(c % W), y: px(Math.floor(c / W)) });
       // Turns land on the grid; the two ends stay exactly on their boxes.
       pts = found ? [found.start.point, ...found.cells.map(at), found.goal.point] : [{ x: mid(a.id)[0], y: mid(a.id)[1] }, { x: mid(b.id)[0], y: mid(b.id)[1] }];
-      pts = straighten(pts, cell);
+      const neat = straighten(pts, cell);
+      pts = shares(neat, lines, cell) ? straighten(pts, 0) : neat;
     }
     keep(e, pts);
   };
@@ -472,7 +545,26 @@ function route(graph, box, S, quick) {
     lift(e); draw(e);
     if (worth([e]) > before - 1) { lift(e); keep(e, was); }
   }
+  // A line that still runs on top of another is drawn again now that all have their place.
+  if (!quick) for (const e of order) {
+    if (e.from == e.to) continue;
+    const was = lines.get(e); lift(e);
+    if (!shares(was, lines, cell)) { keep(e, was); continue; }
+    draw(e);
+    if (shares(lines.get(e), new Map([...lines].filter(([f]) => f != e)), cell)) { lift(e); keep(e, was); }
+  }
   fit(graph, box);
+}
+
+// Whether a line would run on top of one already drawn.
+function shares(p, lines, cell) {
+  const over = (a, b, c, d) => Math.min(Math.max(a, b), Math.max(c, d)) - Math.max(Math.min(a, b), Math.min(c, d)) > 1;
+  for (const q of lines.values()) for (let i = 1; i < p.length; i++) for (let j = 1; j < q.length; j++) {
+    const a = p[i - 1], b = p[i], c = q[j - 1], d = q[j], near = cell / 2;
+    if (Math.abs(a.y - b.y) < .01 && Math.abs(c.y - d.y) < .01 && Math.abs(a.y - c.y) < near && over(a.x, b.x, c.x, d.x)) return true;
+    if (Math.abs(a.x - b.x) < .01 && Math.abs(c.x - d.x) < .01 && Math.abs(a.x - c.x) < near && over(a.y, b.y, c.y, d.y)) return true;
+  }
+  return false;
 }
 
 // The pairs of lines that cross: one from each list.

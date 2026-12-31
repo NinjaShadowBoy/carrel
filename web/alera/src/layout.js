@@ -44,7 +44,7 @@ export function layoutArch(ir) {
     const space = { down: dir == 'DOWN', aspect: 2.2, node: gap[0] * K, layer: gap[1] * K, edgeNode: .42 * K, edge: .3 * K, part: 1.4 * K, penalty };
     const box = id => kids.get(id).map(n => isGroup.has(n.id)
       ? { id: n.id, pad: { top: .55 * K, left: .55 * K, bottom: (n.label ? 2 : 1.2) * K, right: .55 * K }, min: [Math.min(9, (n.label || '').length * .17 + .8) * K, 1.5 * K], children: box(n.id) }
-      : { id: n.id, width: Math.max(size(n)[0], Math.min(2.5, many ? 0 : n.label.length * LABEL)) * K, height: size(n)[1] * K });
+      : { id: n.id, core: size(n)[0] * K, width: Math.max(size(n)[0], Math.min(2.5, many ? 0 : n.label.length * LABEL)) * K, height: size(n)[1] * K });
     const g = { ...space, id: '\u0000root', children: box(null), edges: ir.edges.map((e, i) => back.has(i) ? { from: e.to, to: e.from } : { from: e.from, to: e.to }) }, plan = aleralay(g);
     return { g, dir, w: plan.width / K, d: plan.height / K, finish: plan.finish };
   };
@@ -64,7 +64,7 @@ export function layoutArch(ir) {
     const edges = ir.edges.map((e, i) => {
       const pts = r.g.edges[i].points.map(p => [f(p.x / K - ox), f(p.y / K - oz)]); if (back.has(i)) pts.reverse();
       // the place kept for a long name is wider than the model: bring the cable to the model itself
-      for (const [id, a, b] of [[e.from, 0, 1], [e.to, pts.length - 1, pts.length - 2]]) { const n = near.get(id); if (n && Math.abs(pts[a][1] - pts[b][1]) < .01 && n.slot > n.w) pts[a] = [f(n.x + Math.sign(pts[a][0] - n.x) * n.w / 2), pts[a][1]]; else if (n && Math.abs(pts[a][0] - pts[b][0]) < .01 && Math.abs(pts[a][0] - n.x) > n.w / 2 - .1) { const x = f(n.x + Math.sign(pts[a][0] - n.x) * (n.w / 2 - .2)), z = pts[a][1]; const m = f(z + Math.sign(pts[b][1] - z) * .25); pts.splice(a ? pts.length - 1 : 0, 1, ...(a ? [[pts[a][0], m], [x, m], [x, z]] : [[x, z], [x, m], [pts[a][0], m]])); } }
+      for (const [id, a, b] of [[e.from, 0, 1], [e.to, pts.length - 1, pts.length - 2]]) { const n = near.get(id); if (n && Math.abs(pts[a][1] - pts[b][1]) < .01 && Math.abs(pts[a][0] - n.x) > n.w / 2) pts[a] = [f(n.x + Math.sign(pts[a][0] - n.x) * n.w / 2), pts[a][1]]; }
       return { ...e, path: pts };
     });
     return { nodes, groups, edges, size: [f(r.w), f(r.d)], dir: r.dir };

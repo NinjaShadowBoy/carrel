@@ -61,6 +61,28 @@ describe.each([['across', false], ['down', true]])('AleraLay, %s', (_, down) => 
     }
   })
 
+  it('keeps a chain straight, also beside a line that skips ahead', () => {
+    const turns = (e: Edge) => e.points.length - 2
+    expect(draw(down, ['a', 'b', 'c', 'd'].map(leaf), 'a>b b>c c>d').edges.map(turns)).toEqual([0, 0, 0])
+    const skip = draw(down, ['a', 'b', 'c', 'd'].map(leaf), 'a>b b>c c>d a>d a>c').edges.map(turns)
+    expect(skip.reduce((x, y) => x + y)).toBeLessThanOrEqual(4)
+  })
+
+  it('never lays one line over another', () => {
+    const cases = [graph(), draw(down, 'abcdef'.split('').map(leaf), 'a>b a>c a>d a>e b>f c>f d>f e>f'), draw(down, [leaf('a'), leaf('b')], 'a>b b>a a>b')]
+    for (const g of cases) {
+      const runs = g.edges.flatMap((e, i) => e.points.slice(1).map((b, k) => ({ i, a: e.points[k]!, b })))
+      for (const [n, p] of runs.entries()) for (const q of runs.slice(n + 1)) {
+        if (p.i === q.i) continue
+        for (const [u, v] of [['x', 'y'], ['y', 'x']] as const) {
+          if (Math.max(Math.abs(p.a[v] - p.b[v]), Math.abs(q.a[v] - q.b[v]), Math.abs(p.a[v] - q.a[v])) > 5) continue
+          const shared = Math.min(Math.max(p.a[u], p.b[u]), Math.max(q.a[u], q.b[u])) - Math.max(Math.min(p.a[u], p.b[u]), Math.min(q.a[u], q.b[u]))
+          expect(shared, `lines ${p.i} and ${q.i}`).toBeLessThan(5)
+        }
+      }
+    }
+  })
+
   it('gives the same drawing every time', () => {
     expect(JSON.stringify(graph())).toBe(JSON.stringify(graph()))
   })
