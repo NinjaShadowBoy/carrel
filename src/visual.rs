@@ -6,6 +6,7 @@
 
 pub mod atlas;
 mod crop;
+pub mod d2;
 mod engine;
 pub mod envelope;
 mod guide;
@@ -13,9 +14,12 @@ pub mod labelplace;
 pub mod layout;
 pub mod plot;
 mod png;
+pub mod puml;
 mod quality;
+mod relevance;
 pub mod render;
 pub mod scene;
+pub mod source;
 pub mod structure;
 mod theme;
 mod util;
@@ -38,7 +42,7 @@ pub use engine::{
     render_diagram,
 };
 pub use envelope::{Credit, Fig, Text, find_source, parse_fig, resolve_label, strip_ext, term_for};
-pub use guide::{guide, guide_engines};
+pub use guide::{example, guide, guide_engines};
 pub use png::{image_dimensions, jpeg_dimensions, png_dimensions};
 pub use quality::{Metrics, analyze_svg};
 pub use render::{
@@ -244,25 +248,34 @@ fn collect_render_inputs(files: &[PathBuf]) -> Result<Vec<PathBuf>, VisualError>
     Ok(out)
 }
 
-fn print_render_metrics(target: &Path, engine: &str, svg: &[u8], src_hint: &str) {
-    let m = quality::analyze_svg(svg, engine, src_hint);
-    if m.width > 0.0 && m.height > 0.0 {
-        if m.aspect_ratio > 0.0 {
-            println!(
-                "OK {} ({:.0}x{:.0}, ratio {:.2})",
-                target.display(),
-                m.width,
-                m.height,
-                m.aspect_ratio
-            );
-        } else {
-            println!("OK {} ({:.0}x{:.0})", target.display(), m.width, m.height);
-        }
+/// What drawing one file produced: the SVG, if this engine makes one here, and
+/// the lines to show whoever wrote the source.
+#[derive(Clone, Debug, Default)]
+pub struct Report {
+    pub target: Option<PathBuf>,
+    pub lines: Vec<String>,
+}
+
+fn report(source: &Path, target: PathBuf, engine: &str, svg: &[u8], hint: &str) -> Report {
+    let m = quality::analyze_svg(svg, engine, hint);
+    let size = if m.aspect_ratio > 0.0 {
+        format!(
+            " ({:.0}x{:.0}, ratio {:.2})",
+            m.width, m.height, m.aspect_ratio
+        )
     } else {
-        println!("{}", target.display());
-    }
-    for w in m.warnings {
-        println!("WARN {w}");
+        String::new()
+    };
+    let mut lines = vec![format!("OK {}{size}", target.display())];
+    lines.extend(
+        m.warnings
+            .into_iter()
+            .chain(relevance::check(source, &String::from_utf8_lossy(svg)))
+            .map(|w| format!("WARN {w}")),
+    );
+    Report {
+        target: Some(target),
+        lines,
     }
 }
 
@@ -284,6 +297,11 @@ pub(crate) fn fetch_visual_asset(spec: &str) -> Result<Vec<u8>, String> {
 /// Compile or validate one source file (`.d2`, `.puml`, or `.fig.json`),
 /// writing its sibling `.svg` on Tier A success and returning its path (`None` for Tier B validate-only).
 pub fn render_single_file(file: &Path, lang: Option<&str>) -> Result<Option<PathBuf>, VisualError> {
+    render_report(file, lang).map(|report| report.target)
+}
+
+/// Like [`render_single_file`], with the size and layout warnings.
+pub fn render_report(file: &Path, lang: Option<&str>) -> Result<Report, VisualError> {
     let lang = lang.filter(|value| !value.is_empty()).unwrap_or("en");
     if !matches!(lang, "en" | "fr") {
         return Err(VisualError::Invalid(format!(
@@ -300,11 +318,12 @@ pub fn render_single_file(file: &Path, lang: Option<&str>) -> Result<Option<Path
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("."));
-        let engine = render::ProductionDiagramEngine::new(base);
-        engine::render_diagram(&engine, file)?;
+        let engine = render::ProductionDiagramEngine::new(base).in_language(lang);
+        let drawn = engine::render_diagram(&engine, file)?;
         tracing::info!(file = %file.display(), "visual render ok");
         let svg_target = std::path::absolute(file)?.with_extension("svg");
-        return Ok(Some(svg_target));
+        let hint = std::fs::read_to_string(file).unwrap_or_default();
+        return Ok(report(file, svg_target, drawn.engine, &drawn.svg, &hint));
     }
     if lower.ends_with(".fig.json") {
         let data = std::fs::read(file)?;
@@ -319,9 +338,11 @@ pub fn render_single_file(file: &Path, lang: Option<&str>) -> Result<Option<Path
                         .join("; "),
                 ));
             }
-            println!("VALID");
             tracing::info!(file = %file.display(), engine = %fig.engine, "visual spec ok");
-            return Ok(None);
+            return Ok(Report {
+                target: None,
+                lines: vec![format!("VALID {}", file.display())],
+            });
         }
         let svg = match fig.engine.as_str() {
             "crop" => crop::render_crop(file, &fig, &opts)?,
@@ -339,9 +360,14 @@ pub fn render_single_file(file: &Path, lang: Option<&str>) -> Result<Option<Path
         let redrawn = target.is_file();
         write_svg(&target, &svg)?;
         note_render_event(&target, &fig.engine, redrawn)?;
-        print_render_metrics(&target, &fig.engine, &svg, &String::from_utf8_lossy(&data));
         tracing::info!(file = %file.display(), "visual render ok");
-        return Ok(Some(target));
+        return Ok(report(
+            file,
+            target,
+            &fig.engine,
+            &svg,
+            &String::from_utf8_lossy(&data),
+        ));
     }
     Err(VisualError::Invalid(format!(
         "unsupported diagram source: {}",
@@ -363,10 +389,51 @@ pub fn render_command(files: &[PathBuf], lang: Option<&str>) -> Result<(), Visua
         return Err(VisualError::Invalid("render: no source files".to_owned()));
     }
     let resolved = collect_render_inputs(files)?;
-    for file in &resolved {
-        render_single_file(file, Some(lang))?;
+    let has = |ext: &str| {
+        resolved
+            .iter()
+            .any(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)))
+    };
+    render::install_missing(has("d2"), has("puml"));
+    // A few at a time: PlantUML takes about 150 MB per drawing.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let reports: Vec<std::sync::OnceLock<Result<Report, VisualError>>> = resolved
+        .iter()
+        .map(|_| std::sync::OnceLock::new())
+        .collect();
+    std::thread::scope(|scope| {
+        for _ in 0..resolved.len().min(3) {
+            scope.spawn(|| {
+                while let Some(at) = Some(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                    .filter(|at| *at < resolved.len())
+                {
+                    let _ = reports[at].set(render_report(&resolved[at], Some(lang)));
+                }
+            });
+        }
+    });
+    // Every file is reported, so one round of fixes can cover all of them.
+    let mut failures = Vec::new();
+    for (file, slot) in resolved.iter().zip(reports) {
+        match slot.into_inner() {
+            Some(Ok(report)) => report.lines.iter().for_each(|line| println!("{line}")),
+            Some(Err(error)) => {
+                let text = error.to_string();
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                failures.push(if text.contains(name.as_ref()) {
+                    text
+                } else {
+                    format!("{}: {text}", file.display())
+                });
+            }
+            None => failures.push(format!("{}: not drawn", file.display())),
+        }
     }
-    Ok(())
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(VisualError::Invalid(failures.join("\n")))
+    }
 }
 
 /// Production `carrel crop`: render a PDF page, crop it and write

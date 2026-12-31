@@ -53,7 +53,7 @@ export interface AppInfo {
   recent_libraries: string[]
   settings: Settings
   providers: ProviderInfo[]
-  plantuml?: { java: boolean; java_version?: string; jar: boolean; jar_version?: string }
+  plantuml?: { native?: boolean; java: boolean; java_version?: string; jar: boolean; jar_version?: string }
   tools?: {
     d2: { installed: boolean; managed?: boolean; version?: string; path?: string }
     pdf: { installed: boolean; backend?: string; managed?: boolean; version?: string; auto_installable?: boolean; hint?: string }

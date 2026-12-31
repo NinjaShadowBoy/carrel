@@ -293,7 +293,9 @@ pub(super) fn tools_command(action: ToolsAction) -> Result<(), Box<dyn std::erro
             let puml = visual::detect_plantuml(true);
             println!(
                 "  Java:     {}",
-                if puml.java {
+                if puml.native {
+                    "not needed".to_owned()
+                } else if puml.java {
                     format!("OK ({})", puml.java_version)
                 } else {
                     "missing".to_owned()
@@ -301,7 +303,7 @@ pub(super) fn tools_command(action: ToolsAction) -> Result<(), Box<dyn std::erro
             );
             println!(
                 "  PlantUML: {}",
-                if puml.jar {
+                if puml.native || puml.jar {
                     format!("OK ({})", puml.jar_version)
                 } else {
                     "missing (run `carrel tools install plantuml`)".to_owned()
