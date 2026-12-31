@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error Alera is plain JavaScript, kept as copied
-import { layered } from '../alera/src/layered.js'
+import { aleralay } from '../alera/src/aleralay.js'
+// @ts-expect-error Alera is plain JavaScript, kept as copied
+import { core } from '../alera/src/build.js'
 
 type Box = { id: string; x: number; y: number; width: number; height: number; children?: Box[] }
 type Edge = { from: string; to: string; points: { x: number; y: number }[] }
@@ -9,16 +11,20 @@ const leaf = (id: string) => ({ id, width: 80, height: 70 })
 const group = (id: string, children: unknown[]) => ({
   id, children, pad: { top: 27, left: 27, bottom: 100, right: 27 }, min: [90, 75],
 })
-const draw = (down: boolean, children: unknown[], links: string) => layered({
-  id: 'root', down, node: 90, layer: 70, edgeNode: 21, edge: 15, part: 70, aspect: 2.2, children,
-  edges: links.split(' ').filter(Boolean).map(l => ({ from: l.split('>')[0], to: l.split('>')[1] })),
-}) as Box & { edges: Edge[] }
+const draw = (down: boolean, children: unknown[], links: string) => {
+  const graph = {
+    id: 'root', down, node: 90, layer: 70, edgeNode: 21, edge: 15, part: 70, aspect: 2.2, children,
+    edges: links.split(' ').filter(Boolean).map(l => ({ from: l.split('>')[0], to: l.split('>')[1] })),
+  }
+  aleralay(graph).finish()
+  return graph as unknown as Box & { edges: Edge[] }
+}
 
 function leaves(box: Box): Box[] {
   return box.children ? box.children.flatMap(leaves) : [box]
 }
 
-describe.each([['across', false], ['down', true]])('Alera layout, %s', (_, down) => {
+describe.each([['across', false], ['down', true]])('AleraLay, %s', (_, down) => {
   const graph = () => draw(down, [
     leaf('a'), leaf('b'),
     group('g', [leaf('c'), leaf('d'), group('h', [leaf('e'), leaf('f')])]),
@@ -64,4 +70,12 @@ describe.each([['across', false], ['down', true]])('Alera layout, %s', (_, down)
     expect(draw(down, [group('g', [])], '').width).toBeGreaterThan(0)
     expect(draw(down, [group('g', [leaf('a')])], 'g>a').edges[0]!.points.length).toBeGreaterThan(1)
   })
+})
+
+it('works once its files are joined into one script, as in the frame', async () => {
+  const Core = new Function(`${core()};return Core`)()
+  const source = '@startuml\nactor User as u\n[Web] as w\ndatabase DB as d\nu -> w\nw -> d\n@enduml'
+  const { ir, error } = await Core.compile(Core.extract(source)[0], { LOGOS: {}, include: () => null })
+  expect(error).toBeUndefined()
+  expect(ir.edges.map((e: { path: unknown[] }) => e.path.length > 1)).toEqual([true, true])
 })

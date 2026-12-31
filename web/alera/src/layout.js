@@ -1,7 +1,7 @@
 import { CATALOG, CATEGORIES } from './catalog.js';
-import { layered } from './layered.js';
+import { aleralay } from './aleralay.js';
 
-// Places the elements on the floor and draws the paths of the cables around them (layered.js).
+// Places the elements on the floor and draws the paths of the cables around them (AleraLay).
 const K = 50, LABEL = .085;
 // Lines that go back to an earlier element would push people and entry points to the far end: they are laid out reversed
 function backwards(ir) {
@@ -18,16 +18,20 @@ function hidden(nodes) {
   return (graph, box) => {
     const px = Math.min(872 / (graph.width / K + 1.5), 418 / ((graph.height / K + 1) * .72 + 1.7)) / K; let sum = 0;
     for (const a of L) {
-      if (!a.wide) continue; const p = box.get(a.n.id), w = a.wide / px / 2, x = p.x + p.width / 2, y = p.y + p.height, y1 = y + a.high / px / .72;
+      if (!a.wide) continue; const p = box.get(a.n.id), w = a.wide / px / 2, tall = a.high / px / .72, x = p.x + p.width / 2;
+      // the name goes under its model or above it, wherever it hides less
+      const under = p.y + p.height, over = p.y + p.height * .15 - 1.1 * K - tall; let low = 0, high = .15;
       for (const b of L) {
-        if (a == b) continue; const q = box.get(b.n.id), m = Math.min(q.width, 1.6 * K) * .35, c = q.x + q.width / 2, top = q.y + q.height * .15 - 1.1 * K, low = q.y + q.height * .85;
-        const over = Math.min(x + w, c + m) - Math.max(x - w, c - m), down = Math.min(y1, low) - Math.max(y, top); if (over > 0 && down > 0) sum += over * down / (2 * m * (low - top));
+        if (a == b) continue; const q = box.get(b.n.id), m = Math.min(q.width, 1.6 * K) * .35, c = q.x + q.width / 2, y0 = q.y + q.height * .15 - 1.1 * K, y1 = q.y + q.height * .85;
+        const across = Math.min(x + w, c + m) - Math.max(x - w, c - m); if (across <= 0) continue; const part = across / (2 * m * (y1 - y0));
+        low += Math.max(0, Math.min(under + tall, y1) - Math.max(under, y0)) * part; high += Math.max(0, Math.min(over + tall, y1) - Math.max(over, y0)) * part;
       }
+      sum += Math.min(low, high) * (1 - CROWD) + low * CROWD;
     }
     return sum * HIDE;
   };
 }
-const HIDE = 9;
+const HIDE = 9, CROWD = .4; // even with a way out, names packed together get in each other's way
 export function layoutArch(ir) {
   const back = backwards(ir);
   const kids = new Map([[null, []]]);
@@ -41,15 +45,18 @@ export function layoutArch(ir) {
     const box = id => kids.get(id).map(n => isGroup.has(n.id)
       ? { id: n.id, pad: { top: .55 * K, left: .55 * K, bottom: (n.label ? 2 : 1.2) * K, right: .55 * K }, min: [Math.min(9, (n.label || '').length * .17 + .8) * K, 1.5 * K], children: box(n.id) }
       : { id: n.id, width: Math.max(size(n)[0], Math.min(2.5, many ? 0 : n.label.length * LABEL)) * K, height: size(n)[1] * K });
-    const g = layered({ ...space, id: '\u0000root', children: box(null), edges: ir.edges.map((e, i) => back.has(i) ? { from: e.to, to: e.from } : { from: e.from, to: e.to }) });
-    return { g, dir, w: g.width / K, d: g.height / K };
+    const g = { ...space, id: '\u0000root', children: box(null), edges: ir.edges.map((e, i) => back.has(i) ? { from: e.to, to: e.from } : { from: e.from, to: e.to }) }, plan = aleralay(g);
+    return { g, dir, w: plan.width / K, d: plan.height / K, finish: plan.finish };
   };
   // two arrangements: one for a wide screen, one for a phone held upright
   const view = (r, a) => { const w = r.w + 1.5, h = (r.d + 1) * .72 + 1.7; return Math.min(a / w, 1 / h) * (ir.hint == r.dir ? 1.12 : 1); }, best = (L, a) => L.reduce((x, y) => view(y, a) > view(x, a) ? y : x);
   const L = ir.direction ? [run(ir.direction)] : [run('RIGHT'), run('DOWN')], wide = best(L, 1.85), tall = best(L, .62), f = x => Math.round(x * 1000) / 1000;
-  Object.assign(ir, place(wide)); if (tall != wide) ir.tall = place(tall); return ir;
+  Object.assign(ir, place(wide));
+  // Drawn only if someone asks: a phone held upright, or a page written to a file.
+  let kept; if (tall != wide) Object.defineProperty(ir, 'tall', { enumerable: true, configurable: true, get: () => kept ||= place(tall) }); return ir;
 
   function place(r) {
+    r.finish(); r.w = r.g.width / K; r.d = r.g.height / K;
     const at = {}, ox = r.w / 2, oz = r.d / 2, walk = (n, d) => { for (const c of n.children || []) { at[c.id] = { x: c.x / K - ox, z: c.y / K - oz, w: c.width / K, d: c.height / K, depth: d }; walk(c, d + 1); } }; walk(r.g, 0);
     const nodes = ir.nodes.map(n => { const p = at[n.id], [w, d] = size(n); return { ...n, x: f(p.x + p.w / 2), z: f(p.z + p.d / 2), w: f(w), d: f(d), slot: f(p.w), depth: p.depth }; });
     const groups = ir.groups.map(g => { const p = at[g.id]; return { ...g, x: f(p.x), z: f(p.z), w: f(p.w), d: f(p.d), depth: p.depth }; });

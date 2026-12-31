@@ -1,4 +1,4 @@
-// Layered layout of nested boxes with right-angled connectors, written for Alera
+// AleraLay: layered layout of nested boxes with right-angled connectors, written
 // from the general Sugiyama method: break cycles, give every box a layer, order the
 // layers to cross less, straighten, then route each line around the boxes.
 //
@@ -7,8 +7,9 @@
 // between unconnected parts. A box is { id, width, height }, a group { id, children,
 // pad: { top, left, bottom, right }, min: [width, height] }, an edge { from, to }.
 // penalty(graph, boxes), if given, adds to the score of an arrangement; lower is better.
-// Every box gets x, y, width and height, every edge gets points, all from the top left.
-export function layered(graph) {
+// The answer has the width and height to expect, and finish(), which does the long part:
+// every box gets x, y, width and height, every edge gets points, all from the top left.
+export function aleralay(graph) {
   const S = graph;
   const parent = new Map(), box = new Map();
   (function index(b) { box.set(b.id, b); for (const c of b.children || []) { parent.set(c.id, b.id); index(c); } })(graph);
@@ -67,14 +68,29 @@ export function layered(graph) {
       if (found && found.score < best.score - .01) { best = found; better = true; break; }
     }
   }
+  return { width: good[0].boxes[0][3], height: good[0].boxes[0][4], finish: () => drawBest(graph, box, S, good) };
+}
+
+function drawBest(graph, box, S, good) {
   // The best few are drawn quickly, and the winner of those with care.
-  const put = g => { for (const [b, x, y, width, height] of g.boxes) Object.assign(b, { x, y, width, height }); return g; };
-  const few = good.slice(0, graph.edges.length > 40 ? 1 : graph.edges.length > 20 ? 2 : FINAL);
-  if (few.length > 1) for (const g of few) { route(put(g).boxes[0][0], box, S, true); g.drawn = judge(graph, box, S, true) + g.untidy; }
-  route(put(few.reduce((a, b) => (b.drawn < a.drawn ? b : a))).boxes[0][0], box, S);
+  const put = g => { for (const [b, x, y, width, height] of g.boxes) Object.assign(b, { x, y, width, height }); return graph; };
+  const few = good.slice(0, graph.edges.length > 40 ? 1 : graph.edges.length > 24 ? 4 : FINAL);
+  if (few.length > 1) {
+    for (const g of few) { route(put(g), box, S, true); g.drawn = judge(graph, box, S, true) + g.untidy; }
+    few.sort((a, b) => a.drawn - b.drawn);
+  }
+  // Those that are close are all drawn with care: the quick drawing cannot tell them apart.
+  const order = graph.edges.length, last = few.filter((g, i) => i < (order > 24 ? 2 : 3) && g.drawn < few[0].drawn + 32), finals = last.length > 1 ? last : few.slice(0, 1);
+  let kept = null;
+  for (const g of finals) {
+    route(put(g), box, S);
+    const score = finals.length > 1 ? judge(graph, box, S, true) + g.untidy : 0;
+    if (!kept || score < kept.score) kept = { score, boxes: [graph, ...box.values()].map(b => [b, b.x, b.y, b.width, b.height]), lines: graph.edges.map(e => e.points) };
+  }
+  put(kept); graph.edges.forEach((e, i) => { e.points = kept.lines[i]; });
   return graph;
 }
-const FINAL = 5;
+const FINAL = 7;
 
 // Lower is better: few crossings first, then few turns, short lines and a small drawing.
 // Until the lines are routed, straight ones between the boxes stand in for them.
@@ -105,7 +121,7 @@ function judge(graph, box, S, routed) {
       if (t > .02 && t < .98 && (p.x + t * dx - c.x) ** 2 + (p.y + t * dy - c.y) ** 2 < reach * reach) blocked++;
     }
   }
-  return crossings * (routed ? 16 : 10) + blocked * 4 + bends + length / S.node + graph.width * graph.height / (S.node * S.node * 8) + (S.penalty?.(graph, box) || 0);
+  return crossings * (routed ? 16 : 12) + blocked * 4 + bends * (routed ? 1.6 : 1) + length / S.node + graph.width * graph.height / (S.node * S.node * 8) + (S.penalty?.(graph, box) || 0);
 }
 
 // Sizes a group from its content, deepest first; children end up relative to it.
@@ -332,12 +348,14 @@ function route(graph, box, S, quick) {
   // On a large drawing the search heads for the goal more eagerly: quicker, and hardly longer.
   const eager = N > 12000 ? 1.5 : 1.1;
   let across = CROSS;
-  const cost = new Float64Array(N * 4).fill(Infinity), from = new Int32Array(N * 4), heap = new Heap();
+  const cost = new Float64Array(N * 4).fill(Infinity), from = new Int32Array(N * 4), heap = new Heap(), aim = new Uint8Array(N);
   let touched = [];
   const search = (starts, goals, hard) => {
     for (const t of touched) cost[t] = Infinity;
     touched = []; heap.size = 0;
     const ends = new Map(goals.map(g => [g.cell, g]));
+    for (const g of goals) aim[g.cell] = 1;
+    // Of equal routes, the one furthest along goes first (the 1e-6 in reach).
     // What is left to pay at best, counting the turns needed to arrive in each allowed direction.
     const sides = Float64Array.from([0, 1, 2, 3].map(d => goals.filter(g => g.dir == d)).filter(l => l.length).map(l => {
       const x = l.map(g => g.cell % W), y = l.map(g => (g.cell / W) | 0);
@@ -357,16 +375,15 @@ function route(graph, box, S, quick) {
       }
       return least * eager;
     };
-    const reach = (t, price, back, h) => { if (cost[t] == Infinity) touched.push(t); cost[t] = price; from[t] = back; heap.push(price + h, t); };
+    const reach = (t, price, back, h) => { if (cost[t] == Infinity) touched.push(t); cost[t] = price; from[t] = back; heap.push(price + h - price * 1e-6, t, price); };
     starts.forEach((p, i) => { const t = p.cell * 4 + p.dir; if (p.cost < cost[t]) reach(t, p.cost, -1 - i, rest(p.cell % W, (p.cell / W) | 0, p.dir)); });
     let done = Infinity, end = -1;
     while (heap.size) {
-      const f = heap.key, s = heap.pop();
+      const f = heap.key, g = heap.price, s = heap.pop();
       if (f >= done) break;
-      const c = s >> 2, dir = s & 3, g = cost[s], y = (c / W) | 0, x = c - y * W;
-      if (f > g + rest(x, y, dir) + .01) continue;
-      const goal = ends.get(c);
-      if (goal) { const total = g + goal.cost + (goal.dir == dir ? 0 : TURN); if (total < done) { done = total; end = s; } }
+      const c = s >> 2, dir = s & 3, y = (c / W) | 0, x = c - y * W;
+      if (g > cost[s]) continue;
+      if (aim[c]) { const goal = ends.get(c); const total = g + goal.cost + (goal.dir == dir ? 0 : TURN); if (total < done) { done = total; end = s; } }
       for (let d = 0; d < 4; d++) {
         if (d == (dir ^ 2)) continue;
         const nx = x + (d == 0 ? 1 : d == 2 ? -1 : 0), ny = y + (d == 1 ? 1 : d == 3 ? -1 : 0);
@@ -377,6 +394,7 @@ function route(graph, box, S, quick) {
         if (next < cost[t] - 1e-9) reach(t, next, s, rest(nx, ny, d));
       }
     }
+    for (const g of goals) aim[g.cell] = 0;
     if (end < 0) return null;
     const cells = []; let s = end;
     for (; ; s = from[s]) { cells.push(s >> 2); if (from[s] < 0) break; }
@@ -448,6 +466,12 @@ function route(graph, box, S, quick) {
       }
     }
   }
+  // Last, each line is redrawn once among the others, and changed only if that is better.
+  if (!quick) for (const e of order) {
+    const was = lines.get(e), before = worth([e]);
+    lift(e); draw(e);
+    if (worth([e]) > before - 1) { lift(e); keep(e, was); }
+  }
   fit(graph, box);
 }
 
@@ -459,24 +483,27 @@ function crossing(some, lines, others = some) {
   return pairs;
 }
 
+// A binary heap in flat arrays: the lowest key comes out first. Grows as needed.
 class Heap {
-  keys = []; items = []; size = 0;
+  keys = new Float64Array(4096); items = new Int32Array(4096); prices = new Float64Array(4096); size = 0;
   get key() { return this.keys[0]; }
-  push(key, item) {
-    const { keys, items } = this;
+  get price() { return this.prices[0]; }
+  push(key, item, price) {
+    if (this.size == this.keys.length) for (const k of ['keys', 'items', 'prices']) { const old = this[k]; this[k] = new old.constructor(old.length * 2); this[k].set(old); }
+    const { keys, items, prices } = this;
     let i = this.size++;
-    while (i) { const p = (i - 1) >> 1; if (keys[p] <= key) break; keys[i] = keys[p]; items[i] = items[p]; i = p; }
-    keys[i] = key; items[i] = item;
+    while (i) { const p = (i - 1) >> 1; if (keys[p] <= key) break; keys[i] = keys[p]; items[i] = items[p]; prices[i] = prices[p]; i = p; }
+    keys[i] = key; items[i] = item; prices[i] = price;
   }
   pop() {
-    const { keys, items } = this, top = items[0], n = --this.size, key = keys[n], item = items[n];
+    const { keys, items, prices } = this, top = items[0], n = --this.size, key = keys[n], item = items[n], price = prices[n];
     let i = 0;
     for (let k = 1; k < n; k = 2 * i + 1) {
       if (k + 1 < n && keys[k + 1] < keys[k]) k++;
       if (key <= keys[k]) break;
-      keys[i] = keys[k]; items[i] = items[k]; i = k;
+      keys[i] = keys[k]; items[i] = items[k]; prices[i] = prices[k]; i = k;
     }
-    keys[i] = key; items[i] = item;
+    keys[i] = key; items[i] = item; prices[i] = price;
     return top;
   }
 }

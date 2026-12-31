@@ -7,7 +7,7 @@ export const read = f => fs.readFileSync(path.join(HOME, f), 'utf8');
 const plain = f => read(`src/${f}.js`).replace(/^import .*$/gm, '').replace(/^export \{.*\};?$/gm, '').replace(/^export /gm, '');
 const guard = s => s.replace(/<\/script/gi, '<\\/script');
 export const engine = () => guard(read('vendor/three.js') + `\nconst Alera=(()=>{\n${['kit', 'models-a', 'models-b', 'stage', 'arch', 'seq', 'view'].map(plain).join('\n')}\nreturn{mount,gallery,M};\n})();`);
-export const core = () => guard(`const Core=(()=>{\n${['catalog', 'look', 'infer', 'parse', 'layered', 'layout', 'compile'].map(plain).join('\n')}\nreturn{CATALOG,CATEGORIES,COLORS,compile,extract,findModel,suggest};\n})();`);
+export const core = () => guard(`const Core=(()=>{\n${['catalog', 'look', 'infer', 'parse', 'aleralay', 'layout', 'compile'].map(plain).join('\n')}\nreturn{CATALOG,CATEGORIES,COLORS,compile,extract,findModel,suggest};\n})();`);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 export function page(ir, { still = false } = {}) {
   return `<!DOCTYPE html>
