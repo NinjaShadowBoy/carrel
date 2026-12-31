@@ -25,13 +25,20 @@ file-based engines. It holds PlantUML or Mermaid text, which the vendored Alera
 code (`web/alera/`) lays out with AleraLay (`src/aleralay.js`) and draws with three.js. No Java, Node or
 server rendering is involved.
 
-Boxes are lined up with a neighbour wherever the ones beside them allow it (`align`),
-so that lines between them need no turn. Sharing a stretch with another line costs
-more than a detour, including the stretch next to a box. `core` tells the engine how
-wide a model is when its label needs a wider place, so lines end on the model itself.
+AleraLay gives every box a column along the flow, orders the columns to cross few
+lines, then puts each box in the middle of its neighbours (`settle`) and makes near
+rows exact (`straighten`). Groups that feed one another stand one after the other,
+siblings keep the written order when it costs nothing, and every line that turns
+gets a track of its own between two columns. Lines leave along the flow, never
+through another side unless the diagram asks for it (`@attach`): a few more turns
+are the price of a drawing that reads in one direction. It works out several
+arrangements and keeps the one with the fewest crossings and turns, the smallest
+size and the best balance; the caller adds how many models would sit under another
+element's label. `core` tells the engine how wide a model is when its label needs a
+wider place, so lines end on the model itself. The random-diagram checks for all of
+this are in the Alera skill (`test/layout.mjs`).
 
-The layout scores candidate arrangements on line crossings, detours, size and how
-many models would sit under another element's label. While the scene runs, `seats`
+While the scene runs, `seats`
 in `src/stage.js` puts each name under, beside or above its model, wherever it
 covers least. The arrangement for an upright phone is drawn only when it is shown.
 

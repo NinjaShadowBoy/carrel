@@ -2,9 +2,9 @@
 import { COLORS } from './catalog.js';
 export const NAMED = { orange: '#f08a3c', pink: '#ec6fae', yellow: '#f0c53a', purple: '#8b6cf0', grey: '#7c8aa3', gray: '#7c8aa3', black: '#2b313a', white: '#f4f6fa', cyan: '#2bb8d6', brown: '#a87545', navy: '#1b2a4a' };
 export const LOADS = { ball: 'ball', light: 'ball', dot: 'ball', coin: 'coin', money: 'coin', payment: 'coin', letter: 'letter', email: 'letter', mail: 'letter', message: 'letter', page: 'page', document: 'page', file: 'page', report: 'page', box: 'cube', cube: 'cube', package: 'cube', parcel: 'cube', event: 'cube', none: 'none', off: 'none', nothing: 'none' };
-const ABOUT = ['model', 'logo', 'state', 'info', 'label', 'color', 'size', 'send'], WHOLE = ['flow', 'theme', 'direction', 'title', 'labels', 'speed', 'animate', 'camera', 'traffic', 'play', 'controls', 'logos', 'background', 'spacing'];
+const ABOUT = ['model', 'logo', 'state', 'info', 'label', 'color', 'size', 'send', 'attach'], WHOLE = ['flow', 'theme', 'direction', 'title', 'labels', 'speed', 'animate', 'camera', 'traffic', 'play', 'controls', 'logos', 'background', 'spacing', 'layout', 'lines'];
 export const SETTINGS = WHOLE.filter(k => k != 'flow');
-const SAME = { icon: 'model', shape: 'model', status: 'state', explain: 'info', explanation: 'info', description: 'info', describe: 'info', desc: 'info', details: 'info', tooltip: 'info', note: 'info', name: 'label', rename: 'label', colour: 'color', scale: 'size', payload: 'send', load: 'send', walkthrough: 'flow', tour: 'flow', dark: 'theme', names: 'labels', animation: 'animate', animations: 'animate', motion: 'animate', movement: 'animate', view: 'camera', autoplay: 'play', buttons: 'controls', logo_all: 'logos', bg: 'background', layout: 'direction' };
+const SAME = { icon: 'model', shape: 'model', status: 'state', explain: 'info', explanation: 'info', description: 'info', describe: 'info', desc: 'info', details: 'info', tooltip: 'info', note: 'info', name: 'label', rename: 'label', colour: 'color', scale: 'size', payload: 'send', load: 'send', walkthrough: 'flow', tour: 'flow', dark: 'theme', names: 'labels', animation: 'animate', animations: 'animate', motion: 'animate', movement: 'animate', view: 'camera', autoplay: 'play', buttons: 'controls', logo_all: 'logos', bg: 'background', arrangement: 'layout', cables: 'lines', side: 'attach', port: 'attach' };
 const ALL = [...ABOUT, ...WHOLE], no = s => /^(off|no|none|false|0|hide|hidden|disabled?|never|stop|stopped)$/i.test(s), yes = s => /^(on|yes|true|1|show|shown|enabled?|always|start|normal|)$/i.test(s), clean = s => s.trim().replace(/^["'`]([\s\S]*)["'`]$/, '$1').trim();
 export const START = new RegExp(`^(?:['%#/]+\\s*)?@(?=(?:${[...ALL, ...Object.keys(SAME)].join('|')})\\b)`, 'i');
 
@@ -18,6 +18,8 @@ export function order(doc, text, line) {
   switch (key) {
     case 'title': doc.title = v; break;
     case 'theme': doc.theme = word == 'dark' ? (no(v) ? 'light' : 'dark') : /dark|night|sombre|black/i.test(v) ? 'dark' : 'light'; break;
+    case 'layout': { const w = v.toLowerCase(); if (/^(down|top|vertical|bottom)/.test(w)) doc.direction = 'DOWN'; else if (/^(right|left|horizontal)/.test(w)) doc.direction = 'RIGHT'; else { const m = /^(column|layer|normal|flow|default)/.test(w) ? 'layered' : /^tree|^hierarch/.test(w) ? 'tree' : /^(radial|circ|ring|star|round)/.test(w) ? 'radial' : /^(free|force|organic|network|web)/.test(w) ? 'force' : null; if (m) doc.arrange = m; else bad('write @layout columns, tree, radial or free'); } break; }
+    case 'lines': if (/^(curv|round|smooth|spline|soft)/i.test(v)) doc.curved = true; else if (/^(square|right|ortho|corner|normal|default)/i.test(v)) doc.curved = false; else bad('write @lines square or curved'); break;
     case 'direction': doc.direction = /^(d|t|v|b)/i.test(v) ? 'DOWN' : 'RIGHT'; break;
     case 'flow': { const f = rest.match(/^(?:([^:>]+?)\s*:\s*)?(.+)$/); doc.flows.push({ line, name: clean(f?.[1] || ''), path: (f?.[2] || '').split(/\s*(?:-+>+|→)\s*/).map(clean).filter(Boolean) }); break; }
     case 'labels': {
@@ -60,8 +62,10 @@ export function applyOrders(doc, known) {
     else { warn(`there is no element with this name. Elements: ${known()}`); continue; }
     if (!v) { warn(`a value is missing: @${o.key} element value`); continue; }
     if (b && ['model', 'logo', 'state', 'size'].includes(o.key)) { warn(`@${o.key} is for an element, not for a connection`); continue; }
+    if (!b && o.key == 'attach') { warn('@attach is for a connection: @attach a -> b right to left'); continue; }
     if (!b && o.key == 'send') { warn('@send is for a connection: @send a -> b coin'); continue; }
     let x = v; if (['model', 'logo', 'state'].includes(o.key)) x = v.toLowerCase(); else if (o.key == 'info') x = v.replace(/\\n|<br\s*\/?>/gi, '\n'); else if (o.key == 'color') { x = colour(v); if (!x) { warn('write blue, teal, gold, coral, violet, green, red, orange, pink… or a code such as #ff8800'); continue; } }
+    else if (o.key == 'attach') { const L = [...v.toLowerCase().matchAll(/\b(left|right|top|bottom|any)\b\s*(\d+(?:\.\d+)?)?\s*(%)?/g)].map(m => m[1] == 'any' ? null : { side: m[1], at: m[2] == null ? .5 : Math.min(1, +m[2] / (m[3] || +m[2] > 1 ? 100 : 1)) }); if (!L.length) { warn('write the sides: @attach a -> b right to left, or right 20% to top'); continue; } x = L; }
     else if (o.key == 'size') { x = { small: .75, tiny: .6, normal: 1, big: 1.4, large: 1.4, huge: 1.9 }[v.toLowerCase()] ?? (/%$/.test(v) ? parseFloat(v) / 100 : parseFloat(v.replace(',', '.'))); if (!(x > 0)) { warn('write a number: @size db 1.5'); continue; } x = Math.max(.5, Math.min(3, x)); } else if (o.key == 'send') { x = LOADS[v.toLowerCase()]; if (!x) { warn(`write one of: ball, coin, letter, page, box, none`); continue; } }
     for (const n of to) if (o.key == 'info') n.info = n.info ? n.info + '\n' + x : x; else if (o.key == 'label') { if (no(x)) n.quiet = true; else { n.label = x; n.quiet = false; } } else n[{ color: 'tint', size: 'scale', send: 'load' }[o.key] || o.key] = x;
   }

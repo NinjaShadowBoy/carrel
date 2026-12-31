@@ -396,7 +396,8 @@ GitHub-flavoured Markdown plus:
    the 3D models, and a few words on each arrow. Optional comment lines:
    `' @flow Name: a -> b -> c` adds a walkthrough (short names, joined by
    arrows), `' @info a Text` explains an element on click, `' @model a gateway`
-   forces a model. In Mermaid they start with `%%`.
+   forces a model, `' @layout tree` (or `radial`, `free`) changes the arrangement.
+   In Mermaid they start with `%%`.
 
    ````markdown
    ```alera

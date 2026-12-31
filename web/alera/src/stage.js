@@ -114,7 +114,19 @@ export function labels(layer, cam) {
         for (const g of seats(held, W, H, titles.map(t => frame([], t)))) { g.sx = (g.at[0] + g.at[2]) / 2 - g.x; g.sy = g.at[1] - g.y; }
       }
       for (const g of held) { const k = fresh ? 1 : pull; g.ox = (g.ox || 0) + (g.sx - (g.ox || 0)) * k; g.o += (g.sy - g.o) * k; done.push({ x: g.x + g.sx, w: g.w, h: g.h, at: g.y + g.sy }); const to = `translate(${px(g.x + g.ox - g.w / 2)}px,${px(g.y + g.o)}px)`; if (to != g.to) g.e.style.transform = g.to = to; }
-      for (const g of L.filter(g => g.on && !g.solid).sort((a, b) => a.rank - b.rank || (a.side > 0 ? a.y - b.y : b.y - a.y))) { let y = g.y; for (let k = 0; k < 7; k++) { const c = done.find(d => abs(d.x - g.x) < (d.w + g.w) / 2 + 4 && y < d.at + d.h + 3 && y + g.h > d.at - 3); if (!c) break; y = g.side > 0 ? c.at + c.h + 3.5 : c.at - g.h - 3.5; } g.at = y; done.push(g); const o = y - g.y; g.o = fresh ? o : g.o + (o - g.o) * pull; const to = `translate(${px(g.x - g.w / 2)}px,${px(g.y + g.o)}px)`; if (to != g.to) g.e.style.transform = g.to = to; } fresh = false; } };
+      // The text of a cable takes the best free place along it: on it, above or below.
+      const texts = L.filter(g => g.on && g.spots).sort((a, b) => a.rank - b.rank || b.w * b.h - a.w * a.h);
+      if (texts.length && (fresh || turn % 12 == 1)) {
+        const shut = [...held.map(g => [g.at[0], g.at[1], g.at[2], g.at[3], 60, 220]), ...held.map(g => [...g.box, 6, 45]), ...titles.map(t => [...frame([], t), 4, 25])], hit = (p, q) => Math.max(0, Math.min(p[2], q[2]) - Math.max(p[0], q[0])) * Math.max(0, Math.min(p[3], q[3]) - Math.max(p[1], q[1]));
+        for (const g of texts) {
+          let best = Infinity, pick = 0, at = null, k = 0; g.spots.forEach((s, i) => { v.copy(s).project(cam); const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H; for (const d of [0, -1, 1, -2, 2]) {
+            const p = [x - g.w / 2, y - g.h / 2 + d * (g.h / 2 + 5), x + g.w / 2, y + g.h / 2 + d * (g.h / 2 + 5)]; let c = i * 3 + Math.abs(d) * 5 - (!fresh && g.spot == k ? 12 : 0); if (p[0] < 4 || p[2] > W - 4 || p[1] < 4 || p[3] > H - 4) c += 400;
+            for (const q of shut) { const o = hit([p[0] - 2, p[1] - 2, p[2] + 2, p[3] + 2], q); if (o) c += q[4] + q[5] * o / (g.w * g.h); } if (c < best) { best = c; pick = k; at = p; } k++;
+          } }); g.spot = pick; shut.push([...at, 60, 220]);
+        }
+      }
+      for (const g of texts) { v.copy(g.spots[Math.floor(g.spot / 5)]).project(cam); const d = [0, -1, 1, -2, 2][g.spot % 5], x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H - g.h / 2 + d * (g.h / 2 + 5), k = fresh || g.tx == null ? 1 : pull; g.dx = k == 1 ? 0 : (g.dx || 0) + (g.tx - x) * (g.was == g.spot ? 0 : 1); if (k < 1) { g.dx *= 1 - pull; g.dy = ((g.dy || 0) + (g.was == g.spot ? 0 : g.ty - y)) * (1 - pull); } else g.dy = 0; g.was = g.spot; g.tx = x; g.ty = y; const to = `translate(${px(x + g.dx - g.w / 2)}px,${px(y + g.dy)}px)`; if (to != g.to) g.e.style.transform = g.to = to; }
+      for (const g of L.filter(g => g.on && !g.solid && !g.spots).sort((a, b) => a.rank - b.rank || (a.side > 0 ? a.y - b.y : b.y - a.y))) { let y = g.y; for (let k = 0; k < 7; k++) { const c = done.find(d => abs(d.x - g.x) < (d.w + g.w) / 2 + 4 && y < d.at + d.h + 3 && y + g.h > d.at - 3); if (!c) break; y = g.side > 0 ? c.at + c.h + 3.5 : c.at - g.h - 3.5; } g.at = y; done.push(g); const o = y - g.y; g.o = fresh ? o : g.o + (o - g.o) * pull; const to = `translate(${px(g.x - g.w / 2)}px,${px(g.y + g.o)}px)`; if (to != g.to) g.e.style.transform = g.to = to; } fresh = false; } };
 }
 // On a slow graphics card: sharpness goes first, then the shadows. A step that changes nothing is taken back: the screen itself is slow, not the card.
 export function pacer(R, scene, again) {
