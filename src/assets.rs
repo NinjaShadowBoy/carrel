@@ -81,6 +81,8 @@ struct Endpoints {
     illus_search: String,
     illus_svg: String,
     illus_collections: String,
+    logos_index: String,
+    wikidata_api: String,
 }
 
 impl Default for Endpoints {
@@ -120,6 +122,8 @@ impl Default for Endpoints {
             illus_search: "https://api.iconify.design/search".to_owned(),
             illus_svg: "https://api.iconify.design".to_owned(),
             illus_collections: "https://api.iconify.design/collections".to_owned(),
+            logos_index: "https://api.iconify.design/collection?prefix=logos".to_owned(),
+            wikidata_api: "https://www.wikidata.org/w/api.php".to_owned(),
         }
     }
 }
@@ -1289,10 +1293,96 @@ fn search_wiki_commons(
 // Public API: search, fetch, resolve_batch
 // ---------------------------------------------------------------------------
 
-/// Search one pack (when `pack != ""`) or all packs for `query`, returning up to
-/// 8 ranked matches.
+/// Every pack, in the order ties are listed.
+const PACKS: &[&str] = &[
+    "logo", "tech", "infra", "ui", "illus", "bio", "med", "servier", "elec", "geo", "wiki",
+];
+
+/// Search one pack (when `pack != ""`) or all packs at once for `query`,
+/// returning up to 8 ranked matches.
 pub fn search(cache_dir: &Path, pack: &str, query: &str) -> Result<Vec<AssetMatch>, String> {
-    search_with(cache_dir, pack, query, &Endpoints::default(), &http_get)
+    search_all(cache_dir, pack, query, &Endpoints::default(), &http_get)
+}
+
+/// One slow or unreachable source delays nobody else's answer by more than
+/// its own request.
+fn search_all(
+    cache_dir: &Path,
+    pack: &str,
+    query: &str,
+    endpoints: &Endpoints,
+    get: SyncHttpGet<'_>,
+) -> Result<Vec<AssetMatch>, String> {
+    if !pack.trim().is_empty() {
+        return search_with(cache_dir, pack, query, endpoints, get).map(best);
+    }
+    if norm_query(query).is_empty() {
+        return Err("empty query".to_owned());
+    }
+    let mut out = Vec::new();
+    std::thread::scope(|scope| {
+        let running: Vec<_> = PACKS
+            .iter()
+            .map(|pack| scope.spawn(move || search_with(cache_dir, pack, query, endpoints, get)))
+            .collect();
+        for found in running {
+            // A source that failed is left out: the others still answer.
+            if let Ok(Ok(matches)) = found.join() {
+                out.extend(matches);
+            }
+        }
+    });
+    // Curated drawings come before Commons files that merely share the word.
+    for m in out
+        .iter_mut()
+        .filter(|m| m.matched.spec.starts_with("wiki:"))
+    {
+        m.score /= 3;
+    }
+    Ok(best(out))
+}
+
+fn best(mut found: Vec<ScoredMatch>) -> Vec<AssetMatch> {
+    found.sort_by_key(|a| std::cmp::Reverse(a.score));
+    found.truncate(8);
+    found.into_iter().map(|s| s.matched).collect()
+}
+
+/// A phrase no curated pack knows ("message queue") is also looked up by its
+/// last word, the thing it names.
+fn find_one(cache_dir: &Path, query: &str) -> Result<Vec<AssetMatch>, String> {
+    let mut found = search(cache_dir, "", query)?;
+    if let Some((_, noun)) = query.trim().rsplit_once(' ')
+        && found.iter().all(|m| m.spec.starts_with("wiki:"))
+    {
+        let curated = search(cache_dir, "", noun)?;
+        found.splice(
+            0..0,
+            curated.into_iter().filter(|m| !m.spec.starts_with("wiki:")),
+        );
+    }
+    Ok(found)
+}
+
+/// [`search`] for several things at once, answers in the order asked.
+pub fn find_many(cache_dir: &Path, queries: &[String]) -> Vec<Result<Vec<AssetMatch>, String>> {
+    let mut out = Vec::with_capacity(queries.len());
+    for group in queries.chunks(4) {
+        std::thread::scope(|scope| {
+            let running: Vec<_> = group
+                .iter()
+                .map(|query| scope.spawn(move || find_one(cache_dir, query)))
+                .collect();
+            for found in running {
+                out.push(
+                    found
+                        .join()
+                        .unwrap_or_else(|_| Err("search failed".to_owned())),
+                );
+            }
+        });
+    }
+    out
 }
 
 fn search_with(
@@ -1301,7 +1391,7 @@ fn search_with(
     query: &str,
     endpoints: &Endpoints,
     get: HttpGet<'_>,
-) -> Result<Vec<AssetMatch>, String> {
+) -> Result<Vec<ScoredMatch>, String> {
     let nq = norm_query(query);
     if nq.is_empty() {
         return Err("empty query".to_owned());
@@ -1319,6 +1409,41 @@ fn search_with(
     let mut out: Vec<ScoredMatch> = Vec::new();
     let mut errs: Vec<String> = Vec::new();
     let want = |p: &str| pack.is_empty() || pack == p;
+
+    if want("logo") {
+        match load_logo_names(cache_dir, endpoints, get) {
+            Ok(names) => {
+                for name in names {
+                    let r = rank_names(&nq, [name.as_str(), name.trim_end_matches("-icon")]);
+                    if r > 0 {
+                        out.push(ScoredMatch {
+                            matched: AssetMatch {
+                                title: format!("{} logo", name.replace('-', " ")),
+                                spec: format!("logo:{name}"),
+                                license: "CC0".to_owned(),
+                            },
+                            score: r * 10 + 6,
+                        });
+                    }
+                }
+            }
+            Err(err) => errs.push(format!("logo: {err}")),
+        }
+        // Institutions and companies outside the brand set.
+        if pack == "logo" && out.is_empty() {
+            match official_logo_files(query, endpoints, get) {
+                Ok(files) => out.extend(files.into_iter().map(|(owner, file)| ScoredMatch {
+                    matched: AssetMatch {
+                        spec: format!("wiki:{}", file.replace(' ', "_")),
+                        title: format!("{owner}: official logo"),
+                        license: String::new(),
+                    },
+                    score: 1,
+                })),
+                Err(err) => errs.push(format!("logo: {err}")),
+            }
+        }
+    }
 
     if want("elec") {
         for sym in ELEC_SYMBOLS {
@@ -1574,7 +1699,145 @@ fn search_with(
 
     out.sort_by_key(|a| std::cmp::Reverse(a.score));
     out.truncate(8);
-    Ok(out.into_iter().map(|s| s.matched).collect())
+    Ok(out)
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct LogoIndex {
+    uncategorized: Vec<String>,
+}
+
+/// Names in Iconify's `logos` set: full-colour brand marks under CC0.
+fn load_logo_names(
+    cache_dir: &Path,
+    endpoints: &Endpoints,
+    get: HttpGet<'_>,
+) -> Result<Vec<String>, String> {
+    cached_index::<LogoIndex>(cache_dir, "logos.json", &endpoints.logos_index, get)
+        .map(|index| index.uncategorized)
+}
+
+/// `(owner, Commons file)` of the logos Wikidata records for `name`, the best
+/// known owner first. Wikidata marks the current logo as preferred.
+fn official_logo_files(
+    name: &str,
+    endpoints: &Endpoints,
+    get: HttpGet<'_>,
+) -> Result<Vec<(String, String)>, String> {
+    let ask = |query: String| -> Result<serde_json::Value, String> {
+        let (bytes, _) = get(&format!("{}?format=json&{query}", endpoints.wikidata_api))?;
+        serde_json::from_slice(fsutil::strip_bom(&bytes)).map_err(|e| e.to_string())
+    };
+    let found = ask(format!(
+        "action=wbsearchentities&language=en&uselang=en&type=item&limit=10&search={}",
+        query_escape(name)
+    ))?;
+    let owners: Vec<(String, String)> = found["search"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let id = e["id"].as_str()?;
+            Some((id.to_owned(), e["label"].as_str().unwrap_or(id).to_owned()))
+        })
+        .collect();
+    let ids: Vec<&str> = owners.iter().map(|(id, _)| id.as_str()).collect();
+    let entities = if ids.is_empty() {
+        serde_json::Value::Null
+    } else {
+        ask(format!(
+            "action=wbgetentities&props=claims&ids={}",
+            ids.join("%7C")
+        ))?
+    };
+    let mut out = Vec::new();
+    for (id, label) in &owners {
+        let claims = &entities["entities"][id.as_str()]["claims"]["P154"];
+        let mut files: Vec<(&str, &str)> = claims
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| {
+                let file = c["mainsnak"]["datavalue"]["value"].as_str()?;
+                Some((c["rank"].as_str().unwrap_or("normal"), file))
+            })
+            .filter(|(rank, _)| *rank != "deprecated")
+            .collect();
+        // Undated ranks list old logos first, so the last normal one is newest.
+        files.reverse();
+        files.sort_by_key(|(rank, _)| *rank != "preferred");
+        out.extend(files.first().map(|(_, f)| (label.clone(), (*f).to_owned())));
+    }
+    if out.is_empty() {
+        // Recorded on Commons, but not linked from Wikidata.
+        let wanted = norm_query(name);
+        let files = search_wiki_commons(&format!("{name} logo"), endpoints, get)?;
+        out.extend(
+            files
+                .into_iter()
+                .map(|m| m.matched.title)
+                .filter(|title| {
+                    let title = norm_query(title);
+                    title.contains(&wanted) && title.contains("logo")
+                })
+                .map(|title| (name.to_owned(), title)),
+        );
+    }
+    Ok(out)
+}
+
+/// The official logo of a product or organisation: brand sets first, because
+/// they are clean vectors, then the logo Wikidata records.
+fn fetch_logo(
+    cache_dir: &Path,
+    name: &str,
+    out_path: &Path,
+    size: i32,
+    endpoints: &Endpoints,
+    get: HttpGet<'_>,
+) -> Result<FetchResult, String> {
+    let slug = slug_for_name(name);
+    if slug.is_empty() {
+        return Err("empty logo: name".to_owned());
+    }
+    let vector = out_path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+    if vector {
+        let names = load_logo_names(cache_dir, endpoints, get).unwrap_or_default();
+        // The compact mark fits a small box better than the full wordmark.
+        let known = [format!("{slug}-icon"), slug.clone()]
+            .into_iter()
+            .find(|n| names.contains(n));
+        if let Some(known) = known {
+            let url = format!("{}/logos/{known}.svg", endpoints.illus_svg);
+            let file = format!("logos-{known}.svg");
+            if let Ok(bytes) = cached_index_bytes(cache_dir, &file, &url, get) {
+                let svg = resize_normalized_svg(&normalize_svg(&bytes)?, size);
+                fsutil::write_atomic(out_path, &svg).map_err(|e| e.to_string())?;
+                return Ok(FetchResult {
+                    path: out_path.to_string_lossy().into_owned(),
+                    description: format!("wrote {} (logo {known})", out_path.display()),
+                    credit: None,
+                });
+            }
+        }
+        let tech = format!("tech:{slug}");
+        if let Ok(found) = fetch_with(cache_dir, &tech, out_path, size, endpoints, get) {
+            return Ok(found);
+        }
+    }
+    let mut last = format!("no official logo found for {name:?}");
+    for (_, file) in official_logo_files(name, endpoints, get)? {
+        let spec = format!("wiki:{file}");
+        match fetch_with(cache_dir, &spec, out_path, size, endpoints, get) {
+            Ok(found) => return Ok(found),
+            Err(error) if error.contains("write it to a") => return Err(error),
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
 }
 
 fn requires_attribution(license: &str) -> bool {
@@ -1631,6 +1894,10 @@ fn fetch_with(
         .unwrap_or_default();
     if !matches!(ext.as_str(), ".svg" | ".png" | ".jpg" | ".jpeg") {
         return Err("output file must end in .svg, .png, .jpg, or .jpeg".to_owned());
+    }
+
+    if let Some(name) = spec.strip_prefix("logo:") {
+        return fetch_logo(cache_dir, name, out_path, size, endpoints, get);
     }
 
     if spec.starts_with("devicon:") || spec.starts_with("simple:") {
@@ -1878,7 +2145,15 @@ fn fetch_with(
             license: opt_non_empty(&lic),
             url: opt_non_empty(&desc_url),
         };
-        if mime == "image/png" || is_png(&bytes) {
+        // A picture under the wrong extension could not be embedded later.
+        let (png, jpeg) = (is_png(&bytes), is_jpeg(&bytes));
+        if png && ext != ".png" {
+            return Err("this Wikimedia file is a PNG: write it to a .png file".to_owned());
+        }
+        if jpeg && !matches!(ext.as_str(), ".jpg" | ".jpeg") {
+            return Err("this Wikimedia file is a JPEG: write it to a .jpg file".to_owned());
+        }
+        if mime == "image/png" || png {
             fsutil::write_atomic(out_path, &bytes).map_err(|e| e.to_string())?;
             return Ok(FetchResult {
                 path: out_path.to_string_lossy().into_owned(),
@@ -1886,7 +2161,7 @@ fn fetch_with(
                 credit: Some(wiki_credit),
             });
         }
-        if mime == "image/jpeg" || is_jpeg(&bytes) {
+        if mime == "image/jpeg" || jpeg {
             fsutil::write_atomic(out_path, &bytes).map_err(|e| e.to_string())?;
             return Ok(FetchResult {
                 path: out_path.to_string_lossy().into_owned(),
@@ -1929,7 +2204,7 @@ fn fetch_with(
         what = spec.to_owned();
     } else {
         return Err(
-            "spec must start with tech:, devicon:, simple:, ui:, bio:, med:, servier:, illus:, wiki:, infra:, elec:, geo:, or https://"
+            "spec must start with logo:, tech:, devicon:, simple:, ui:, bio:, med:, servier:, illus:, wiki:, infra:, elec:, geo:, or https://"
                 .to_owned(),
         );
     }
@@ -2062,6 +2337,52 @@ mod tests {
         "flat-color-icons:car","fxemoji:car","openmoji:car","twemoji:car","noto:car","fluent-emoji-flat:car",
         "fluent-emoji-flat:carrot","fluent-emoji-flat:card-index"
     ]}"#;
+
+    #[test]
+    fn official_logos_come_from_brand_sets_then_wikidata() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ep = Endpoints::default();
+        let get = |url: &str| -> Result<(Vec<u8>, String), String> {
+            let body = if url.contains("collection?prefix=logos") {
+                r#"{"uncategorized":["docker","docker-icon","kafka"]}"#.to_owned()
+            } else if url.ends_with("/logos/docker-icon.svg") {
+                SAMPLE_SVG.to_owned()
+            } else if url.contains("wbsearchentities") && url.contains("search=CERN") {
+                r#"{"search":[{"id":"Q1","label":"Cern"},{"id":"Q42944","label":"CERN"}]}"#
+                    .to_owned()
+            } else if url.contains("wbsearchentities") {
+                r#"{"search":[]}"#.to_owned()
+            } else if url.contains("wbgetentities") {
+                r#"{"entities":{"Q1":{"claims":{}},"Q42944":{"claims":{"P154":[
+                    {"rank":"normal","mainsnak":{"datavalue":{"value":"Old.svg"}}},
+                    {"rank":"preferred","mainsnak":{"datavalue":{"value":"CERN logo.svg"}}}]}}}}"#
+                    .to_owned()
+            } else if url.contains("titles=File%3ACERN+logo.svg") {
+                r#"{"query":{"pages":{"1":{"title":"File:CERN logo.svg","imageinfo":[{"url":"https://up.test/cern.svg","mime":"image/svg+xml","size":9,"extmetadata":{"LicenseShortName":{"value":"Public domain"}}}]}}}}"#
+                    .to_owned()
+            } else if url == "https://up.test/cern.svg" {
+                SAMPLE_SVG.to_owned()
+            } else {
+                return Err(format!("not found: {url}"));
+            };
+            Ok((body.into_bytes(), "x".to_owned()))
+        };
+        let out = tmp.path().join("a.svg");
+        let fetch = |spec: &str| fetch_with(tmp.path(), spec, &out, 48, &ep, &get);
+        assert!(
+            fetch("logo:Docker")
+                .unwrap()
+                .description
+                .contains("docker-icon")
+        );
+        let cern = fetch("logo:CERN").unwrap();
+        assert_eq!(cern.credit.unwrap().asset, "wiki:CERN logo.svg");
+        assert!(fetch("logo:Nobody").is_err());
+        let found = search_all(tmp.path(), "", "docker", &ep, &get).unwrap();
+        assert!(found[0].spec.starts_with("logo:docker"));
+        let owner = search_all(tmp.path(), "logo", "CERN", &ep, &get).unwrap();
+        assert_eq!(owner[0].spec, "wiki:CERN_logo.svg");
+    }
 
     #[test]
     fn elec_search_and_fetch_offline() {
@@ -2293,7 +2614,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
 
         let bio_ms = search_with(cache.path(), "bio", "mito", &ep, &fetcher).unwrap();
-        assert_eq!(bio_ms[0].spec, "bio:mitochondria");
+        assert_eq!(bio_ms[0].matched.spec, "bio:mitochondria");
         let bio_res = fetch_with(
             cache.path(),
             "bio:mitochondria",
@@ -2356,10 +2677,10 @@ mod tests {
         assert!(batch_dir.path().join("k8s.svg").is_file());
 
         let wiki_ms = search_with(cache.path(), "wiki", "body", &ep, &fetcher).unwrap();
-        assert_eq!(wiki_ms[0].spec, "wiki:Body_cavities.svg");
+        assert_eq!(wiki_ms[0].matched.spec, "wiki:Body_cavities.svg");
         let wiki_res = fetch_with(
             cache.path(),
-            &wiki_ms[0].spec,
+            &wiki_ms[0].matched.spec,
             &dir.path().join("wiki.svg"),
             48,
             &ep,

@@ -12,6 +12,11 @@ pub enum AssetAction {
         pack: String,
         query: Vec<String>,
     },
+    /// Several searches at once: one quoted word or phrase each, best 3 matches
+    Find {
+        #[arg(required = true)]
+        queries: Vec<String>,
+    },
     Fetch {
         #[arg(long, default_value_t = carrel_rs::assets::DEFAULT_SIZE)]
         size: i32,
@@ -69,6 +74,25 @@ pub(super) fn asset_command(action: AssetAction) -> Result<(), Box<dyn std::erro
                 } else {
                     println!("{} — {} ({})", m.spec, m.title, m.license);
                 }
+            }
+            Ok(())
+        }
+        AssetAction::Find { queries } => {
+            let found = carrel_rs::assets::find_many(&cache, &queries);
+            for (query, matches) in queries.iter().zip(found) {
+                let line = match matches {
+                    Ok(matches) if matches.is_empty() => {
+                        "nothing found; try a simpler English word".to_owned()
+                    }
+                    Ok(matches) => matches
+                        .iter()
+                        .take(3)
+                        .map(|m| m.spec.as_str())
+                        .collect::<Vec<_>>()
+                        .join("  "),
+                    Err(error) => format!("search failed: {error}"),
+                };
+                println!("{query}: {line}");
             }
             Ok(())
         }
