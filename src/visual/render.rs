@@ -1071,6 +1071,7 @@ impl DiagramEngine for ProductionDiagramEngine {
             &theme[0],
             &theme[1],
             PLANTUML_VERSION.as_bytes(),
+            b"clear-labels",
         ]);
         if let Some(svg) = self.unchanged(file, &key) {
             return Ok(svg);
@@ -1114,7 +1115,7 @@ impl DiagramEngine for ProductionDiagramEngine {
             )));
         }
         let svg = source::with_warnings(
-            String::from_utf8_lossy(&output.stdout).into_owned(),
+            puml::clear_labels(&String::from_utf8_lossy(&output.stdout)),
             &prepared.warnings,
         );
         Ok(with_key(svg, &key))

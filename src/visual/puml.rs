@@ -329,6 +329,122 @@ pub fn prepare(raw: &str, dir: &Path, lang: &str, fetch: FetchIcon<'_>) -> Prepa
     out
 }
 
+/// Value of `name="..."` in one SVG tag.
+fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+    tag[start..].split('"').next()
+}
+
+/// Points along a PlantUML line (`M` then absolute `C` or `L` commands).
+fn line_points(d: &str) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for (at, _) in d.match_indices(['M', 'C', 'L']) {
+        let end = d[at + 1..]
+            .find(['M', 'C', 'L'])
+            .map_or(d.len(), |next| at + 1 + next);
+        let numbers: Vec<f64> = d[at + 1..end]
+            .split([' ', ','])
+            .filter_map(|n| n.parse().ok())
+            .collect();
+        let points: Vec<(f64, f64)> = numbers
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|p| (p[0], p[1]))
+            .collect();
+        let curve = d.as_bytes()[at] == b'C';
+        for step in points.chunks_exact(if curve { 3 } else { 1 }) {
+            let from = out.last().copied().unwrap_or(step[0]);
+            let to = step[step.len() - 1];
+            let (a, b) = if curve {
+                (step[0], step[1])
+            } else {
+                (from, to)
+            };
+            let mix = |t: f64, p: [f64; 4]| {
+                let u = 1.0 - t;
+                u * u * u * p[0]
+                    + 3.0 * u * u * t * p[1]
+                    + 3.0 * u * t * t * p[2]
+                    + t * t * t * p[3]
+            };
+            out.extend((1..=40).map(|i| {
+                let t = f64::from(i) / 40.0;
+                (
+                    mix(t, [from.0, a.0, b.0, to.0]),
+                    mix(t, [from.1, a.1, b.1, to.1]),
+                )
+            }));
+        }
+    }
+    out
+}
+
+/// PlantUML centres a label on a short vertical arrow, so the line strikes
+/// through the words. Such a label gets a plain background; others stay as is.
+pub fn clear_labels(svg: &str) -> String {
+    const OPEN: &str = "<g class=\"link\"";
+    let mut out = String::with_capacity(svg.len() + 256);
+    let mut rest = svg;
+    while let Some(start) = rest.find(OPEN) {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let end = rest.find("</g>").unwrap_or(rest.len());
+        out.push_str(&clear_link(&rest[..end]));
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn clear_link(link: &str) -> String {
+    let tags = |name: &str| -> Vec<(usize, &str)> {
+        link.match_indices(name)
+            .map(|(at, _)| (at, link[at..].split('>').next().unwrap_or_default()))
+            .collect()
+    };
+    let line: Vec<(f64, f64)> = tags("<path ")
+        .iter()
+        .filter_map(|(_, tag)| attr(tag, "d"))
+        .flat_map(line_points)
+        .collect();
+    // One box per line of text: position in the markup, left, right, baseline, size.
+    let mut rows: Vec<(usize, f64, f64, f64, f64)> = Vec::new();
+    for (at, tag) in tags("<text ") {
+        let number = |name| attr(tag, name).and_then(|v| v.parse::<f64>().ok());
+        let (Some(x), Some(y), Some(size)) = (number("x"), number("y"), number("font-size")) else {
+            continue;
+        };
+        let right = x + number("textLength").unwrap_or(0.0);
+        match rows.iter_mut().find(|row| (row.3 - y).abs() < 0.5) {
+            Some(row) => {
+                row.1 = row.1.min(x);
+                row.2 = row.2.max(right);
+            }
+            None => rows.push((at, x, right, y, size)),
+        }
+    }
+    let Some(first) = rows.first().map(|row| row.0) else {
+        return link.to_owned();
+    };
+    let mut boxes = String::new();
+    for (_, left, right, y, size) in rows {
+        let (top, bottom) = (y - size * 0.85, y + size * 0.25);
+        let struck = line
+            .iter()
+            .any(|(px, py)| *px > left && *px < right && *py > top && *py < bottom);
+        if struck {
+            boxes.push_str(&format!(
+                "<rect x=\"{:.1}\" y=\"{top:.1}\" width=\"{:.1}\" height=\"{:.1}\" fill=\"#FFFFFF\"/>",
+                left - 2.0,
+                right - left + 4.0,
+                bottom - top,
+            ));
+        }
+    }
+    format!("{}{boxes}{}", &link[..first], &link[first..])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,6 +455,26 @@ mod tests {
 
     fn ready(source: &str) -> Prepared {
         prepare(source, tempfile::tempdir().unwrap().path(), "en", &offline)
+    }
+
+    #[test]
+    fn a_label_struck_by_its_arrow_gets_a_background() {
+        let link = |x: u32| {
+            format!(
+                r##"<svg><g class="link" id="l"><path d="M297.5,225.9 C297.5,213.2 297.5,208 297.5,196" fill="none"/><text x="{x}" y="211.8" font-size="12" textLength="60">Consumes</text><text x="{}" y="211.8" font-size="12" textLength="34">event</text></g><text x="1" y="2">é</text></svg>"##,
+                x + 63
+            )
+        };
+        let struck = clear_labels(&link(235));
+        assert_eq!(struck.matches("<rect").count(), 1);
+        assert!(struck.contains(r#"<rect x="233.0" y="201.6" width="101.0""#));
+        assert!(struck.find("<path") < struck.find("<rect"));
+        assert!(struck.find("<rect") < struck.find("<text"));
+        assert_eq!(
+            clear_labels(&link(310)),
+            link(310),
+            "a label beside its arrow"
+        );
     }
 
     #[test]
