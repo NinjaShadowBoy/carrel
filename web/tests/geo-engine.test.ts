@@ -1,6 +1,6 @@
 import { geoArea, geoBounds } from 'd3-geo'
 import { describe, expect, it } from 'vitest'
-import { mainland } from '../app/lib/engines/geo'
+import { mainland } from '../app/lib/engines/geoFrame'
 
 const box = (lon: number, lat: number, size: number) =>
   [[[lon, lat], [lon, lat + size], [lon + size, lat + size], [lon + size, lat], [lon, lat]]]
