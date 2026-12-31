@@ -28,7 +28,8 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|w| !w.is_empty())
 }
 
-/// Text drawn in an SVG, without styles, titles or the generated legend.
+/// Text drawn in an SVG, without styles, titles, picture credits or the
+/// generated legend.
 pub fn drawn_text(svg: &str) -> Vec<String> {
     let body = svg
         .split("<g class=\"carrel-legend\">")
@@ -41,7 +42,7 @@ pub fn drawn_text(svg: &str) -> Vec<String> {
         let (Some(open), Some(end)) = (rest.find('>'), rest.find("</text>")) else {
             break;
         };
-        if open < end {
+        if open < end && !rest[..open].contains("class=\"credit\"") {
             let mut plain = String::new();
             let mut tag = false;
             for c in rest[open + 1..end].chars() {

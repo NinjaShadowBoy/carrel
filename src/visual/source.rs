@@ -112,6 +112,41 @@ fn needs_credit(credit: &Credit) -> bool {
 
 const KEPT: &str = "sources.json";
 
+fn read_kept(assets: &Path) -> BTreeMap<String, Kept> {
+    std::fs::read(assets.join(KEPT))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Credit for one downloaded picture. A credit just received is stored; later
+/// drawings of the same file, which download nothing, read it back.
+pub fn picture_credit(
+    assets: &Path,
+    name: &str,
+    spec: &str,
+    fresh: Option<super::Credit>,
+) -> Option<super::Credit> {
+    let file = assets.join(KEPT);
+    fsutil::with_path_lock(&file, || {
+        let mut kept = read_kept(assets);
+        if fresh.is_none() {
+            return kept.remove(name).and_then(|k| k.credit);
+        }
+        let entry = Kept {
+            spec: spec.to_owned(),
+            credit: fresh.clone(),
+        };
+        kept.insert(name.to_owned(), entry);
+        if let Ok(bytes) = serde_json::to_vec_pretty(&kept)
+            && let Err(error) = fsutil::write_atomic(&file, &bytes)
+        {
+            tracing::warn!(%error, "could not store a picture credit");
+        }
+        fresh
+    })
+}
+
 /// Finds a stored icon, whichever image format it came in.
 pub fn icon_file(dir: &Path, alias: &str) -> Option<String> {
     ["svg", "png", "jpg"]
@@ -133,10 +168,7 @@ pub fn fetch_icons(dir: &Path, wanted: &[(String, String)], fetch: FetchIcon<'_>
     if let Err(error) = std::fs::create_dir_all(&assets) {
         return vec![format!("cannot create {}: {error}", assets.display())];
     }
-    let mut kept: BTreeMap<String, Kept> = std::fs::read(assets.join(KEPT))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
+    let mut kept = read_kept(&assets);
     let mut missing: Vec<&(String, String)> = wanted
         .iter()
         .filter(|(alias, spec)| {
@@ -228,6 +260,20 @@ pub fn with_warnings(mut svg: String, warnings: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_keeps_its_credit_when_drawn_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let credit = Credit {
+            asset: "wiki:Plate.svg".to_owned(),
+            author: Some("A".to_owned()),
+            ..Credit::default()
+        };
+        picture_credit(dir.path(), "atlas-plate", "wiki:Plate.svg", Some(credit));
+        let again = picture_credit(dir.path(), "atlas-plate", "wiki:Plate.svg", None).unwrap();
+        assert_eq!(again.author.as_deref(), Some("A"));
+        assert!(picture_credit(dir.path(), "other", "wiki:B.svg", None).is_none());
+    }
 
     #[test]
     fn directives_work_in_both_comment_styles() {

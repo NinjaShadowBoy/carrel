@@ -4,6 +4,8 @@ What changed in each version of Carrel, newest first.
 
 ## Unreleased
 
+- Pictures from Wikimedia and other libraries always show their credit.
+- Biology plates are clearer: no unrelated picture behind them, always labelled, and a new heart that shows where the blood goes.
 - Arrows in diagrams no longer run through their own labels.
 - The first lesson of a new course can add its exam questions.
 - Closing Carrel now stops the tasks it was running. You can resume them later.

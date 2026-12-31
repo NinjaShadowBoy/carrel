@@ -147,7 +147,7 @@ Logos and icons: name them in the source (`$logo("tech:postgresql")` in PlantUML
 
 Legend: always, when a colour, shape or line style carries meaning. PlantUML and D2 add one for you; name each colour in the lesson's words with a `carrel: legend=focus:Elected leader,danger:Crashed` comment line.
 
-For real objects (vehicles, balls, people, animals, planets, tools), search `{{carrel}} asset search --pack illus "<thing>"` (or `wiki` for real photos/plates); never build them from primitive shapes. In scenes, use `{"type":"image","x":centerX,"y":centerY,"w":width,"h":height,"asset":"illus:<set>/<name>"}`. Render all diagrams in one `{{carrel}} render --validate <course-dir> <diagram-dir>` call; fix every error and `WARN` it lists for all files at once. `most words here are not in the lesson` means the figure is off topic: redraw it from the lesson's terms. Crop only when the PDF figure has irreplaceable fidelity.
+For real objects (vehicles, balls, people, animals, planets, tools), search `{{carrel}} asset search --pack illus "<thing>"` (or `wiki` for real photos/plates); never build them from primitive shapes. In scenes, use `{"type":"image","x":centerX,"y":centerY,"w":width,"h":height,"asset":"illus:<set>/<name>"}`. Render all diagrams in one `{{carrel}} render --validate <course-dir> <diagram-dir>` call; fix every error and `WARN` it lists for all files at once. `most words here are not in the lesson` means the figure is off topic: redraw it from the lesson's terms. These checks replace looking at the picture: never open a browser or convert the SVG to an image. Crop only when the PDF figure has irreplaceable fidelity.
 
 <!-- /part -->
 

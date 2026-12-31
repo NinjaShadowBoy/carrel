@@ -150,7 +150,6 @@ struct AtlasManifestEntry {
     author: String,
     license: String,
     url: String,
-    art: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -213,7 +212,6 @@ struct AtlasAnchor {
 
 struct ParsedAtlas {
     inner: String,
-    art: String,
     regions: Vec<String>,
     anchors: HashMap<String, AtlasAnchor>,
     fit_x: f64,
@@ -688,20 +686,8 @@ fn load_atlas_template(id: &str) -> Result<ParsedAtlas, VisualError> {
     let raw = String::from_utf8_lossy(&file.data);
     let inner = svg_inner(&raw);
     let (regions, anchors) = parse_atlas_anchors(&inner);
-    let mut art = String::new();
-    if let Some(entry) = manifest_entry(id)
-        && !entry.art.is_empty()
-        && let Some(art_file) = EmbeddedAtlases::get(&format!("{}.svg", entry.art))
-    {
-        let art_raw = String::from_utf8_lossy(&art_file.data);
-        let (ax0, ay0, aw, ah) = view_box_box(&art_raw);
-        let (fitted, _, _, _, _) =
-            fit_atlas_art(&sanitize_atlas_svg(&svg_inner(&art_raw)), ax0, ay0, aw, ah);
-        art = fitted;
-    }
     Ok(ParsedAtlas {
         inner,
-        art,
         regions,
         anchors,
         fit_x: 0.0,
@@ -730,7 +716,6 @@ fn load_custom_atlas(file_path: &Path, source: &str) -> Result<ParsedAtlas, Visu
         .map_err(|e| VisualError::Invalid(format!("atlas source {src:?}: {e}")))?;
     let mut plate = ParsedAtlas {
         inner: String::new(),
-        art: String::new(),
         regions: Vec::new(),
         anchors: HashMap::new(),
         fit_x: 0.0,
@@ -898,6 +883,30 @@ fn is_remote_atlas_source(src: &str) -> bool {
         .any(|prefix| lower.starts_with(prefix))
 }
 
+/// "right-atrium" reads "Right atrium" when nobody named the part.
+fn part_name(region: &str) -> String {
+    let plain = region.replace('-', " ");
+    let mut chars = plain.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + chars.as_str()
+    })
+}
+
+/// The site a picture comes from; the full address stays in `credits`.
+fn credit_site(url: &str) -> &str {
+    let site = url
+        .split_once("://")
+        .map_or(url, |(_, rest)| rest)
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    if url.contains("bioicons") {
+        "bioicons.com"
+    } else {
+        site.trim_start_matches("www.")
+    }
+}
+
 fn format_credit_entry(c: &super::envelope::Credit) -> String {
     let author = c
         .author
@@ -912,7 +921,7 @@ fn format_credit_entry(c: &super::envelope::Credit) -> String {
     }
     if let Some(url) = c.url.as_deref().filter(|s| !s.is_empty()) {
         line.push_str(" · ");
-        line.push_str(url);
+        line.push_str(credit_site(url));
     }
     line
 }
@@ -938,17 +947,12 @@ fn atlas_credits(fig: &Fig, template_id: &str) -> String {
         let mut line = format!("Illustration: {author} · {license}");
         if !url.is_empty() {
             line.push_str(" · ");
-            line.push_str(url);
+            line.push_str(credit_site(url));
         }
         add(line);
     };
     if let Some(entry) = manifest_entry(template_id) {
         add_attr(&entry.author, &entry.license, &entry.url);
-        if !entry.art.is_empty()
-            && let Some(art) = manifest_entry(&entry.art)
-        {
-            add_attr(&art.author, &art.license, &art.url);
-        }
     }
     parts.join("; ")
 }
@@ -1020,6 +1024,12 @@ pub fn render_atlas(file_path: &Path, fig: &Fig, opts: &Options) -> Result<Vec<u
                     .map_err(|e| VisualError::Invalid(format!("atlas source {src:?}: {e}")))?;
                     fetched_credit = res.credit;
                 }
+                fetched_credit = super::source::picture_credit(
+                    &base.join("assets"),
+                    &format!("atlas-{}", slug_for_atlas(&src)),
+                    &src,
+                    fetched_credit,
+                );
                 spec.source = rel;
             }
         }
@@ -1117,8 +1127,30 @@ pub fn render_atlas(file_path: &Path, fig: &Fig, opts: &Options) -> Result<Vec<u
             })
             .collect()
     } else {
-        Vec::new()
+        // A plate without a single label explains nothing: name every part.
+        tpl.regions
+            .iter()
+            .map(|rid| AtlasCallout {
+                region: rid.clone(),
+                id: rid.clone(),
+                ..Default::default()
+            })
+            .collect()
     };
+    let mut warnings = Vec::new();
+    if spec.callouts.is_empty() && spec.highlights.is_empty() && fig.labels.is_empty() {
+        if !tpl.regions.is_empty() {
+            warnings.push(
+                "no callouts: every part got its plain English name; add callouts for the parts the lesson explains, in the lesson's words"
+                    .to_owned(),
+            );
+        } else if !tpl.inner.contains("<text") && !tpl.inner.contains("<image") {
+            warnings.push(
+                "no pins: if the picture has no readable labels of its own, pin the parts the lesson names"
+                    .to_owned(),
+            );
+        }
+    }
 
     struct PlacedCallout {
         label_lines: Vec<String>,
@@ -1156,7 +1188,10 @@ pub fn render_atlas(file_path: &Path, fig: &Fig, opts: &Options) -> Result<Vec<u
             _ => tpl.anchors[&c.region],
         };
         let id = if c.id.is_empty() { &c.region } else { &c.id };
-        let label_text = resolve_label(fig, id, &c.label, lang);
+        let mut label_text = resolve_label(fig, id, &c.label, lang);
+        if label_text == c.region {
+            label_text = part_name(&c.region);
+        }
         let detail_text = if !c.detail.is_empty() {
             c.detail.resolve(lang, "en")
         } else {
@@ -1329,13 +1364,6 @@ pub fn render_atlas(file_path: &Path, fig: &Fig, opts: &Options) -> Result<Vec<u
         out,
         r#"<g class="atlas-canvas" transform="translate({atlas_x:.1}, {ATLAS_TOP_Y:.0})">"#
     );
-    if !tpl.art.is_empty() {
-        let _ = writeln!(
-            out,
-            r#"<g class="atlas-real-art" opacity="0.30">{}</g>"#,
-            tpl.art
-        );
-    }
     out.push_str(&transformed);
     out.push_str("\n</g>\n<g class=\"atlas-callouts\">\n");
     let mut render_side = |items: &[PlacedCallout], is_left: bool| {
@@ -1406,7 +1434,7 @@ pub fn render_atlas(file_path: &Path, fig: &Fig, opts: &Options) -> Result<Vec<u
         let y = canvas_h - 8.0 - ((credit_lines.len() - 1) as f64) * 12.0;
         let _ = write!(
             out,
-            r#"<text x="8" y="{y:.1}" text-anchor="start" font-size="10" fill="{ColorMuted}">"#
+            r#"<text class="credit" x="8" y="{y:.1}" text-anchor="start" font-size="10" fill="{ColorMuted}">"#
         );
         for (i, line) in credit_lines.iter().enumerate() {
             if i == 0 {
@@ -1418,7 +1446,7 @@ pub fn render_atlas(file_path: &Path, fig: &Fig, opts: &Options) -> Result<Vec<u
         out.push_str("</text>\n");
     }
     out.push_str("</svg>\n");
-    Ok(out.into_bytes())
+    Ok(super::source::with_warnings(out, &warnings).into_bytes())
 }
 
 pub fn atlas_guide_catalog() -> String {
@@ -1503,6 +1531,28 @@ mod tests {
         assert!(svg.contains("data-region="));
         assert!(svg.contains("atlas-hl-glow"));
         assert!(svg.contains("Selected chamber"));
+    }
+
+    #[test]
+    fn a_plate_is_never_drawn_without_labels() {
+        let draw = |json: &str| {
+            let fig = super::super::envelope::parse_fig(json.as_bytes()).unwrap();
+            String::from_utf8(
+                render_atlas(Path::new("x.fig.json"), &fig, &Options::default()).unwrap(),
+            )
+            .unwrap()
+        };
+        let bare = draw(r#"{"version":1,"engine":"atlas","spec":{"template":"human-heart"}}"#);
+        assert!(bare.contains(">Right atrium</text>"));
+        assert!(bare.contains("data-scene-warning=\"no callouts"));
+        let named = draw(
+            r#"{"version":1,"engine":"atlas","spec":{"template":"human-heart","callouts":[{"region":"aorta","label":{"en":"To the body"}}]}}"#,
+        );
+        assert!(named.contains("To the body"));
+        assert!(!named.contains("Right atrium") && !named.contains("data-scene-warning"));
+        let picture = draw(r#"{"version":1,"engine":"atlas","spec":{"template":"bio-heart"}}"#);
+        assert!(picture.contains("data-scene-warning=\"no pins"));
+        assert!(!picture.contains("githubusercontent"));
     }
 
     #[test]

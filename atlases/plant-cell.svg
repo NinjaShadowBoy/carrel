@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 420">
-  <g id="cell-wall" data-anchor="85,150">
+  <g id="cell-wall" data-anchor="56,160">
     <polygon points="120,42 480,42 544,132 544,288 480,378 120,378 56,288 56,132" fill="var(--diag-cat-2-soft, #ecfdf5)" stroke="var(--diag-cat-2, #059669)" stroke-width="8" stroke-linejoin="round"/>
   </g>
-  <g id="plasma-membrane" data-anchor="98,210">
+  <g id="plasma-membrane" data-anchor="72,210">
     <polygon points="130,56 470,56 528,138 528,282 470,364 130,364 72,282 72,138" fill="var(--diag-surface, #fafafa)" stroke="var(--diag-cat-3, #d97706)" stroke-width="3" stroke-linejoin="round"/>
   </g>
   <g id="plasmodesmata" data-anchor="536,210">
