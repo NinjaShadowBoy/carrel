@@ -4,6 +4,7 @@ What changed in each version of Carrel, newest first.
 
 ## Unreleased
 
+- Arrows in diagrams no longer run through their own labels.
 - The first lesson of a new course can add its exam questions.
 - Closing Carrel now stops the tasks it was running. You can resume them later.
 - Carrel works again with the current OpenCode and its free models.

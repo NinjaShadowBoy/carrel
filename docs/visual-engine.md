@@ -254,6 +254,9 @@ and the style's `<<focus>>` words are hidden, since the legend explains them.
 build, pinned in `PLANTUML_VERSION` and checked against its SHA-256. It needs no
 Java or Graphviz. Platforms without one use the jar and Java.
 
+PlantUML centres the label of a short vertical arrow on the line itself;
+`puml::clear_labels` puts a white background behind such labels only.
+
 ### 4.3 D2 (`src/visual/d2.rs`)
 
 - Sketch mode by default, off for `sql_table` and `class` shapes or with
