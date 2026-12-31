@@ -24,6 +24,11 @@ file-based engines. It holds PlantUML or Mermaid text, which the vendored Alera
 code (`web/alera/`) lays out with its own `src/layered.js` and draws with three.js. No Java, Node or
 server rendering is involved.
 
+The layout scores candidate arrangements on line crossings, detours, size and how
+many models would sit under another element's label. While the scene runs, `seats`
+in `src/stage.js` puts each name under, beside or above its model, wherever it
+covers least.
+
 `web/scripts/build-alera.ts` packs it into `public/alera/frame.html`.
 `AleraFigure.vue` shows that page as the `srcdoc` of a sandboxed frame without
 `allow-same-origin`, and the page's own CSP blocks all network access, so diagram

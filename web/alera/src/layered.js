@@ -6,6 +6,7 @@
 // distances are between boxes, between layers, from line to box, between lines, and
 // between unconnected parts. A box is { id, width, height }, a group { id, children,
 // pad: { top, left, bottom, right }, min: [width, height] }, an edge { from, to }.
+// penalty(graph, boxes), if given, adds to the score of an arrangement; lower is better.
 // Every box gets x, y, width and height, every edge gets points, all from the top left.
 export function layered(graph) {
   const S = graph;
@@ -36,8 +37,10 @@ export function layered(graph) {
     const key = boxes.map(([, x, y]) => `${Math.round(x)},${Math.round(y)}`).join(' ');
     if (tried.has(key)) return null;
     tried.add(key);
-    const found = { score: judge(graph, box, S), boxes, hints, moves, options: known.options };
-    good.push(found); good.sort((a, b) => a.score - b.score); good.length = Math.min(good.length, 4);
+    // Leaving the usual layer must be worth it: rows of equals look tidier.
+    const untidy = moves.filter(m => m[1] == '+' || m[1] == '-').length * 5;
+    const found = { score: judge(graph, box, S) + untidy, untidy, boxes, hints, moves, options: known.options };
+    good.push(found); good.sort((a, b) => a.score - b.score); good.length = Math.min(good.length, FINAL);
     return found;
   };
   for (let pass = 0; pass < 7; pass++) {
@@ -56,7 +59,7 @@ export function layered(graph) {
     hints = new Map([...hints, ...[...far].map(([id, l]) => [id, l.reduce((x, y) => x + y) / l.length])]);
   }
   // Then boxes trade places, one pair at a time, for as long as that helps.
-  for (let budget = Math.min(400, 9000 / box.size), better = true; better && budget > 0;) {
+  for (let budget = Math.min(600, 8000 / box.size), better = true; better && budget > 0;) {
     better = false;
     for (const move of best.options) {
       if (budget-- <= 0) break;
@@ -64,19 +67,14 @@ export function layered(graph) {
       if (found && found.score < best.score - .01) { best = found; better = true; break; }
     }
   }
-  // The few best are drawn in full, and the best drawing is kept.
-  const lines = graph.edges.length, few = lines > 30 ? 1 : lines > 14 ? 2 : good.length;
-  let final = null;
-  for (const g of good.slice(0, few)) {
-    for (const [b, x, y, width, height] of g.boxes) Object.assign(b, { x, y, width, height });
-    route(graph, box, S);
-    const score = few > 1 ? judge(graph, box, S, true) : 0;
-    if (!final || score < final.score) final = { score, boxes: g.boxes.map(([b]) => [b, b.x, b.y, b.width, b.height]), lines: graph.edges.map(e => e.points) };
-  }
-  for (const [b, x, y, width, height] of final.boxes) Object.assign(b, { x, y, width, height });
-  graph.edges.forEach((e, i) => { e.points = final.lines[i]; });
+  // The best few are drawn quickly, and the winner of those with care.
+  const put = g => { for (const [b, x, y, width, height] of g.boxes) Object.assign(b, { x, y, width, height }); return g; };
+  const few = good.slice(0, graph.edges.length > 40 ? 1 : graph.edges.length > 20 ? 2 : FINAL);
+  if (few.length > 1) for (const g of few) { route(put(g).boxes[0][0], box, S, true); g.drawn = judge(graph, box, S, true) + g.untidy; }
+  route(put(few.reduce((a, b) => (b.drawn < a.drawn ? b : a))).boxes[0][0], box, S);
   return graph;
 }
+const FINAL = 5;
 
 // Lower is better: few crossings first, then few turns, short lines and a small drawing.
 // Until the lines are routed, straight ones between the boxes stand in for them.
@@ -107,7 +105,7 @@ function judge(graph, box, S, routed) {
       if (t > .02 && t < .98 && (p.x + t * dx - c.x) ** 2 + (p.y + t * dy - c.y) ** 2 < reach * reach) blocked++;
     }
   }
-  return crossings * 8 + blocked * 4 + bends + length / S.node + graph.width * graph.height / (S.node * S.node * 8);
+  return crossings * (routed ? 16 : 10) + blocked * 4 + bends + length / S.node + graph.width * graph.height / (S.node * S.node * 8) + (S.penalty?.(graph, box) || 0);
 }
 
 // Sizes a group from its content, deepest first; children end up relative to it.
@@ -197,6 +195,12 @@ function component(nodes, S, moves, options) {
       if ((outs > ins || !ins) && to > n.layer) { n.layer = to; moved = true; }
     }
   }
+  // A box may be asked to sit one layer earlier or later, where its lines leave it room.
+  for (const n of order) {
+    const low = Math.max(-1, ...up.get(n).map(m => m.layer)) + 1, high = Math.min(...down.get(n).map(m => m.layer - 1), Math.max(...nodes.map(m => m.layer)));
+    for (const [a, b] of moves) if (a == n.c.id && (b == '+' || b == '-')) n.layer = Math.max(low, Math.min(high, n.layer + (b == '+' ? 1 : -1)));
+    if (n.layer < high) options.push([n.c.id, '+']); if (n.layer > low) options.push([n.c.id, '-']);
+  }
   const first = Math.min(...nodes.map(n => n.layer));
   const layers = [], add = n => (layers[n.layer] ||= []).push(n);
   for (const n of order) { n.layer -= first; n.up = []; n.down = []; add(n); }
@@ -271,8 +275,10 @@ function component(nodes, S, moves, options) {
   layers.forEach((L, i) => {
     const thick = Math.max(...L.map(n => n.du));
     for (const n of L) n.u = u + (thick - n.du) / 2;
-    const turning = L.reduce((s, n) => s + n.down.filter(m => Math.abs(m.mid - n.mid) > 1).length, 0);
-    u += thick + (i + 1 < layers.length ? S.layer + Math.max(0, turning - 3) * S.edge * .6 : 0);
+    // Lines that turn side by side need a track each, where they overlap.
+    const turns = L.flatMap(n => n.down.filter(m => Math.abs(m.mid - n.mid) > 1).map(m => [Math.min(m.mid, n.mid), Math.max(m.mid, n.mid)]));
+    const tracks = Math.max(0, ...turns.map(([at]) => turns.filter(([a, b]) => a <= at && at < b).length));
+    u += thick + (i + 1 < layers.length ? S.layer + Math.max(0, tracks - 3) * S.edge : 0);
   });
   const min = Math.min(...nodes.map(n => n.mid - n.dv / 2));
   for (const n of nodes) n.v = n.mid - n.dv / 2 - min;
@@ -282,11 +288,11 @@ function component(nodes, S, moves, options) {
 // Lines are found one at a time on a fine grid: short, few turns, around the boxes,
 // and dearer where another line already runs.
 const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-const TURN = 14, CROSS = 18, STRICT = 45, ALONG = 30, BESIDE = 3, OUTSIDE = 1.5;
+const TURN = 14, CROSS = 18, STRICT = 45, ALONG = 60, BESIDE = 3, OUTSIDE = 1.5;
 
-function route(graph, box, S) {
+function route(graph, box, S, quick) {
   // Large drawings use a coarser grid, which is four times quicker to search.
-  const cell = graph.width * graph.height > 30000 * (S.edge / 2) ** 2 ? S.edge : S.edge / 2;
+  const cell = graph.width * graph.height > (quick ? 4000 : 30000) * (S.edge / 2) ** 2 ? S.edge : S.edge / 2;
   const clear = Math.max(1, Math.round(S.edgeNode * .9 / cell)), margin = clear * 4;
   const W = Math.ceil(graph.width / cell) + 2 * margin + 1, H = Math.ceil(graph.height / cell) + 2 * margin + 1, N = W * H;
   const gx = x => Math.round(x / cell) + margin, px = i => (i - margin) * cell;
@@ -310,9 +316,10 @@ function route(graph, box, S) {
     DIRS.forEach(([dx, dy], dir) => {
       const along = dx ? b.height : b.width, at = dx ? b.y : b.x, inset = Math.min(along * .18, S.edge);
       const mid = at + along / 2, flow = S.down ? 1 : 0, wanted = leaving ? flow : (flow + 2) % 4;
-      // The model standing on a box hides a line that leaves from its back.
-      const side = dir == wanted ? 0 : ((dir + 2) % 4 == wanted ? 24 : 9) + (dir == 3 ? 7 : 0);
-      for (let i = Math.ceil((at + inset) / cell); i <= Math.floor((at + along - inset) / cell); i++) {
+      // In the scene, the model hides a line at the back of its box and the label one at the front.
+      const side = dir == wanted ? 0 : ((dir + 2) % 4 == wanted ? 24 : 16) + (dir == 3 ? 6 : 0);
+      const first = Math.ceil((at + inset) / cell), last = Math.floor((at + along - inset) / cell), step = last - first > 7 ? 2 : 1, middle = Math.round(mid / cell);
+      for (let i = first + (Math.abs(middle - first) % step); i <= last; i += step) {
         const t = i * cell, edge = dx ? (dx > 0 ? b.x + b.width : b.x) : (dy > 0 ? b.y + b.height : b.y);
         const x = dx ? gx(edge) + dx * clear : i + margin, y = dx ? i + margin : gx(edge) + dy * clear;
         if (x < 0 || y < 0 || x >= W || y >= H) continue;
@@ -323,51 +330,83 @@ function route(graph, box, S) {
   };
 
   // On a large drawing the search heads for the goal more eagerly: quicker, and hardly longer.
-  const eager = N > 20000 ? 1.4 : 1.1;
+  const eager = N > 12000 ? 1.5 : 1.1;
   let across = CROSS;
-  const cost = new Float32Array(N * 4), from = new Int32Array(N * 4);
+  const cost = new Float64Array(N * 4).fill(Infinity), from = new Int32Array(N * 4), heap = new Heap();
+  let touched = [];
   const search = (starts, goals, hard) => {
-    cost.fill(Infinity);
-    const heap = new Heap();
+    for (const t of touched) cost[t] = Infinity;
+    touched = []; heap.size = 0;
     const ends = new Map(goals.map(g => [g.cell, g]));
-    const gxs = goals.map(g => g.cell % W), gys = goals.map(g => Math.floor(g.cell / W));
-    const [lx, hx, ly, hy] = [Math.min(...gxs), Math.max(...gxs), Math.min(...gys), Math.max(...gys)];
-    const h = c => { const y = (c / W) | 0, x = c - y * W, dx = x < lx ? lx - x : x > hx ? x - hx : 0, dy = y < ly ? ly - y : y > hy ? y - hy : 0; return (dx + dy + (dx && dy ? TURN : 0)) * eager; };
-    starts.forEach((p, i) => { const s = p.cell * 4 + p.dir; if (p.cost < cost[s]) { cost[s] = p.cost; from[s] = -1 - i; heap.push(p.cost + h(p.cell), s); } });
+    // What is left to pay at best, counting the turns needed to arrive in each allowed direction.
+    const sides = Float64Array.from([0, 1, 2, 3].map(d => goals.filter(g => g.dir == d)).filter(l => l.length).map(l => {
+      const x = l.map(g => g.cell % W), y = l.map(g => (g.cell / W) | 0);
+      return [l[0].dir, Math.min(...x), Math.max(...x), Math.min(...y), Math.max(...y), Math.min(...l.map(g => g.cost))];
+    }).flat());
+    const rest = (x, y, dir) => {
+      let least = Infinity;
+      for (let i = 0; i < sides.length; i += 6) {
+        const d = sides[i], x0 = sides[i + 1], x1 = sides[i + 2], y0 = sides[i + 3], y1 = sides[i + 4], fee = sides[i + 5];
+        const dx = x < x0 ? x0 - x : x > x1 ? x1 - x : 0, dy = y < y0 ? y0 - y : y > y1 ? y1 - y : 0;
+        const ahead = d == 0 ? dx : d == 1 ? dy : d == 2 ? -dx : -dy, aside = d & 1 ? dx : dy;
+        let turns = 2;
+        if (dir == d) turns = ahead < 0 ? 4 : aside ? 2 : 0;
+        else if ((dir ^ d) & 1) turns = ahead < 0 || (dir == 0 ? dx : dir == 1 ? dy : dir == 2 ? -dx : -dy) < 0 ? 3 : 1;
+        const all = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy) + turns * TURN + fee;
+        if (all < least) least = all;
+      }
+      return least * eager;
+    };
+    const reach = (t, price, back, h) => { if (cost[t] == Infinity) touched.push(t); cost[t] = price; from[t] = back; heap.push(price + h, t); };
+    starts.forEach((p, i) => { const t = p.cell * 4 + p.dir; if (p.cost < cost[t]) reach(t, p.cost, -1 - i, rest(p.cell % W, (p.cell / W) | 0, p.dir)); });
     let done = Infinity, end = -1;
     while (heap.size) {
       const f = heap.key, s = heap.pop();
       if (f >= done) break;
-      const c = s >> 2, dir = s & 3, g = cost[s];
-      if (f > g + h(c) + .01) continue;
+      const c = s >> 2, dir = s & 3, g = cost[s], y = (c / W) | 0, x = c - y * W;
+      if (f > g + rest(x, y, dir) + .01) continue;
       const goal = ends.get(c);
       if (goal) { const total = g + goal.cost + (goal.dir == dir ? 0 : TURN); if (total < done) { done = total; end = s; } }
-      const x = c % W, y = (c - x) / W;
       for (let d = 0; d < 4; d++) {
-        if (d == (dir + 2) % 4) continue;
-        const nx = x + DIRS[d][0], ny = y + DIRS[d][1];
+        if (d == (dir ^ 2)) continue;
+        const nx = x + (d == 0 ? 1 : d == 2 ? -1 : 0), ny = y + (d == 1 ? 1 : d == 3 ? -1 : 0);
         if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
         const n = ny * W + nx, axis = d & 1;
         if (solid[n] && hard) continue;
-        const side = axis ? 1 : W;
-        const outer = nx < inside[0] || nx > inside[1] || ny < inside[0] || ny > inside[2] ? OUTSIDE : 0;
-        const next = g + 1 + outer + (d == dir ? 0 : TURN) + solid[n] * 60 + rim[axis][n] + (used[axis][n] ? ALONG : 0)
-          + (used[1 - axis][n] ? across : 0) + ((used[axis][n - side] ? 1 : 0) + (used[axis][n + side] ? 1 : 0)) * BESIDE;
-        const t = n * 4 + d;
-        if (next < cost[t]) { cost[t] = next; from[t] = s; heap.push(next + h(n), t); }
+        const next = g + toll[axis][n] + (d == dir ? 0 : TURN) + (used[1 - axis][n] ? across : 0), t = n * 4 + d;
+        if (next < cost[t] - 1e-9) reach(t, next, s, rest(nx, ny, d));
       }
     }
     if (end < 0) return null;
     const cells = []; let s = end;
-    for (; ; s = from[s]) { cells.unshift(s >> 2); if (from[s] < 0) break; }
-    return { cells, start: starts[-1 - from[s]], goal: ends.get(end >> 2) };
+    for (; ; s = from[s]) { cells.push(s >> 2); if (from[s] < 0) break; }
+    return { cells: cells.reverse(), start: starts[-1 - from[s]], goal: ends.get(end >> 2) };
+  };
+  // The price of each cell, by direction of travel; lines already drawn add to it.
+  const toll = [0, 1].map(axis => { const t = new Float64Array(N); for (let y = 0, c = 0; y < H; y++) for (let x = 0; x < W; x++, c++) t[c] = 1 + solid[c] * 60 + rim[axis][c] + (x < inside[0] || x > inside[1] || y < inside[0] || y > inside[2] ? OUTSIDE : 0); return t; });
+  const mark = (pts, step) => {
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], axis = Math.abs(a.x - b.x) >= Math.abs(a.y - b.y) ? 0 : 1, side = axis ? 1 : W;
+      let x = gx(a.x), y = gx(a.y);
+      const x1 = gx(b.x), y1 = gx(b.y), sx = Math.sign(x1 - x), sy = Math.sign(y1 - y);
+      for (let k = Math.max(Math.abs(x1 - x), Math.abs(y1 - y)); k >= 0; k--) {
+        const c = y * W + x;
+        if (x >= 0 && y >= 0 && x < W && y < H) {
+          const was = used[axis][c]; used[axis][c] += step;
+          if (!was != !used[axis][c]) { const by = was ? -1 : 1; toll[axis][c] += by * ALONG; if (c >= side) toll[axis][c - side] += by * BESIDE; if (c + side < N) toll[axis][c + side] += by * BESIDE; }
+        }
+        if (axis) y += sy; else x += sx;
+      }
+    }
   };
 
   const mid = id => { const b = box.get(id); return [b.x + b.width / 2, b.y + b.height / 2]; };
   const span = e => { const a = mid(e.from), b = mid(e.to); return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]); };
   const order = [...graph.edges].sort((a, b) => span(a) - span(b)), lines = new Map();
+  const lift = e => { if (lines.has(e)) { mark(lines.get(e), -1); lines.delete(e); } };
+  const keep = (e, pts) => { mark(pts, 1); lines.set(e, pts); e.points = pts.map(p => ({ x: p.x, y: p.y })); };
   const draw = e => {
-    if (lines.has(e)) mark(lines.get(e), used, gx, W, -1);
+    lift(e);
     const a = box.get(e.from), b = box.get(e.to);
     let pts;
     if (a == b) {
@@ -381,24 +420,43 @@ function route(graph, box, S) {
       pts = found ? [found.start.point, ...found.cells.map(at), found.goal.point] : [{ x: mid(a.id)[0], y: mid(a.id)[1] }, { x: mid(b.id)[0], y: mid(b.id)[1] }];
       pts = straighten(pts, cell);
     }
-    mark(pts, used, gx, W, 1);
-    lines.set(e, pts);
-    e.points = pts.map(p => ({ x: p.x, y: p.y }));
+    keep(e, pts);
   };
   // A second round redoes each line knowing where all the others run. After that,
   // only lines that still cross are redone, and may go further to avoid it.
   order.forEach(draw);
-  if (order.length <= 30) order.forEach(draw);
+  if (!quick && order.length <= 30) order.forEach(draw);
   across = STRICT;
-  for (let round = 0; round < 2; round++) { const bad = crossing(order, lines); if (!bad.length) break; bad.forEach(draw); }
+  if (quick || order.length > 30) crossing(order, lines).flat().filter((e, i, l) => l.indexOf(e) == i).forEach(draw);
+  // Two lines in each other's way are lifted together and redrawn, in one order or the other.
+  const worth = l => l.reduce((sum, e) => sum + crossing([e], lines, order).length * 60 + price(lines.get(e)), 0);
+  const price = pts => { let sum = pts.length * TURN; for (let i = 1; i < pts.length; i++) sum += (Math.abs(pts[i].x - pts[i - 1].x) + Math.abs(pts[i].y - pts[i - 1].y)) / cell; return sum; };
+  let tries = quick ? 0 : order.length > 30 ? 12 : 60;
+  for (let better = true; better && tries > 0;) {
+    better = false;
+    for (const pair of crossing(order, lines)) {
+      if (tries <= 0) break;
+      if (!crossing([pair[0]], lines, [pair[1]]).length) continue;
+      const was = pair.map(e => lines.get(e)), before = worth(pair);
+      for (const two of [pair, [pair[1], pair[0]]]) {
+        tries--;
+        for (const e of two) lift(e);
+        two.forEach(draw);
+        if (worth(pair) < before - 1) { better = true; break; }
+        for (const e of two) lift(e);
+        pair.forEach((e, i) => keep(e, was[i]));
+      }
+    }
+  }
   fit(graph, box);
 }
 
-function crossing(edges, lines) {
-  const bad = new Set(), runs = edges.flatMap(e => lines.get(e).slice(1).map((b, i) => [e, lines.get(e)[i], b]));
-  const on = (v, a, b) => v > Math.min(a, b) + 1 && v < Math.max(a, b) - 1;
-  for (const [e, a, b] of runs) for (const [f, c, d] of runs) if (e != f && on(c.x, a.x, b.x) && on(a.y, c.y, d.y)) { bad.add(e); bad.add(f); }
-  return [...bad];
+// The pairs of lines that cross: one from each list.
+function crossing(some, lines, others = some) {
+  const pairs = [], on = (v, a, b) => v > Math.min(a, b) + 1 && v < Math.max(a, b) - 1;
+  const cross = (p, q) => { for (let i = 1; i < p.length; i++) for (let j = 1; j < q.length; j++) { const a = p[i - 1], b = p[i], c = q[j - 1], d = q[j]; if ((on(c.x, a.x, b.x) && on(a.y, c.y, d.y)) || (on(a.x, c.x, d.x) && on(c.y, a.y, b.y))) return true; } return false; };
+  some.forEach((e, i) => others.forEach((f, j) => { if (e != f && (some != others || i < j) && cross(lines.get(e), lines.get(f))) pairs.push([e, f]); }));
+  return pairs;
 }
 
 class Heap {
@@ -437,19 +495,6 @@ function straighten(points, cell) {
   }
   return p.filter((q, i) => !i || i == p.length - 1 || !((p[i - 1].x == q.x && q.x == p[i + 1].x) || (p[i - 1].y == q.y && q.y == p[i + 1].y)))
     .filter((q, i, a) => !i || Math.abs(q.x - a[i - 1].x) + Math.abs(q.y - a[i - 1].y) > .01);
-}
-
-function mark(pts, used, gx, W, step) {
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1], b = pts[i], axis = Math.abs(a.x - b.x) >= Math.abs(a.y - b.y) ? 0 : 1;
-    let x = gx(a.x), y = gx(a.y);
-    const x1 = gx(b.x), y1 = gx(b.y), sx = Math.sign(x1 - x), sy = Math.sign(y1 - y);
-    for (let k = Math.max(Math.abs(x1 - x), Math.abs(y1 - y)); k >= 0; k--) {
-      const c = y * W + x;
-      if (c >= 0 && c < used[axis].length) used[axis][c] += step;
-      if (axis) y += sy; else x += sx;
-    }
-  }
 }
 
 // Moves everything so that boxes and lines start at the origin.
