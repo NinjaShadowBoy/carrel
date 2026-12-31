@@ -112,6 +112,54 @@ impl TextBox {
     }
 }
 
+/// Arrow labels of a D2 drawing that run into a box beside them. D2 draws a
+/// plate of the label's size behind each one, and gives each box an overlay.
+fn labels_over_boxes(svg: &str) -> usize {
+    let number = |tag: &str, name: &str| attr(tag, name).and_then(|v| num_prefix(&v));
+    let mut boxes = Vec::new();
+    let mut plates = Vec::new();
+    for (at, _) in svg.match_indices("<rect ") {
+        let Some(end) = svg[at..].find('>') else {
+            break;
+        };
+        let tag = &svg[at..at + end];
+        let (Some(w), Some(h)) = (number(tag, "width"), number(tag, "height")) else {
+            continue;
+        };
+        if tag.contains("sketch-overlay") {
+            let Some((x, y)) = attr(tag, "transform").and_then(|t| {
+                let (x, y) = t.strip_prefix("translate(")?.split_once([' ', ','])?;
+                Some((num_prefix(x)?, num_prefix(y)?))
+            }) else {
+                continue;
+            };
+            boxes.push((x, y, x + w, y + h));
+        } else if let (Some(x), Some(y)) = (number(tag, "x"), number(tag, "y"))
+            && (12.0..=70.0).contains(&h)
+            && svg[at + end..]
+                .trim_start_matches(['>', '/'])
+                .starts_with("<text")
+            && svg[at + end..]
+                .chars()
+                .take(400)
+                .collect::<String>()
+                .contains("font-size:13px")
+        {
+            plates.push((x, y, x + w, y + h));
+        }
+    }
+    plates
+        .iter()
+        .filter(|p| {
+            let (cx, cy) = ((p.0 + p.2) / 2.0, (p.1 + p.3) / 2.0);
+            boxes.iter().any(|b| {
+                let inside = cx > b.0 && cx < b.2 && cy > b.1 && cy < b.3;
+                !inside && p.2.min(b.2) - p.0.max(b.0) > 8.0 && p.3.min(b.3) - p.1.max(b.1) > 6.0
+            })
+        })
+        .count()
+}
+
 pub fn analyze_svg(svg: &[u8], engine: &str, src_hint: &str) -> Metrics {
     let mut m = Metrics::default();
     let s = String::from_utf8_lossy(svg);
@@ -257,6 +305,15 @@ pub fn analyze_svg(svg: &[u8], engine: &str, src_hint: &str) -> Metrics {
         }
     }
 
+    if engine == "d2" && !s.contains("data-d2-animation") {
+        let covered = labels_over_boxes(&s);
+        if covered > 0 {
+            m.warnings.push(format!(
+                "{covered} arrow label(s) printed over a box — shorten them, or set a larger `horizontal-gap`/`vertical-gap` in a grid"
+            ));
+        }
+    }
+
     let boxes = match engine {
         "d2" => s.matches("data-region=").count(),
         "puml" => s.matches("class=\"entity\"").count() + s.matches("participant-head\"").count(),
@@ -301,6 +358,18 @@ pub fn analyze_svg(svg: &[u8], engine: &str, src_hint: &str) -> Metrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_label_printed_over_a_box_is_reported() {
+        let drawing = |x: u32| {
+            format!(
+                r#"<svg viewBox="0 0 400 100"><rect width="150" height="80" rx="8" transform="translate(0 0)" class=" sketch-overlay-bright"/><rect x="{x}" y="30" width="100" height="21"/><text x="{}" y="45" style="text-anchor:middle;font-size:13px">mostly down</text></svg>"#,
+                x + 50
+            )
+        };
+        assert_eq!(labels_over_boxes(&drawing(130)), 1);
+        assert_eq!(labels_over_boxes(&drawing(160)), 0);
+    }
 
     #[test]
     fn ratio_and_c4_warnings() {

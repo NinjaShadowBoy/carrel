@@ -4,6 +4,7 @@ What changed in each version of Carrel, newest first.
 
 ## Unreleased
 
+- Arrow labels in grid diagrams no longer cover the boxes.
 - Lessons no longer miss a real picture because Wikimedia was busy for a moment.
 - 3D system diagrams use far fewer bends, and lines no longer run on top of each other.
 - Forces in physics figures are named at their arrow head, not on the arrow.

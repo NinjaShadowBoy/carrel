@@ -176,11 +176,37 @@ fn place_icons(
     out
 }
 
+/// The room between columns that the arrow labels of a grid need. D2 itself keeps
+/// 40 px whatever they say, and prints longer ones over the boxes.
+fn grid_gap(source: &str) -> Option<usize> {
+    let (mut depth, mut grid, mut longest) = (0_usize, false, 0);
+    for line in source.lines() {
+        let line = line.trim();
+        if line.starts_with('#') {
+            continue;
+        }
+        if depth == 0 {
+            if line.starts_with("horizontal-gap") || line.starts_with("grid-gap") {
+                return None;
+            }
+            grid |= line.starts_with("grid-columns") || line.starts_with("grid-rows");
+            let arrow = ["->", "<-", "--"].iter().filter_map(|a| line.find(a)).min();
+            if let Some((_, label)) = arrow.and_then(|at| line[at..].split_once(':')) {
+                let label = label.split(['{', ';']).next().unwrap_or(label);
+                let rows = label.trim().trim_matches(['"', '\'']).split("\\n");
+                longest = longest.max(rows.map(|r| r.trim().chars().count()).max().unwrap_or(0));
+            }
+        }
+        depth = (depth + line.matches('{').count()).saturating_sub(line.matches('}').count());
+    }
+    (grid && longest > 0).then(|| (longest * 8 + 40).min(260))
+}
+
 pub fn prepare(raw: &str, dir: &Path, lang: &str, fetch: FetchIcon<'_>) -> Prepared {
     let raw = raw.replace("\r\n", "\n");
     let d = source::directives(&raw);
     let mut warnings = Vec::new();
-    let body = place_icons(&raw, dir, fetch, &d, &mut warnings);
+    let mut body = place_icons(&raw, dir, fetch, &d, &mut warnings);
     let table = values(&raw, "shape")
         .iter()
         .any(|(_, _, v)| matches!(*v, "sql_table" | "class"));
@@ -188,6 +214,9 @@ pub fn prepare(raw: &str, dir: &Path, lang: &str, fetch: FetchIcon<'_>) -> Prepa
         let l = l.trim_start();
         l.starts_with("steps:") || l.starts_with("scenarios:")
     });
+    if let Some(gap) = grid_gap(&raw).filter(|_| !boards) {
+        body.push_str(&format!("\nhorizontal-gap: {gap}\n"));
+    }
     let mut args: Vec<String> = ["--theme=1", "--pad=14", "--no-xml-tag"]
         .map(str::to_owned)
         .into();
@@ -591,6 +620,19 @@ mod tests {
                 .args
                 .contains(&"--animate-interval=1600".to_owned())
         );
+    }
+
+    #[test]
+    fn a_grid_leaves_room_for_its_arrow_labels() {
+        let grid = "grid-columns: 2\na: { class: ok }\na -> b: mostly down { class: ok }";
+        assert!(ready(grid).text.ends_with("\nhorizontal-gap: 128\n"));
+        for own in [
+            "a -> b: x",
+            "grid-columns: 2\na -> b",
+            "grid-gap: 9\ngrid-rows: 1\na -> b: x",
+        ] {
+            assert!(!ready(own).text.contains("horizontal-gap"), "{own}");
+        }
     }
 
     #[test]
