@@ -18,7 +18,7 @@
 
 ' Extra PlantUML shapes (cloud, folder, ...) through $baseShape.
 ' Must be set before including C4.
-!ENABLE_ALL_PLANT_ELEMENTS = 1
+!$ENABLE_ALL_PLANT_ELEMENTS = 1
 !include <C4/C4_Component>
 
 ' Icons: include what a diagram needs from the bundled sets, e.g.

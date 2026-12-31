@@ -128,15 +128,28 @@ pub fn analyze_svg(svg: &[u8], engine: &str, src_hint: &str) -> Metrics {
         } else {
             2.50
         };
-        if m.aspect_ratio < 0.60 {
+        // A small figure is shown at its own size, so its shape does not matter.
+        let drawn = matches!(engine, "puml" | "d2");
+        let (turn, stack) = if engine == "puml" {
+            (
+                "`left to right direction`, or split it",
+                "remove `left to right direction`, or split it",
+            )
+        } else {
+            (
+                "`direction: right` or `grid-columns: 2`",
+                "`grid-columns` or `direction: down`",
+            )
+        };
+        if m.aspect_ratio < 0.60 && !(drawn && h < 900.0) {
             m.warnings.push(format!(
-                "very tall diagram ({:.0}x{:.0}, ratio {:.2}) — consider `direction: right` or `grid-columns: 2`",
-                w, h, m.aspect_ratio
+                "very tall diagram ({w:.0}x{h:.0}, ratio {:.2}) — consider {turn}",
+                m.aspect_ratio
             ));
-        } else if m.aspect_ratio > wide_limit {
+        } else if m.aspect_ratio > wide_limit && !(drawn && w < 900.0) {
             m.warnings.push(format!(
-                "very wide diagram ({:.0}x{:.0}, ratio {:.2}) — consider `grid-columns` or `direction: down`",
-                w, h, m.aspect_ratio
+                "very wide diagram ({w:.0}x{h:.0}, ratio {:.2}) — consider {stack}",
+                m.aspect_ratio
             ));
         }
     }
@@ -145,7 +158,10 @@ pub fn analyze_svg(svg: &[u8], engine: &str, src_hint: &str) -> Metrics {
         let mut clipped_left = 0;
         let mut clipped_right = 0;
         let mut boxes = Vec::new();
-        let check_overlaps = matches!(engine, "plot" | "structure" | "scene" | "crop" | "geo");
+        let check_overlaps = matches!(
+            engine,
+            "plot" | "structure" | "scene" | "crop" | "geo" | "puml"
+        );
         let mut pos = 0;
         while let Some(rel) = s[pos..].find("<text") {
             let start = pos + rel;
@@ -182,7 +198,10 @@ pub fn analyze_svg(svg: &[u8], engine: &str, src_hint: &str) -> Metrics {
                 .and_then(|v| num_prefix(&v))
                 .filter(|v| *v > 0.0)
                 .unwrap_or(12.0);
-            let est_w = max_len as f64 * fs * 0.56;
+            // PlantUML states the exact width.
+            let est_w = attr(tag, "textLength")
+                .and_then(|v| num_prefix(&v))
+                .unwrap_or(max_len as f64 * fs * 0.56);
             let anchor = attr(tag, "text-anchor").unwrap_or_default();
             let (left_edge, right_edge) = match anchor.as_str() {
                 "end" => (x - est_w, x),
@@ -236,6 +255,18 @@ pub fn analyze_svg(svg: &[u8], engine: &str, src_hint: &str) -> Metrics {
                 ));
             }
         }
+    }
+
+    let boxes = match engine {
+        "d2" => s.matches("data-region=").count(),
+        "puml" => s.matches("class=\"entity\"").count() + s.matches("participant-head\"").count(),
+        _ => 0,
+    };
+    // Animated drawings repeat their boxes in every step.
+    if boxes > 16 && !s.contains("data-d2-animation") {
+        m.warnings.push(format!(
+            "{boxes} boxes are too many to follow — keep the ones this lesson explains (about 12), or split the figure"
+        ));
     }
 
     let marker = "data-scene-warning=\"";

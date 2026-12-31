@@ -94,7 +94,9 @@ pub fn render_live_for(
     let _ = writeln!(out, "  {:<12} {d2_line}", "D2 engine:");
 
     let puml = crate::visual::detect_plantuml(false);
-    let java_part = if puml.java {
+    let java_part = if puml.native {
+        "OK (built in, no Java needed)".to_owned()
+    } else if puml.java {
         if puml.java_version.is_empty() {
             "Java OK".to_owned()
         } else {
@@ -103,14 +105,16 @@ pub fn render_live_for(
     } else {
         "Java missing".to_owned()
     };
-    let jar_part = if puml.jar {
+    let jar_part = if puml.native {
+        puml.jar_version.clone()
+    } else if puml.jar {
         if puml.jar_version.is_empty() {
             "jar OK".to_owned()
         } else {
             format!("jar {}", puml.jar_version)
         }
-    } else if puml.java {
-        "jar missing (auto-installs on use, or run: carrel tools install plantuml)".to_owned()
+    } else if puml.java || cfg!(not(all(target_os = "macos", target_arch = "x86_64"))) {
+        "PlantUML missing (auto-installs on use, or run: carrel tools install plantuml)".to_owned()
     } else {
         "jar missing".to_owned()
     };

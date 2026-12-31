@@ -2,6 +2,7 @@
 
 use super::VisualError;
 use super::engine::DiagramEngine;
+use super::{d2, puml, source};
 use crate::download::{Downloader, HttpDownloader, Progress};
 use crate::fsutil;
 pub use crate::procutil::{CommandOutput, CommandSpec};
@@ -16,18 +17,63 @@ use std::{
     },
 };
 
-pub const PLANTUML_VERSION: &str = "1.2026.2";
+pub const PLANTUML_VERSION: &str = "1.2026.10";
 
 /// Go's `model.PlantUMLInfo`, used by `GET /api/app`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct PlantUmlInfo {
+    /// The native program is installed: neither Java nor the jar is needed.
+    pub native: bool,
     pub java: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub java_version: String,
     pub jar: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub jar_version: String,
+}
+
+impl PlantUmlInfo {
+    pub fn ready(&self) -> bool {
+        self.native || (self.java && self.jar)
+    }
+}
+
+/// Release asset with PlantUML as a native program. Other platforms use Java.
+fn native_plantuml_asset() -> Option<String> {
+    let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => "linux-amd64",
+        ("linux", "aarch64") => "linux-arm64",
+        ("macos", "aarch64") => "macos-arm64",
+        ("windows", "x86_64") => "windows-amd64",
+        _ => return None,
+    };
+    Some(format!("native-plantuml-{platform}-{PLANTUML_VERSION}.zip"))
+}
+
+fn native_plantuml_path_in(tools_dir: &Path) -> PathBuf {
+    let exe = if cfg!(windows) {
+        "plantuml.exe"
+    } else {
+        "plantuml"
+    };
+    tools_dir
+        .join(format!("plantuml-{PLANTUML_VERSION}"))
+        .join(exe)
+}
+
+/// `$CARREL_PLANTUML_BIN`, then the program Carrel installed.
+pub fn find_native_plantuml_in(tools_dir: &Path) -> Option<PathBuf> {
+    env::var_os("CARREL_PLANTUML_BIN")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .into_iter()
+        .chain([native_plantuml_path_in(tools_dir)])
+        .find(|p| p.is_file())
+}
+
+fn find_native_plantuml() -> Option<PathBuf> {
+    find_native_plantuml_in(&crate::config::config_dir().join("tools"))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -319,6 +365,9 @@ impl CommandRunner for SystemCommandRunner {
 
 /// Java/jar discovery and version output, injectable for offline tests.
 pub trait ToolProbe: Send + Sync {
+    fn native(&self) -> bool {
+        false
+    }
     fn java(&self) -> Option<PathBuf>;
     fn jar(&self) -> Option<PathBuf>;
     fn version(&self, spec: &CommandSpec) -> Option<String>;
@@ -328,6 +377,10 @@ pub trait ToolProbe: Send + Sync {
 pub struct SystemToolProbe;
 
 impl ToolProbe for SystemToolProbe {
+    fn native(&self) -> bool {
+        find_native_plantuml().is_some()
+    }
+
     fn java(&self) -> Option<PathBuf> {
         find_java()
     }
@@ -473,11 +526,28 @@ fn fast_plantuml_info() -> PlantUmlInfo {
         .as_deref()
         .and_then(jar_file_version)
         .unwrap_or_default();
+    let native = SystemToolProbe.native();
     PlantUmlInfo {
+        native,
         java: java.is_some(),
         java_version: String::new(),
         jar: jar.is_some(),
-        jar_version,
+        jar_version: if native {
+            PLANTUML_VERSION.to_owned()
+        } else {
+            jar_version
+        },
+    }
+}
+
+/// `cached` with its installed parts checked again; versions are kept.
+fn fast_plantuml_info_like(cached: &PlantUmlInfo) -> PlantUmlInfo {
+    let now = fast_plantuml_info();
+    PlantUmlInfo {
+        native: now.native,
+        java: now.java,
+        jar: now.jar,
+        ..cached.clone()
     }
 }
 
@@ -497,11 +567,17 @@ fn probe_info(probe: &dyn ToolProbe) -> PlantUmlInfo {
                 .and_then(|(java, jar)| probe.version(&jar_version_command(java, jar)))
         })
         .unwrap_or_default();
+    let native = probe.native();
     PlantUmlInfo {
+        native,
         java: java.is_some(),
         java_version,
         jar: jar.is_some(),
-        jar_version,
+        jar_version: if native {
+            PLANTUML_VERSION.to_owned()
+        } else {
+            jar_version
+        },
     }
 }
 
@@ -529,7 +605,7 @@ pub fn detect_plantuml(force: bool) -> PlantUmlInfo {
             .unwrap_or_else(|error| error.into_inner())
             .clone()
         {
-            if !cached.jar || SystemToolProbe.jar().is_some() {
+            if cached == fast_plantuml_info_like(&cached) {
                 return cached;
             }
             *cache.lock().unwrap_or_else(|error| error.into_inner()) = None;
@@ -550,18 +626,14 @@ pub fn detect_plantuml(force: bool) -> PlantUmlInfo {
     detect_plantuml_with(&SystemToolProbe, true)
 }
 
-/// Download the pinned jar into `tools_dir`, verifying size and replacing atomically.
-pub fn install_plantuml_in(
-    tools_dir: &Path,
+static PLANTUML_INSTALL_LOCK: Mutex<()> = Mutex::new(());
+
+/// Downloads one asset of the pinned release and checks its size and SHA-256.
+fn plantuml_asset(
+    name: &str,
     downloader: &dyn Downloader,
     progress: &dyn Progress,
-) -> Result<PathBuf, VisualError> {
-    let dest = tools_dir.join(format!("plantuml-{PLANTUML_VERSION}.jar"));
-    if dest.metadata().is_ok_and(|meta| meta.len() > 1 << 20) {
-        progress.log(&format!("Already installed: {}", dest.display()));
-        return Ok(dest);
-    }
-    let asset = format!("plantuml-{PLANTUML_VERSION}.jar");
+) -> Result<Vec<u8>, VisualError> {
     let api =
         format!("https://api.github.com/repos/plantuml/plantuml/releases/tags/v{PLANTUML_VERSION}");
     progress.log(&format!(
@@ -570,40 +642,132 @@ pub fn install_plantuml_in(
     let release = downloader.get(&api, Some("application/vnd.github+json"))?;
     let release: serde_json::Value = serde_json::from_slice(&release)
         .map_err(|error| VisualError::Invalid(format!("release response: {error}")))?;
-    let mut url = String::new();
-    let mut size = 0_u64;
-    if let Some(assets) = release.get("assets").and_then(|value| value.as_array()) {
-        for candidate in assets {
-            if candidate.get("name").and_then(|v| v.as_str()) == Some(asset.as_str()) {
-                url = candidate
-                    .get("browser_download_url")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default()
-                    .to_owned();
-                size = candidate
-                    .get("size")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or_default();
-                break;
-            }
-        }
-    }
-    if url.is_empty() {
-        return Err(VisualError::Invalid(format!(
-            "release v{PLANTUML_VERSION} has no asset {asset}"
-        )));
-    }
+    let asset = release["assets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|a| a["name"] == name)
+        .ok_or_else(|| {
+            VisualError::Invalid(format!("release v{PLANTUML_VERSION} has no asset {name}"))
+        })?;
+    let url = asset["browser_download_url"].as_str().unwrap_or_default();
+    let size = asset["size"].as_u64().unwrap_or_default();
     progress.log(&format!(
         "Downloading {url} ({:.1} MB)",
         size as f64 / 1_000_000.0
     ));
-    let bytes = downloader.get(&url, None)?;
+    let bytes = downloader.get(url, None)?;
     if size > 0 && bytes.len() as u64 != size {
         return Err(VisualError::Invalid(format!(
             "download incomplete: {} of {size} bytes",
             bytes.len()
         )));
     }
+    if let Some(want) = asset["digest"]
+        .as_str()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        && sha256(&bytes) != want
+    {
+        return Err(VisualError::Invalid(format!(
+            "{name} does not match its published checksum"
+        )));
+    }
+    Ok(bytes)
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Installs PlantUML into `tools_dir`: the native program where one exists,
+/// otherwise the jar, which needs Java.
+pub fn install_plantuml_in(
+    tools_dir: &Path,
+    downloader: &dyn Downloader,
+    progress: &dyn Progress,
+) -> Result<PathBuf, VisualError> {
+    let _guard = PLANTUML_INSTALL_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dest = match native_plantuml_asset() {
+        Some(asset) => install_native_plantuml(tools_dir, &asset, downloader, progress)?,
+        None => install_plantuml_jar(tools_dir, downloader, progress)?,
+    };
+    progress.log(&format!("Installed {}", dest.display()));
+    Ok(dest)
+}
+
+fn install_native_plantuml(
+    tools_dir: &Path,
+    asset: &str,
+    downloader: &dyn Downloader,
+    progress: &dyn Progress,
+) -> Result<PathBuf, VisualError> {
+    let dest = native_plantuml_path_in(tools_dir);
+    if dest.is_file() {
+        return Ok(dest);
+    }
+    let bytes = plantuml_asset(asset, downloader, progress)?;
+    fs::create_dir_all(tools_dir)?;
+    // Unpacked aside and moved in one step, so a half-written program is never run.
+    let part = tempfile::Builder::new()
+        .prefix(".plantuml-")
+        .tempdir_in(tools_dir)?;
+    let bad = |error: zip::result::ZipError| {
+        VisualError::Invalid(format!("PlantUML archive is invalid: {error}"))
+    };
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(bad)?;
+    for at in 0..archive.len() {
+        let mut entry = archive.by_index(at).map_err(bad)?;
+        // Program and libraries sit side by side: only file names matter.
+        let Some(name) = entry
+            .enclosed_name()
+            .and_then(|p| p.file_name().map(|n| n.to_owned()))
+            .filter(|_| entry.is_file())
+        else {
+            continue;
+        };
+        let path = part.path().join(name);
+        std::io::copy(&mut entry, &mut fs::File::create(&path)?)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+        }
+    }
+    let (Some(folder), Some(program)) = (dest.parent(), dest.file_name()) else {
+        return Err(VisualError::Invalid("invalid tools path".to_owned()));
+    };
+    if !part.path().join(program).is_file() {
+        return Err(VisualError::Invalid(
+            "the PlantUML archive has no program in it".to_owned(),
+        ));
+    }
+    if folder.exists() {
+        fs::remove_dir_all(folder)?;
+    }
+    fs::rename(part.keep(), folder)?;
+    Ok(dest)
+}
+
+fn install_plantuml_jar(
+    tools_dir: &Path,
+    downloader: &dyn Downloader,
+    progress: &dyn Progress,
+) -> Result<PathBuf, VisualError> {
+    let dest = tools_dir.join(format!("plantuml-{PLANTUML_VERSION}.jar"));
+    if dest.metadata().is_ok_and(|meta| meta.len() > 1 << 20) {
+        return Ok(dest);
+    }
+    let bytes = plantuml_asset(
+        &format!("plantuml-{PLANTUML_VERSION}.jar"),
+        downloader,
+        progress,
+    )?;
     fs::create_dir_all(tools_dir)?;
     let part = dest.with_extension("jar.part");
     fs::write(&part, &bytes)?;
@@ -611,7 +775,6 @@ pub fn install_plantuml_in(
         let _ = fs::remove_file(&part);
         return Err(error.into());
     }
-    progress.log(&format!("Installed {}", dest.display()));
     Ok(dest)
 }
 
@@ -624,18 +787,29 @@ pub fn install_plantuml(progress: &dyn Progress) -> Result<PathBuf, VisualError>
 }
 
 /// PlantUML's `-pipe` error format, as `<file>:<line>: <message>`.
-pub fn plantuml_error(file: &str, stderr: &str, failed: bool) -> String {
+///
+/// `added` lines were put near the top by Carrel and are taken off again.
+pub fn plantuml_error(file: &str, stderr: &str, failed: bool, added: usize) -> String {
     let text = stderr.trim().replace("\r\n", "\n");
     let lines: Vec<&str> = text.split('\n').collect();
     if lines.len() >= 2
         && lines[0].trim() == "ERROR"
         && let Ok(line) = lines[1].trim().parse::<i32>()
     {
-        let mut message = lines[2..].join(" ").trim().to_owned();
+        let mut message = lines[2..]
+            .iter()
+            .filter(|l| !l.starts_with("Error line "))
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim()
+            .to_owned();
         if message.is_empty() {
             message = "syntax error".to_owned();
         }
-        return format!("{file}:{}: {message}", line + 1);
+        let line = usize::try_from(line + 1).unwrap_or(1);
+        let line = if line > added + 1 { line - added } else { line };
+        return format!("{file}:{line}: {message}");
     }
     let detail = if text.is_empty() && failed {
         "process failed".to_owned()
@@ -645,71 +819,38 @@ pub fn plantuml_error(file: &str, stderr: &str, failed: bool) -> String {
     format!("{file}: {detail}")
 }
 
-/// Standard D2 classes, prepended when the source declares none.
-pub const D2_PRELUDE: &str = r##"classes: {
-  focus: { style: { fill: "#EFF6FF"; stroke: "#2563EB"; stroke-width: 2; border-radius: 8; shadow: false } }
-  external: { style: { fill: "transparent"; stroke: "#94A3B8"; stroke-dash: 4; border-radius: 8 } }
-  ok: { style: { fill: "#ECF8F0"; stroke: "#15803D"; stroke-width: 2; border-radius: 8 } }
-  warn: { style: { fill: "#FDF6E3"; stroke: "#A15C07"; stroke-width: 2; border-radius: 8 } }
-  danger: { style: { fill: "#FDF0F0"; stroke: "#B91C1C"; stroke-width: 2; border-radius: 8 } }
-  muted: { style: { fill: "transparent"; stroke: "#CBD5E1"; stroke-dash: 3; border-radius: 8 } }
-  c4_person: { shape: person; style: { fill: "#FFFFFF"; stroke: "#1D4ED8"; stroke-width: 2 } }
-  c4_system: { style: { fill: "transparent"; stroke: "#1D4ED8"; stroke-width: 2; border-radius: 8 } }
-  c4_container: { style: { fill: "#FFFFFF"; stroke: "#2563EB"; stroke-width: 2; border-radius: 8; double-border: true } }
-  c4_component: { style: { fill: "#FFFFFF"; stroke: "#2563EB"; stroke-width: 2; border-radius: 6 } }
-  c4_db: { shape: cylinder; style: { fill: "#FFFFFF"; stroke: "#2563EB"; stroke-width: 2 } }
-  c4_boundary: { style: { fill: "transparent"; stroke: "#94A3B8"; stroke-width: 2; stroke-dash: 5; border-radius: 10 } }
-  c4_optional: { style: { fill: "transparent"; stroke: "#94A3B8"; stroke-width: 2; stroke-dash: 5; border-radius: 8 } }
-  folder: { shape: package; style: { fill: "#FFFFFF"; stroke: "#64748B"; stroke-width: 2 } }
-  cloud: { shape: cloud; style: { fill: "#FFFFFF"; stroke: "#2563EB"; stroke-width: 2 } }
-  container: { style: { fill: "#FFFFFF"; stroke: "#2563EB"; stroke-width: 2; border-radius: 8; double-border: true } }
-  server: { style: { fill: "#FFFFFF"; stroke: "#2563EB"; stroke-width: 2; border-radius: 6; multiple: true } }
-  db: { shape: cylinder; style: { fill: "#FFFFFF"; stroke: "#2563EB"; stroke-width: 2 } }
-  queue: { shape: queue; style: { fill: "#FFFFFF"; stroke: "#A15C07"; stroke-width: 2 } }
-  doc: { shape: document; style: { fill: "#FFFFFF"; stroke: "#64748B"; stroke-width: 2 } }
-  service: { shape: hexagon; style: { fill: "#FFFFFF"; stroke: "#15803D"; stroke-width: 2 } }
-  actor: { shape: person; style: { fill: "#FFFFFF"; stroke: "#1D4ED8"; stroke-width: 2 } }
-  decision: { shape: diamond; style: { fill: "#FFFFFF"; stroke: "#A15C07"; stroke-width: 2 } }
-  storage: { shape: stored_data; style: { fill: "#FFFFFF"; stroke: "#64748B"; stroke-width: 2 } }
-  card: { style: { fill: "#FFFFFF"; stroke: "#CBD5E1"; stroke-width: 2; border-radius: 8 } }
-  flow: { style: { animated: true; stroke-width: 2 } }
-}
-"##;
-
-pub fn prepare_d2_source(source: &str) -> String {
-    if source.contains("classes:") {
-        source.to_owned()
-    } else {
-        format!("{D2_PRELUDE}{source}")
-    }
-}
-
-pub fn d2_command(program: &str, source: &str) -> CommandSpec {
-    let mut spec = CommandSpec::new(program, ["-".to_owned(), "-".to_owned()]);
-    spec.stdin = Some(prepare_d2_source(source).into_bytes());
+pub fn d2_command(program: &str, prepared: &d2::Prepared) -> CommandSpec {
+    let mut spec = CommandSpec::new(program, prepared.args.iter().cloned());
+    spec.stdin = Some(prepared.text.clone().into_bytes());
     spec
 }
 
+/// How this computer runs PlantUML.
+#[derive(Clone, Debug)]
+pub enum PlantUml {
+    Native(PathBuf),
+    Java { java: PathBuf, jar: PathBuf },
+}
+
 pub fn plantuml_command(
-    java: &Path,
-    jar: &Path,
+    program: &PlantUml,
     include_dir: &Path,
     source: &[u8],
     cwd: &Path,
 ) -> CommandSpec {
-    let mut spec = CommandSpec::new(
-        java.to_string_lossy().into_owned(),
-        [
-            "-Djava.awt.headless=true".to_owned(),
-            format!("-Dplantuml.include.path={}", include_dir.display()),
-            "-jar".to_owned(),
-            jar.to_string_lossy().into_owned(),
-            "-charset".to_owned(),
-            "UTF-8".to_owned(),
-            "-tsvg".to_owned(),
-            "-pipe".to_owned(),
-        ],
-    );
+    let (program, jar) = match program {
+        PlantUml::Native(path) => (path, None),
+        PlantUml::Java { java, jar } => (java, Some(jar)),
+    };
+    let mut args = vec![
+        "-Djava.awt.headless=true".to_owned(),
+        format!("-Dplantuml.include.path={}", include_dir.display()),
+    ];
+    if let Some(jar) = jar {
+        args.extend(["-jar".to_owned(), jar.to_string_lossy().into_owned()]);
+    }
+    args.extend(["-charset", "UTF-8", "-tsvg", "-pipe"].map(str::to_owned));
+    let mut spec = CommandSpec::new(program.to_string_lossy().into_owned(), args);
     spec.stdin = Some(source.to_vec());
     spec.cwd = Some(cwd.to_path_buf());
     spec
@@ -748,37 +889,63 @@ pub fn stamp_d2_svg(svg: &[u8]) -> Vec<u8> {
 pub struct ProductionDiagramEngine {
     base: PathBuf,
     runner: Arc<dyn CommandRunner>,
-    java: Option<PathBuf>,
-    jar: Option<PathBuf>,
+    puml: Option<PlantUml>,
     include_dir: PathBuf,
     d2_bin: Option<String>,
     auto_install: bool,
+    lang: String,
+}
+
+fn find_plantuml() -> Option<PlantUml> {
+    find_native_plantuml().map(PlantUml::Native).or_else(|| {
+        let jar = SystemToolProbe.jar()?;
+        Some(PlantUml::Java {
+            java: find_java()?,
+            jar,
+        })
+    })
+}
+
+/// Installs what a batch needs once, before several diagrams ask at the same time.
+pub fn install_missing(d2: bool, puml: bool) {
+    if env::var("CARREL_NO_AUTO_INSTALL").ok().as_deref() == Some("1") {
+        return;
+    }
+    let progress = |msg: &str| tracing::info!(tool = "diagrams", "{msg}");
+    if d2 && find_d2_in(&crate::config::config_dir().join("tools")).is_none() {
+        let _ = install_d2(&progress).inspect_err(|e| tracing::warn!(error = %e, "D2 install"));
+    }
+    if puml && find_plantuml().is_none() {
+        let _ = install_plantuml(&progress)
+            .inspect_err(|e| tracing::warn!(error = %e, "PlantUML install"));
+    }
 }
 
 impl ProductionDiagramEngine {
     pub fn new(base: impl Into<PathBuf>) -> Self {
-        let info = detect_plantuml(false);
-        let java = info.java.then(find_java).flatten();
-        let jar = info.jar.then(|| find_jar("")).flatten();
         let tools_dir = crate::config::config_dir().join("tools");
         let d2_bin = find_d2_in(&tools_dir).map(|p| p.to_string_lossy().into_owned());
         Self {
             base: base.into(),
             runner: Arc::new(SystemCommandRunner),
-            java,
-            jar,
+            puml: find_plantuml(),
             include_dir: crate::config::runtime_assets_dir(),
             d2_bin,
             auto_install: true,
+            lang: "en".to_owned(),
         }
     }
 
-    /// Full injection seam; `java`/`jar` may be `None` to test clean errors.
+    pub fn in_language(mut self, lang: &str) -> Self {
+        self.lang = lang.to_owned();
+        self
+    }
+
+    /// Full injection seam; `puml` may be `None` to test clean errors.
     pub fn with_tools(
         base: impl Into<PathBuf>,
         runner: Arc<dyn CommandRunner>,
-        java: Option<PathBuf>,
-        jar: Option<PathBuf>,
+        puml: Option<PlantUml>,
         include_dir: impl Into<PathBuf>,
         d2_bin: impl Into<String>,
     ) -> Self {
@@ -786,21 +953,71 @@ impl ProductionDiagramEngine {
         Self {
             base: base.into(),
             runner,
-            java,
-            jar,
+            puml,
             include_dir: include_dir.into(),
             d2_bin: (!d2.is_empty()).then_some(d2),
             auto_install: false,
+            lang: "en".to_owned(),
         }
     }
 
     fn can_auto_install(&self) -> bool {
         self.auto_install && env::var("CARREL_NO_AUTO_INSTALL").ok().as_deref() != Some("1")
     }
+
+    fn fetch_icon(&self, spec: &str, out: &Path) -> Result<Option<super::Credit>, String> {
+        if !self.auto_install {
+            return Err("icons are not fetched here".to_owned());
+        }
+        let cache = crate::config::config_dir().join("tools").join("icons");
+        crate::assets::fetch(&cache, spec, out, crate::assets::DEFAULT_SIZE).map(|f| f.credit)
+    }
+
+    /// The drawing already on disk, when it came from exactly this input.
+    fn unchanged(&self, file: &str, key: &str) -> Option<Vec<u8>> {
+        let path = fsutil::safe_join(&self.base, file).ok()?;
+        let svg = fs::read_to_string(path.with_extension("svg")).ok()?;
+        svg.contains(key).then(|| svg.into_bytes())
+    }
+}
+
+/// Marks a drawing with what it was made from.
+fn drawing_key(parts: &[&[u8]]) -> String {
+    let mut all = env!("CARGO_PKG_VERSION").as_bytes().to_vec();
+    for part in parts {
+        all.push(0);
+        all.extend_from_slice(part);
+    }
+    format!("<!-- carrel:from={} -->", &sha256(&all)[..24])
+}
+
+fn with_key(mut svg: String, key: &str) -> Vec<u8> {
+    if let Some(at) = svg.rfind("</svg>") {
+        svg.insert_str(at, key);
+    }
+    svg.into_bytes()
 }
 
 impl DiagramEngine for ProductionDiagramEngine {
-    fn render_d2(&self, _file: &str, src: &[u8]) -> Result<Vec<u8>, VisualError> {
+    fn render_d2(&self, file: &str, src: &[u8]) -> Result<Vec<u8>, VisualError> {
+        let path = fsutil::safe_join(&self.base, file)?;
+        let prepared = d2::prepare(
+            &String::from_utf8_lossy(src),
+            &self.base,
+            &self.lang,
+            &|spec, out| self.fetch_icon(spec, out),
+        );
+        let labels = fs::read(path.with_extension("labels.json")).unwrap_or_default();
+        let key = drawing_key(&[
+            prepared.text.as_bytes(),
+            prepared.args.join(" ").as_bytes(),
+            format!("{:?}{:?}", prepared.legend, prepared.warnings).as_bytes(),
+            &labels,
+            self.lang.as_bytes(),
+        ]);
+        if let Some(svg) = self.unchanged(file, &key) {
+            return Ok(svg);
+        }
         let bin = if let Some(b) = &self.d2_bin {
             b.clone()
         } else if self.can_auto_install() {
@@ -813,55 +1030,70 @@ impl DiagramEngine for ProductionDiagramEngine {
                     .to_owned(),
             ));
         };
-        let spec = d2_command(&bin, &String::from_utf8_lossy(src));
-        let output = self.runner.run(&spec)?;
+        let output = self.runner.run(&d2_command(&bin, &prepared))?;
         if !output.success {
-            let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-            return Err(VisualError::Invalid(format!(
-                "D2 failed: {}",
-                if detail.is_empty() {
-                    "non-zero exit status"
-                } else {
-                    &detail
-                }
+            return Err(VisualError::Invalid(d2::error_text(
+                file,
+                &String::from_utf8_lossy(&output.stderr),
             )));
         }
         if output.stdout.is_empty() {
             return Err(VisualError::Invalid("D2 produced no output".to_owned()));
         }
-        Ok(stamp_d2_svg(&output.stdout))
+        let svg = d2::finish(
+            &String::from_utf8_lossy(&output.stdout),
+            &path,
+            &self.lang,
+            &prepared,
+        );
+        Ok(with_key(
+            String::from_utf8_lossy(&stamp_d2_svg(svg.as_bytes())).into_owned(),
+            &key,
+        ))
     }
 
     fn render_puml(&self, file: &str) -> Result<Vec<u8>, VisualError> {
-        let java = self.java.as_deref().ok_or_else(|| {
-            VisualError::Invalid(
-                "Java not found: install a Java 11+ runtime (for example Microsoft OpenJDK or Temurin), then try again"
-                    .to_owned(),
-            )
-        })?;
-        let auto_jar = if self.jar.is_none() && self.can_auto_install() {
-            install_plantuml(&|msg: &str| tracing::info!(tool = "plantuml", "{msg}"))
-                .ok()
-                .inspect(|_| {
-                    detect_plantuml(true);
-                })
-        } else {
-            None
-        };
-        let jar = self.jar.as_deref().or(auto_jar.as_deref()).ok_or_else(|| {
-            VisualError::Invalid(
-                "PlantUML is not installed: open Carrel > Settings and install PlantUML".to_owned(),
-            )
-        })?;
         let path = fsutil::safe_join(&self.base, file)?;
         let source = fs::read(&path)?;
-        let mut spec = plantuml_command(
-            java,
-            jar,
-            &self.include_dir,
-            &source,
-            path.parent().unwrap_or(&self.base),
+        let folder = path.parent().unwrap_or(&self.base);
+        let prepared = puml::prepare(
+            &String::from_utf8_lossy(&source),
+            folder,
+            &self.lang,
+            &|spec, out| self.fetch_icon(spec, out),
         );
+        let theme = ["carrel.iuml", "carrel-c4.iuml"]
+            .map(|name| fs::read(self.include_dir.join(name)).unwrap_or_default());
+        let key = drawing_key(&[
+            prepared.text.as_bytes(),
+            prepared.warnings.join("\n").as_bytes(),
+            &prepared.icons,
+            &theme[0],
+            &theme[1],
+            PLANTUML_VERSION.as_bytes(),
+        ]);
+        if let Some(svg) = self.unchanged(file, &key) {
+            return Ok(svg);
+        }
+        let installed;
+        let program = match &self.puml {
+            Some(program) => program,
+            None => {
+                if self.can_auto_install() {
+                    install_plantuml(&|msg: &str| tracing::info!(tool = "plantuml", "{msg}"))?;
+                    detect_plantuml(true);
+                }
+                installed = self.auto_install.then(find_plantuml).flatten();
+                installed.as_ref().ok_or_else(|| {
+                    VisualError::Invalid(
+                        "PlantUML is not installed (run `carrel tools install plantuml`; computers without a native version also need Java 11 or newer)"
+                            .to_owned(),
+                    )
+                })?
+            }
+        };
+        let mut spec =
+            plantuml_command(program, &self.include_dir, prepared.text.as_bytes(), folder);
         if needs_builtin_layout() {
             spec.args.push("-Playout=smetana".to_owned());
         }
@@ -872,6 +1104,7 @@ impl DiagramEngine for ProductionDiagramEngine {
                 &path.to_string_lossy(),
                 &stderr,
                 !output.success,
+                prepared.added,
             )));
         }
         if output.stdout.is_empty() {
@@ -880,12 +1113,15 @@ impl DiagramEngine for ProductionDiagramEngine {
                 path.display()
             )));
         }
-        Ok(output.stdout)
+        let svg = source::with_warnings(
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            &prepared.warnings,
+        );
+        Ok(with_key(svg, &key))
     }
 
     fn resolve_asset(&self, spec: &str, out_path: &Path) -> Result<(), VisualError> {
-        let cache = crate::config::config_dir().join("tools").join("icons");
-        crate::assets::fetch(&cache, spec, out_path, crate::assets::DEFAULT_SIZE)
+        self.fetch_icon(spec, out_path)
             .map(|_| ())
             .map_err(VisualError::Invalid)
     }
@@ -933,11 +1169,12 @@ mod tests {
 
     #[test]
     fn command_builders_and_parsers() {
-        let java = Path::new("java");
-        let jar = Path::new("plantuml.jar");
+        let program = PlantUml::Java {
+            java: "java".into(),
+            jar: "plantuml.jar".into(),
+        };
         let puml = plantuml_command(
-            java,
-            jar,
+            &program,
             Path::new("runtime"),
             b"@startuml",
             Path::new("diagrams"),
@@ -946,13 +1183,13 @@ mod tests {
         assert!(puml.args.iter().any(|a| a == "-tsvg"));
         assert_eq!(puml.stdin.as_deref(), Some(b"@startuml".as_slice()));
         assert_eq!(puml.cwd.as_deref(), Some(Path::new("diagrams")));
-        let d2 = d2_command("d2", "a -> b");
-        assert_eq!(d2.args, vec!["-", "-"]);
-        assert!(
-            String::from_utf8(d2.stdin.unwrap())
-                .unwrap()
-                .contains(D2_PRELUDE)
+        let native = plantuml_command(
+            &PlantUml::Native("plantuml".into()),
+            Path::new("runtime"),
+            b"@startuml",
+            Path::new("diagrams"),
         );
+        assert!(!native.args.iter().any(|a| a == "-jar"));
         assert_eq!(
             parse_java_version("openjdk version \"21.0.2\" 2024"),
             Some("21.0.2".into())
@@ -962,7 +1199,12 @@ mod tests {
             Some("1.2026.2".into())
         );
         assert_eq!(
-            plantuml_error("a.puml", "ERROR\n3\nbad token\n", false),
+            plantuml_error(
+                "a.puml",
+                "ERROR\n5\nbad token\nError line 6 in standard input\n",
+                false,
+                2
+            ),
             "a.puml:4: bad token"
         );
     }
@@ -977,10 +1219,10 @@ mod tests {
             },
             calls: Mutex::new(Vec::new()),
         });
+        let dir = tempfile::tempdir().unwrap();
         let engine = ProductionDiagramEngine::with_tools(
-            "diagrams",
+            dir.path(),
             runner.clone(),
-            None,
             None,
             "runtime",
             "d2-test",
@@ -1002,7 +1244,7 @@ mod tests {
         )
         .into_bytes();
         let messages = Mutex::new(Vec::new());
-        install_plantuml_in(
+        install_plantuml_jar(
             &tmp.path().join("tools"),
             &FakeDownloader { release, jar },
             &|line: &str| messages.lock().unwrap().push(line.to_owned()),
@@ -1018,9 +1260,79 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|m| m.contains("Installed"))
+                .any(|m| m.contains("Downloading"))
         );
         assert!(!installed.with_extension("jar.part").exists());
+    }
+
+    #[test]
+    fn native_plantuml_is_unpacked_and_checked() {
+        use std::io::Write as _;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let exe = if cfg!(windows) {
+            "plantuml.exe"
+        } else {
+            "plantuml"
+        };
+        for name in [exe, "libawt.so"] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(b"program").unwrap();
+        }
+        let archive = zip.finish().unwrap().into_inner();
+        let release = |digest: &str| {
+            format!(
+                r#"{{"assets":[{{"name":"native.zip","browser_download_url":"https://example.test/n.zip","size":{},"digest":"sha256:{digest}"}}]}}"#,
+                archive.len()
+            )
+            .into_bytes()
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let install = |digest: &str| {
+            let from = FakeDownloader {
+                release: release(digest),
+                jar: archive.clone(),
+            };
+            install_native_plantuml(tmp.path(), "native.zip", &from, &|_: &str| {})
+        };
+        assert!(install("00").unwrap_err().to_string().contains("checksum"));
+        assert!(!native_plantuml_path_in(tmp.path()).exists());
+        let program = install(&sha256(&archive)).unwrap();
+        assert_eq!(find_native_plantuml_in(tmp.path()), Some(program.clone()));
+        assert!(program.with_file_name("libawt.so").is_file());
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn unchanged_source_is_not_drawn_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let runner = Arc::new(FakeRunner {
+            output: CommandOutput {
+                stdout: b"<svg viewBox=\"0 0 9 9\"></svg>".to_vec(),
+                stderr: Vec::new(),
+                success: true,
+            },
+            calls: Mutex::new(Vec::new()),
+        });
+        let engine = ProductionDiagramEngine::with_tools(
+            dir.path(),
+            runner.clone(),
+            Some(PlantUml::Native("plantuml".into())),
+            "runtime",
+            "d2",
+        );
+        let puml = dir.path().join("a.puml");
+        fs::write(&puml, "@startuml\nA -> B\n@enduml\n").unwrap();
+        let d2 = dir.path().join("b.d2");
+        fs::write(&d2, "a -> b\n").unwrap();
+        for _ in 0..2 {
+            crate::visual::render_diagram(&engine, &puml).unwrap();
+            crate::visual::render_diagram(&engine, &d2).unwrap();
+        }
+        assert_eq!(runner.calls.lock().unwrap().len(), 2);
+        fs::write(&d2, "a -> c\n").unwrap();
+        crate::visual::render_diagram(&engine, &d2).unwrap();
+        assert_eq!(runner.calls.lock().unwrap().len(), 3);
     }
 
     #[test]

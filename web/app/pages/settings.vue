@@ -91,10 +91,7 @@ const modelItems = computed(() => modelItemsFor(provider.value?.id ?? ''))
 const loadingModelsFor = (providerId: string) =>
   (refreshing.value || app.loading) && !(app.info?.providers.find((x) => x.id === providerId)?.models.length)
 
-function pickModel(v: string) {
-  model.value = v
-  commitModel()
-}
+const pickModel = (v: string) => { model.value = v; commitModel() }
 async function set<K extends keyof Settings>(k: K, v: Settings[K]) {
   try {
     await saveSettings({ [k]: v } as Partial<Settings>)
@@ -110,6 +107,7 @@ async function installD2() {
     reportError(e)
   }
 }
+const plantumlReady = computed(() => { const p = app.info?.plantuml; return !!(p?.native || (p?.java && p.jar)) })
 async function installPlantuml() {
   try {
     await api.installPlantuml()
@@ -675,10 +673,10 @@ const provName = (id: string) => app.info?.providers.find((p) => p.id === id)?.n
                 </li>
                 <li v-if="app.info!.plantuml">
                   <b>PlantUML</b>
-                  <UBadge :color="app.info!.plantuml.java && app.info!.plantuml.jar ? 'success' : 'warning'" variant="soft" size="sm">
-                    {{ !app.info!.plantuml.java ? $t('settings.javaMissing') : app.info!.plantuml.jar ? $t('settings.ok') : $t('settings.missing') }}<template v-if="app.info!.plantuml.jar_version"> · {{ app.info!.plantuml.jar_version }}</template>
+                  <UBadge :color="plantumlReady ? 'success' : 'warning'" variant="soft" size="sm">
+                    {{ plantumlReady ? $t('settings.ok') : app.info!.plantuml.jar && !app.info!.plantuml.java ? $t('settings.javaMissing') : $t('settings.missing') }}<template v-if="app.info!.plantuml.jar_version"> · {{ app.info!.plantuml.jar_version }}</template>
                   </UBadge>
-                  <UButton v-if="!app.info!.plantuml.jar" class="req-action" size="xs" variant="soft" icon="i-lucide-download" @click="installPlantuml">{{ $t('settings.installPlantuml') }}</UButton>
+                  <UButton v-if="!plantumlReady" class="req-action" size="xs" variant="soft" icon="i-lucide-download" @click="installPlantuml">{{ $t('settings.installPlantuml') }}</UButton>
                 </li>
                 <li>
                   <b>{{ $t('settings.pdfTools') }}</b>

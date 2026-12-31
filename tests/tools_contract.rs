@@ -6,7 +6,7 @@ use std::sync::Arc;
 use support::*;
 
 const JSON: &[(&str, &str)] = &[("content-type", "application/json")];
-const PLANTUML_VERSION: &str = "1.2026.2";
+const PLANTUML_VERSION: &str = carrel_rs::visual::PLANTUML_VERSION;
 
 /// Every id in `model::PROVIDER_IDS`.
 const KNOWN_PROVIDERS: &[(&str, &str)] = &[

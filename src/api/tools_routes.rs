@@ -244,6 +244,9 @@ async fn uninstall_tool(
                     if fname.starts_with("plantuml") && fname.ends_with(".jar") {
                         fsutil::remove_file_retry(&entry.path())?;
                         removed = true;
+                    } else if fname.starts_with("plantuml-") && entry.path().is_dir() {
+                        fsutil::remove_dir_all_retry(&entry.path())?;
+                        removed = true;
                     }
                 }
             }
