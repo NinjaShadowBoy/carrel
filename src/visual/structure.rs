@@ -453,7 +453,11 @@ fn render_timeline(fig: &Fig, spec: &StructureSpec, lang: &str) -> Vec<u8> {
             let c = map_x(t);
             if c < a { (c, a) } else { (a, c) }
         };
-        let band_w = (x2 - x1).max(4.0);
+        // Wide enough to read as a stage and to hold its own name, even when it
+        // covers a single event.
+        let name_w = era.label.resolve(lang, "en").chars().count() as f64 * 6.4 + 20.0;
+        let band_w = (x2 - x1 + 40.0).max(name_w);
+        let x1 = ((x1 + x2 - band_w) / 2.0).max(4.0);
         let cat_name = format!("cat-{}", (i % 6) + 1);
         let tone_name = if era.tone.is_empty() {
             cat_name.as_str()

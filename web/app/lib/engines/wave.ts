@@ -10,7 +10,29 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
-function postProcessWaveSvg(svg: string): string {
+const BANDS = ['#ffffb4', '#ffe0b9', '#b9e0ff', '#ccfdfe', '#cdfdc5', '#f0c1fb', '#f5c2c0'].map((pastel, i) => {
+  const cat = [3, 5, 1, 2, 2, 4, 5][i]
+  const share = i === 4 || i === 6 ? 30 : 18
+  return [pastel, `color-mix(in srgb, var(--diag-cat-${cat}) ${share}%, var(--diag-bg, #ffffff))`] as const
+})
+
+/**
+ * "0110" asks WaveDrom for a glitch between the two 1s. Writers mean a level
+ * that lasts, which is "01.0".
+ */
+export function holdLevels(signal: unknown): unknown {
+  if (Array.isArray(signal)) return signal.map(holdLevels)
+  if (!isPlainObject(signal) || typeof signal.wave !== 'string') return signal
+  let level = ''
+  const wave = signal.wave.replace(/[^.|]/g, (c) => {
+    const held = c === level && (c === '0' || c === '1')
+    level = c
+    return held ? '.' : c
+  })
+  return { ...signal, wave }
+}
+
+export function postProcessWaveSvg(svg: string): string {
   // Tag root <svg> as Carrel adaptive wave diagram
   let out = svg.replace(
     /<svg\b([^>]*)>/i,
@@ -24,7 +46,7 @@ function postProcessWaveSvg(svg: string): string {
     '$1="var(--diag-ink, #18181b)"',
   )
   out = out.replace(
-    /(fill|stroke):\s*(#000000|#000|#111111|#111|black|rgb\(0,\s*0,\s*0\))/gi,
+    /(fill|stroke):\s*(#000000|#000|#111111|#111|black|rgb\(0,\s*0,\s*0\))(?![0-9a-f])/gi,
     '$1:var(--diag-ink, #18181b)',
   )
 
@@ -34,9 +56,13 @@ function postProcessWaveSvg(svg: string): string {
     '$1="var(--diag-surface, #fafafa)"',
   )
   out = out.replace(
-    /(fill|stroke):\s*(#ffffff|#fff|white|rgb\(255,\s*255,\s*255\))/gi,
+    /(fill|stroke):\s*(#ffffff|#fff|white|rgb\(255,\s*255,\s*255\))(?![0-9a-f])/gi,
     '$1:var(--diag-surface, #fafafa)',
   )
+
+  // Value bands: the skin's pastels become theme tints, readable in dark mode too
+  for (const [pastel, tint] of BANDS) out = out.replaceAll(`fill:${pastel}`, `fill:${tint}`)
+  out = out.replaceAll('#0041c4', 'var(--diag-accent, #2563eb)')
 
   // Subtle grid/gray strokes -> adaptive --diag-rule-strong
   out = out.replace(
@@ -83,6 +109,7 @@ export async function renderWave(
   }
 
   const src: Record<string, unknown> = { ...rawSpec }
+  if (src.signal) src.signal = holdLevels(src.signal)
   if (!src.signal && !src.reg && !src.assign) {
     throw new Error('wave spec must contain "signal", "reg", or "assign"')
   }

@@ -32,6 +32,8 @@ Render:   carrel render diagrams/<name>.fig.json  ->  diagrams/<name>.svg
        Servier/Bioicons plates like bio-brain, bio-heart, bio-lung, bio-kidney,
        bio-liver, bio-stomach, bio-intestine, bio-musculature, bio-mitosis,
        bio-meiosis, bio-antibody, bio-cell-complete, bio-neurons, bio-skin).
+     A photo shows a thing, not how it works: for forces, flow or structure search for a
+     "cross section", "cutaway" or "diagram", and pin the path in numbered order.
   2. Embed it in an atlas .fig.json using "source" (accepts a local .svg/.png/.jpg
      OR directly a "wiki:...", "servier:...", "bio:...", "med:...", or "https://..."
      spec, which carrel render auto-downloads and caches into diagrams/assets/!).

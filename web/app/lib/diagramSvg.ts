@@ -74,6 +74,7 @@ export function hydrateDiagramSvg(
   }
 
   const adaptive = svg.getAttribute('data-carrel-theme') === 'adaptive'
+  inlineUses(svg)
 
   // PlantUML emits preserveAspectRatio="none" and inline style="width:..px;height:..px"
   // on the root <svg>, which overrides CSS width/height:auto and squishes diagrams
@@ -190,6 +191,28 @@ export function hydrateDiagramSvg(
   const serialized = new XMLSerializer().serializeToString(svg)
   const html = sanitizeDiagramSvg(serialized)
   return { html, adaptive }
+}
+
+/**
+ * WaveDrom draws every signal with `<use>`, which the sanitizer removes because
+ * it can load other files. Copies of the same drawing's own shapes are safe.
+ */
+function inlineUses(svg: Element) {
+  for (const use of Array.from(svg.querySelectorAll('use'))) {
+    const href = use.getAttribute('href') ?? use.getAttributeNS('http://www.w3.org/1999/xlink', 'href')
+    const source = href?.startsWith('#') ? svg.querySelector(`[id="${cssEscape(href.slice(1))}"]`) : null
+    if (!source || source.contains(use) || source.querySelector('use')) continue
+    const copy = source.cloneNode(true) as Element
+    copy.removeAttribute('id')
+    const holder = svg.ownerDocument.createElementNS(SVG_NS, 'g')
+    const x = use.getAttribute('x')
+    const y = use.getAttribute('y')
+    const move = x || y ? `translate(${Number(x) || 0},${Number(y) || 0})` : ''
+    const transform = [use.getAttribute('transform'), move].filter(Boolean).join(' ')
+    if (transform) holder.setAttribute('transform', transform)
+    holder.appendChild(copy)
+    use.replaceWith(holder)
+  }
 }
 
 function replaceWithPin(doc: Document, el: Element, num: number) {

@@ -1144,9 +1144,9 @@ pub fn render_atlas(file_path: &Path, fig: &Fig, opts: &Options) -> Result<Vec<u
                 "no callouts: every part got its plain English name; add callouts for the parts the lesson explains, in the lesson's words"
                     .to_owned(),
             );
-        } else if !tpl.inner.contains("<text") && !tpl.inner.contains("<image") {
+        } else if !tpl.inner.contains("<text") {
             warnings.push(
-                "no pins: if the picture has no readable labels of its own, pin the parts the lesson names"
+                "no pins: pin the parts the lesson explains, unless the picture has its own printed labels"
                     .to_owned(),
             );
         }

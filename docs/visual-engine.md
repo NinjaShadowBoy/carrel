@@ -208,6 +208,9 @@ Embedded `<script>` tags, `on*` event handlers, and external `href` URLs are
 stripped. When a figure is opened in `ImageLightbox.vue`, the hydrated inline
 SVG (or cached image) is shown with pinch-to-zoom and pan.
 
+`hydrateDiagramSvg` first replaces `<use href="#id">` with a copy of that shape,
+since the sanitizer removes every `<use>` and WaveDrom draws all signals with it.
+
 ### 3.4 Tier B SVG Snapshot Cache
 
 For Tier B engines (`chem`, `chart`, `geo`, `wave`):

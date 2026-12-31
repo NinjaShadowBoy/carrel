@@ -14,6 +14,18 @@ describe('diagramSvg post-hydration XSS sanitization & KaTeX preservation', () =
     mathReady.value = true
   })
 
+  it('keeps shapes drawn with <use> from the same file only', () => {
+    const { html } = hydrateDiagramSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 9 9">' +
+        '<defs><g id="pclk"><path d="M0,20 0,0 20,0"/></g></defs>' +
+        '<use xlink:href="#pclk" transform="translate(40)"/><use xlink:href="https://evil.example/a.svg#x"/></svg>',
+      { lang: 'en' },
+    )
+    expect(html).toContain('transform="translate(40)"')
+    expect(html.match(/M0,20 0,0 20,0/g)).toHaveLength(2)
+    expect(html).not.toContain('evil.example')
+  })
+
   it('neutralizes <img onerror> injected in data-math while preserving valid KaTeX math', () => {
     const rawSvg = [
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 100" data-carrel-theme="adaptive">',
