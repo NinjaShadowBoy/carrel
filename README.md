@@ -15,11 +15,11 @@ The standalone binaries below run Carrel in your browser instead. Check them aga
 
 | Platform | Architecture | Archive |
 | --- | --- | --- |
-| Windows | x86_64 | `carrel-vX.Y.Z-0x01ff-windows-x86_64.zip` |
-| macOS | Apple Silicon | `carrel-vX.Y.Z-0x01ff-macos-aarch64.tar.gz` |
-| macOS | Intel | `carrel-vX.Y.Z-0x01ff-macos-x86_64.tar.gz` |
-| Linux | x86_64 | `carrel-vX.Y.Z-0x01ff-linux-x86_64.tar.gz` |
-| Linux | ARM64 | `carrel-vX.Y.Z-0x01ff-linux-aarch64.tar.gz` |
+| Windows | x86_64 | `carrel-vX.Y.Z-0x00ff-windows-x86_64.zip` |
+| macOS | Apple Silicon | `carrel-vX.Y.Z-0x00ff-macos-aarch64.tar.gz` |
+| macOS | Intel | `carrel-vX.Y.Z-0x00ff-macos-x86_64.tar.gz` |
+| Linux | x86_64 | `carrel-vX.Y.Z-0x00ff-linux-x86_64.tar.gz` |
+| Linux | ARM64 | `carrel-vX.Y.Z-0x00ff-linux-aarch64.tar.gz` |
 
 - **Windows:** unzip and run `carrel.exe` (or `.\carrel.exe serve --library <DIR>`). A double-click closes its terminal window at once and leaves Carrel running: stop it with Quit in the app.
 - **Linux** (Ubuntu 22.04, Debian 12 or newer)**:** `tar -xzf carrel-v*-linux-*.tar.gz && cd carrel-v*-linux-* && ./carrel`
