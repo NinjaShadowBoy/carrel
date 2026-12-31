@@ -256,7 +256,7 @@ jobs:
           mkdir -p "$STAGE"
           cp "$BIN" "${STAGE}/carrel"
           chmod 755 "${STAGE}/carrel"
-          cp README.md CHANGELOG.md THIRD_PARTY_NOTICES.md "$STAGE/"
+          cp README.md CHANGELOG.md THIRD_PARTY_NOTICES.md licenses/THIRD_PARTY_LICENSES.txt "$STAGE/"
           cp LICENSE "$STAGE/LICENSE-SOURCE-MIT.txt"
           cp licenses/GPL-3.0.txt "$STAGE/LICENSE-BINARY-GPL-3.0.txt"
           tar -C dist -czf "dist/carrel-${TAG}-${LABEL}.tar.gz" "carrel-${TAG}-${LABEL}"
@@ -280,7 +280,7 @@ jobs:
           $stage = Join-Path "dist" $pkgName
           New-Item -ItemType Directory -Force $stage | Out-Null
           Copy-Item $bin (Join-Path $stage "carrel.exe")
-          Copy-Item README.md, CHANGELOG.md, THIRD_PARTY_NOTICES.md $stage
+          Copy-Item README.md, CHANGELOG.md, THIRD_PARTY_NOTICES.md, licenses/THIRD_PARTY_LICENSES.txt $stage
           Copy-Item LICENSE (Join-Path $stage "LICENSE-SOURCE-MIT.txt")
           Copy-Item licenses/GPL-3.0.txt (Join-Path $stage "LICENSE-BINARY-GPL-3.0.txt")
           Compress-Archive -Path $stage -DestinationPath "dist\$pkgName.zip" -Force
