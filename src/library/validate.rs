@@ -548,6 +548,135 @@ fn nonblank(value: &Value) -> bool {
     value.as_str().is_some_and(|s| !s.trim().is_empty())
 }
 
+/// Mirrors `web/app/lib/anatomy/model.ts`: what is accepted here must draw there.
+fn anatomy_errors(block: &Value) -> Vec<String> {
+    const KINDS: &[&str] = &["stack", "queue", "tank", "disk", "server", "chip", "block"];
+    const STATES: &[&str] = &["focus", "ok", "warn", "danger", "off"];
+    let mut errors = Vec::new();
+    if !nonblank(&block["title"]) {
+        errors.push("needs a title".to_owned());
+    }
+    let steps = block["steps"].as_array().map_or(&[][..], Vec::as_slice);
+    if !(2..=12).contains(&steps.len()) {
+        errors.push("needs 2 to 12 steps".to_owned());
+    }
+    for (at, step) in steps.iter().enumerate() {
+        if !nonblank(&step["label"]) || !nonblank(&step["detail"]) {
+            errors.push(format!("step {} needs a label and a detail", at + 1));
+        }
+    }
+    let number = |value: &Value, counted: bool| {
+        value
+            .as_f64()
+            .is_some_and(|n| n >= 0.0 && (!counted || (n.fract() == 0.0 && n <= 12.0)))
+    };
+    // Blocks of the first version have channels and one value for each.
+    if let (Some(channels), true) = (block["channels"].as_array(), block["parts"].is_null()) {
+        let counted = block["view"] == "stacks";
+        if !(2..=8).contains(&channels.len()) || !channels.iter().all(nonblank) {
+            errors.push("needs 2 to 8 named channels".to_owned());
+        }
+        for (at, step) in steps.iter().enumerate() {
+            if !step["values"].as_array().is_some_and(|values| {
+                values.len() == channels.len() && values.iter().all(|v| number(v, counted))
+            }) {
+                errors.push(format!("step {} needs one value per channel", at + 1));
+            }
+        }
+        return errors;
+    }
+    let mut parts: HashMap<&str, &str> = HashMap::new();
+    let mut places = HashSet::new();
+    let listed = block["parts"].as_array().map_or(&[][..], Vec::as_slice);
+    if !(2..=8).contains(&listed.len()) {
+        errors.push("needs 2 to 8 parts".to_owned());
+    }
+    let columns = listed.len().clamp(1, 4);
+    for (at, part) in listed.iter().enumerate() {
+        let id = part["id"].as_str().unwrap_or("");
+        let kind = part["kind"].as_str().unwrap_or("");
+        if id.trim().is_empty() || !nonblank(&part["label"]) {
+            errors.push(format!("part {} needs an id and a label", at + 1));
+        }
+        if !KINDS.contains(&kind) {
+            errors.push(format!("part {id}: kind must be {}", KINDS.join(", ")));
+        }
+        if parts.insert(id, kind).is_some() {
+            errors.push(format!("two parts have the id {id}"));
+        }
+        let place = match &part["at"] {
+            Value::Null => Some((at % columns, at / columns)),
+            Value::Array(xy) if xy.len() == 2 => {
+                let cell = |v: &Value| v.as_u64().filter(|n| *n <= 7).map(|n| n as usize);
+                cell(&xy[0]).zip(cell(&xy[1]))
+            }
+            _ => None,
+        };
+        match place {
+            None => errors.push(format!("part {id}: at must be [column, row], from 0 to 7")),
+            Some(place) if !places.insert(place) => {
+                errors.push(format!("part {id} is at the same place as another part"));
+            }
+            Some(_) => {}
+        }
+    }
+    let mut links = HashSet::new();
+    let listed = block["links"].as_array().map_or(&[][..], Vec::as_slice);
+    if listed.len() > 14 {
+        errors.push("has more than 14 links".to_owned());
+    }
+    for link in listed {
+        let id = link["id"].as_str().unwrap_or("");
+        let ends = [&link["from"], &link["to"]].map(|v| v.as_str().unwrap_or(""));
+        if id.trim().is_empty() || ends[0] == ends[1] || !ends.iter().all(|e| parts.contains_key(e))
+        {
+            errors.push(format!("link {id:?} needs an id and two different parts"));
+        }
+        links.insert(id);
+    }
+    let mut last = None;
+    for (at, step) in steps.iter().enumerate() {
+        let at = at + 1;
+        for (id, value) in step["values"].as_object().into_iter().flatten() {
+            match parts.get(id.as_str()) {
+                None => errors.push(format!("step {at}: values names an unknown part {id}")),
+                Some(kind) => {
+                    let counted = matches!(*kind, "stack" | "queue");
+                    if !number(value, counted) {
+                        let want = if counted {
+                            "a whole number from 0 to 12"
+                        } else {
+                            "a number from 0"
+                        };
+                        errors.push(format!("step {at}: {id} needs {want}"));
+                    }
+                }
+            }
+        }
+        for (id, state) in step["states"].as_object().into_iter().flatten() {
+            if !parts.contains_key(id.as_str())
+                || !state.as_str().is_some_and(|s| STATES.contains(&s))
+            {
+                errors.push(format!(
+                    "step {at}: states needs known parts and {}",
+                    STATES.join(", ")
+                ));
+            }
+        }
+        for id in step["flow"].as_array().into_iter().flatten() {
+            if !id.as_str().is_some_and(|id| links.contains(id)) {
+                errors.push(format!("step {at}: flow names an unknown link {id}"));
+            }
+        }
+        let now = (&step["values"], &step["states"], &step["flow"]);
+        if last == Some(now) {
+            errors.push(format!("step {at} shows nothing new"));
+        }
+        last = Some(now);
+    }
+    errors
+}
+
 /// Alera draws component, deployment, use case, C4 and sequence diagrams
 /// (PlantUML), and flowchart, C4, architecture and sequence diagrams (Mermaid).
 /// Other kinds have no 3D view.
@@ -948,7 +1077,7 @@ fn validate_lesson(
                 continue;
             }
             let at = format!("{where_}:{}", fence.line);
-            if fence.inner && matches!(kind, "quiz" | "diagram" | "alera") {
+            if fence.inner && matches!(kind, "quiz" | "diagram" | "alera" | "anatomy") {
                 out.errors.push(format!("{at}: unterminated {kind} block"));
                 continue;
             }
@@ -976,6 +1105,16 @@ fn validate_lesson(
                         ids.push(id.to_owned());
                     }
                 }
+                "anatomy" => match serde_json::from_str::<Value>(&fence.body) {
+                    Err(error) => out
+                        .errors
+                        .push(format!("{at}: anatomy block is not valid JSON: {error}")),
+                    Ok(block) => out.errors.extend(
+                        anatomy_errors(&block)
+                            .into_iter()
+                            .map(|error| format!("{at}: anatomy {error}")),
+                    ),
+                },
                 "alera" if !valid_alera(&fence.body) => out.errors.push(format!(
                     "{at}: alera needs a PlantUML (@startuml … @enduml) component, deployment, use case, C4 or sequence diagram, or a Mermaid flowchart, C4, architecture-beta or sequenceDiagram"
                 )),
@@ -1102,6 +1241,40 @@ mod learning_tests {
         assert!(validate_quiz(&q).is_empty());
         q["tolerance"] = json!(-1);
         assert!(!validate_quiz(&q).is_empty());
+    }
+
+    #[test]
+    fn anatomy_names_what_is_wrong() {
+        let guide = crate::visual::guide("anatomy").unwrap();
+        let json = guide
+            .split("```anatomy")
+            .last()
+            .and_then(|rest| rest.split("```").next())
+            .unwrap();
+        let good: Value = serde_json::from_str(json).unwrap();
+        assert_eq!(anatomy_errors(&good), Vec::<String>::new());
+        for (path, value, said) in [
+            ("/parts/0/kind", json!("mixer"), "kind must be"),
+            ("/parts/1/id", json!("qa"), "two parts have the id"),
+            ("/parts/1/at", json!([0, 0]), "same place"),
+            ("/links/0/to", json!("nobody"), "two different parts"),
+            ("/steps/0/values/qa", json!(13), "whole number"),
+            ("/steps/1/flow", json!(["nothing"]), "unknown link"),
+            ("/steps/1/states/a", json!("happy"), "states needs"),
+            ("/steps/2", good["steps"][1].clone(), "nothing new"),
+            ("/title", json!(" "), "title"),
+        ] {
+            let mut bad = good.clone();
+            *bad.pointer_mut(path).unwrap() = value;
+            let errors = anatomy_errors(&bad).join("; ");
+            assert!(errors.contains(said), "{path}: {errors}");
+        }
+        let step = |a: Value| json!({"label":"Start","detail":"Two jobs.","values":a});
+        let mut old = json!({"title":"Load","unit":"jobs","view":"stacks","channels":["A","B"],
+            "steps":[step(json!([2, 0])), step(json!([1, 1]))]});
+        assert!(anatomy_errors(&old).is_empty());
+        old["steps"][1]["values"] = json!([1]);
+        assert!(!anatomy_errors(&old).is_empty());
     }
 
     #[test]

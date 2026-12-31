@@ -1,8 +1,8 @@
 // Carrel Markdown (docs/formats.md): GFM + KaTeX + alerts + source: links +
-// ```diagram and ```quiz fenced JSON blocks, and ```alera diagrams.
+// ```diagram, ```quiz and ```anatomy fenced JSON blocks, and ```alera diagrams.
 //
 // Rendering returns HTML with placeholders for the interactive blocks
-// (<div data-carrel-block="quiz|diagram|alera" data-index="N">) plus the parsed
+// (<div data-carrel-block="quiz|diagram|alera|anatomy" data-index="N">) plus the parsed
 // blocks, which CarrelMarkdown.vue mounts as Vue components.
 import markdownit from 'markdown-it'
 import type { MarkdownIt, Token } from 'markdown-it'
@@ -10,6 +10,7 @@ import DOMPurify from 'dompurify'
 import { mathReady, loadMath, loadedPlugin, needsMath } from './mathAssets'
 import { courseFileUrl, lessonAssetUrl } from '../api/client'
 import { validChallenge } from '../components/lesson/quiz'
+import { readAnatomy, type AnatomyModel } from './anatomy/model'
 import type { DiagramBlock, QuizBlock } from '../api/types'
 
 export type AlertType = 'note' | 'tip' | 'warning' | 'exam' | 'source' | 'important' | 'caution'
@@ -17,6 +18,7 @@ const ALERT_RE = /^\[!(NOTE|TIP|WARNING|EXAM|SOURCE|IMPORTANT|CAUTION)\][ \t]*/i
 
 export type ParsedBlock =
   | { type: 'alera'; data: { source: string } }
+  | { type: 'anatomy'; data: AnatomyModel }
   | { type: 'quiz'; data: QuizBlock }
   | { type: 'diagram'; data: DiagramBlock }
   | { type: 'error'; kind: string; message: string; raw: string }
@@ -285,14 +287,16 @@ function fenceRules(md: MarkdownIt) {
     const tok: Token = tokens[idx]
     const info = tok.info.trim().split(/\s+/)[0]
     if (MATH_FENCES.has(info)) return defaultFence(tokens, idx, options, envIn, self)
-    if (env.question || !['quiz', 'diagram', 'alera'].includes(info)) return codeBlock(tok.content, info, env.copyLabel ?? 'Copy')
+    if (env.question || !['quiz', 'diagram', 'alera', 'anatomy'].includes(info)) return codeBlock(tok.content, info, env.copyLabel ?? 'Copy')
     let block: ParsedBlock
     try {
-      // An alera block is diagram text, the other two are JSON.
+      // An alera block is diagram text, the others are JSON.
       const data = info === 'alera' ? { source: tok.content } : JSON.parse(tok.content)
       if (info === 'alera') {
         if (!tok.content.trim()) throw new Error('alera needs a PlantUML or Mermaid diagram')
         block = { type: 'alera', data }
+      } else if (info === 'anatomy') {
+        block = { type: 'anatomy', data: readAnatomy(data) }
       } else if (info === 'quiz') {
         if (!data || typeof data.id !== 'string' || typeof data.prompt !== 'string') throw new Error('quiz needs id and prompt')
         if (['order', 'match', 'estimate'].includes(data.format) && !validChallenge(data)) {

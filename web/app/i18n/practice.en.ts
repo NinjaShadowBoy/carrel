@@ -1,4 +1,10 @@
 export default {
+  anatomy: {
+    pin: 'Compare with this step',
+    from: 'Compared with {label}',
+    step: 'Step',
+    state: { focus: 'Active', ok: 'Working', warn: 'Take care', danger: 'Failed', off: 'Idle' },
+  },
   alera: {
     title: 'Interactive 3D diagram',
     source: 'Diagram source',

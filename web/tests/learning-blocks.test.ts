@@ -8,6 +8,8 @@ import { isCorrect, practiceQuestions } from '~/components/lesson/quiz'
 import type { QuizBlock } from '~/api/types'
 import QuestionText from '~/components/QuestionText.vue'
 import ChallengeInput from '~/components/lesson/ChallengeInput.vue'
+import AnatomyFigure from '~/components/lesson/AnatomyFigure.vue'
+import { readAnatomy } from '~/lib/anatomy/model'
 import AleraFigure from '~/components/lesson/AleraFigure.vue'
 import InlineText from '~/components/ui/InlineText.vue'
 import en from '~/i18n/en'
@@ -70,6 +72,56 @@ describe('interactive lesson blocks', () => {
     await fireEvent.update(dial.getByRole('slider'), '1')
     await fireEvent.click(dial.getByText('Check'))
     expect(dial.emitted('check')).toEqual([[1]])
+  })
+
+  const model = {
+    title: 'Work stealing', unit: 'jobs',
+    parts: [
+      { id: 'qa', label: 'Queue of worker A', kind: 'queue', at: [0, 0] },
+      { id: 'b', label: 'Worker B', kind: 'chip', at: [1, 0] },
+    ],
+    links: [{ id: 'steal', from: 'qa', to: 'b', label: 'steal half' }],
+    legend: { off: 'Nothing to run' },
+    steps: [
+      { label: 'Start', values: { qa: 8 }, states: { b: 'off' }, detail: 'B is idle.' },
+      { label: 'Steal', values: { qa: 4 }, flow: ['steal'], detail: 'B takes **half**.' },
+      { label: 'Run', states: { b: 'ok' }, detail: 'Both work.' },
+    ],
+  }
+
+  it('checks anatomy blocks and still reads the first version', () => {
+    expect(block('anatomy', model).type).toBe('anatomy')
+    for (const wrong of [
+      { ...model, parts: [model.parts[0]] },
+      { ...model, parts: [model.parts[0], { ...model.parts[1], kind: 'mixer' }] },
+      { ...model, parts: [model.parts[0], { ...model.parts[1], at: [0, 0] }] },
+      { ...model, links: [{ ...model.links[0], to: 'x' }] },
+      { ...model, steps: [model.steps[0], { ...model.steps[1], values: { qa: 13 } }] },
+      { ...model, steps: [model.steps[0], { ...model.steps[1], flow: ['x'] }] },
+    ]) expect(block('anatomy', wrong).type).toBe('error')
+    expect(readAnatomy(model).steps[2].values).toEqual({ qa: 4 })
+    const old = readAnatomy({
+      title: 'Load', unit: 'jobs', view: 'stacks', channels: ['A', 'B'],
+      steps: [{ label: 'a', values: [2, 0], detail: 'x' }, { label: 'b', values: [1, 1], detail: 'y' }],
+    })
+    expect(old.parts.map(p => p.kind)).toEqual(['stack', 'stack'])
+    expect(old.steps[1].values).toEqual({ c0: 1, c1: 1 })
+  })
+
+  it('steps through an anatomy figure and compares with a pinned step', async () => {
+    const view = render(AnatomyFigure, { props: { model: readAnatomy(model) }, global: global() })
+    const tokens = () => view.container.querySelectorAll('[data-part=qa] .token:not(.gone)').length
+    const counter = () => view.container.querySelector('.legend button')!.textContent
+    expect(tokens()).toBe(8)
+    expect(view.getByText('Nothing to run')).toBeTruthy()
+    await fireEvent.click(view.getByText('Compare with this step'))
+    await fireEvent.click(view.getByLabelText('Next'))
+    expect(tokens()).toBe(4)
+    expect(counter()).toContain('4 jobs')
+    expect(view.container.querySelectorAll('.link.on')).toHaveLength(1)
+    await fireEvent.click(view.getByLabelText('Next'))
+    expect(counter()).toContain('−4')
+    expect(view.getByText('Compared with Start')).toBeTruthy()
   })
 
   it('passes alera text through and rejects an empty block', () => {
