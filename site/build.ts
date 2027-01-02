@@ -14,7 +14,7 @@ import zh from './text/zh'
 /** Tells Bing, Yandex and others that a page changed (publish.sh). Public by design. */
 const INDEXNOW_KEY = '5b7c5cf27207afb988cdf47670cdfe63'
 /** The release behind the built-in download links. Change it after each release. */
-const RELEASE = '0.3.5'
+const RELEASE = '0.3.7'
 const SITE = 'https://carrel.alexabena.space'
 
 /** Folder and browser code of each language, in menu order. English is the page at "/". */
